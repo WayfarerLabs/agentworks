@@ -65,6 +65,11 @@ concurrently on a live VM from Linux, macOS and Windows workstations (two unrela
 succeed together, a conflicting one fails at once naming its holder), and no doc describes the
 single guard.
 
+## Fixes after release
+
+- [x] Write transactions take the write lock up front, so concurrent commands queue on the busy
+      timeout instead of failing on a stale snapshot (#985).
+
 ## Closeout
 
 - [ ] Write `locked.md`.

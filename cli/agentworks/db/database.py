@@ -90,6 +90,7 @@ class Database:
         self._read_only = read_only
         self._read_tx_active = False
         self._tx_depth = 0
+        self._snapshot_depth = 0
         self._use_lock: sqlite3.Connection | None = None
         db_path = (path or _db.DB_PATH).resolve()
         self.path = db_path
@@ -183,13 +184,24 @@ class Database:
     def transaction(self) -> Iterator[None]:
         """Compose transaction-aware operations, committing or rolling back together.
 
-        Nested blocks join the outer transaction. Database write methods defer
-        their standalone commits to the outer transaction.
-        """
-        if self._read_only:
-            from agentworks.errors import StateError
+        The outermost block begins with ``BEGIN IMMEDIATE``, taking the
+        database write lock before the caller's first read, so gather-then-write
+        operations keep one snapshot that no other writer can change underneath
+        them. A block waits for the lock on the connection's busy timeout and
+        raises ``BusyStateError`` when that expires. The lock is held until the
+        block ends, so keep remote calls, prompts, and other slow work outside
+        it: every other writer waits on it.
 
+        Nested blocks join the outer transaction. Database write methods defer
+        their standalone commits to the outer transaction. A write transaction
+        cannot open inside ``snapshot()``.
+        """
+        from agentworks.errors import StateError
+
+        if self._read_only:
             raise StateError("a write transaction requires a writable database", entity_kind="database")
+        if self._snapshot_depth > 0:
+            raise StateError("a write transaction cannot open inside a read snapshot", entity_kind="database")
         if self._tx_depth > 0:
             self._tx_depth += 1
             try:
@@ -197,14 +209,22 @@ class Database:
             finally:
                 self._tx_depth -= 1
             return
+        from agentworks.db.backup import _is_busy
+        from agentworks.errors import BusyStateError
+
         self._tx_depth = 1
         try:
             with self._conn:
                 if not self._conn.in_transaction:
-                    # A connection context controls commit and rollback but does not
-                    # start a transaction. Begin before the caller's first read so
-                    # gather-then-write operations retain one SQLite snapshot.
-                    self._conn.execute("BEGIN")
+                    # A connection context controls commit and rollback but does
+                    # not start a transaction. Only this statement waits for the
+                    # lock: in WAL mode the commit needs no further lock.
+                    try:
+                        self._conn.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError as error:
+                        if _is_busy(error):
+                            raise BusyStateError() from error
+                        raise
                 yield
         finally:
             self._tx_depth = 0
@@ -234,15 +254,41 @@ class Database:
 
     @contextmanager
     def snapshot(self) -> Iterator[None]:
-        """Hold one read snapshot on either writable or read-only facades.
+        """Hold one read-only snapshot on either writable or read-only facades.
 
-        Writable command-owned databases use the composable transaction
-        boundary; completion and path-owned read-only facades use the strict
-        read transaction. Callers need not inspect private connection mode.
+        Read-only facades use the strict read transaction. A writable facade
+        begins a deferred transaction, fixed at its first read, so a snapshot
+        neither waits for nor blocks writers, and sets SQLite's ``query_only``
+        for the block, so any write inside it fails. Nested snapshots join the
+        outer one, and a snapshot inside ``transaction()`` reads that
+        transaction's view, still read-only. Callers need not inspect private
+        connection mode.
         """
-        context = self.read_transaction() if self._read_only else self.transaction()
-        with context:
-            yield
+        if self._read_only:
+            with self.read_transaction():
+                yield
+            return
+        if self._snapshot_depth > 0:
+            self._snapshot_depth += 1
+            try:
+                yield
+            finally:
+                self._snapshot_depth -= 1
+            return
+        owns_transaction = not self._conn.in_transaction
+        self._snapshot_depth = 1
+        try:
+            self._conn.execute("PRAGMA query_only = ON")
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+            finally:
+                if owns_transaction:
+                    self._conn.rollback()
+        finally:
+            self._snapshot_depth = 0
+            self._conn.execute("PRAGMA query_only = OFF")
 
     def _commit_unless_in_tx(self) -> None:
         """Commit pending changes unless inside an explicit transaction()."""
