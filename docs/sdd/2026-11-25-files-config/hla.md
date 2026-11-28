@@ -80,12 +80,17 @@ resolved by the same `SecretTarget` and resolver as the scope's setup secrets.
 **Paths are checked when the declaration loads** (R3), with the rules of
 `sources.normalize_destination`: no empty, `.` or `..` component and no `~user`.
 
-| Scope     | Path form                      | Also refused                                                   |
-| --------- | ------------------------------ | -------------------------------------------------------------- |
-| VM        | absolute                       | beneath `/home`, the workspaces root, or Agentworks' own paths |
-| Admin     | relative to the account home   | Agentworks' managed home paths (`home_layout.MANAGED`)         |
-| Agent     | relative to the account home   | as admin                                                       |
-| Workspace | relative to the workspace root | anything beneath `.git`                                        |
+| Scope     | Path form                      | Also refused                                            |
+| --------- | ------------------------------ | ------------------------------------------------------- |
+| VM        | absolute                       | beneath `/home`, or a path Agentworks' own setup writes |
+| Admin     | relative to the account home   | a leading `~`, or a home path Agentworks' setup writes  |
+| Agent     | relative to the account home   | as admin                                                |
+| Workspace | relative to the workspace root | any `.git` component                                    |
+
+A declaration may not name a path Agentworks' own setup writes, since two Agentworks writers on one
+path contradict R4. Each such list sits beside the code that writes those paths, which imports it.
+The workspaces roots are not known when declarations load, so a VM path is checked against them when
+the operation prepares, before any prompt, and again on the guest.
 
 **Modes** default by scope and content, and a secret may not be readable by others:
 
@@ -94,10 +99,11 @@ resolved by the same `SecretTarget` and resolver as the scope's setup secrets.
 | VM        | root, root                 | `0644`       | `0600`; refused if `o+r`       |
 | Admin     | the admin                  | `0600`       | `0600`; refused if `g+r`/`o+r` |
 | Agent     | the agent                  | `0600`       | as admin                       |
-| Workspace | the admin, the `ws-` group | `0660`       | `0660`; refused if `o+r`       |
+| Workspace | the admin, the `ws-` group | `0660`       | `0660`                         |
 
-Missing parent directories are created with the scope's directory mode and recorded, so removing the
-last file beneath one prunes it.
+Workspace files accept only `0660` and `0770`, since the canonical workspace ACL rewrites any other
+mode. Missing parent directories are created with the scope's directory mode and recorded per scope,
+so removing the last file beneath one prunes it.
 
 ## Application
 
@@ -109,7 +115,7 @@ anything that might use the files (R2):
 | `vm create`, `vm reinit`       | VM files at the start of Phase B; admin files at the start of admin initialization | root; the admin |
 | `agent create`, `agent reinit` | at the start of the agent's own phase, once its home exists                        | the agent       |
 | `workspace create`             | right after the workspace directory is created, before harness setup               | the admin       |
-| `workspace repair`             | after the re-checks, before the canonical repair steps                             | the admin       |
+| `workspace repair`             | after the admin joins the workspace group, before the ownership and ACL steps      | the admin       |
 
 The step:
 
@@ -127,12 +133,16 @@ The step:
 4. **Records** the new applied set. A fresh agent or workspace buffers it until its row commits, as
    native setup does today; a failed create removes the place, and its files with it.
 
+A refusal or a failure stops the operation in every scope, repair included, since what follows may
+rely on the files. Artifact publication never adopts a file a scope's applied set holds: it treats
+those paths as reserved, so one path never has two Agentworks owners (R4).
+
 Workspace files are also excluded from Git through owned `info/exclude` pairs when the workspace has
 a clone, reusing `reconcile_workspace_excludes` with a files origin.
 
 `workspace repair` today reads only the registry and resolves no template or secret. It gains
-template resolution and passes the files' secret target to its gated boundary, which already accepts
-one, so repair is the workspace's way to apply its files without recreating it.
+template resolution and passes the files' secret names to its gated boundary, so repair is the
+workspace's way to apply its files without recreating it.
 
 ### Secrets
 
@@ -152,8 +162,9 @@ explicit, declared exception, with the reasons and the protections above. The sa
 A new applied-state key, `declared-files`, valid for VM, agent and workspace owners. The VM's slice
 carries the `vm` and `admin` components, as its other slices do. Its payload lists, per entry: the
 destination, the mode, the declaring layer (template or instance spec), the content reference from
-the declaration table, and the parent directories the entry created. Like every applied slice it is
-evidence: absent means never applied, and owner deletion removes it with the owner.
+the declaration table; and, per component, the parent directories applications created. Like every
+applied slice it is evidence: absent means never applied, and owner deletion removes it with the
+owner.
 
 The comparison works on a declaration-kind-neutral shape: a mapping from key to a reference with the
 fields that matter (here, destination, mode, content reference). It yields added, changed and
@@ -194,7 +205,8 @@ and its lock request. Files add three re-checks under the lock:
 
 - **The applied set** is re-read and must equal what was read before the prompts.
 - **Secret bindings** are rebuilt and must need nothing the prompts did not resolve
-  (`require_targets_resolved`, which session create and consoles already use).
+  (`require_secrets_resolved`, generalized from the `require_targets_resolved` that session create
+  and consoles already use).
 - **The declarations** are re-resolved from the configuration as it now stands and must equal what
   was read. This is new: today no setup re-reads configuration files under its lock. It is built for
   any declaration kind, so `env` inherits it.
@@ -221,5 +233,6 @@ One implementation PR after the design merges, since the four pieces are useless
 - collateral: the new ADR amending ADR 0013, the sample config, a guide section for files (beside
   `env`), and the template schema reference.
 
-The LLD settles the record payload, the guest landing check, the claim protocol, how the
-declarations are re-read under the lock, and the exact insertion points, citing the code at HEAD.
+The [LLD](./files-lld.md) settles the record payload, the guest landing check, the claim protocol,
+how the declarations are re-read under the lock, and the exact insertion points, citing the code at
+HEAD.
