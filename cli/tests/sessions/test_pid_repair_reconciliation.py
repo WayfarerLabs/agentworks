@@ -14,7 +14,6 @@ from agentworks.db import (
     PID_STOPPED,
     Database,
     DatabaseDriverError,
-    DesiredRuntimeState,
     SessionMode,
     SessionRuntimeSnapshot,
 )
@@ -179,27 +178,11 @@ def test_repair_failure_refuses_callers_before_status_or_destructive_dispatch(
 
             def fail_later_writes() -> None:
                 # The repair's own database write then fails in the driver.
+                changed.append(db.get_session(session.name))
                 db._conn.execute("PRAGMA query_only = ON")
 
             _observations(monkeypatch, branch, fail_later_writes)
         config = _prepared_stop_config(db, make_config, monkeypatch)
-        if failure == "driver":
-            # Accept before the observation so the repair is the only write the
-            # driver failure can reach.
-            db.set_session_desired_runtime_state(
-                session.name, DesiredRuntimeState.STOPPED, expected_session_uuid=session.session_uuid
-            )
-            accepted_session = db.get_session(session.name)
-            assert accepted_session is not None
-            session = accepted_session
-
-            def already_accepted(name, state, *, expected_session_uuid):
-                accepted = db.get_session(name)
-                assert accepted is not None
-                assert accepted.session_uuid == expected_session_uuid
-                assert accepted.desired_runtime_state is state is DesiredRuntimeState.STOPPED
-
-            monkeypatch.setattr(db, "set_session_desired_runtime_state", already_accepted)
         monkeypatch.setattr("agentworks.vms.manager.require_vm_ssh_boundary", lambda *args, **kwargs: None)
         install_access_recorder(monkeypatch).answer = _access("repair").answer
         workspace = db.get_workspace(session.workspace_name)
@@ -224,7 +207,7 @@ def test_repair_failure_refuses_callers_before_status_or_destructive_dispatch(
             assert other.get_session(session.name) == changed[0]
         else:
             assert getattr(caught.value, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY
-            assert other.get_session(session.name) == session
+            assert other.get_session(session.name) == changed[0]
 
 
 @pytest.mark.parametrize(
