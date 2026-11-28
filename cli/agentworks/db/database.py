@@ -59,6 +59,9 @@ if TYPE_CHECKING:
 DatabaseDriverError = sqlite3.DatabaseError
 """Driver failure type exposed so read-only consumers need no SQLite import."""
 
+_WRITE_LOCK_WAIT_SECONDS = 5.0
+"""How long a writable connection waits for another writer's lock before failing busy."""
+
 
 def _is_read_only_error(error: BaseException) -> bool:
     """Classify SQLite's primary read-only result without leaking the driver."""
@@ -154,7 +157,7 @@ class Database:
             raise BusyStateError()
         writable_connection: sqlite3.Connection | None = None
         try:
-            writable_connection = sqlite3.connect(str(db_path))
+            writable_connection = sqlite3.connect(str(db_path), timeout=_WRITE_LOCK_WAIT_SECONDS)
             self._conn = writable_connection
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA foreign_keys = ON")
@@ -187,7 +190,7 @@ class Database:
         The outermost block begins with ``BEGIN IMMEDIATE``, taking the
         database write lock before the caller's first read, so gather-then-write
         operations keep one snapshot that no other writer can change underneath
-        them. A block waits for the lock on the connection's busy timeout and
+        them. A block waits up to ``_WRITE_LOCK_WAIT_SECONDS`` for the lock and
         raises ``BusyStateError`` when that expires. The lock is held until the
         block ends, so keep remote calls, prompts, and other slow work outside
         it: every other writer waits on it.
