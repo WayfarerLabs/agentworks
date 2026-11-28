@@ -90,8 +90,8 @@ the command registers it by name with the resolver that resolves the scope's set
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
 LLD names them. Facts known only when an operation prepares are checked then, before any prompt: a
 VM path inside the configured workspaces root or naming the admin's sudoers grant, and an account
-path at or inside the dotfiles destination. Paths other Agentworks writers choose at run time are
-caught when the files are applied.
+path that is, holds or lies inside the dotfiles destination. Paths harness setup and artifact
+publication choose while they run are guarded there.
 
 **Modes** are fixed by scope:
 
@@ -124,11 +124,9 @@ The step:
    real path of a home, the workspaces root or an Agentworks tree is refused. Nothing is written if
    any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
-   declaration. A path not in the applied set where a file already exists is refused, and so is a
-   path another Agentworks record claims (native setup's claims and published artifacts); on create
-   the files step runs before native setup, so such a collision is caught from the second
-   application on. An undeclared recorded path that is no longer a regular file is dropped from the
-   record, untouched, with a warning.
+   declaration. A path not in the applied set where a file already exists is refused. An undeclared
+   recorded path that is no longer a regular file is dropped from the record, untouched, with a
+   warning.
 3. **Claims, then writes.** It records every path it is about to create before creating it, so a
    failure part way never leaves a file Agentworks wrote but did not record. It writes each entry
    whose observed content or mode differs (an unchanged secret is skipped by comparing against the
@@ -137,10 +135,16 @@ The step:
 4. **Records** the new applied set. A fresh agent or workspace buffers it until its row commits, as
    native setup does today; a failed create removes the place, and its files with it.
 
-A refusal stops create and reinit, since what follows may rely on the files. `workspace repair`
-reports it, still runs its remaining recovery steps, and exits non-zero. Artifact publication treats
-a scope's applied paths as reserved and never adopts them, so one path never has two Agentworks
-owners (R4).
+A refusal stops create and reinit, since what follows may rely on the files. In `workspace repair`
+any files-step failure, a refusal or a failed request, is reported, repair still runs its remaining
+recovery steps, and it exits non-zero.
+
+Harness setup chooses its paths only while it runs, so the files step, which runs first, hands it
+the scope's applied paths as reserved: writing a native settings or MCP document over one fails that
+integration's setup, and artifact publication never adopts one. A collision is therefore caught on
+the first create; in the other order, the files step meets an existing unrecorded file (R4). One
+path never has two Agentworks owners. Plugin contents the native CLIs place inside a tool home are
+not guarded.
 
 Workspace files are also excluded from Git through owned `info/exclude` pairs when the workspace has
 a clone, reusing `reconcile_workspace_excludes` with a files origin.
@@ -157,8 +161,9 @@ operation log's redactions with the other setup values, and appears in no record
 log or command line. The applied set records only its name, never a digest: a digest of a
 low-entropy secret is a fingerprint, and ownership needs only the path.
 
-A secret file never leaves its scope: `vm backup` and `workspace copy`, which archive a scope's tree
-off the VM, exclude every recorded secret file, and the next application writes it again.
+A secret file never leaves its scope: `vm backup` and `workspace copy`, which archive a workspace's
+tree off the VM, exclude every recorded secret file. A tree restored from a backup lacks them until
+the workspace's next repair writes them; a copy declares no files, so files never apply to it.
 
 Declaring a secret file is the operator's choice to hold that secret at rest on the VM, for the life
 of its scope. A new ADR amends ADR 0013: its decision stands for `env`, and secret files are an
@@ -169,10 +174,10 @@ explicit, declared exception, with the reasons and the protections above. The sa
 
 A new applied-state key, `files`, valid for VM, agent and workspace owners. The VM's slice carries
 the `vm` and `admin` components, as its other slices do. Its payload lists, per entry: the
-destination, the declaring layer (template or instance spec) and the content reference from the
-declaration table; and, per component, the parent directories applications created. Like every
-applied slice it is evidence: absent means never applied, and owner deletion removes it with the
-owner.
+destination, the fixed mode it was written with, the declaring layer (template or instance spec) and
+the content reference from the declaration table; and, per component, the parent directories
+applications created. Like every applied slice it is evidence: absent means never applied, and owner
+deletion removes it with the owner.
 
 The comparison is kind-neutral: two mappings from key to a hashable reference, giving added, changed
 and removed keys. `files` supplies both from the resolved template and from the slice; `env` would
@@ -185,8 +190,9 @@ That is computed from the declarations and the record alone; describe connects t
 
 - **Inspection.** `vm describe`, `agent describe` and `workspace describe` report it through their
   existing comparisons: one per scope component, matching or drifted, naming each added, changed and
-  removed path and the applying command. The record appears as lifecycle evidence. No content is
-  shown, and describe never resolves a secret.
+  removed path and the applying command; a file not listed is current. The record appears as
+  lifecycle evidence, each path with its content kind and mode. No describe or show prints a `text`
+  value (it appears as its kind and digest), and describe never resolves a secret.
 - **Warning.** A command **runs against** a scope when it composes that scope's environment. Such a
   command warns once per scope with pending changes, naming the applying command, using the
   per-request dedupe `output` already has for notices.
@@ -236,8 +242,9 @@ One implementation PR after the design merges, since the four pieces are useless
 - the describe comparison, the warning, and the configuration digest under the lock;
 - `workspace repair` resolving its template before its gate;
 - secret files excluded from `vm backup` and `workspace copy`;
-- collateral: the new ADR amending ADR 0013, the sample config, a guide section for files (beside
-  `env`), the idempotency guide, and the template schema reference.
+- collateral: the new ADR amending ADR 0013, the sample config, the templating guide topic (beside
+  `env`) and the secrets guide topic, the idempotency guide, `db/README.md`, and the template schema
+  reference.
 
 The [LLD](./files-lld.md) settles the record payload, the observe operation, the claim protocol, the
 refusal lists, and the exact insertion points, citing the code at HEAD.
