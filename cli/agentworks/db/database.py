@@ -1492,13 +1492,12 @@ class Database:
         tuple[DesiredOverlayRecord, ...],
         tuple[AppliedStateSlice, ...],
     ]:
-        """Read the currently exported VM backup rows in one transaction.
+        """Read the currently exported VM backup rows in one snapshot.
 
         Returns (vm, agents, workspaces, sessions, events,
         grants_by_agent, desired_overlays, applied_slices).
         """
-        self._conn.execute("BEGIN")
-        try:
+        with self.snapshot():
             vm = self.get_vm(vm_name)
             agents = self.list_agents(vm_name=vm_name)
             workspaces = self.list_workspaces(vm_name=vm_name)
@@ -1522,8 +1521,6 @@ class Database:
                     for record in self.instance_state.get_applied_slices("session", session.name)
                 ),
             )
-        finally:
-            self._conn.execute("COMMIT")
         return (
             vm,
             agents,
