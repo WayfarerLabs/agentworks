@@ -8,30 +8,28 @@ Status: draft. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). C
 This document fixes the schema, the applied-set record, the application step and where it runs, the
 guest landing check, the claim protocol, ownership and removal, Git exclusion, pending-change
 reporting, the re-checks under the lock, the tests and the collateral.
-[Refinements of the HLA](#14-refinements-of-the-hla) lists the points where the code at HEAD forced
-a narrower or more specific choice than the HLA states.
 
 ## 1. Modules
 
-| Module                | Holds                                                                                                                                    |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `files/entry.py`      | `FileEntry` and its three arms, `FileMode`, the per-scope table types, `file_references`                                                 |
-| `files/paths.py`      | the load-time key and mode rules per scope, and the application-time workspaces-root check                                               |
-| `files/record.py`     | the `declared-files` payload codec: `encode_`, `decode_`, `canonicalize_`, `read_` and `write_declared_files`                            |
-| `files/prepare.py`    | `PreparedFiles`: resolution before the lock (sources captured, values rendered, secrets registered), redactions, the re-check inputs     |
-| `files/landing.py`    | the guest landing program and its parser                                                                                                 |
-| `files/apply.py`      | `FilesPlace`, `apply_files`: landing, ownership, claim, write, remove, prune, record                                                     |
-| `files/inspection.py` | `include_declared_files` for describe, and the pending-change warning at composition sites                                               |
-| `applied_set.py`      | kind-neutral: `AppliedRef`, `DeclaredSet`, `SetComparison`, `compare`, `Redeclaration`, `require_declarations_unchanged`, `warn_pending` |
+| Module                         | Holds                                                                                                                                    |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `declared_files/entry.py`      | `FileEntry` and its three arms, `FileMode`, the per-scope table types, `file_references`                                                 |
+| `declared_files/paths.py`      | the load-time key and mode rules per scope, and the application-time workspaces-root check                                               |
+| `declared_files/record.py`     | the `declared-files` payload codec: `encode_`, `decode_`, `canonicalize_`, `read_` and `write_declared_files`                            |
+| `declared_files/prepare.py`    | `PreparedFiles`: resolution before the lock (sources captured, values rendered, secrets registered), redactions, the re-check inputs     |
+| `declared_files/landing.py`    | the guest landing program and its parser                                                                                                 |
+| `declared_files/apply.py`      | `FilesPlace`, `apply_files`: landing, ownership, claim, write, remove, prune, record                                                     |
+| `declared_files/inspection.py` | `include_declared_files` for describe, and the pending-change warning at composition sites                                               |
+| `applied_set.py`               | kind-neutral: `AppliedRef`, `DeclaredSet`, `SetComparison`, `compare`, `Redeclaration`, `require_declarations_unchanged`, `warn_pending` |
 
-`files/` is the peer of `env/`, named for the config key as `env/` is. Nothing in `applied_set.py`
-imports `files/`; `env` supplies its own projection later (R10).
+`declared_files/` is named for its record key and kept apart from `execution/files.py`. Nothing in
+`applied_set.py` imports it; `env` supplies its own projection later (R10).
 
 ## 2. Schema
 
 ### Entry model
 
-`files/entry.py`, beside `env/entry.py:38-136` and built the same way:
+`declared_files/entry.py`, beside `env/entry.py:38-136` and built the same way:
 
 ```python
 FileMode = Annotated[str, AfterValidator(_check_mode)]  # "0644": 3 or 4 octal digits, leading 4th digit 0
@@ -90,40 +88,80 @@ canonical (below), so merging by key is merging by path.
 
 ### Graph edges
 
-`file_references(files, source, declarers)` mirrors `env_references` (`env/entry.py:140-166`), with
-usage text `the file <key>`. Each `effective_references` adds it beside the `env` line, attributing
-the declaring layer through the same provenance lookup at path `("files", key)`:
-`vms/template.py:50-51`, `vms/admin.py:48-49`, `agents/template.py:50-51`,
-`workspaces/template.py:44-45`. A secret file entry therefore auto-declares its secret exactly as an
-`env` secret does. `source` entries add no edge: artifact sources add none either
-(`artifacts/declarations.py:183-205` emits only bundle references).
+`file_references(files, source, declarers)` mirrors `env_references` (`env/entry.py:140-166`). Each
+`effective_references` adds it beside its `env` line, attributing the declaring layer by provenance
+at `("files", key)` (`vms/template.py:50-51`, `vms/admin.py:48-49`, `agents/template.py:50-51`,
+`workspaces/template.py:44-45`), so a secret file auto-declares its secret as an `env` secret does.
+`source` adds no edge, as artifact sources add none (`artifacts/declarations.py:183-205`).
 
 ### Load-time key and mode rules
 
-`files/paths.py` holds one function per scope, run by the table's `AfterValidator`. Every key must
-be printable, hold no backslash (a Windows separator would otherwise become part of a guest file
-name, as `preserve_bytes` patterns refuse at `artifacts/declarations.py:50`), no empty, `.` or `..`
-component, and no trailing `/`. The component rule is the one `normalize_destination` applies
+`declared_files/paths.py` holds one function per scope, run by the table's `AfterValidator`. Every
+key must be printable, hold no backslash (a Windows separator would otherwise become part of a guest
+file name, as `preserve_bytes` patterns refuse at `artifacts/declarations.py:50`), no empty, `.` or
+`..` component, and no trailing `/`. The component rule is the one `normalize_destination` applies
 (`sources.py:214-226`); it moves into a shared predicate `path_components_ok(rest)` that both use,
 and `_refuse_managed` (`sources.py:232-238`) becomes a predicate `managed_conflict(relative)` with
 each caller keeping its own message.
 
 | Scope     | Key form                 | Also refused                                                                                        |
 | --------- | ------------------------ | --------------------------------------------------------------------------------------------------- |
-| VM        | absolute                 | `/` itself; is or lies beneath `/home` (`linux_users.py:6-8`); is or lies beneath a system path     |
-| Admin     | relative, no leading `~` | `managed_conflict` against `home_layout.MANAGED` (`vms/home_layout.py:40`)                          |
-| Agent     | as admin                 | as admin                                                                                            |
+| VM        | absolute                 | `/` itself; is or lies beneath `/home` (`linux_users.py:6-8`); `system_layout.SETUP_WRITTEN`        |
+| Admin     | relative, no leading `~` | `home_layout.SETUP_WRITTEN`                                                                         |
+| Agent     | relative, no leading `~` | `home_layout.SETUP_WRITTEN`                                                                         |
 | Workspace | relative                 | any `.git` component, compared case-insensitively as artifact members are (`package_sources.py:70`) |
 
-The system paths are a new `vms/system_layout.MANAGED`, the VM's counterpart of the home layout:
-`/opt/agentworks`, `/var/lib/agentworks`, `/run/agentworks`, and the elevated artifact roots
-`artifacts/publication.py:31` already names. The default workspaces root (`config/models.py:59`)
-lies inside `/opt/agentworks`. A configured `paths.vm_workspaces` and the paths of the VM's
-workspace rows are not known at load: `FinalizeContext` carries only rows and capability classes
-(`resources/graph.py:404-410`), and workspace rows are database state. That check runs at
-preparation instead, on the workstation and before any prompt, against `config.paths.vm_workspaces`
-and every `stored_workspace_path` (`workspaces/guest.py:55`) of the VM's rows, and again on the
-guest by physical path ([section 6](#6-guest-landing-check)).
+A declaration may not name a path Agentworks' own setup writes: two Agentworks writers on one path
+contradict R4. A listed path matches when the key is it, holds it or lies inside it
+(`managed_conflict`). Each list holds the writers' own constants, which the writers import from it,
+as `home_layout` already works (`vms/home_layout.py:1-6`, imported at
+`vms/initializer/shell_env.py:32`), so a new writer's path joins the list in the writer's own
+change. A path that a later Agentworks change starts writing conflicts with a declared file until it
+is listed.
+
+`home_layout.SETUP_WRITTEN` is `MANAGED` (`vms/home_layout.py:40`) plus:
+
+| Path                                                                 | Writer                                                                                               |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `.profile`, `.bashrc`, `.zprofile`, `.zshrc`                         | the profile and rc source lines (`vms/initializer/shell_env.py:57-58`)                               |
+| `.config/mise/config.toml`, `.config/mise/mise.lock`                 | the mise config and lockfile (`vms/initializer/mise.py:89`, `:121`)                                  |
+| `.gitconfig`                                                         | `safe.directory` and the credential include (`git_config.py:19`, `git_credentials/reconcile.py:284`) |
+| `.agentworks-git-cred-helper.sh`, `.agentworks-git-scopes.gitconfig` | retired paths reconcile removes (`git_credentials/reconcile.py:214-215`)                             |
+| `.claude`, `.codex`, `.grok`, `.claude.json`                         | native harness setup's default homes (`artifacts/native/layout.py:22-26`, `:45`)                     |
+
+`MANAGED` alone stays the dotfiles destination's rule (`sources.py:232-238`): dotfiles may own the
+mise config, which is the operator's. The native defaults move from `artifacts/native/layout.py`
+into `home_layout`; a home an integration relocates through its environment variable is not known at
+load and is covered by publication's reserved set ([section 8](#8-ownership-and-removal)).
+
+`vms/system_layout.SETUP_WRITTEN` is new, with the writers' constants moved into it:
+
+| Path                                                                                                                                | Writer                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `/opt/agentworks`, `/var/lib/agentworks`, `/run/agentworks`                                                                         | detached runs, bootstrap stems, tmux sockets and config (`execution/detached_program.py:42`, `capabilities/vm_platform/lima.py:78`, `plugins/gcp/bootstrap.py:8`, `sessions/tmux.py:30`, `:44`, `:87`) |
+| `/etc/claude-code`, `/etc/codex` (and `/opt/agentworks/artifacts`)                                                                  | elevated artifact publication (`artifacts/publication.py:31`)                                                                                                                                          |
+| `/etc/profile.d/agentworks-identity.sh`, `/etc/zsh/zprofile`                                                                        | the identity profile (`vms/initializer/shell_env.py:282-283`)                                                                                                                                          |
+| `/etc/skel/.bashrc`, `/etc/skel/.zshrc`                                                                                             | the skel seeds (`vms/initializer/shell_env.py:43-44`)                                                                                                                                                  |
+| `/etc/sudoers.d`                                                                                                                    | the admin's grant and the retired fragments init removes (`capabilities/vm_platform/sudoers.py:8`, `vms/initializer/shell_env.py:287-292`)                                                             |
+| `/etc/ssh/sshd_config.d/50-agentworks-accept-env.conf`, `/etc/ssh/agentworks-accept-env.reload-pending`                             | retired paths init removes (`vms/initializer/shell_env.py:284-285`)                                                                                                                                    |
+| `/etc/sysctl.d/99-agentworks.conf`, `/etc/fstab`                                                                                    | hardening (`vms/hardening.py:35`, `:52`)                                                                                                                                                               |
+| `/etc/systemd/system/tailscaled.service.d/10-after-network-online.conf`                                                             | the tailscaled DNS fix (`vms/tailscale_dns.py:64-65`)                                                                                                                                                  |
+| `/etc/apt/sources.list.d`, `/etc/apt/keyrings`                                                                                      | apt sources and the mise repository (`vms/initializer/packages.py:36`, `vms/initializer/mise.py:28-30`)                                                                                                |
+| `/etc/cloud/cloud.cfg.d/99-preserve-ssh-keys.cfg`, `/etc/default/grub.d/99-agentworks-nosve.cfg`, `/run/agentworks-reboot-required` | bootstrap and its Phase B repairs (`capabilities/vm_platform/bootstrap_script.py:47`, `:57`, `:65`)                                                                                                    |
+| `/run/lock/agentworks-files.lock`                                                                                                   | the file program's lock (`execution/file_program.py:41`)                                                                                                                                               |
+
+The file program imports nothing, so `system_layout` imports `LOCK_PATH` from it rather than the
+reverse. A declared apt source's `key_path` (`apt.py:80`) may lie anywhere, so `VMTemplate`'s
+`validate_config` (`vms/template.py:226-238`) also refuses a key equal to one, reading the
+`apt-source` rows its context carries (`resources/graph.py:404-410`). Staging directories under
+`/var/tmp` are not listed: they take `mktemp` names (`sources.py:349-365`), which never reuse an
+existing path.
+
+A configured `paths.vm_workspaces` and the paths of the VM's workspace rows are not known at load:
+`FinalizeContext` carries only rows and capability classes, and workspace rows are database state.
+That check runs at preparation, on the workstation and before any prompt, against
+`config.paths.vm_workspaces` and every `stored_workspace_path` (`workspaces/guest.py:55`) of the
+VM's rows, and again on the guest by physical path ([section 6](#6-guest-landing-check)).
 
 Account keys refuse a leading `~` so that `.kube/config` has one spelling; with `~/` allowed, two
 keys could name one file and merge as two entries.
@@ -134,7 +172,7 @@ Modes, with defaults applied before any comparison so that writing the default i
 | --------- | ------- | -------------- | --------------------- | ------------------- |
 | VM        | `0644`  | `0600`         | `0000` to `0777`      | `o+r` (`0o004`)     |
 | Admin     | `0600`  | `0600`         | `0000` to `0777`      | `g+r` or `o+r`      |
-| Agent     | `0600`  | `0600`         | as admin              | as admin            |
+| Agent     | `0600`  | `0600`         | `0000` to `0777`      | `g+r` or `o+r`      |
 | Workspace | `0660`  | `0660`         | `0660` or `0770` only | never (no `o` bits) |
 
 Workspace modes are limited to what the canonical ACL keeps: repair and every VM init reapply it
@@ -173,18 +211,16 @@ Refusals are `ValidationError`s naming the key, the scope and the rule, never th
 }
 ```
 
-- `components` holds `vm` and `admin` for a VM owner (each written by its own step, the other kept),
-  `agent` for an agent and `workspace` for a workspace. A component is absent until its first
-  application.
+- `components`: `vm` and `admin` for a VM (each step replaces its own), `agent`, or `workspace`;
+  absent until first applied.
 - `key` is the declared key: absolute for `vm`, relative to the scope's root otherwise. Paths are
   rebuilt from the current root at each application, so a rehomed workspace keeps its record.
 - `content` is `{"kind": "value", "sha256"}` (over the authored text, before interpolation),
   `{"kind": "secret", "name"}`, `{"kind": "source", "source", "sha256", "commit"?}` (the captured
   bytes' digest, and the resolved commit for a Git source), or `null` for a claimed path whose
   content is not yet confirmed ([section 7](#7-claim-protocol)).
-- `created_dirs` lists, at the component level, directories an application created and that still
-  hold a declared key beneath them. They are recorded per component rather than per entry because a
-  directory one entry created can outlive it while another entry still uses it.
+- `created_dirs`: directories an application created that still hold a declared key. They are per
+  component because a directory one entry created can outlive it under another entry.
 - `git_excludes` (workspace only) holds the exclusion claims of
   [section 9](#9-workspace-git-exclusion), as `NativeClaim` dumps (`harness_setup/model.py:19-38`).
 
@@ -192,7 +228,7 @@ Entries are sorted by key and `created_dirs` by path, so equal sets encode ident
 
 ### Codec
 
-`files/record.py`, outside the db package as `harness_setup/state.py:30-64` and
+`declared_files/record.py`, outside the db package as `harness_setup/state.py:30-64` and
 `artifacts/state.py:111-199` are. The decoder is a trust boundary (persisted state): it re-runs the
 scope's key rules on every key and dir, checks modes are within `0o7777`, the content kind is
 closed, and the components match the owner kind, and raises `StateError` naming no payload value.
@@ -229,9 +265,9 @@ compares as the empty set.
 
 ## 4. Preparation, before the lock
 
-`files/prepare.py` builds one `PreparedFiles` per component from the resolved template and its
-provenance (the `*_with_provenance` resolvers, `vms/templates.py:263`, `agents/templates.py:134`,
-`workspaces/templates.py:129`, `vms/admin_templates.py:21`). It:
+`declared_files/prepare.py` builds one `PreparedFiles` per component from the resolved template and
+its provenance (the `*_with_provenance` resolvers, `vms/templates.py:263`,
+`agents/templates.py:134`, `workspaces/templates.py:129`, `vms/admin_templates.py:21`). It:
 
 1. checks VM keys against the workspaces roots ([section 2](#load-time-key-and-mode-rules));
 2. renders each `value` with the scope's context: VM and admin use the context VM setup already
@@ -255,9 +291,8 @@ The redactions join every operation log the step writes into, beside the setup v
 already passes: `vms/manager/lifecycle.py:472-479` (vm create), `vms/manager/reinit.py:376-380`,
 `agents/realize.py:125-130`, `agents/manager/lifecycle.py:800-804` (agent reinit),
 `workspaces/realize.py:138-140`, and `workspace repair`'s `operation_log`
-(`workspaces/manager/repair.py:154`), which takes none today. They are always added when the
-component declares a secret, not only when native setup inputs exist, which is the condition the
-existing setup values ride on.
+(`workspaces/manager/repair.py:154`), which takes none today. They are added whenever the component
+declares a secret, not only when native setup inputs exist.
 
 Preparation runs where each command prepares native setup, before its gate resolves:
 
@@ -318,12 +353,10 @@ Parent modes are those publication uses (`artifacts/publication.py:299-303`): `0
 in a home, `2770` in a workspace. Owners follow the writer: root for VM files, the admin, the agent,
 and the admin with the workspace group for workspace files.
 
-A refusal or a failed request raises. Phase B continues past most steps' warnings
-(`vms/initializer/steps.py:180-190`), but the files step is placed first so that everything after it
-may rely on its files (R2); a scope applied without them would run that setup against a place its
-declaration says is different. The raise reaches each operation's existing failure arm: Phase B
-marks the VM `failed` (`vms/initializer/driver.py:230-234`), creates roll back their place, and
-reinit and repair stop with the confirmed prefix recorded.
+A refusal or a failed request raises in every scope, repair included, although Phase B and repair
+otherwise warn and continue (`vms/initializer/steps.py:180-190`): everything after the step may rely
+on its files (R2). Phase B marks the VM `failed` (`vms/initializer/driver.py:230-234`), creates roll
+back their place, and reinit and repair stop with the confirmed prefix recorded.
 
 | Scope     | Runs at                                                                                                                         | Writer                                       | Landing as       | Record                                             |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ---------------- | -------------------------------------------------- |
@@ -336,20 +369,19 @@ reinit and repair stop with the confirmed prefix recorded.
 `run_initialization` (`vms/initializer/driver.py:151-170`) and `_phase_b_setup` (`:376-391`) gain a
 `files: tuple[PreparedComponent, ...]` parameter; `create_agent_on_vm`
 (`agents/initializer.py:160-171`), `realize_agent` (`agents/realize.py:59-78`) and
-`realize_workspace` (`workspaces/realize.py:49-63`) gain one prepared component each. Repair places
-the step after the admin joins the group because files are written with that group, which a non-root
-writer can set only as a member.
+`realize_workspace` (`workspaces/realize.py:49-63`) gain one prepared component each. Repair's step
+follows the admin joining the group, since a non-root writer can set only a group it belongs to.
 
 ## 6. Guest landing check
 
-`files/landing.py` holds a plain-stdlib program, like `native_locks/path_walk.py`, sent as one
-`PythonProgram` run elevated through the admin's access with its request on stdin, a 30 second
+`declared_files/landing.py` holds a plain-stdlib program, like `native_locks/path_walk.py`, sent as
+one `PythonProgram` run elevated through the admin's access with its request on stdin, a 30 second
 deadline and `log_streams=False`, since its stdout carries digests (the reason
 `execution/files.py:47-48` keeps `stat` unlogged). One run covers every key of the component.
 
 Request: the root, each key with whether it is in the applied set, and for VM files the forbidden
-roots (`/home`, `vms/system_layout.MANAGED`, `config.paths.vm_workspaces` and every workspace row's
-stored path on the VM).
+roots (`/home`, `system_layout.SETUP_WRITTEN`, `config.paths.vm_workspaces` and every workspace
+row's stored path on the VM).
 
 For each key the program walks the path from `/` with `lstat`, one component at a time, as the file
 program opens it (`execution/file_program.py:98-140`), and reports:
@@ -475,8 +507,8 @@ class AppliedSetDescription:
     entries: tuple[AppliedSetEntry, ...]
 ```
 
-`files/inspection.include_declared_files(state, inspection, declared)` builds them from the slice in
-the inspection and the declared set, beside `include_native_setup`
+`declared_files/inspection.include_declared_files(state, inspection, declared)` builds them from the
+slice in the inspection and the declared set, beside `include_native_setup`
 (`harness_setup/inspection.py:25-56`); a malformed or newer slice yields `unavailable` with the
 existing issue codes. `single_declaration_instance_state` (`instance_description.py:231-354`) gains
 a `declared_sets` callback called with the layered resolution it already computes, used by
@@ -486,11 +518,10 @@ it for its vm and admin resolutions. Describe reads the record and the declarati
 resolves no secret, captures no source and connects to nothing.
 
 `render_instance_state` (`instance_description.py:435-503`) renders one section per set after
-"Lifecycle evidence", titled by kind and component ("Declared files (agent):"), one line per entry
-with destination, content kind, mode and status, and the remedy when pending. `instance_state_data`
-(`:357-432`) adds `"applied_sets"` with the same fields, an additive change to the JSON v1 shape
-that reaches `vm`, `agent` and `workspace` describe through `vms/manager/inspect.py:371-374`,
-`agents/manager/inspect.py:111-114` and `workspaces/manager/create.py:137-140`.
+"Lifecycle evidence" ("Declared files (agent):"), a line per entry, and the remedy when pending.
+`instance_state_data` (`:357-432`) adds `"applied_sets"` with the same fields, additive to JSON v1,
+reaching all three describes (`vms/manager/inspect.py:371-374`, `agents/manager/inspect.py:111-114`,
+`workspaces/manager/create.py:137-140`).
 
 ### Warning
 
@@ -503,8 +534,8 @@ counts of added, changed and removed paths, and the remedy.
 
 A command runs against a scope when it composes an environment for it: these are exactly the sites
 where a scope's declarations take effect for a process, and the same sites `env` will warn at. Each
-composition root calls `files/inspection.warn_if_pending` for every composed scope that has a row,
-with the templates it has just resolved, so the check costs one slice read per scope:
+composition root calls `declared_files/inspection.warn_if_pending` for every composed scope that has
+a row, with the templates it has just resolved, so the check costs one slice read per scope:
 
 | Composition root                                                                                            | Scopes                                  | Commands                                                                          |
 | ----------------------------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
@@ -546,38 +577,41 @@ It runs three checks, each refusing with `require_unchanged`'s "changed since th
    `build_registry(config, include_live_resources=False)` (`bootstrap.py:61-140`), which re-reads
    the manifests from disk (`config.toml` holds settings only and is not re-read). Each
    `Redeclaration` carries its kind, component, the `DeclaredSet` read before, and a function from a
-   registry to the current `DeclaredSet`: for an existing owner it re-reads the row's template
-   binding and resolves the live template (which reads the stored instance spec) against the fresh
-   registry; for a create it resolves the template name and the in-memory instance spec. All sets
-   must be equal. The cost is one manifest load and finalize, the same work as the command's own
-   first registry build without live resources. It is paid only when a component declares files or
-   has an applied set: a scope with neither writes and records nothing, so there is nothing stale it
-   could apply. `Redeclaration` holds no files type, so `env` passes its own projection through the
-   same call.
+   registry to the current `DeclaredSet`: an existing owner re-reads its row's binding and resolves
+   its live template (stored instance spec included); a create resolves its template name and
+   in-memory instance spec. All must be equal. The cost is one manifest load and finalize, the
+   command's own first build without live resources, paid only when a component declares files or
+   has an applied set (with neither, nothing stale can be applied). `Redeclaration` holds no files
+   type, so `env` passes its own projection through the same call.
 3. **Secret bindings**: `require_secrets_resolved(names, values, ...)`, factored out of
    `require_targets_resolved` (`secrets/orchestration.py:135-159`), which keeps its signature and
    calls it with the names its targets' effective env references. With check 2 passed the names are
    the ones registered, so this is the step's own precondition that it writes no secret the resolve
-   did not supply, the files counterpart of `harness_setup/dispatch.py:145-147`.
+   did not supply, the files counterpart of `harness_setup/dispatch.py:145-147`. A secret whose
+   source mapping changes during the prompt, under the same name, is not detected: a limit every
+   command that resolves before its lock shares today.
 
 ## 12. Tests
 
 Behavior at boundaries, no prose assertions. Fakes follow `tests/phase_b_support.py`,
 `tests/_initializer_support.py` and `tests/instance_state_support.py`.
 
-| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| R1          | each of the four models accepts the three forms and refuses zero or two; a session template refuses `files`; inherits and instance spec merge by key with whole-entry replacement; a secret entry yields an auto-declared secret edge attributed to its declaring layer                                                                                |
-| R2          | in recorded request order, the VM step precedes `_preserve_ssh_host_keys`, the admin step precedes `_set_login_shell`, the agent step precedes the profile write, the workspace step precedes native setup, and repair's follows the group membership; VM files never appear in an agent's or workspace's set                                          |
-| R3          | the per-scope key and mode tables, row by row; a VM key under a configured `paths.vm_workspaces` or a workspace row's path refuses before any prompt; the landing program, run locally against a temporary tree on POSIX, reports links (in the root and below), missing directories and forbidden physical paths; any refusal issues no write request |
-| R4          | an existing unrecorded file refuses with no write; a recorded file edited on the guest is rewritten; a link or directory at a recorded path refuses; publication skips rather than adopts a reserved path                                                                                                                                              |
-| R5          | after an application, the slice, the operation log, describe's human and machine output, and every request's arguments hold no secret value (the value travels only on sealed stdin); an `o+r` secret mode refuses at load; an unresolvable secret refuses before any guest request                                                                    |
-| R6          | an undeclared entry is removed and its created parents pruned, a shared parent kept; agent, workspace and VM delete leave no `declared-files` record                                                                                                                                                                                                   |
-| R7          | describe lists each entry's destination, content kind, mode and status for all three owners, and connects to nothing                                                                                                                                                                                                                                   |
-| R8          | codec round trip and canonical form; decode refuses a bad key, mode, content kind or component; editing a template and running `agent shell` issues no file request and leaves the slice unchanged                                                                                                                                                     |
-| R9          | `compare` yields added, changed and removed; a claimed entry is changed; a rotated secret or changed source content is not pending; a command composing two scopes' environments twice warns once per scope; the remedy names the right command                                                                                                        |
-| R10         | `compare`, `warn_pending` and `require_declarations_unchanged` driven by a test projection of a second kind                                                                                                                                                                                                                                            |
-| R11         | an applied slice or manifest changed between preparation and the lock refuses (the change made from a fake prompt); the lock requests of every command in section 11 are unchanged by files; a crash after the claim and after each write leaves a record the next application converges from                                                          |
+| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1          | each of the four models accepts the three forms and refuses zero or two; a session template refuses `files`; inherits and instance spec merge by key with whole-entry replacement; a secret entry yields an auto-declared secret edge attributed to its declaring layer                                                                                                                                                                     |
+| R2          | in recorded request order, the VM step precedes `_preserve_ssh_host_keys`, the admin step precedes `_set_login_shell`, the agent step precedes the profile write, the workspace step precedes native setup, and repair's follows the group membership; VM files never appear in an agent's or workspace's set                                                                                                                               |
+| R3          | the per-scope key and mode tables, row by row, with one path per writer of each `SETUP_WRITTEN` list and a declared apt `key_path`; a VM key under a configured `paths.vm_workspaces` or a workspace row's path refuses before any prompt; the landing program, run locally against a temporary tree on POSIX, reports links (in the root and below), missing directories and forbidden physical paths; any refusal issues no write request |
+| R4          | an existing unrecorded file refuses with no write; a recorded file edited on the guest is rewritten; a link or directory at a recorded path refuses; publication skips rather than adopts a reserved path                                                                                                                                                                                                                                   |
+| R5          | after an application, the slice, the operation log, describe's human and machine output, and every request's arguments hold no secret value (the value travels only on sealed stdin); an `o+r` secret mode refuses at load; an unresolvable secret refuses before any guest request                                                                                                                                                         |
+| R6          | an undeclared entry is removed and its created parents pruned, a shared parent kept; agent, workspace and VM delete leave no `declared-files` record                                                                                                                                                                                                                                                                                        |
+| R7          | describe lists each entry's destination, content kind, mode and status for all three owners, and connects to nothing                                                                                                                                                                                                                                                                                                                        |
+| R8          | codec round trip and canonical form; decode refuses a bad key, mode, content kind or component; editing a template and running `agent shell` issues no file request and leaves the slice unchanged                                                                                                                                                                                                                                          |
+| R9          | `compare` yields added, changed and removed; a claimed entry is changed; a rotated secret or changed source content is not pending; a command composing two scopes' environments twice warns once per scope; the remedy names the right command                                                                                                                                                                                             |
+| R10         | `compare`, `warn_pending` and `require_declarations_unchanged` driven by a test projection of a second kind                                                                                                                                                                                                                                                                                                                                 |
+| R11         | an applied slice or manifest changed between preparation and the lock refuses (the change made from a fake prompt); the lock requests of every command in section 11 are unchanged by files; a crash after the claim and after each write leaves a record the next application converges from                                                                                                                                               |
+
+Implementation also measures the re-check's registry build (section 11) against the command's own
+first build on a configuration with many manifests, and records the result in the PR.
 
 Windows workstation: the key rules are string-only and run in the Windows CI job, including a
 backslash key refused; a `file::C:/...` source captures through the existing Windows path
@@ -601,21 +635,3 @@ landing program is guest code and its local tests skip on Windows, as the file p
 - `db/README.md`: the `declared-files` key and its owners.
 - The field docstrings on the four models, which are the schema reference and the generated sample.
 - Completions: none. No command, option or completable name changes.
-
-## 14. Refinements of the HLA
-
-Each keeps the HLA's decision and narrows its mechanism to what the code at HEAD supports.
-
-- **Workspace modes** are limited to `0660` and `0770`, because the canonical ACL rewrites any other
-  ([section 2](#load-time-key-and-mode-rules)).
-- **The workspaces-root check** moves from load to preparation and the guest, because neither the
-  configured root nor the workspace rows are visible at load.
-- **Account keys** refuse a leading `~`, and workspace keys refuse `.git` at any depth.
-- **Repair's step** runs after the group checks rather than before every canonical step, because its
-  files carry the workspace group.
-- **Secrets into repair's gate** travel as names (`secret_names`), not as a `SecretTarget`, which is
-  an `env` chain. The re-check uses `require_secrets_resolved`, factored out of
-  `require_targets_resolved`, for the same reason.
-- **Created directories** are recorded per component rather than per entry.
-- **Publication** gains a reserved set so that it never adopts a declared file, which the HLA did
-  not address and R4 needs.
