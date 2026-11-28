@@ -1,6 +1,6 @@
 # Files config
 
-Status: draft, awaiting the operator's acceptance. R2, R3, R5 and R8 to R11 follow the operator's
+Status: accepted by the operator on 2026-11-28. R2, R3, R5 and R8 to R11 follow the operator's
 rulings of 2026-11-25 to 2026-11-28.
 
 ## Purpose
@@ -253,3 +253,23 @@ the operator wrote:]
 
 [The lead's reading: R11 is the lock hierarchy's consequence for files, and R3's landing check
 reuses the confinement harness tool homes already have.]
+
+[Asked whether files apply through the existing verbs (create, `vm reinit`, `workspace repair`,
+`agent reinit`) with pending-change warnings, or through a dedicated `agw apply`, the operator
+picked the existing verbs and wrote:]
+
+> Yeah, apply is super interesting but I'd want it to apply to everything. It's a much bigger
+> effort.
+
+[Asked whether to accept this FRD, R1 to R11, as revised, the operator accepted it and wrote:]
+
+> My only thing is that core operations should still embrace our terminolog. I could be wrong but I
+> don't think it would incorrect to say that the new files operator would be a "multi-facet core
+> operator", right?
+>
+> Again, check my work, though.
+
+[The lead's reading, sent to the operator: a facet is a scoped part of a capability
+(`docs/guides/harness-facets.md`, `capabilities/base.py`), and files is a core operation like `env`,
+not a capability, so the design calls it a core operation applied at the VM, admin, agent and
+workspace scopes, and R3 notes where it parallels the `user` facet.]

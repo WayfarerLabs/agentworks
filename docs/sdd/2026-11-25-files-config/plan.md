@@ -1,15 +1,15 @@
 # Files config: plan
 
-Status: requirements in progress. The [FRD](./frd.md) is a draft awaiting the operator.
+Status: design in progress. The operator accepted the [FRD](./frd.md) on 2026-11-28.
 
 ## Design
 
-- [ ] Have the operator accept the FRD.
+- [x] Have the operator accept the FRD.
 - [ ] Write the HLA: the declaration schema; application early in each scope's create, reinit and
-      repair; the applied set and pending-change reporting; how changes are applied (existing verbs
-      or a dedicated apply); the lock entities and re-checks each application uses under the native
-      lock hierarchy; inspection; how `env` would map onto the same model; and the ADR 0013
-      amendment for secret files at rest.
+      repair; the applied set and pending-change reporting; applying changes through those existing
+      verbs; the lock entities and re-checks each application uses under the native lock hierarchy;
+      inspection; how `env` would map onto the same model; and the ADR 0013 amendment for secret
+      files at rest.
 - [ ] Write the LLD for path rules and application records, citing the code at HEAD.
 - [ ] Run the private review loop on the design (project review and complexity pass), address its
       findings, then mark the design PR ready and address published feedback.
