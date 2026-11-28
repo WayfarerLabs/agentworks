@@ -36,7 +36,7 @@ def first(path: Path) -> Iterator[Database]:
 @pytest.fixture
 def second(path: Path) -> Iterator[Database]:
     database = Database(path)
-    # Fail at once instead of waiting out the default busy timeout.
+    # Fail at once instead of waiting out the write-lock wait.
     database._conn.execute("PRAGMA busy_timeout = 0")
     yield database
     database.close()
