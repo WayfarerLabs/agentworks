@@ -66,83 +66,88 @@ set of its own and reuse the comparison and the warning.
 `WorkspaceTemplate`, with the same layer merge as `env` (by key, each entry replaced whole). Like
 `env`, it needs explicit handling in `merge_resolved_template_layer` and admin's `_merge_template`.
 
-Each entry has exactly one content form and an optional mode:
+Each entry has exactly one content form:
 
-| Form     | Content                                                          | Recorded reference        |
-| -------- | ---------------------------------------------------------------- | ------------------------- |
-| `value`  | literal text, with the `${agw:...}` interpolation `env` allows   | SHA-256 of the text       |
-| `secret` | a declared secret, resolved through the configured sources       | the secret's name         |
-| `source` | a workstation file or a Git reference, as agent artifacts accept | the source and its digest |
+| Form     | Content                                                          | Content kind | Recorded reference        |
+| -------- | ---------------------------------------------------------------- | ------------ | ------------------------- |
+| `text`   | literal text, with no interpolation                              | `plaintext`  | SHA-256 of the text       |
+| `secret` | a declared secret, resolved through the configured sources       | `secret`     | the secret's name         |
+| `source` | a workstation file or a Git reference, as agent artifacts accept | `source`     | the source and its digest |
 
-A `secret` entry is a graph edge like an `env` secret (`env_references`), so it auto-declares and is
-resolved by the same `SecretTarget` and resolver as the scope's setup secrets.
+A `secret` entry is a graph edge like an `env` secret (`env_references`), so it auto-declares, and
+the command registers it by name with the resolver that resolves the scope's setup secrets.
 
 **Paths are checked when the declaration loads** (R3), with the rules of
 `sources.normalize_destination`: no empty, `.` or `..` component and no `~user`.
 
-| Scope     | Path form                      | Also refused                                            |
-| --------- | ------------------------------ | ------------------------------------------------------- |
-| VM        | absolute                       | beneath `/home`, or a path Agentworks' own setup writes |
-| Admin     | relative to the account home   | a leading `~`, or a home path Agentworks' setup writes  |
-| Agent     | relative to the account home   | as admin                                                |
-| Workspace | relative to the workspace root | any `.git` component                                    |
+| Scope     | Path form                      | Also refused                                                                                           |
+| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup rewrites each run |
+| Admin     | relative to the account home   | a leading `~`, or a home file Agentworks' setup rewrites each run                                      |
+| Agent     | relative to the account home   | as admin                                                                                               |
+| Workspace | relative to the workspace root | any `.git` component                                                                                   |
 
-A declaration may not name a path Agentworks' own setup writes, since two Agentworks writers on one
-path contradict R4. Each such list sits beside the code that writes those paths, which imports it.
-The workspaces roots are not known when declarations load, so a VM path is checked against them when
-the operation prepares, before any prompt, and again on the guest.
+The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
+LLD names them. Facts known only when an operation prepares are checked then, before any prompt: a
+VM path inside the configured workspaces root or naming the admin's sudoers grant, and an account
+path at or inside the dotfiles destination. Paths other Agentworks writers choose at run time are
+caught when the files are applied.
 
-**Modes** default by scope and content, and a secret may not be readable by others:
+**Modes** are fixed by scope:
 
-| Scope     | Owner and group            | Default mode | Secret                         |
-| --------- | -------------------------- | ------------ | ------------------------------ |
-| VM        | root, root                 | `0644`       | `0600`; refused if `o+r`       |
-| Admin     | the admin                  | `0600`       | `0600`; refused if `g+r`/`o+r` |
-| Agent     | the agent                  | `0600`       | as admin                       |
-| Workspace | the admin, the `ws-` group | `0660`       | `0660`                         |
+| Scope     | Owner and group                    | Mode                  |
+| --------- | ---------------------------------- | --------------------- |
+| VM        | root, root                         | `0644`; secret `0600` |
+| Admin     | the admin                          | `0600`                |
+| Agent     | the agent                          | `0600`                |
+| Workspace | the admin, the workspace row group | `0660`                |
 
-Workspace files accept only `0660` and `0770`, since the canonical workspace ACL rewrites any other
-mode. Missing parent directories are created with the scope's directory mode and recorded per scope,
-so removing the last file beneath one prunes it.
+Missing parent directories are created with the scope's directory mode and recorded per scope, so
+removing the last file beneath one prunes it.
 
 ## Application
 
 Each scope's setup gets one files step, placed as soon as the scope's place exists and before
 anything that might use the files (R2):
 
-| Operation                      | Where the step runs                                                                | Writes as       |
-| ------------------------------ | ---------------------------------------------------------------------------------- | --------------- |
-| `vm create`, `vm reinit`       | VM files at the start of Phase B; admin files at the start of admin initialization | root; the admin |
-| `agent create`, `agent reinit` | at the start of the agent's own phase, once its home exists                        | the agent       |
-| `workspace create`             | right after the workspace directory is created, before harness setup               | the admin       |
-| `workspace repair`             | after the admin joins the workspace group, before the ownership and ACL steps      | the admin       |
+| Operation                      | Where the step runs                                                           | Writes as       |
+| ------------------------------ | ----------------------------------------------------------------------------- | --------------- |
+| `vm create`, `vm reinit`       | VM files, then admin files, at the start of Phase B                           | root; the admin |
+| `agent create`, `agent reinit` | at the start of the agent's own phase, once its home exists                   | the agent       |
+| `workspace create`             | right after the workspace directory is created, before harness setup          | the admin       |
+| `workspace repair`             | after the admin joins the workspace group, before the ownership and ACL steps | the admin       |
 
 The step:
 
-1. **Lands each path.** On the guest, it resolves each destination's parent with links followed and
-   refuses one that is not strictly beneath the scope's root, or, for a VM path, one that resolves
-   into a home or the workspaces root. This is the tool-home confinement check
-   (`resolve_user_layout`) applied to files. Nothing is written if any path fails.
+1. **Observes each path** on the guest in one read-only request. A path with a symbolic link on any
+   component is refused, so a path's physical location is its spelling; a VM path at or beneath the
+   real path of a home, the workspaces root or an Agentworks tree is refused. Nothing is written if
+   any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
-   declaration, whatever is there now. A path not in the applied set where a file already exists is
-   refused, naming the path and the scope, and nothing is changed.
+   declaration. A path not in the applied set where a file already exists is refused, and so is a
+   path another Agentworks record claims (native setup's claims and published artifacts); on create
+   the files step runs before native setup, so such a collision is caught from the second
+   application on. An undeclared recorded path that is no longer a regular file is dropped from the
+   record, untouched, with a warning.
 3. **Claims, then writes.** It records every path it is about to create before creating it, so a
-   failure part way never leaves a file Agentworks wrote but did not record. It writes new and
-   changed entries, writes every secret entry (a secret's value can change under the same name), and
-   removes the files of entries no longer declared, pruning parents it created.
+   failure part way never leaves a file Agentworks wrote but did not record. It writes each entry
+   whose observed content or mode differs (an unchanged secret is skipped by comparing against the
+   observed digest, a rotated one rewritten), and removes the files of entries no longer declared,
+   pruning parents it created.
 4. **Records** the new applied set. A fresh agent or workspace buffers it until its row commits, as
    native setup does today; a failed create removes the place, and its files with it.
 
-A refusal or a failure stops the operation in every scope, repair included, since what follows may
-rely on the files. Artifact publication never adopts a file a scope's applied set holds: it treats
-those paths as reserved, so one path never has two Agentworks owners (R4).
+A refusal stops create and reinit, since what follows may rely on the files. `workspace repair`
+reports it, still runs its remaining recovery steps, and exits non-zero. Artifact publication treats
+a scope's applied paths as reserved and never adopts them, so one path never has two Agentworks
+owners (R4).
 
 Workspace files are also excluded from Git through owned `info/exclude` pairs when the workspace has
 a clone, reusing `reconcile_workspace_excludes` with a files origin.
 
-`workspace repair` today reads only the registry and resolves no template or secret. It gains
-template resolution and passes the files' secret names to its gated boundary, so repair is the
-workspace's way to apply its files without recreating it.
+`workspace repair` today resolves its live template under its lock for git identity, and no secret.
+It now resolves the template before its gate and passes the files' secret names to the gate, so
+repair is the workspace's way to apply its files without recreating it.
 
 ### Secrets
 
@@ -152,6 +157,9 @@ operation log's redactions with the other setup values, and appears in no record
 log or command line. The applied set records only its name, never a digest: a digest of a
 low-entropy secret is a fingerprint, and ownership needs only the path.
 
+A secret file never leaves its scope: `vm backup` and `workspace copy`, which archive a scope's tree
+off the VM, exclude every recorded secret file, and the next application writes it again.
+
 Declaring a secret file is the operator's choice to hold that secret at rest on the VM, for the life
 of its scope. A new ADR amends ADR 0013: its decision stands for `env`, and secret files are an
 explicit, declared exception, with the reasons and the protections above. The sample config's
@@ -159,30 +167,29 @@ explicit, declared exception, with the reasons and the protections above. The sa
 
 ## The applied set
 
-A new applied-state key, `declared-files`, valid for VM, agent and workspace owners. The VM's slice
-carries the `vm` and `admin` components, as its other slices do. Its payload lists, per entry: the
-destination, the mode, the declaring layer (template or instance spec), the content reference from
-the declaration table; and, per component, the parent directories applications created. Like every
+A new applied-state key, `files`, valid for VM, agent and workspace owners. The VM's slice carries
+the `vm` and `admin` components, as its other slices do. Its payload lists, per entry: the
+destination, the declaring layer (template or instance spec) and the content reference from the
+declaration table; and, per component, the parent directories applications created. Like every
 applied slice it is evidence: absent means never applied, and owner deletion removes it with the
 owner.
 
-The comparison works on a declaration-kind-neutral shape: a mapping from key to a reference with the
-fields that matter (here, destination, mode, content reference). It yields added, changed and
-removed keys. `files` supplies the mapping from the resolved template and from the slice; `env`
-would supply its own later, with the same comparison, warning and remedy.
+The comparison is kind-neutral: two mappings from key to a hashable reference, giving added, changed
+and removed keys. `files` supplies both from the resolved template and from the slice; `env` would
+supply its own later, with the same comparison, warning and remedy.
 
 ## Pending changes
 
-When a scope's declared set differs from its applied set (R9):
+A scope's files are **not current** when its declared set differs from its applied set (R6, R9).
+That is computed from the declarations and the record alone; describe connects to nothing for it.
 
-- **Inspection.** `vm describe`, `agent describe` and `workspace describe` gain a files section:
-  each declared destination with its content kind, mode and status (current, or pending add, change
-  or remove), and each applied path no longer declared. The section names the command that applies
-  the changes. Machine output carries the same fields. No content is shown, and describe never
-  resolves a secret or connects to the VM for this.
-- **Warning.** A command that runs against a scope with pending changes warns once per command,
-  naming the scope and the applying command, using the per-request dedupe `output` already has for
-  notices.
+- **Inspection.** `vm describe`, `agent describe` and `workspace describe` report it through their
+  existing comparisons: one per scope component, matching or drifted, naming each added, changed and
+  removed path and the applying command. The record appears as lifecycle evidence. No content is
+  shown, and describe never resolves a secret.
+- **Warning.** A command **runs against** a scope when it composes that scope's environment. Such a
+  command warns once per scope with pending changes, naming the applying command, using the
+  per-request dedupe `output` already has for notices.
 - **Remedy.** VM and admin files: `agw vm reinit`. Agent: `agw agent reinit`. Workspace:
   `agw workspace repair`.
 
@@ -201,17 +208,14 @@ Each files step runs inside its setup's existing lock set, so files add no lock 
 
 Secrets and sources are resolved before the lock, so no lock is held while a source prompts. After
 acquiring, each setup already re-checks its row, its layers (template bindings and stored overlays)
-and its lock request. Files add three re-checks under the lock:
+and its lock request. Files add:
 
-- **The applied set** is re-read and must equal what was read before the prompts.
-- **Secret bindings** are rebuilt and must need nothing the prompts did not resolve
-  (`require_secrets_resolved`, generalized from the `require_targets_resolved` that session create
-  and consoles already use).
-- **The declarations** are re-resolved from the configuration as it now stands and must equal what
-  was read. This is new: today no setup re-reads configuration files under its lock. It is built for
-  any declaration kind, so `env` inherits it.
-
-A failed re-check refuses with the existing "changed since this command read it" error.
+- **The applied set** is read only under the lock.
+- **The configuration** the command loaded, every config and manifest file, is digested when loaded
+  and again under the lock; any change refuses with the existing "changed since this command read
+  it" error. That covers the declarations and the secret source mappings alike, and it holds no
+  files type, so `env` inherits it.
+- **The VM's forbidden roots** are built from the workspace rows read under the lock.
 
 ## How `env` maps onto this
 
@@ -225,14 +229,15 @@ changes for `env` is only when a declaration takes effect, which is that follow-
 
 One implementation PR after the design merges, since the four pieces are useless apart:
 
-- the `files` schema on the four templates, merge handling, path and mode validation at load;
-- the files step in each setup, the landing and ownership checks, and secret redaction;
-- the `declared-files` applied slice and the comparison;
-- the describe section, the warning, and the three re-checks;
-- `workspace repair` resolving its template;
+- the `files` schema on the four templates, merge handling, and path validation at load and at
+  preparation;
+- the files step in each setup, the observe operation, the ownership checks, and secret redaction;
+- the `files` applied slice and the comparison;
+- the describe comparison, the warning, and the configuration digest under the lock;
+- `workspace repair` resolving its template before its gate;
+- secret files excluded from `vm backup` and `workspace copy`;
 - collateral: the new ADR amending ADR 0013, the sample config, a guide section for files (beside
-  `env`), and the template schema reference.
+  `env`), the idempotency guide, and the template schema reference.
 
-The [LLD](./files-lld.md) settles the record payload, the guest landing check, the claim protocol,
-how the declarations are re-read under the lock, and the exact insertion points, citing the code at
-HEAD.
+The [LLD](./files-lld.md) settles the record payload, the observe operation, the claim protocol, the
+refusal lists, and the exact insertion points, citing the code at HEAD.
