@@ -129,10 +129,9 @@ def native_locks(database_path: Path, request: LockRequest, *, prompts: bool = F
 
     Raises :class:`NativeLockBusyError` at the first refusal, and
     ``StateError`` naming the path when a lock file cannot be opened or
-    created, after
-    releasing what this call took. Pass ``prompts=True`` only at the
-    acquisitions sanctioned to prompt while held; any other prompt under a
-    held set raises (:func:`prompt_notice`).
+    created, after releasing what this call took. Pass ``prompts=True``
+    only at the acquisitions sanctioned to prompt while held; any other
+    prompt under a held set raises (:func:`prompt_notice`).
     """
     database_path = database_path.resolve()
     handles = _acquire(database_path, request, request.modes())
