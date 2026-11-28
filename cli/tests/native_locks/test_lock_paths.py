@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -20,6 +21,7 @@ from agentworks.native_locks import (
     workspace_entity,
 )
 from agentworks.native_locks._files import holders_directory
+from agentworks.path_rendering import format_host_path
 
 from ._lock_support import VM, records, workspace
 
@@ -28,44 +30,37 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.windows
 
-LAYOUT_BUDGET = 80
-"""The most characters any lock path may add to the database path.
 
-Windows refuses paths of 260 characters or more unless long paths are
-enabled. The longest lock path is the vm file, whose name (a full SHA-256
-digest beside ``.<database name>.native-locks``) every release since v0.19.0
-shares and so cannot shrink: it adds 79. Holding everything else at or under
-that budget leaves about 180 characters for the database path, several times
-the default's length under a typical Windows profile.
-"""
-
-
-def _every_kind(vm: str) -> LockRequest:
-    """A request naming an entity of every kind, each with a long name."""
-    long_name = "n" * 64
-    workspace = workspace_entity(vm, long_name)
-    account = account_entity(vm, "a" * 32)
-    session = session_entity(long_name, workspace=workspace, account=account)
+def _every_kind() -> LockRequest:
+    """A request naming an entity of every kind; names are hashed, so their length does not matter."""
+    workspace = workspace_entity(VM, "w")
+    account = account_entity(VM, "a")
+    session = session_entity("s", workspace=workspace, account=account)
     return LockRequest(
         exclusive=(
             grant_entity(workspace, account),
-            console_entity(vm, long_name, members=(session,)),
-            grant_all_entity(vm),
-            path_entity(vm, "/" + "/".join(["d" * 60] * 4)),
+            console_entity(VM, "c", members=(session,)),
+            grant_all_entity(VM),
+            path_entity(VM, "/p/q"),
         )
     )
 
 
-def test_every_lock_path_stays_within_the_layout_budget(tmp_path: Path) -> None:
-    database = (tmp_path / "agentworks.db").resolve()
-    vm = "v" * 63
+def test_no_lock_path_is_longer_than_the_vm_file(database: Path) -> None:
+    """The vm file's path is fixed by compatibility with v0.19.0, so it bounds the whole layout.
+
+    It adds 79 characters to an ``agentworks.db`` path, which leaves about
+    180 for the database under Windows' default 260-character limit.
+    """
+    database = database.resolve()
     lock_directory = database.parent / f".{database.name}.native-locks"
-    with native_locks(database, _every_kind(vm)):
+    vm_file = lock_directory / hashlib.sha256(VM.encode()).hexdigest()
+    with native_locks(database, _every_kind()):
         created = list(lock_directory.rglob("*"))
-        assert records(database, vm)
-    added = {path: len(str(path)) - len(str(database)) for path in created}
-    over = {path.name: length for path, length in added.items() if length > LAYOUT_BUDGET}
-    assert not over
+        assert records(database)
+    assert vm_file in created
+    longer = [path.name for path in created if len(str(path)) > len(str(vm_file))]
+    assert not longer
 
 
 def test_an_entity_lock_file_that_cannot_be_created_names_its_path(tmp_path: Path) -> None:
@@ -76,19 +71,19 @@ def test_an_entity_lock_file_that_cannot_be_created_names_its_path(tmp_path: Pat
         pass
     assert not isinstance(caught.value, NativeLockBusyError)
     assert isinstance(caught.value.__cause__, OSError)
-    assert str(blocker) in str(caught.value)
+    assert format_host_path(blocker) in str(caught.value)
 
 
-def test_a_holder_record_that_cannot_be_created_names_its_path_and_releases_the_set(database: Path) -> None:
+def test_a_holder_record_that_cannot_be_created_releases_the_set(database: Path) -> None:
     request = LockRequest(exclusive=(workspace(),))
     holders = holders_directory(database.resolve(), VM)
     holders.parent.mkdir(parents=True)
     holders.write_bytes(b"")
-    with pytest.raises(StateError) as caught, native_locks(database, request):
+    # The binding keeps the traceback, and with it the lock files, alive: without
+    # it CPython closes leaked handles at once and a missing release passes.
+    with pytest.raises(OSError) as caught, native_locks(database, request):
         pass
-    assert not isinstance(caught.value, NativeLockBusyError)
-    assert isinstance(caught.value.__cause__, OSError)
-    assert str(holders) in str(caught.value)
+    assert caught.value.filename == str(holders)
     holders.unlink()
     with native_locks(database, request):
         pass

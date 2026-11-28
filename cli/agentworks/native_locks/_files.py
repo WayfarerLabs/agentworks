@@ -5,17 +5,17 @@ newer processes contend on one file. Every file is created on first use and
 never unlinked: unlinking could let two processes lock different inodes.
 
 Everything below the vm file is named by a 16-hex-character digest prefix,
-so the deepest lock path stays far below Windows' default 260-character
-limit. A short digest is safe: a collision only makes two entities contend
-on one file, a spurious refusal, never two holders of one entity.
+so no lock path is longer than the vm file, keeping lock paths short for
+Windows' default 260-character limit. A short digest is safe: a collision
+only makes two entities contend on one file, a spurious refusal, or two VMs
+share a holders directory, so a refusal may name the other VM's holder;
+never two holders of one entity.
 """
 
 from __future__ import annotations
 
 import hashlib
 from typing import TYPE_CHECKING
-
-from agentworks.errors import StateError
 
 from ._entities import EntityKind
 
@@ -64,19 +64,3 @@ def entity_lock_path(database_path: Path, entity: Entity) -> Path:
 def holders_directory(database_path: Path, vm: str) -> Path:
     """The directory of ``vm``'s holder records; it may not exist yet."""
     return _vm_directory(database_path, vm) / "holders"
-
-
-def lock_path_error(path: Path, error: OSError) -> StateError:
-    """The error for a lock file or directory at ``path`` that could not be created or opened.
-
-    On Windows a path of 260 characters or more fails this way unless long
-    paths are enabled, which the hint covers.
-    """
-    return StateError(
-        f"cannot create native lock path {path}: {error.strerror or error}",
-        entity_kind="database",
-        hint=(
-            "Lock files live beside the state database; make sure its directory is writable. "
-            "On Windows, move the state database to a shorter path or enable long paths."
-        ),
-    )
