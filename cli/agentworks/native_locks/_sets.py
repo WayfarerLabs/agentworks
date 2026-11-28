@@ -11,7 +11,7 @@ from agentworks import output
 from agentworks.errors import StateError
 
 from ._entities import EntityKind, LockMode, order_key, vm_entity
-from ._files import entity_lock_path, holders_directory
+from ._files import entity_lock_path, holders_directory, lock_path_error
 from ._os import open_lock_file, try_lock, unlock
 from ._records import find_holder, write_record
 
@@ -125,7 +125,8 @@ _held_sets: ContextVar[tuple[NativeLockSet, ...]] = ContextVar("native_lock_held
 def native_locks(database_path: Path, request: LockRequest, *, prompts: bool = False) -> Iterator[NativeLockSet]:
     """Acquire ``request`` without waiting, hold it for the block, then release it.
 
-    Raises :class:`NativeLockBusyError` at the first refusal, after
+    Raises :class:`NativeLockBusyError` at the first refusal, and
+    ``StateError`` naming the path when a lock file cannot be created, after
     releasing what this call took. Pass ``prompts=True`` only at the
     acquisitions sanctioned to prompt while held; any other prompt under a
     held set raises (:func:`prompt_notice`).
@@ -192,7 +193,7 @@ def _acquire(database_path: Path, request: LockRequest, modes: Mapping[Entity, L
     refused: tuple[Entity, LockMode] | None = None
     try:
         for entity, mode in modes.items():
-            lock_file = open_lock_file(entity_lock_path(database_path, entity))
+            lock_file = _open_entity_lock(database_path, entity)
             try:
                 locked = try_lock(lock_file.fileno(), mode)
             except BaseException:
@@ -212,6 +213,19 @@ def _acquire(database_path: Path, request: LockRequest, modes: Mapping[Entity, L
     entity, mode = refused
     holder = find_holder(holders_directory(database_path, request.vm), entity, mode)
     raise NativeLockBusyError(request, entity, mode, holder)
+
+
+def _open_entity_lock(database_path: Path, entity: Entity) -> BinaryIO:
+    """Open ``entity``'s lock file, creating it and its directory when new.
+
+    Raises ``StateError`` naming the path when either cannot be created.
+    """
+    path = entity_lock_path(database_path, entity)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return open_lock_file(path)
+    except OSError as error:
+        raise lock_path_error(path, error) from error
 
 
 def _release(handles: list[BinaryIO]) -> None:

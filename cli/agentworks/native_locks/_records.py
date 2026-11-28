@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 from agentworks.deadline import Deadline
 
 from ._entities import LockMode, modes_conflict
+from ._files import lock_path_error
 from ._os import try_lock, unlock
 
 if TYPE_CHECKING:
@@ -104,8 +105,13 @@ def write_record(directory: Path, modes: Mapping[Entity, LockMode], *, acquired:
     A reader that probes the new file between its creation and its lock
     finds it free and removes it, so on POSIX the holder checks the file is
     still linked once locked and otherwise starts over with a new one.
+    Raises ``StateError`` naming the path when the record or its directory
+    cannot be created.
     """
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as error:
+        raise lock_path_error(directory, error) from error
     payload = json.dumps(
         {
             "pid": os.getpid(),
@@ -129,7 +135,10 @@ def write_record(directory: Path, modes: Mapping[Entity, LockMode], *, acquired:
 def _create_locked(directory: Path, deadline: Deadline) -> tuple[Path, int] | None:
     while True:
         path = directory / f"{secrets.token_hex(8)}.json"
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR | _BINARY, 0o600)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR | _BINARY, 0o600)
+        except OSError as error:
+            raise lock_path_error(path, error) from error
         try:
             locked = _lock_record(fd, deadline)
             if locked and (sys.platform == "win32" or os.fstat(fd).st_nlink > 0):
