@@ -223,7 +223,8 @@ def _open_entity_lock(database_path: Path, entity: Entity) -> BinaryIO:
 
     Raises ``StateError`` naming the path that could not be opened or
     created. The vm file, the longest lock path, is always opened first, so
-    a lock directory too deep or not writable fails here.
+    a lock directory too deep fails here, as does one not writable when the
+    vm file is first created.
     """
     path = entity_lock_path(database_path, entity)
     try:
@@ -233,7 +234,7 @@ def _open_entity_lock(database_path: Path, entity: Entity) -> BinaryIO:
         failed = Path(error.filename) if error.filename else path
         hint = "Lock files live beside the state database; make sure its directory is writable."
         if sys.platform == "win32":
-            hint += " A lock path of 260 characters or more also fails unless Windows long paths are enabled."
+            hint += " A lock path of about 250 characters or more also fails unless Windows long paths are enabled."
         raise StateError(
             f"cannot open or create native lock path '{format_host_path(failed)}': {error.strerror or error}",
             entity_kind="database",

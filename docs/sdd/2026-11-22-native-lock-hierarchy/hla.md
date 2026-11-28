@@ -132,9 +132,9 @@ conflicts with every new holder's shared or exclusive lock on it, so old and new
 exclude each other correctly, with the old one simply being coarser. Entities below the VM get files
 in a directory beside it, `<h(vm)>.d/<kind>-<h(name)>`, where `h` is the first 16 hex characters of
 the SHA-256 digest: short enough that lock paths fit Windows' default 260-character limit, and safe,
-since a collision only makes two entities contend on one file (a spurious refusal), never two
-holders of one entity. Files are created on first use and never unlinked, for the reason today's
-docstring gives.
+since a collision only makes two entities contend on one file (a spurious refusal), or two VMs share
+a holders directory (a refusal may name the other VM's holder), never two holders of one entity.
+Files are created on first use and never unlinked, for the reason today's docstring gives.
 
 Entities are keyed by kind and name within the VM, as the VM is keyed by name today. Creating an
 entity locks its name before it exists, which also refuses two creates of the same name at once.

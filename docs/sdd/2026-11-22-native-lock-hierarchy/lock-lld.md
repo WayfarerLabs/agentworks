@@ -218,7 +218,8 @@ for people.
 
 `h(x)` is the first 16 hex characters of `sha256(x)`. That keeps lock paths well within Windows'
 default 260-character limit, and it is safe: a collision only makes two entities contend on one
-file, a spurious refusal, never two holders of one entity.
+file, a spurious refusal, or two VMs share a holders directory, so a refusal may name the other VM's
+holder; never two holders of one entity.
 
 Every lock file is opened as today (`harness_setup/locking.py:55-60`: `a+b`, write one `\0` when
 empty, seek to 0), so each has a stable byte 0 on Windows. Files are created on first use and never

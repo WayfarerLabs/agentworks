@@ -5,8 +5,8 @@ newer processes contend on one file. Every file is created on first use and
 never unlinked: unlinking could let two processes lock different inodes.
 
 Everything below the vm file is named by a 16-hex-character digest prefix,
-so no lock path is longer than the vm file, which keeps lock paths within
-Windows' default 260-character limit. A short digest is safe. A collision
+so no lock path is longer than the vm file, and every lock path fits
+Windows' default 260-character limit whenever the vm file does. A short digest is safe. A collision
 between two entities makes them contend on one file, a spurious refusal;
 one between two VMs makes them share a holders directory, so a refusal may
 name the other VM's holder. Neither ever lets two holders hold one entity.
