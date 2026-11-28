@@ -263,6 +263,8 @@ picked the existing verbs and wrote:]
 
 [Asked whether to accept this FRD, R1 to R11, as revised, the operator accepted it and wrote:]
 
+<!-- cspell:ignore terminolog -->
+
 > My only thing is that core operations should still embrace our terminolog. I could be wrong but I
 > don't think it would incorrect to say that the new files operator would be a "multi-facet core
 > operator", right?
