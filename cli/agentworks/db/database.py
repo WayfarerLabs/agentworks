@@ -90,7 +90,7 @@ class Database:
         self._read_only = read_only
         self._read_tx_active = False
         self._tx_depth = 0
-        self._snapshot_depth = 0
+        self._snapshot_active = False
         self._use_lock: sqlite3.Connection | None = None
         db_path = (path or _db.DB_PATH).resolve()
         self.path = db_path
@@ -200,7 +200,7 @@ class Database:
 
         if self._read_only:
             raise StateError("a write transaction requires a writable database", entity_kind="database")
-        if self._snapshot_depth > 0:
+        if self._snapshot_active:
             raise StateError("a write transaction cannot open inside a read snapshot", entity_kind="database")
         if self._tx_depth > 0:
             self._tx_depth += 1
@@ -268,15 +268,11 @@ class Database:
             with self.read_transaction():
                 yield
             return
-        if self._snapshot_depth > 0:
-            self._snapshot_depth += 1
-            try:
-                yield
-            finally:
-                self._snapshot_depth -= 1
+        if self._snapshot_active:
+            yield
             return
         owns_transaction = not self._conn.in_transaction
-        self._snapshot_depth = 1
+        self._snapshot_active = True
         try:
             self._conn.execute("PRAGMA query_only = ON")
             if owns_transaction:
@@ -287,7 +283,7 @@ class Database:
                 if owns_transaction:
                     self._conn.rollback()
         finally:
-            self._snapshot_depth = 0
+            self._snapshot_active = False
             self._conn.execute("PRAGMA query_only = OFF")
 
     def _commit_unless_in_tx(self) -> None:

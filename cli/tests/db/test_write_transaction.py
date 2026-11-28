@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from agentworks.db import Database
-from agentworks.errors import BusyStateError, StateError
+from agentworks.errors import BusyStateError, NotFoundError, StateError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -92,15 +92,6 @@ def test_concurrent_writer_waits_for_the_open_transaction(path: Path, first: Dat
     assert _vm_names(first) == ["first-vm", "waiter-vm"]
 
 
-def test_writable_snapshot_refuses_writes_and_restores_them_after(first: Database) -> None:
-    with first.snapshot(), pytest.raises(sqlite3.OperationalError) as refused:
-        first.insert_vm("forbidden", site="local", hostname="forbidden")
-    assert refused.value.sqlite_errorcode & 0xFF == sqlite3.SQLITE_READONLY
-
-    first.insert_vm("allowed", site="local", hostname="allowed")
-    assert _vm_names(first) == ["allowed"]
-
-
 def test_writable_snapshot_neither_waits_for_nor_blocks_writers(first: Database, second: Database) -> None:
     with first.transaction():
         first.insert_vm("uncommitted", site="local", hostname="uncommitted")
@@ -122,11 +113,24 @@ def test_writable_snapshot_nests_and_refuses_write_transactions(first: Database)
         with pytest.raises(StateError) as refused, first.transaction():
             pass
         assert refused.value.entity_kind == "database"
-        with pytest.raises(sqlite3.OperationalError):
+        with pytest.raises(sqlite3.OperationalError) as read_only:
             first.insert_vm("forbidden", site="local", hostname="forbidden")
+        assert read_only.value.sqlite_errorcode & 0xFF == sqlite3.SQLITE_READONLY
 
     first.insert_vm("allowed", site="local", hostname="allowed")
     assert _vm_names(first) == ["allowed"]
+
+
+def test_exception_leaving_a_snapshot_leaves_the_connection_writable(first: Database, second: Database) -> None:
+    with pytest.raises(NotFoundError), first.snapshot():
+        assert _vm_names(first) == []
+        raise NotFoundError("vm 'absent' not found", entity_kind="vm", entity_name="absent")
+
+    assert first._conn.execute("PRAGMA query_only").fetchone()[0] == 0
+    assert not first._conn.in_transaction
+    with first.transaction():
+        first.insert_vm("after", site="local", hostname="after")
+    assert _vm_names(second) == ["after"]
 
 
 def test_snapshot_inside_a_transaction_is_read_only_until_it_ends(first: Database) -> None:
