@@ -1,6 +1,7 @@
 # Files config: plan
 
-Status: design in progress. The operator accepted the [FRD](./frd.md) on 2026-11-28.
+Status: design in progress. The operator accepted the [FRD](./frd.md) on 2026-11-28; the
+[HLA](./hla.md) is drafted.
 
 ## Design
 
