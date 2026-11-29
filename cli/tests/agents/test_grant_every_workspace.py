@@ -7,15 +7,17 @@ from typing import TYPE_CHECKING
 import pytest
 
 from agentworks.agents import grants
+from agentworks.db import Database
 from agentworks.errors import NotFoundError
 
 if TYPE_CHECKING:
-    from agentworks.db import Database, VMRow
+    from agentworks.db import VMRow
 
 
 def _seed(db: Database) -> VMRow:
     vm = db.insert_vm("box", site="stub", hostname="box")
-    for name in ("a", "gone", "z"):
+    # The vanished workspace is listed last, so no later grant commits past its refusal.
+    for name in ("a", "b", "gone"):
         db.insert_workspace(name, f"/srv/{name}", "box", f"ws-{name}")
     db.insert_agent("bot", "box", "agt-bot", grant_all=True)
     return vm
@@ -40,8 +42,8 @@ def test_a_workspace_deleted_before_its_membership_is_added_is_skipped(
     monkeypatch.setattr(grants, "add_to_workspace_group", add)
     _grant_every_workspace(db, vm)
 
-    assert added == ["a", "z"]
-    assert db.list_granted_workspaces("bot") == ["a", "z"]
+    assert added == ["a", "b"]
+    assert db.list_granted_workspaces("bot") == ["a", "b"]
 
 
 def test_a_workspace_deleted_before_its_grant_row_lands_is_skipped(
@@ -56,7 +58,15 @@ def test_a_workspace_deleted_before_its_grant_row_lands_is_skipped(
     monkeypatch.setattr(grants, "add_to_workspace_group", add)
     _grant_every_workspace(db, vm)
 
-    assert db.list_granted_workspaces("bot") == ["a", "z"]
+    assert db.list_granted_workspaces("bot") == ["a", "b"]
+    # The refused insert left no write lock behind: another connection can write.
+    other = Database(db.path)
+    try:
+        other.update_agent_grant_all("bot", False)
+    finally:
+        other.close()
+    agent = db.get_agent("bot")
+    assert agent is not None and not agent.grant_all
 
 
 def test_a_failure_on_a_workspace_that_still_exists_is_raised(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:

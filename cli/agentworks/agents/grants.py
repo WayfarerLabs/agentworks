@@ -351,12 +351,15 @@ def grant_every_workspace(db: Database, config: Config, vm: VMRow, agent_name: s
     grants each new workspace. A workspace this read finds but the caller's
     lock set does not name can be deleted before its grant lands; it is
     skipped, as agent reinit skips one, rather than failing a pass whose
-    agent row is already committed.
+    agent row is already committed. Each grant row is written in its own
+    transaction, so a foreign-key refusal rolls back instead of leaving the
+    database write-locked.
     """
     for ws in db.list_workspaces(vm_name=vm.name):
         try:
             add_to_workspace_group(vm, config, db, linux_user, ws.name, logger=None)
-            db.insert_agent_grant(agent_name, ws.name, "explicit")
+            with db.transaction():
+                db.insert_agent_grant(agent_name, ws.name, "explicit")
         except (NotFoundError, sqlite3.IntegrityError):
             if db.get_workspace(ws.name) is not None:
                 raise
