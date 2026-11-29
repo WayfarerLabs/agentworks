@@ -1,7 +1,8 @@
 # Named stop latency: evidence and delivery
 
-Owner: `agw-ns-onboard-disco`. Scope: #777. Landing follows #936 and the expanded #778/#992 work;
-analysis and measurement preparation may overlap.
+Owner: `agw-ns-onboard-disco`. Scope: #777. Landing follows the expanded #778/#992 work; analysis
+and measurement preparation may overlap. Under the operator's latest ruling, #936 remains
+investigation-only and may sit without blocking the other work.
 
 ## Starting evidence
 
@@ -12,12 +13,16 @@ currently unbounded, unlike the bulk native coordinator's per-request deadline.
 
 Existing operation logs have completion timestamps and request shapes but no monotonic
 start/duration. A scratch harness provides an unmodified installed-CLI control and separate
-fixed-hook phase instrumentation; only standard-library self-tests have run. No real latency
-conclusion is available yet.
+fixed-hook phase instrumentation. Private review corrected four supervision/provenance/isolation
+defects; isolated standard-library tests and actual Linux installed-CLI missing-target refusals
+passed at base `782cdd79d` (0.20.2). All 546 payload files matched source, wheel and installation.
+Both modes retained the actual refusal status 1. No healthy stop, actual interruption, Windows or
+real-backend latency conclusion is available yet; the prototype remains unpromoted.
 
 ## Plan
 
-- [ ] Accept [requirements R1-R6](frd.md), recording the operator's ruling.
+- [x] Accept [requirements R1-R6](frd.md), recording the operator's ruling (2026-11-29, Agention
+      thread 2, message 6).
 - [ ] Review the observational harness for privacy, actual package provenance, hook coverage,
       failure restoration and unchanged forwarding semantics.
 - [ ] Record actual installed-command base timings and phase attribution on owned resources,

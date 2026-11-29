@@ -1,6 +1,6 @@
 # Named session stop latency
 
-Status: draft requirements. The operator authorized #777 through merge-ready on 2026-11-29, after
+Status: accepted requirements. The operator authorized #777 through merge-ready on 2026-11-29, after
 #936 and the expanded #778/#992 batching work. Analysis and measurement preparation may proceed in
 parallel.
 
@@ -84,3 +84,7 @@ model is required for this performance effort.
 
 These requirements are drafted within the operator's #777 charter. Record acceptance and any
 performance/safety tradeoff ruling before implementing a changed native observation contract.
+
+The operator accepted the attached R1-R6 requirements in Agention thread 2, message 6, on 2026-11-29
+(answer: "Accept R1-R6"). No native observation change or performance claim was accepted by that
+requirements ruling.
