@@ -879,11 +879,12 @@ and is excluded by this release on the same VM, so nothing races; its refusals o
 the old message, and 0.20's refusals of it name no holder. Let such commands finish, or stop them,
 before relying on concurrent work.
 
-Releases after 0.20.1 give the lock files of everything below the VM shorter names, so that lock
-paths fit Windows' default 260-character limit. A 0.20.0 or 0.20.1 command still running during the
-upgrade shares only the VM-wide lock with a later release, which most commands hold shared, so the
-two could change the same workspace, account or session at once. Let any running 0.20.0 or 0.20.1
-commands finish before upgrading. The directories those releases left in
+Releases after 0.20.1 give the lock files of everything below the VM shorter names, so that no lock
+path is longer than the VM's own lock file, which fits Windows' default 260-character limit while
+the state database's path is 180 characters or less. A 0.20.0 or 0.20.1 command still running during
+the upgrade shares only the VM-wide lock with a later release, which most commands hold shared, so
+the two could change the same workspace, account or session at once. Let any running 0.20.0 or
+0.20.1 commands finish before upgrading. The directories those releases left in
 `~/.config/agentworks/.agentworks.db.native-locks/`, each named by 64 hex characters and `.d`, are
 harmless and can be deleted once no 0.20.0 or 0.20.1 command is running.
 

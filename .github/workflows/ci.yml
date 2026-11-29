@@ -117,7 +117,7 @@ jobs:
           path = directory / ("f" * 100)
           try:
               path.write_bytes(b"")
-          except OSError as error:
+          except FileNotFoundError as error:
               print(f"{len(str(path))}-character path refused: {error!r}")
               sys.exit(0)
           sys.exit(f"created a {len(str(path))}-character path, so long paths are still enabled")
