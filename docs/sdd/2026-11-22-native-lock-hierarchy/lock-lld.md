@@ -70,11 +70,12 @@ Accounts are keyed by Linux user rather than agent name because the account is t
 user), and the admin and every agent are distinct users on one VM, so no key collides.
 
 An agent's membership in a workspace's group has no entity. Adding one can create the group
-(`ensure_group`'s `groupadd -f`, reached from `add_to_workspace_group` in `agents/grants.py`), which
-must not happen beside that workspace's delete, so every operation that adds memberships holds those
-workspaces at least shared; removing one tolerates a group, account or workspace already gone.
-[Memberships, section 4](#rows-that-need-more-than-a-line) gives each operation's share and the
-races this admits.
+(`ensure_group`'s `groupadd -f`, reached from `add_to_workspace_group` and `join_workspace_group` in
+`agents/grants.py`), which must not happen beside that workspace's delete, so every operation that
+can create a group holds that workspace at least shared; joining a group without creating it
+(`add_existing_group_member`) needs no hold, and removing one tolerates a group, account or
+workspace already gone. [Memberships, section 4](#rows-that-need-more-than-a-line) gives each
+operation's share and the races this admits.
 
 A `path` entity names a directory on the VM by its absolute path as stored, normalized on the
 workstation (`tree_entity` in `workspaces/locks.py`): `stored_workspace_path` drops empty and `.`
@@ -92,6 +93,17 @@ exclusive) is refused, and the reverse. An in-flight target is covered by its ow
 until its operation ends; no pending record is needed. Paths compare as spelled, so a symbolic link
 that makes two spellings one directory makes two unrelated entities, and a `..` after a link names
 the lexical parent, not the physical one; FRD R5 accepts that race.
+
+A guest command keeps a stored path's `..` components (`stored_workspace_path`), so the kernel
+resolves `/a/b/../ws` through `/a/b` although the tree locked is `/a/ws`. Such a path's operation
+also holds shared each directory a `..` climbs out of, named the same way (`lookup_entities` in
+`workspaces/locks.py`: `/a/b` here), so removing or moving that directory meanwhile, which would
+leave the stored path naming nothing while its tree remains and let a delete drop the row of a tree
+it never removed, is refused. Only rows an earlier release stored as typed have such a path:
+workspace create and copy store the default path, whose `paths.vm_workspaces` refuses a `..`
+component at config validation, and rehome refuses one in its target. The guest operands stay as
+stored rather than taking the normalized spelling, since behind a symbolic link that would name, and
+could delete, a different directory.
 
 ### Modes and requests
 
@@ -769,24 +781,42 @@ Every operation that adds memberships therefore holds those workspaces at least 
 named workspace, or every workspace on the VM with `--all`), agent create with
 `--grant-all-workspaces` (every workspace on the VM), agent reinit (each workspace whose membership
 it replays from its grant rows), session create (its workspace, a parent of its session), and
-workspace create, copy and repair (their own, exclusive). Revoke holds what grant holds. A named
-grant or revoke holds the account shared, even when the VM has no workspace, so an agent delete
-refuses it; with `--all` it holds the account exclusive, since the grant-all flag it writes is the
-account's state, which repair, following grant rows, cannot restore, so two bulk writers of one
-agent refuse each other. Removing a membership needs no workspace: `usermod -r -G` counts a missing
-user or group as removed, and a workspace row already gone fails agent delete with its row kept, so
-a rerun finishes it. Workspace delete and repair hold no account, since a membership change of an
-agent being deleted fails or is undone by `userdel -r`. Nor do workspace create and copy, whose
-grant-all pass (`materialize_grant_all_agents`) beside an agent delete warns that the deleted
-grant-all agent was not added, and reverts that grant row.
+workspace create, copy and repair (their own, exclusive). The one exception is a workspace created
+after the operation took its set, below: its group is joined with `usermod -aG` alone, never
+created. Revoke holds what grant holds. A named grant or revoke holds the account shared, even when
+the VM has no workspace, so an agent delete refuses it; with `--all` it holds the account exclusive,
+since the grant-all flag it writes is the account's state, which repair, following grant rows,
+cannot restore, so two bulk writers of one agent refuse each other. Removing a membership needs no
+workspace: `usermod -r -G` counts a missing user or group as removed, and a workspace row already
+gone fails agent delete with its row kept, so a rerun finishes it. Workspace delete and repair hold
+no account, since a membership change of an agent being deleted fails or is undone by `userdel -r`.
+Nor do workspace create and copy, whose grant-all pass (`materialize_grant_all_agents`) therefore
+cannot trust the grant-all agents it listed: for each, it reads the agent again and inserts the
+grant row in one transaction, only while the agent is still grant-all on this VM
+(`_insert_grant_if_grant_all`), then adds the membership as the Linux user that read found. An agent
+deleted, recreated without the flag or on another VM, or whose flag a `revoke --all` cleared, is
+skipped and gets no grant. A refused insert rolls its transaction back, so the pass never leaves the
+database write-locked, and is reported as an agent not added; a failed membership add reverts that
+grant row.
 
 Agent create with `--grant-all-workspaces` and `grant --all` hold the workspaces they read at step 1
 but grant every workspace they read after writing the agent's row or flag (`grant_every_workspace`),
-which is what makes the second race below safe. A workspace in that read but not in the set, created
-after it, can be deleted before its grant lands; the pass skips it, as agent reinit skips a grant
-whose workspace is gone. Agent create re-checks no workspace list under its set, since a workspace
-that appears after its probe is granted by one side either way. Agent reinit does compare the
-workspaces it replays.
+which is what makes the second race below safe. A workspace in that read but not in the set was
+created after the set was taken and can be deleted at any moment, so the pass only joins its group
+(`join_workspace_group`, through `add_existing_group_member`'s `usermod -aG`), which cannot recreate
+a group its delete removed, and skips the workspace when the group is already gone. Workspace
+create, copy and `session create --new-workspace` create the group before they insert the workspace
+row (`create_vm_workspace` in `workspaces/backends/vm.py`, copy's `_unpack`), and workspace delete
+removes the group before the row (`workspaces/manager/delete.py`), so a group missing while the row
+exists is a delete in progress, never a create. The pass then writes the grant row in a transaction
+that requires the workspace row still on this VM with the group it joined, so a grant never lands
+for a workspace deleted meanwhile or binds a replacement of the same name on another VM; a
+membership it added for a workspace deleted meanwhile is in a group that delete's `groupdel`
+removes. Agent create re-checks no workspace list under its set, since a workspace that appears
+after its probe is granted by one side either way. Agent reinit does compare the workspaces it
+replays, and replays a grant row its set does not cover, written after it compared by a workspace
+create's grant-all pass, the same way: its group is only joined, and a group already gone is
+skipped.
 
 This admits races, each repaired by `workspace repair` or by running the same command again:
 
@@ -805,13 +835,16 @@ This admits races, each repaired by `workspace repair` or by running the same co
   and `grant_workspaces` sets the flag, then each reads the workspaces). SQLite serializes the
   commits, so at least one of them reads the other's row and grants the pair; both granting is
   idempotent (`usermod -aG`, `INSERT OR IGNORE`).
-- A workspace create beside a `revoke --all`: revoke snapshots the agent's grants before clearing
-  its flag (`revoke_workspaces`), so the new workspace's grant-all pass can still grant the agent,
-  after the snapshot. Running the revoke again removes it.
-- A workspace created after an agent create, a reinit or a `grant --all` took its set, and deleted
-  again in the moment between that pass's group lookup and its `groupadd -f`, could have its group
-  recreated. The group, inert while no workspace has its name, is reconciled by `workspace repair`
-  if a workspace of that name is created again.
+- A workspace create beside a `revoke --all`: revoke clears and commits the agent's flag before it
+  lists the agent's grants (`revoke_workspaces`), and the new workspace's grant-all pass reads the
+  flag in the transaction that inserts its row, so either the pass sees the flag cleared and grants
+  nothing, or its row is in the list and is revoked. The pass adds the membership after its row
+  commits, so that add can land after the revoke removed the membership and the row, leaving a
+  member with no grant row, which `workspace repair` removes.
+- An agent-side grant-all pass beside a repair of a workspace created after the pass took its set:
+  the pass joins the group before it writes the grant row, so the repair, running between the two,
+  can remove the membership it finds without a row, leaving a grant row with no membership, which
+  the next `workspace repair` restores.
 
 **Workspace copy across two VMs.** One set per VM, probed and acquired in VM name order, one set
 when both are the same VM. The source workspace is held shared so it cannot be deleted, rehomed or
@@ -902,7 +935,8 @@ is not touched, so it takes no path lock.
   `/data/B` exclusive, so whichever acquires second is refused. Two creates of disjoint paths
   proceed together.
 - A legacy stored path `/home/admin/../srv/ws1` locks `/home/srv/ws1` exclusive and `/home` and
-  `/home/srv` shared, its lexical form.
+  `/home/srv` shared, its lexical form, and `/home/admin` shared, the directory its lookup climbs
+  out of.
 - Links are not seen. With `/front/link -> /physical`, workspace A stored at `/front/link` and B at
   `/physical/child` lock unrelated trees, so A's delete and B's rehome can run together. FRD R5
   accepts that race: it needs a link that aliases two workspace paths.
