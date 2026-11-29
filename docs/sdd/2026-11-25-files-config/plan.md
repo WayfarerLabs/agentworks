@@ -6,12 +6,12 @@ Status: in design review. The operator accepted the [FRD](./frd.md) on 2026-11-2
 ## Design
 
 - [x] Have the operator accept the FRD.
-- [ ] Write the HLA: the declaration schema; application early in each scope's create, reinit and
+- [x] Write the HLA: the declaration schema; application early in each scope's create, reinit and
       repair; the applied set and pending-change reporting; applying changes through those existing
       verbs; the lock entities and re-checks each application uses under the native lock hierarchy;
       inspection; how `env` would map onto the same model; and the ADR 0013 amendment for secret
       files at rest.
-- [ ] Write the [LLD](./files-lld.md) for path rules and application records, citing the code at
+- [x] Write the [LLD](./files-lld.md) for path rules and application records, citing the code at
       HEAD.
 - [ ] Run the private review loop on the design (project review and complexity pass), address its
       findings, then mark the design PR ready and address published feedback.
