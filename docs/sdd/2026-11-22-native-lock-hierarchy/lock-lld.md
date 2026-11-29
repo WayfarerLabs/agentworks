@@ -804,9 +804,12 @@ but grant every workspace they read after writing the agent's row or flag (`gran
 which is what makes the second race below safe. A workspace in that read but not in the set was
 created after the set was taken and can be deleted at any moment, so the pass only joins its group
 (`join_workspace_group`, through `add_existing_group_member`'s `usermod -aG`), which cannot recreate
-a group its delete removed, and skips the workspace when the group is already gone. Workspace
-create, copy and `session create --new-workspace` create the group before they insert the workspace
-row (`create_vm_workspace` in `workspaces/backends/vm.py`, copy's `_unpack`), and workspace delete
+a group its delete removed, and skips the workspace when the group is already gone. `usermod`
+reports a missing user and a missing group alike, so the pass asks `getent passwd` (`user_exists`)
+which it was; a missing user, which the held account means nothing else will recreate, fails the
+command with a hint to reinit the agent, as it does for a workspace in the set. Workspace create,
+copy and `session create --new-workspace` create the group before they insert the workspace row
+(`create_vm_workspace` in `workspaces/backends/vm.py`, copy's `_unpack`), and workspace delete
 removes the group before the row (`workspaces/manager/delete.py`), so a group missing while the row
 exists is a delete in progress, never a create. The pass then writes the grant row in a transaction
 that requires the workspace row still on this VM with the group it joined, so a grant never lands
@@ -873,7 +876,10 @@ resource as kept. `console remove-sessions` offers the same way.
 removes guest members of the workspace group who hold no grant (`workspaces/manager/repair.py:329`).
 It reads the grants under its set, and the workspace exclusive refuses every grant, revoke, session
 create or delete, agent reinit and grant-all agent create on that workspace, since each holds the
-workspace shared, so nothing changes its memberships meanwhile.
+workspace shared, so nothing changes its memberships meanwhile, with one exception: a grant-all
+agent create, `grant --all` or reinit whose set was taken before the workspace was created holds no
+lock on it and joins its group anyway, which can leave a grant row with no membership
+([Memberships](#rows-that-need-more-than-a-line), the last admitted race).
 
 **`vm import-host-keys`.** Today it takes no lock. Each VM's `_import_one`
 (`vms/manager/host_keys.py:126-149`) runs under that VM's `{vm: exclusive}`; a refusal is a new

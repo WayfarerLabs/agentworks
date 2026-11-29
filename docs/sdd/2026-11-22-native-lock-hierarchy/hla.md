@@ -250,19 +250,20 @@ Some writes reach state no single entity owns. Each gets an explicit home:
   agent create with grant-all (every workspace), agent reinit (each workspace it replays), session
   create (its own), and workspace create, copy and repair (theirs exclusive). A workspace created
   after a grant-all agent create, a `grant --all` or a reinit took its set is not held; its group is
-  joined but never created, a group already gone skips it, and its grant row is written only while
-  that workspace is still on the VM. Revoke holds the same as grant, and grant and revoke hold the
-  account shared, so an agent delete refuses them, or exclusive with `--all`, since the grant-all
-  flag is the account's state. Removing a membership tolerates a group, account or workspace already
-  gone, and removes the membership before deleting the last grant row. Two operations changing one
-  agent's membership in one workspace (grants, revokes, a session create or delete) can run
-  together, and a mismatch between the group and the grant rows they leave is one `workspace repair`
-  fixes (FRD R5). A workspace create and a grant-all agent create can run together too: each writes
-  its own row before reading the other's, so at least one of them grants the pair. A workspace
-  create's grant-all pass holds no agent's account, so it writes each grant row only while that
-  agent is still grant-all on the VM, read in the same transaction; `revoke --all` clears the flag
-  before it lists the grants to remove, so a grant beside it is either never written or revoked, and
-  at most a membership with no grant row, which repair removes, is left.
+  joined but never created, and a group already gone skips it. Agent create and `grant --all` then
+  write its grant row only while that workspace is still on the VM; reinit writes no rows. Revoke
+  holds the same as grant, and grant and revoke hold the account shared, so an agent delete refuses
+  them, or exclusive with `--all`, since the grant-all flag is the account's state. Removing a
+  membership tolerates a group, account or workspace already gone, and removes the membership before
+  deleting the last grant row. Two operations changing one agent's membership in one workspace
+  (grants, revokes, a session create or delete) can run together, and a mismatch between the group
+  and the grant rows they leave is one `workspace repair` fixes (FRD R5). A workspace create and a
+  grant-all agent create can run together too: each writes its own row before reading the other's,
+  so at least one of them grants the pair. A workspace create's grant-all pass holds no agent's
+  account, so it writes each grant row only while that agent is still grant-all on the VM, read in
+  the same transaction; `revoke --all` clears the flag before it lists the grants to remove, so a
+  grant beside it is either never written or revoked, and at most a membership with no grant row,
+  which repair removes, is left.
 
 Every mutator takes the lock for what it changes, including those the single guard still misses:
 grant and revoke (the workspace and the account, shared), workspace repair and copy's destination
