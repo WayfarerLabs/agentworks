@@ -800,36 +800,12 @@ class Database:
         workspace_name: str,
         grant_type: str,
         session_name: str | None = None,
-    ) -> int | None:
-        """Insert one grant row, returning its row id, or ``None`` when ``INSERT OR IGNORE`` ignored it.
-
-        The table has no uniqueness constraint yet (#1000), so today nothing
-        is ignored and a relationship another command already recorded gains
-        a second row; a caller that undoes its own explicit insert deletes it
-        by this id (:meth:`delete_explicit_agent_grant_row`), never by the
-        relationship alone, which would take the other row too.
-        """
-        cursor = self._conn.execute(
+    ) -> None:
+        self._conn.execute(
             "INSERT OR IGNORE INTO agent_workspace_grants "
             "(agent_name, workspace_name, grant_type, session_name) "
             "VALUES (?, ?, ?, ?)",
             (agent_name, workspace_name, grant_type, session_name),
-        )
-        self._commit_unless_in_tx()
-        return cursor.lastrowid if cursor.rowcount == 1 else None
-
-    def delete_explicit_agent_grant_row(self, row_id: int, agent_name: str, workspace_name: str) -> None:
-        """Delete row ``row_id`` only while it is still ``agent_name``'s explicit grant on ``workspace_name``.
-
-        SQLite reuses the row id of a deleted row (the table has no
-        ``AUTOINCREMENT`` key), so once the inserted row has gone, by an agent
-        or workspace delete's cascade, its id can name another grant; the
-        relationship check keeps that one.
-        """
-        self._conn.execute(
-            "DELETE FROM agent_workspace_grants WHERE rowid = ? AND agent_name = ? AND workspace_name = ? "
-            "AND grant_type = 'explicit' AND session_name IS NULL",
-            (row_id, agent_name, workspace_name),
         )
         self._commit_unless_in_tx()
 

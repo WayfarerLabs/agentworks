@@ -266,7 +266,9 @@ Some writes reach state no single entity owns. Each gets an explicit home:
   row only while that agent is still grant-all on the VM, read in the same transaction;
   `revoke --all` clears the flag before it lists the grants to remove, so a grant beside it is
   either never written or revoked, and at most a membership with no grant row, which repair removes,
-  is left.
+  is left. A membership add that fails after the pass wrote its row keeps the row, which grants no
+  access until repair adds the membership; the pass never deletes a grant row, since it cannot tell
+  its own from another command's.
 
 Every mutator takes the lock for what it changes, including those the single guard still misses:
 grant and revoke (the workspace and the account, shared), workspace repair and copy's destination

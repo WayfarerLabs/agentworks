@@ -811,14 +811,15 @@ grant row in one transaction, only while the agent is still grant-all on this VM
 (`_insert_grant_if_grant_all`), then adds the membership as the Linux user that read found. An agent
 deleted, recreated without the flag or on another VM, or whose flag a `revoke --all` cleared, is
 skipped and gets no grant. A refused insert rolls its transaction back, so the pass never leaves the
-database write-locked, and is reported as an agent not added. A failed or cancelled membership add
-reverts the one row the pass inserted, by its row id and only while that row still records this
-grant (`_revert_grant_on_failure`, `delete_explicit_agent_grant_row`): the table has no uniqueness
-constraint (#1000), so an agent create or `grant --all` beside the workspace create can have
-recorded the same grant in a row of its own, with its membership, and that grant stands; and SQLite
-reuses a deleted row's id, so a row a cascade removed meanwhile cannot take another grant with it.
-An insert cancelled mid-transaction is not reverted: it either rolled back, or committed a grant the
-agent was just read to be due, whose missing membership `workspace repair` adds.
+database write-locked, and is reported as an agent not added. A membership add that fails or is
+cancelled after the row committed keeps the row and warns: the agent was just read to be due the
+grant, a row with no membership grants no access, and `workspace repair` adds the membership a grant
+row lacks (its step 6, `to_add` in `workspaces/manager/repair.py`). The pass deletes nothing: the
+table has no uniqueness constraint (#1000), so an agent create or `grant --all` beside the workspace
+create can record the same grant in a row of its own, and SQLite reuses a deleted row's id, so an
+agent deleted and recreated meanwhile can hold the same relationship at the same id; neither says
+whose row it is. An agent deleted meanwhile takes the row with it by its cascade. A cancelled insert
+either rolled back or committed such a grant.
 
 Agent create with `--grant-all-workspaces` and `grant --all` hold the workspaces they read at step 1
 but grant every workspace they read after writing the agent's row or flag (`grant_every_workspace`),

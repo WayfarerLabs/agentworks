@@ -140,19 +140,49 @@ def _fail_group_add(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> No
     monkeypatch.setattr(grants, "add_to_workspace_group", add)
 
 
+def _raising(error: BaseException) -> contextlib.AbstractContextManager[object]:
+    return pytest.raises(KeyboardInterrupt) if isinstance(error, KeyboardInterrupt) else contextlib.nullcontext()
+
+
 @pytest.mark.parametrize("error", [RuntimeError("fixture group add failure"), KeyboardInterrupt()], ids=type)
-def test_a_failed_group_add_reverts_only_this_pass_s_row(
+def test_a_failed_group_add_keeps_the_grant_row(
     db: Database, monkeypatch: pytest.MonkeyPatch, error: BaseException
 ) -> None:
-    """An agent create beside the workspace create recorded the same grant in a row of its own; that row stands."""
+    """The agent is due the grant; the row with no membership grants no access, and repair adds the membership."""
     vm = _seed(db)
-    db.insert_agent_grant("bot", "new", "explicit")
     _fail_group_add(monkeypatch, error)
 
-    with pytest.raises(KeyboardInterrupt) if isinstance(error, KeyboardInterrupt) else contextlib.nullcontext():
+    with _raising(error):
         grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
 
-    assert len(db.list_agent_grants("bot")) == 1
+    assert db.list_granted_workspaces("bot") == ["new"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("fixture group add failure"), KeyboardInterrupt()], ids=type)
+def test_a_replacement_grant_at_a_reused_row_id_survives_a_failed_group_add(
+    db: Database, monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    """While the group add runs, the agent is deleted, its grant row with it, and recreated grant-all; the
+    recreated agent's grant takes the same row id. The failure that follows leaves that grant."""
+    vm = _seed(db)
+    reused: list[bool] = []
+
+    def replace_then_fail(
+        vm: object, config: object, db_: Database, user: str, workspace: str, **kwargs: object
+    ) -> None:
+        row_id = db._conn.execute("SELECT rowid FROM agent_workspace_grants").fetchone()[0]
+        db.delete_agent("bot")
+        db.insert_agent("bot", "box", "agt-bot", grant_all=True)
+        db.insert_agent_grant("bot", "new", "explicit")
+        reused.append(db._conn.execute("SELECT rowid FROM agent_workspace_grants").fetchone()[0] == row_id)
+        raise error
+
+    monkeypatch.setattr(grants, "add_to_workspace_group", replace_then_fail)
+    with _raising(error):
+        grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+
+    assert reused == [True]
+    assert db.list_granted_workspaces("bot") == ["new"]
 
 
 def test_a_cancelled_insert_leaves_another_command_s_grant(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,17 +197,3 @@ def test_a_cancelled_insert_leaves_another_command_s_grant(db: Database, monkeyp
         grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
 
     assert len(db.list_agent_grants("bot")) == 1
-
-
-def test_a_revert_keeps_another_grant_that_reused_the_row_id(db: Database) -> None:
-    """The pass's row went with a cascade and another grant took its id; the revert leaves that grant."""
-    _seed(db)
-    db.insert_agent("other", "box", "agt-other")
-    row_id = db.insert_agent_grant("bot", "new", "explicit")
-    assert row_id is not None
-    db.delete_agent("bot")
-    assert db.insert_agent_grant("other", "new", "explicit") == row_id
-
-    grants._revert_grant_on_failure(db, row_id, "bot", "new")
-
-    assert db.list_granted_workspaces("other") == ["new"]
