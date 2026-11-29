@@ -139,14 +139,15 @@ receive only immutable teardown authority and execute the existing native teardo
 Validate duplicate native authority over the complete selected set before the first submission, not
 separately per admission wave, so one socket/server cannot appear in several jobs.
 
-For this domain the coordinator owns each target's independent native set and database facade. It
-acquires and rechecks before dispatch, retains the set after the remote future finishes, reconciles
-the receipt/CAS on the caller thread, and acknowledges the idempotent completion notification before
-releasing that set on the same thread. A remote future becoming done does not free its admission
-slot or authority. Interrupted reconciliation retries the established receipt, never native work.
-Keep this explicit stop ownership variant instead of transferring a lock context manager across
-threads or making the remote worker use the caller's database. Target logs/accesses likewise remain
-alive through acknowledgement.
+For this domain the coordinator owns each target's independent native set and uses one caller-owned
+database facade for serial reconciliation, with no worker access or transaction spanning remote I/O.
+It acquires and rechecks before dispatch, retains the set after the remote future finishes,
+reconciles the receipt/CAS on the caller thread, and acknowledges the idempotent completion
+notification before releasing that set on the same thread. A remote future becoming done does not
+free its admission slot or authority. Interrupted reconciliation retries the established receipt,
+never native work. Keep this explicit stop ownership variant instead of transferring a lock context
+manager across threads or making the remote worker use the caller's database. Target logs/accesses
+likewise remain alive through acknowledgement.
 
 Legacy shared-server work remains ordered and exact-session only. Unreachable or uncertain native
 identity never becomes permission to kill a numeric PID. Retain the current CAS predicates and

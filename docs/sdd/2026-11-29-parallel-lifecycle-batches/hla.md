@@ -110,9 +110,10 @@ contract is no retained references beyond their owned invocation lifetime, not m
 
 ## Mutable state stays target-owned
 
-- Each launch/reinit worker constructs and closes its own database facade and graph; stop keeps
-  caller-owned per-target facades with remote-only workers. Queries and short transactions use the
-  current DB protocol; no transaction spans remote I/O, a prompt or waiting for another worker.
+- Each launch/reinit worker constructs and closes its own database facade and graph; stop uses one
+  coordinator facade for serial reconciliation with remote-only workers. Queries and short
+  transactions use the current DB protocol; no transaction spans remote I/O, a prompt or waiting for
+  another worker.
 - Each target has its own mutable VM-node lock binding and harness instance. Shared configuration is
   treated as immutable input, not ambient worker state.
 - The coordinator enters and exits VM activation holds. Workers receive route observations and their
