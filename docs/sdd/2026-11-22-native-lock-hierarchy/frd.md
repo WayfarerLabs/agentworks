@@ -59,7 +59,7 @@ A command that only reads, connects or forwards (`vm shell`, `vm exec`, `agent s
 operation that would break it (stop, delete, rekey, recover, reinit), never by a change below the VM
 level. Starting a stopped VM before access still works as today.
 
-### R5. No new races
+### R5. No major collisions
 
 Finer locking prevents the major collisions the single lock prevented: two operations never change
 the same entity at once, and no operation removes what another is using. Operations that edit state
@@ -172,3 +172,8 @@ fixes, and races that need a symbolic link to alias two workspace paths, the ope
 
 [R5 now carries that wording, replacing "Finer locking keeps every guarantee the single lock gives
 today" and its list, which named an agent's membership in a workspace's group.]
+
+[Asked whether to retitle R5 from "No new races" to "No major collisions" to match its amended text,
+the operator chose:]
+
+> Retitle it (recommended)
