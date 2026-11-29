@@ -81,7 +81,8 @@ the core right-sized and three pieces built past "preventing the major collision
 - [ ] Holder records: a record carrying the holder's process ID, checked for liveness on refusal on
       POSIX and Windows, replacing the record lock protocol.
 - [ ] Grants: retire the `grant` and `grant-all` kinds; grant and revoke hold the workspace and the
-      account shared, and each race this admits is one `workspace repair` fixes.
+      account shared (exclusive for `--all`), membership adders hold their workspaces shared, and
+      each race this admits is one `workspace repair` or a re-run of the same command fixes.
 - [ ] HLA, LLD and collateral describe the simplified design.
 - [ ] Private review loop, integration testing on a live VM from a Linux workstation, and published
       feedback addressed.
