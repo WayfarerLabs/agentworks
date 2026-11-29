@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -15,6 +16,8 @@ if TYPE_CHECKING:
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
 
 pytestmark = pytest.mark.windows
+
+CONFIG: Any = SimpleNamespace(paths=SimpleNamespace(vm_workspaces="/srv"))
 
 
 def _seed(db: Database, *workspaces: str) -> tuple[VMRow, AgentRow]:
@@ -100,7 +103,7 @@ def test_a_grant_all_agent_create_refuses_and_is_refused_by_a_workspace_delete(d
 def test_a_workspace_create_and_a_grant_all_agent_create_run_together(db: Database) -> None:
     vm, _agent = _seed(db, "old")
     _run_together(
-        db, workspace_create_request("box", "new", "/srv/new"), agent_create_request(db, vm, "grantee", grant_all=True)
+        db, workspace_create_request(CONFIG, vm, "new"), agent_create_request(db, vm, "grantee", grant_all=True)
     )
 
 

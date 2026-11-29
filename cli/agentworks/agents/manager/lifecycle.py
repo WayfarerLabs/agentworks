@@ -237,15 +237,12 @@ def create_agent(
         setup_failures: list[SetupFailure] = []
         with vm_node.locked(request) as held, output.section("Agent Initialization"):
             from agentworks.agents.realize import realize_agent
-            from agentworks.recheck import require_layers_unchanged, require_request_unchanged, require_vm_unchanged
+            from agentworks.recheck import require_layers_unchanged, require_vm_unchanged
 
             # The body runs on the row the gate admitted, the one compared here.
             vm = vm_node.row
             require_vm_unchanged(db, vm)
             require_layers_unchanged(db, "agent", name, layers, vm_name=vm.name)
-            require_request_unchanged(
-                "agent", name, request, agent_create_request(db, vm, name, grant_all=grant_all_workspaces)
-            )
 
             # realize_agent emits its own "Agent '<name>' created ..."
             # line (shared with the session-create ephemeral path), so it

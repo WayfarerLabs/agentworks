@@ -85,7 +85,6 @@ def session_create_request(config: Config, plan: SessionPlan) -> LockRequest:
     from agentworks.agents.manager import derive_linux_user
     from agentworks.native_locks import LockRequest, account_entity, session_entity, workspace_entity
     from agentworks.native_locks.rows import admin_account_entity, agent_account_entity
-    from agentworks.workspaces.backends.vm import default_workspace_path
     from agentworks.workspaces.locks import workspace_create_request
 
     vm = plan.vm
@@ -100,8 +99,7 @@ def session_create_request(config: Config, plan: SessionPlan) -> LockRequest:
     if plan.new_agent:
         exclusive.append(account)
     if plan.new_workspace:
-        path = default_workspace_path(config, plan.workspace_name)
-        exclusive.extend(workspace_create_request(vm.name, plan.workspace_name, path).exclusive)
+        exclusive.extend(workspace_create_request(config, vm, plan.workspace_name).exclusive)
     return LockRequest(exclusive=tuple(exclusive))
 
 

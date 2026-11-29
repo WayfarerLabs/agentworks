@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -23,7 +22,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.windows
 
 VM = "dev"
-CONFIG: Any = SimpleNamespace(paths=SimpleNamespace(vm_workspaces="/opt/agentworks/workspaces"))
+CONFIG: Any = SimpleNamespace(paths=SimpleNamespace(vm_workspaces="/data"))
 
 
 def _workspace(db: Database, name: str, path: str, vm: str = VM) -> WorkspaceRow:
@@ -77,17 +76,16 @@ def test_a_copy_across_vms_locks_its_source_tree_on_the_source_and_its_target_on
     db.insert_vm("two", site="stub", hostname="two")
     requests = workspace_copy_requests(CONFIG, source, db.get_vm("two"), "dest")  # type: ignore[arg-type]
     assert _paths(requests["one"]) == {"path/data": LockMode.SHARED, "path/data/src": LockMode.EXCLUSIVE}
-    assert _paths(requests["two"])["path/opt/agentworks/workspaces/dest"] is LockMode.EXCLUSIVE
+    assert _paths(requests["two"])["path/data/dest"] is LockMode.EXCLUSIVE
     rehome_of_source_parent = workspace_rehome_request(_workspace(db, "data", "/data", vm="one"), "/srv/data")
     _refuse_each_other(db, requests["one"], rehome_of_source_parent)
 
 
 def test_operations_on_disjoint_trees_run_together(db: Database) -> None:
-    _run_together(db, workspace_create_request(VM, "a", "/data/a"), workspace_create_request(VM, "b", "/data/b"))
+    vm = db.get_vm(VM) or db.insert_vm(VM, site="stub", hostname=VM)
+    _run_together(db, workspace_create_request(CONFIG, vm, "a"), workspace_create_request(CONFIG, vm, "b"))
     sibling = _workspace(db, "sibling", "/data/sibling")
-    _run_together(
-        db, workspace_create_request(VM, "c", "/data/c"), workspace_delete_request(db, sibling, "/data/sibling")
-    )
+    _run_together(db, workspace_create_request(CONFIG, vm, "c"), workspace_delete_request(db, sibling, "/data/sibling"))
 
 
 def test_a_stored_spelling_is_locked_by_its_normalized_path(db: Database) -> None:
@@ -108,12 +106,10 @@ def test_a_path_that_names_the_root_is_refused(db: Database) -> None:
         workspace_rehome_request(_workspace(db, "top", "/data/.."), "/srv/top")
 
 
-def test_a_delete_takes_no_tree_when_its_path_names_none_or_its_vm_row_is_gone(db: Database) -> None:
+def test_a_delete_takes_no_tree_when_its_path_names_none(db: Database) -> None:
     workspace = _workspace(db, "w", "/data/w")
     assert _paths(workspace_delete_request(db, workspace, "/data/w")) == {
         "path/data": LockMode.SHARED,
         "path/data/w": LockMode.EXCLUSIVE,
     }
     assert _paths(workspace_delete_request(db, workspace, None)) == {}
-    orphan = replace(workspace, vm_name="gone")
-    assert _paths(workspace_delete_request(db, orphan, "/data/w")) == {}

@@ -234,10 +234,9 @@ def create_workspace(
     _guard_vm_status(vm)
 
     from agentworks.native_locks import probe_locks
-    from agentworks.workspaces.backends.vm import default_workspace_path
     from agentworks.workspaces.locks import workspace_create_request
 
-    request = workspace_create_request(vm.name, ws_name, default_workspace_path(config, ws_name))
+    request = workspace_create_request(config, vm, ws_name)
     probe_locks(db.path, request)
 
     # BUILD: the command names its direct resources (this VM, the

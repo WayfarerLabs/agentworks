@@ -45,13 +45,17 @@ def tree_entity(vm: str, path: str) -> Entity:
     return path_entity(vm, normalized)
 
 
-def workspace_create_request(vm: str, name: str, path: str) -> LockRequest:
-    """Creating workspace ``name`` at ``path``: the workspace and its tree, exclusive.
+def workspace_create_request(config: Config, vm: VMRow, name: str) -> LockRequest:
+    """Creating workspace ``name`` on ``vm``: the workspace and its tree at the default path, exclusive.
 
     The workspace is locked by name before its row exists, so two creates
     of one name refuse each other.
     """
-    return LockRequest(exclusive=(workspace_entity(vm, name), tree_entity(vm, path)))
+    from agentworks.workspaces.backends.vm import default_workspace_path
+
+    return LockRequest(
+        exclusive=(workspace_entity(vm.name, name), tree_entity(vm.name, default_workspace_path(config, name)))
+    )
 
 
 def workspace_request(workspace: WorkspaceRow, *more: Entity) -> LockRequest:
@@ -63,12 +67,11 @@ def workspace_delete_request(db: Database, workspace: WorkspaceRow, stored_path:
     """Deleting ``workspace``: it, each of its sessions and the consoles holding them, and its tree, all exclusive.
 
     ``stored_path`` is the workspace's normalized stored path, or ``None``
-    when it names no one directory. The tree is locked only when there is
-    one and the VM row still exists, since only then are its files removed.
+    when it names no one directory, whose tree is then not locked.
     """
     sessions = db.list_sessions(workspace_name=workspace.name)
     tree: tuple[Entity, ...] = ()
-    if stored_path is not None and db.get_vm(workspace.vm_name) is not None:
+    if stored_path is not None:
         tree = (tree_entity(workspace.vm_name, stored_path),)
     return workspace_request(
         workspace,
@@ -94,9 +97,7 @@ def workspace_copy_requests(
     so it cannot be deleted, rehomed or repaired mid-copy while its sessions
     keep running. Both on one VM make one request.
     """
-    from agentworks.workspaces.backends.vm import default_workspace_path
-
-    created = workspace_create_request(destination_vm.name, name, default_workspace_path(config, name))
+    created = workspace_create_request(config, destination_vm, name)
     source_tree = tree_entity(source.vm_name, source.workspace_path)
     if source.vm_name == destination_vm.name:
         return {
