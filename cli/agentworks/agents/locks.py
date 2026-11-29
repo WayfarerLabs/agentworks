@@ -64,13 +64,19 @@ def agent_reinit_request(db: Database, agent: AgentRow) -> LockRequest:
 def grant_request(
     db: Database, vm: VMRow, agent: AgentRow, workspace_names: Sequence[str], *, every: bool
 ) -> LockRequest:
-    """A grant or revoke: the account and each named workspace, or with ``every`` each workspace on the VM, shared.
+    """A grant or revoke: each named workspace shared, or with ``every`` each workspace on the VM; and the account.
 
-    Each named workspace is locked by name, whether or not it exists. The
-    account is held shared even with no workspace, so an agent delete
-    refuses it. Two grants or revokes of one agent and workspace run
-    together, and may leave a mismatch ``workspace repair`` fixes.
+    Each named workspace is locked by name, whether or not it exists. A
+    named grant or revoke holds the account shared, even with no workspace,
+    so an agent delete refuses it; two of them for one agent and workspace
+    run together, and may leave a mismatch ``workspace repair`` fixes. With
+    ``every`` the account is exclusive, since the grant-all flag it writes
+    is the account's state and repair, which follows grant rows, cannot
+    restore it.
     """
+    account = agent_account_entity(agent)
     names = tuple(ws.name for ws in db.list_workspaces(vm_name=vm.name)) if every else tuple(workspace_names)
     workspaces = tuple(workspace_entity(vm.name, name) for name in names)
-    return LockRequest(shared=(agent_account_entity(agent), *workspaces))
+    if every:
+        return LockRequest(exclusive=(account,), shared=workspaces)
+    return LockRequest(shared=(account, *workspaces))

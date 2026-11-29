@@ -64,7 +64,16 @@ def test_a_bulk_grant_or_revoke_holds_every_workspace_on_the_vm(db: Database) ->
 
 def test_a_grant_and_a_revoke_of_one_agent_and_workspace_run_together(db: Database) -> None:
     vm, agent = _seed(db, "a")
-    _run_together(db, grant_request(db, vm, agent, ["a"], every=False), grant_request(db, vm, agent, [], every=True))
+    named = grant_request(db, vm, agent, ["a"], every=False)
+    _run_together(db, named, named)
+
+
+def test_a_bulk_grant_or_revoke_holds_the_account_exclusive(db: Database) -> None:
+    """The grant-all flag is the account's state, which repair cannot restore, so bulk writers refuse each other."""
+    vm, agent = _seed(db, "a")
+    bulk = grant_request(db, vm, agent, [], every=True)
+    _refuse_each_other(db, bulk, bulk)
+    _refuse_each_other(db, bulk, grant_request(db, vm, agent, ["a"], every=False))
 
 
 def test_a_grant_refuses_and_is_refused_by_a_delete_or_repair_of_its_workspace(db: Database) -> None:

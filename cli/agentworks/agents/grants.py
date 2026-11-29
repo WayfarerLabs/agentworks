@@ -74,9 +74,9 @@ def grant_workspaces(
     just-in-time values seed the boundary resolver), and the
     held-active span covers the group-membership SSH work. The
     empty-request and unknown-agent validations stay pre-gate: they
-    fail with zero prompts and zero VM starts. The lock set (the account
-    and each named workspace, or with ``grant_all`` every workspace on the
-    VM, all shared) is probed before the gate and taken after it and its
+    fail with zero prompts and zero VM starts. The lock set (each named
+    workspace and the account, shared, or with ``grant_all`` every workspace
+    on the VM shared and the account exclusive) is probed before the gate and taken after it and its
     secrets; the agent row, and with ``grant_all`` the VM's workspaces, are
     read again under it.
     """
