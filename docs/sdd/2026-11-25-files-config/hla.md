@@ -69,11 +69,11 @@ set of its own and reuse the comparison and the warning.
 
 Each entry has exactly one content form:
 
-| Form     | Content                                                          | Content kind | Recorded reference        |
-| -------- | ---------------------------------------------------------------- | ------------ | ------------------------- |
-| `text`   | literal text, with no interpolation                              | `plaintext`  | SHA-256 of the text       |
-| `secret` | a declared secret, resolved through the configured sources       | `secret`     | the secret's name         |
-| `source` | a workstation file or a Git reference, as agent artifacts accept | `source`     | the source and its digest |
+| Form     | Content                                                          | Content kind | Recorded reference  |
+| -------- | ---------------------------------------------------------------- | ------------ | ------------------- |
+| `text`   | literal text, with no interpolation                              | `plaintext`  | SHA-256 of the text |
+| `secret` | a declared secret, resolved through the configured sources       | `secret`     | the secret's name   |
+| `source` | a workstation file or a Git reference, as agent artifacts accept | `source`     | the source          |
 
 A `secret` entry is a graph edge like an `env` secret (`env_references`), so it auto-declares, and
 the command registers it by name with the resolver that resolves the scope's setup secrets.
@@ -125,10 +125,10 @@ anything that might use the files (R2):
 The step:
 
 1. **Observes each path** on the guest in one read-only request. A path with a symbolic link on any
-   component is refused, so a path's physical location is its spelling. The same request resolves
-   the few roots a VM path must stay out of (the homes, the workspaces root, each workspace and the
-   Agentworks trees) to their physical paths, and a VM path at or beneath one is refused. Nothing is
-   written if any path fails.
+   component is refused. The same request identifies every other scope's root on the VM (the homes,
+   the workspaces root, each workspace and the Agentworks trees) by device and inode, and a path
+   whose way passes through one is refused, so neither a nested workspace, a link nor a bind mount
+   puts one file in two scopes. Nothing is written if any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
@@ -152,14 +152,18 @@ recovery steps, and it exits non-zero.
 
 Harness setup chooses its paths only while it runs, so the files step, which runs first, hands it
 the scope's paths as reserved: writing a native settings or MCP document over one fails that
-integration's setup, and artifact publication neither adopts, publishes nor removes one, dropping
-any it owns from its own record instead. A collision is therefore caught on the first create; in the
-other order, the files step meets an existing unrecorded file and refuses it unless it already holds
-the declared content (R4). One path never has two Agentworks owners. Plugin contents the native CLIs
-place inside a tool home are not guarded.
+integration's setup, and artifact publication never adopts or publishes one. A path the scope's
+artifact record already owns is handed over when the files step adopts it, in the same checkpoint
+under the same lock, so the hand-off holds even in `workspace repair`, which runs no harness setup.
+A collision is therefore caught on the first create; in the other order, the files step meets an
+existing unrecorded file and refuses it unless it already holds the declared content (R4). One path
+never has two Agentworks owners. Plugin contents the native CLIs place inside a tool home are not
+guarded.
 
 Workspace files are also excluded from Git through owned `info/exclude` pairs when the workspace has
-a clone, reusing `reconcile_workspace_excludes` with a files origin.
+a clone, reusing `reconcile_workspace_excludes` with a files origin, before anything is written. A
+secret file is written only once Git itself reports its path untracked and ignored; otherwise it is
+refused.
 
 `workspace repair` today resolves its live template under its lock for git identity, and no secret.
 It now resolves the template before its gate and passes the files' secret names to the gate, so
@@ -174,9 +178,19 @@ log or command line. The applied set records only its name, never a digest: a di
 low-entropy secret is a fingerprint, and ownership needs only the path. Adoption compares the
 observed file with the resolved value in memory, so it needs no recorded digest either.
 
-A secret file never leaves its scope: `vm backup` and `workspace copy`, which archive a workspace's
-tree off the VM, exclude every recorded secret file. A tree restored from a backup lacks them until
-the workspace's next repair writes them; a copy declares no files, so files never apply to it.
+A secret file never leaves its scope. Account and VM places are never archived off the VM, and a VM
+secret beneath `/etc/skel`, which every new account copies, is refused at load. A workspace's tree
+leaves the VM in three ways, each covered:
+
+- **Archives.** `vm backup` and `workspace copy` exclude every recorded secret file and the file
+  program's temporary files, and hold the workspace's lock shared from reading its record until the
+  archive is packed. A workspace secret entry is recorded before its file is written, so even a
+  failed write is covered. A tree restored from a backup lacks the secret files until the
+  workspace's next repair writes them.
+- **Rehome.** The secret files move with the workspace, and rehome removes them from the old
+  directory it keeps.
+- **Copies.** A copy carries none of the source's secret files; what its own repair applies is
+  whatever its template binding resolves to.
 
 Declaring a secret file is the operator's choice to hold that secret at rest on the VM, for the life
 of its scope. A new ADR amends ADR 0013: its decision stands for `env`, and secret files are an
@@ -188,9 +202,8 @@ explicit, declared exception, with the reasons and the protections above. The sa
 A new applied-state key, `files`, valid for VM, agent and workspace owners. The VM's slice carries
 the `vm` and `admin` components, as its other slices do. Its payload lists, per entry: the
 destination, the fixed mode it was written with, the declaring layer (template or instance spec) and
-the content reference from the declaration table; and, per component, the parent directories
-applications created. Like every applied slice it is evidence: absent means never applied, and owner
-deletion removes it with the owner.
+the content reference from the declaration table. Like every applied slice it is evidence: absent
+means never applied, and owner deletion removes it with the owner.
 
 The comparison is kind-neutral: two mappings from key to a hashable reference, giving added, changed
 and removed keys. `files` supplies both from the resolved template and from the slice; `env` would
@@ -231,7 +244,11 @@ acquiring, each setup already re-checks its row, its layers (template bindings a
 and its lock request. Files add:
 
 - **The applied set** is read only under the lock.
-- **The VM's forbidden roots** are built from the workspace rows read under the lock.
+- **The forbidden roots**, every other scope's root, are built from the rows read under the lock.
+- **`workspace repair`** re-checks its stored template binding and overlay, as `session create`
+  does, since it now prepares files from them.
+- **`vm backup`** holds each workspace it archives shared, so a repair cannot publish a secret file
+  between reading the record and packing; `workspace copy` already holds its source shared.
 
 A config or manifest file edited while the command prompts is not re-checked: the command applies
 what it read, as every command does, and describe then shows the edit as pending (R9).
