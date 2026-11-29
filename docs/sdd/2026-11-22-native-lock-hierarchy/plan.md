@@ -75,7 +75,7 @@ single guard.
 The operator ruled on 2026-11-29 to simplify before locking, after a proportionality review found
 the core right-sized and three pieces built past "preventing the major collisions".
 
-- [ ] Record the operator's amendment of R5 in the FRD.
+- [x] Record the operator's amendment of R5 in the FRD.
 - [x] Path locks: build each workspace path's lock chain on the workstation from its stored path,
       and retire the guest walk and its second walk under the lock set.
 - [x] Holder records: a record carrying the holder's process ID, checked for liveness on refusal on
