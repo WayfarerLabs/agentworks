@@ -127,14 +127,16 @@ and `LockFileEx` with and without `LOCKFILE_EXCLUSIVE_LOCK` on Windows (through 
 ### Files
 
 The vm level keeps today's file, path and byte: `.<db name>.native-locks/<sha256(vm)>`, one byte at
-offset 0 on Windows. An older `agw` still running during an upgrade takes that byte exclusive, which
-conflicts with every new holder's shared or exclusive lock on it, so old and new processes still
-exclude each other correctly, with the old one simply being coarser. Entities below the VM get files
-in a directory beside it, `<h(vm)>.d/<kind>-<h(name)>`, where `h` is the first 16 hex characters of
-the SHA-256 digest: short enough that lock paths fit Windows' default 260-character limit, and safe,
-since a collision only makes two entities contend on one file (a spurious refusal), or two VMs share
-a holders directory (a refusal may name the other VM's holder), never two holders of one entity.
-Files are created on first use and never unlinked, for the reason today's docstring gives.
+offset 0 on Windows. A 0.19 `agw` still running during an upgrade takes that byte exclusive, which
+conflicts with every new holder's shared or exclusive lock on it, so 0.19 and new processes still
+exclude each other correctly, with the old one simply being coarser. A 0.20.0 or 0.20.1 process,
+whose files below the vm had longer names, meets a later one only at the vm file. Entities below the
+VM get files in a directory beside it, `<h(vm)>.d/<kind>-<h(name)>`, where `h` is the first 16 hex
+characters of the SHA-256 digest: short enough that lock paths fit Windows' default 260-character
+limit, and safe, since a collision only makes two entities contend on one file (a spurious refusal),
+or two VMs share a holders directory (a refusal may name the other VM's holder), never two holders
+of one entity. Files are created on first use and never unlinked, for the reason today's docstring
+gives.
 
 Entities are keyed by kind and name within the VM, as the VM is keyed by name today. Creating an
 entity locks its name before it exists, which also refuses two creates of the same name at once.

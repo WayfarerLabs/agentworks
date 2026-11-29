@@ -697,9 +697,10 @@ at or below it), while operations in unrelated workspaces, agents and sessions o
 together. A refused command fails at once, naming the operation that holds the lock, the entity it
 holds and for how long, for example
 ``Error: session/build on VM 'dev' is blocked: `agw workspace rehome` has held workspace/api for 3m12s``;
-retry when that operation finishes. An `agw` older than 0.20 still running during an upgrade locks
-the whole VM and is reported without a name. A 0.20.0 or 0.20.1 `agw` shares only the VM-wide lock
-with this release, so let its commands finish before upgrading.
+retry when that operation finishes. A 0.19 `agw` still running during an upgrade locks the whole VM
+for each change it makes and is reported without a name. A 0.20.0 or 0.20.1 `agw` has only the
+VM-wide lock in common with this release, so the two can change the same workspace, account or
+session at once: let its commands finish before upgrading.
 
 Commands ask their confirmations and resolve their secrets before locking, then read again under the
 lock what they showed or used and refuse, asking you to run the command again, when it changed.

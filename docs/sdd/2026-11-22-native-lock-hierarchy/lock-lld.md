@@ -297,6 +297,11 @@ because it is the ancestor of everything. So:
   older process running one of them is not excluded from anything a new process does, as it is not
   excluded from anything today; PR 1's guards protect only processes running PR 1 or later.
 
+Releases after 0.20.1 renamed the files below the vm file (#986), so a 0.20.0 or 0.20.1 process and
+a later one meet only at the vm file. Both hold it shared for most commands, so the two can hold the
+same entity below it at once; the upgrade guide tells operators to let 0.20.0 and 0.20.1 commands
+finish before upgrading.
+
 On POSIX this is `flock` on the same inode: the path derivation (`database_path.resolve()`, the
 directory name, `sha256(vm name)`) is kept exactly. On Windows the old code calls
 `msvcrt.locking(fd, LK_NBLCK, 1)` after `seek(0)` (`locking.py:60`, `:84`); the CRT's `_locking`

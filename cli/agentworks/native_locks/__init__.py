@@ -60,9 +60,9 @@ hold of their own set before step 4, and take their final sets, which may
 prompt, only once every family is prepared. The orchestration README
 describes them.
 
-The vm level keeps the file and byte every release since v0.19.0 locks, so
-a release before 0.20, which locks the vm exclusive for every operation, and
-this one exclude each other. The files below the vm level were renamed after
+The vm level keeps the file and byte every release since v0.19.0 locks.
+0.19 locks it exclusive for each native mutation, so a 0.19 process and this
+one exclude each other. The files below the vm level were renamed after
 0.20.1, so a 0.20.0 or 0.20.1 process contends with this one only at the vm
 level. The OS releases every lock when its holder exits or crashes.
 """
