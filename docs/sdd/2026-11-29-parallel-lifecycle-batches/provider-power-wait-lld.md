@@ -44,8 +44,8 @@ concrete wait paths sharing classification, not a provider framework or a new ta
 ## Timeout and interruption contract
 
 The power wait retains a nominal polling timeout, not a strict end-to-end wall-clock return bound.
-An in-flight refresh can exceed the polling budget. The bundled SDK's generated power operation does
-not offer an interruptible refresh handle; its cancellation callback does not cancel the power
+An in-flight refresh can exceed the polling budget. The bundled SDK's generated power operation
+offers no handle to interrupt a running refresh; its cancellation callback does not cancel the power
 action. A joined waiter thread would add machinery without making that request cancelable.
 
 The accepted ownership guarantee is that this helper creates no escaped SDK waiter thread. It is not

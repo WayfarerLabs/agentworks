@@ -169,8 +169,10 @@ it is not a transaction that rolls those effects back.
 The operator's latest ruling leaves #936 investigation-only if its cause cannot be established; that
 does not block this effort. Prioritize session start/restart here, then deliver the remaining
 approved batching scope before #777. Analysis may overlap. Native-lock simplification PR #993 is
-merged: consume its public request API without editing its FRD or requiring removed grant kinds. PRs
-#988 and #987 already delivered the DB write-transaction and Windows-path fixes.
+merged: consume its public request API without editing its FRD or requiring removed grant kinds. The
+merged prerequisites include
+[write transactions](https://github.com/WayfarerLabs/agentworks/pull/988) and
+[Windows lock paths](https://github.com/WayfarerLabs/agentworks/pull/987).
 
 Use one design review vehicle first, then complete command slices only if the implementation diff is
 too broad for one review. Every slice must provide a complete working operator surface with matching
