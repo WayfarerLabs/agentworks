@@ -110,6 +110,7 @@ def test_a_record_whose_process_has_exited_yields_to_a_running_holder(database: 
         json.dumps(record_payload("workspace/w", "exclusive", acquired=10**400, pid=os.getpid())).encode(),
         json.dumps(record_payload("workspace/w", "exclusive", acquired=time.time(), pid=0)).encode(),
         json.dumps(record_payload("workspace/w", "exclusive", acquired=time.time(), pid=-1)).encode(),
+        json.dumps(record_payload("workspace/w", "exclusive", acquired=time.time(), pid=2**31)).encode(),
         b"[" * 100_000 + b"]" * 100_000,
         b" " * (records_module.RECORD_MAX_BYTES + 1),
     ],
@@ -120,6 +121,7 @@ def test_a_record_whose_process_has_exited_yields_to_a_running_holder(database: 
         "overflowing-acquired",
         "zero-pid",
         "negative-pid",
+        "huge-pid",
         "deeply-nested",
         "oversized",
     ],
@@ -131,6 +133,16 @@ def test_a_record_a_reader_cannot_trust_is_skipped_and_kept(database: Path, cont
     assert untrusted.exists()
     assert error.holder is not None
     assert error.holder.command == ("agw",)
+
+
+def test_a_refusal_sweeps_every_record_whose_process_has_exited(database: Path) -> None:
+    unrelated = fake_record(
+        database, record_payload("workspace/x", "exclusive", acquired=time.time(), pid=exited_pid()), name="b1" * 8
+    )
+    with native_locks(database, EXCLUSIVE_W):
+        _refusal(database, EXCLUSIVE_W)
+        assert not unrelated.exists()
+        assert len(records(database)) == 1
 
 
 def test_records_that_do_not_conflict_are_ignored(database: Path) -> None:

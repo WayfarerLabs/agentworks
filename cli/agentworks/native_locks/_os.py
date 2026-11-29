@@ -148,10 +148,13 @@ else:
         fcntl.flock(fd, fcntl.LOCK_UN)
 
     def process_alive(pid: int) -> bool:
-        """Whether process ``pid`` exists: signal 0 checks without sending, and another user's process refuses it."""
+        """Whether process ``pid`` exists: signal 0 checks without sending, and another user's process refuses it.
+
+        A ``pid`` no process can have (one ``os.kill`` cannot take) is gone.
+        """
         try:
             os.kill(pid, 0)
-        except ProcessLookupError:
+        except (ProcessLookupError, OverflowError, ValueError):
             return False
         except PermissionError:
             return True

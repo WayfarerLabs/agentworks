@@ -31,10 +31,15 @@ def test_an_exited_process_is_not_alive() -> None:
     assert not process_alive(exited_pid())
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals another user's process with a permission error")
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a POSIX user that may not signal PID 1")
 def test_a_process_this_user_may_not_signal_is_alive() -> None:
-    # PID 1 (init or launchd) refuses signals from an unprivileged user, and root may signal it.
+    # PID 1 (init or launchd) refuses signals from an unprivileged user.
     assert process_alive(1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill takes a C int on POSIX")
+def test_a_process_id_no_process_can_have_is_gone() -> None:
+    assert not process_alive(2**40)
 
 
 # -- Windows' calls, behind a stand-in kernel32 -----------------------------
