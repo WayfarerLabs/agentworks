@@ -328,14 +328,18 @@ to the uid and gid the step compares against. `Files.observe(paths, roots, eleva
 since its output carries digests.
 
 A link on any component, the root included, is refused: the file program would refuse that path at
-its first write (`execution/file_program.py:13-15`). Containment is checked by identity, not by
-spelling: the request stats each forbidden root, following links on the root itself and skipping a
-missing one, and records its device and inode; the walk records the device and inode of each
-directory it passes below the scope's root; a key whose way passes through a forbidden root's
-identity is refused, naming that root. A link or a bind mount, such as the bind-mounted workspace
-storage the sample config describes (`cli/agentworks/sample-config.toml:79`), shares its target's
-identity, so neither can alias one scope's place into another's. A workspace adds `<root>/.git` to
-the batch to learn whether it has a clone.
+its first write (`execution/file_program.py:13-15`). Containment is checked by spelling and by
+identity, and either match refuses the key, naming the root. By spelling: a key at or beneath a
+forbidden root's path (`_inside`, `artifacts/native/layout.py:148-150`, moving to
+`execution/files.py` as `is_beneath`). This covers a root that is missing, such as a workspace
+directory awaiting repair, whose place the step would otherwise create, since `write_if` creates
+missing parents (`execution/file_program.py:291-292`). By identity: the request stats each existing
+forbidden root, following links on the root itself, and the walk records the device and inode of
+each directory it passes below the scope's root; a key whose way passes through a root's identity is
+refused. A link to a root, or a bind mount of one, such as the bind-mounted workspace storage the
+sample config describes (`cli/agentworks/sample-config.toml:79`), shares the root's identity and is
+caught. A bind mount of a directory beneath a root, elsewhere, is not. A workspace adds
+`<root>/.git` to the batch to learn whether it has a clone.
 
 ## 8. Ownership and removal
 
@@ -361,9 +365,12 @@ filled by `apply_vm_setup`, `apply_agent_setup` and `apply_workspace_setup`
 
 A path can already belong to the scope's artifact record, as when the operator moves an artifact to
 a `files` entry with the same content. When the files step adopts such a path it removes it from the
-artifact record in the same checkpoint, under the same lock, so the hand-off holds whether or not
-harness setup runs afterwards, as it does not in `workspace repair`. One path never has two
-Agentworks owners, and neither owner's retirement deletes the other's file.
+artifact record, through the native setup codec, in the same atomic `replace_applied_slices` call as
+its own checkpoint (`db/instance_state.py:533-540`), under the same lock; dispatch re-reads its
+record after the files step (`harness_setup/dispatch.py:149`), so the hand-off is never written back
+stale. The hand-off holds whether or not harness setup runs afterwards, as it does not in
+`workspace repair`. One path never has two Agentworks owners, and neither owner's retirement deletes
+the other's file.
 
 Since files run before harness setup in every operation, this catches a collision on the first
 create. In the other order, harness setup having written the path in an earlier operation, the files
@@ -396,8 +403,11 @@ write leaves (`execution/file_program.py:252-260`):
   secret or a moved Git reference) is refused, naming the path, and removing it clears the refusal;
 - a new plaintext, account or VM file whose entry was removed from the declaration before the next
   application is never observed again and stays on the VM;
-- a workspace secret entry, recorded before its write, is in the record whatever the write did: the
-  next application writes or removes it, and describe reports it current meanwhile;
+- a workspace secret entry is recorded before its write; when the write is refused (a conflict,
+  because someone else created the file since it was observed, or a denial) the step removes the
+  entry from the record again, so Agentworks never claims a file it did not write. Only a failure
+  whose outcome is unknown, such as a dropped connection, leaves the entry recorded: the next
+  application then treats the path as its own, and describe reports it current meanwhile;
 - a rewritten entry still carrying its old reference compares as changed and is rewritten, and a
   removed one still recorded is observed `absent` and dropped.
 
@@ -434,9 +444,10 @@ plaintext file, problems warn and leave it applied (`:172`).
 
 A secret file needs Git's own answer. A tracked path is one a local exclude cannot hide (the helper
 skips it, `:204-207`), and a rule elsewhere can re-include an excluded path. So before writing any
-secret file, the step asks Git in the clone, in one request, whether each secret path is tracked
-(`git ls-files --error-unmatch`) and whether it is ignored (`git check-ignore`), and refuses a path
-that is tracked, not ignored, or could not be checked, naming it, before any write.
+secret file, the step asks Git in the clone, as the admin who owns it (Git refuses a clone another
+user owns), in one request, which secret paths are tracked (`git ls-files -z -- <paths>`) and which
+are ignored (`git check-ignore -z -- <paths>`), and refuses a path that is tracked, not ignored, or
+could not be checked, naming it, before any write.
 
 Workspace delete and rehome treat these claims as artifact claims, beside
 `workspaces/manager/delete.py:256` and `workspaces/manager/rehome.py:315` (`prior_workspace`,
@@ -457,7 +468,9 @@ they archive and every temporary file the file program names (`.agentworks-tmp-`
 the archive is packed, so a repair cannot publish a secret between the two:
 
 - `vm backup` takes no workspace lock today (`vms/backup.py:81`); it gains each archived workspace,
-  shared, refused at once while a repair or other change holds one (R3). Its
+  shared, after its gate, so no lock is held while a secret source prompts. A workspace lock also
+  holds the VM shared (`native_locks/__init__.py:12`), so backup is refused at once, naming the
+  holder, while a repair, a `vm reinit` or another change holds either (R11). Its
   `tar ... -C / -- <members>` (`vms/backup.py:306-309`), each member the workspace path without its
   leading slash, gains `--wildcards --exclude=<member>/*.agentworks-tmp-*`, then
   `--anchored --no-wildcards` and one `--exclude=<member>/<key>` per recorded secret file, before
@@ -473,8 +486,9 @@ backup leaves them absent and its next `workspace repair` writes them again.
 **Rehome.** `workspace rehome` copies the tree with `rsync` or `cp -a` and by default keeps the old
 directory (`workspaces/manager/rehome.py:259-262`, `:328-336`). The secret files move with the
 workspace; once the row is rebound, rehome removes each recorded secret file from the retained old
-tree, conditional on the digest observed there, and warns naming any it could not remove. With
-`--remove-old` the old tree goes whole.
+tree, conditional on the digest observed there, and warns naming any it could not remove. A crash
+between the rebind and that removal leaves them in the old tree with no warning; the ADR names this,
+and removing the old directory clears it. With `--remove-old` the old tree goes whole.
 
 **Copies.** A copy excludes the source's recorded secret files. What its own next repair applies is
 whatever its template binding (`workspaces/manager/copy.py:320`) resolves to. The new ADR states
@@ -572,7 +586,9 @@ its bytes, CRLF included, kept. `observe`'s local tests skip on Windows, as the 
   tables (`:48-182`, `:256-272`), and the repair section's "not full template convergence" and
   "never ... deletes workspace contents" (`:258-260`) qualified, since repair now applies files and
   removes undeclared ones.
-- `cli/README.md:295-360`: a `files` subsection beside `env`.
+- `cli/README.md:295-360`: a `files` subsection beside `env`, and the README's `vm backup` and
+  `workspace rehome` entries: backup holds each archived workspace and excludes secret files, and
+  rehome removes secret files from the old directory it keeps.
 - `cli/agentworks/guide/guide-content/templating.md`, where `env` is taught: `files`, noting that
   `text` is literal and takes no `${agw:...}` references, that modes are fixed by scope, and that a
   matching file already at a declared path is adopted and removed with its declaration.
