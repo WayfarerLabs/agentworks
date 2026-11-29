@@ -296,9 +296,10 @@ class Database:
 
         Outside ``transaction()`` and ``snapshot()`` every write method commits
         before it returns, so the driver's implicit transaction is open there
-        only when a write raised first. Its changes never committed, and the
-        transaction must neither be adopted by the next block nor keep that
-        write's stale read view.
+        only when a write raised first. Its changes never committed, and a
+        write that failed after taking the database lock still holds it.
+        Adopting it would make the next block skip ``BEGIN IMMEDIATE`` or, for a
+        snapshot, never end its read view.
         """
         if self._conn.in_transaction:
             self._conn.rollback()

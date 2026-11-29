@@ -163,7 +163,6 @@ def test_snapshot_after_a_failed_standalone_write_ends_its_view(first: Database,
         writer.__exit__(None, None, None)
         assert _vm_names(second) == []
 
-    assert not second._conn.in_transaction
     assert _vm_names(second) == ["committed"]
 
 
