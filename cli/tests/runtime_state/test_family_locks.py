@@ -346,7 +346,7 @@ def test_vm_reconcile_holds_the_vm_shared_unless_it_stops_the_vm(
     def under_the_final_sets(invocation):
         # An unrelated workspace create on the VM, probed while the reconcile holds its final set.
         try:
-            probe_locks(db.path, workspace_create_request(db, db.get_vm("box"), "unrelated"))
+            probe_locks(db.path, workspace_create_request(config, db.get_vm("box"), "unrelated"))
             beside.append(True)
         except NativeLockBusyError:
             beside.append(False)

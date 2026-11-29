@@ -26,9 +26,8 @@ not harness setup, so it moves out of `harness_setup` and its names stop saying 
 | `_entities.py` | `LockMode`, `EntityKind`, `Entity`, the entity constructors, ancestor closure and `LockRequest`                                                                                                                                                                                                                                                                                         |
 | `_sets.py`     | `NativeLockSet`, `native_locks`, `probe_locks`, `NativeLockBusyError` and the prompt check                                                                                                                                                                                                                                                                                              |
 | `_files.py`    | lock-file and record paths for a database and VM                                                                                                                                                                                                                                                                                                                                        |
-| `_os.py`       | the platform calls: open, try-lock shared or exclusive, unlock                                                                                                                                                                                                                                                                                                                          |
+| `_os.py`       | the platform calls: open, try-lock shared or exclusive, unlock, and whether a process is running                                                                                                                                                                                                                                                                                        |
 | `_records.py`  | holder records, `operation_label` and the holder lookup a refusal uses                                                                                                                                                                                                                                                                                                                  |
-| `path_walk.py` | the guest lookup walk: a plain-stdlib program and `walk_paths`, returning each stored path's directories, followed links and final path                                                                                                                                                                                                                                                 |
 | `rows.py`      | entity builders from database rows (`session_entity_for(db, row)` and the like) and the VM-level requests (`vm_exclusive`, `admission`); each owner's request builders live with its domain (`agents/locks.py`, `workspaces/locks.py`, `sessions/manager/_intent.py`, `console_request` in `sessions/multi_console/_helpers.py`), so a command and its step-7 rebuild build one request |
 
 ### Entities
@@ -38,9 +37,7 @@ class EntityKind(StrEnum):  # declaration order is the global lock order
     VM = "vm"
     WORKSPACE = "workspace"
     ACCOUNT = "account"
-    GRANT_ALL = "grant-all"
     PATH = "path"
-    GRANT = "grant"
     SESSION = "session"
     CONSOLE = "console"
 
@@ -54,55 +51,74 @@ class Entity:
 ```
 
 Identity is `(vm, kind, name)`. Entities are built only through constructors, and `__post_init__`
-enforces the tree: a vm has no parents and its name equals `vm`; a workspace, account, grant-all or
-console has the vm among its parents; a path's parent is the path of its parent directory, or the vm
-for a top-level directory; a session's parents are exactly one workspace and one account; a grant's
-are one workspace and one account; a console's are the vm and its member sessions; every parent
-belongs to the same vm.
+enforces the tree: a vm has no parents and its name equals `vm`; a workspace, account or console has
+the vm among its parents; a path's parent is the path of its parent directory, or the vm for a
+top-level directory; a session's parents are exactly one workspace and one account; a console's are
+the vm and its member sessions; every parent belongs to the same vm.
 
-| Constructor                                  | Display key                                                                      | Notes                                              |
-| -------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `vm_entity(vm)`                              | `vm/<vm>`                                                                        | the existing vm file                               |
-| `workspace_entity(vm, name)`                 | `workspace/<name>`                                                               |                                                    |
-| `account_entity(vm, linux_user)`             | `account/<linux user>`                                                           | `AgentRow.linux_user` or `VMRow.admin_username`    |
-| `grant_all_entity(vm)`                       | `grant-all/<vm>`                                                                 | the VM's set of grant-all agents                   |
-| `path_entity(vm, resolved_path)`             | `path/<resolved absolute path without its leading slash>`, such as `path/data/b` | one directory tree on the VM, by its resolved path |
-| `grant_entity(workspace, account)`           | `grant/<workspace>+<account>`                                                    | one account's membership in one workspace group    |
-| `session_entity(name, workspace=, account=)` | `session/<name>`                                                                 |                                                    |
-| `console_entity(vm, name, members=)`         | `console/<name>`                                                                 | members are session entities                       |
+| Constructor                                  | Display key                                                                        | Notes                                                |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `vm_entity(vm)`                              | `vm/<vm>`                                                                          | the existing vm file                                 |
+| `workspace_entity(vm, name)`                 | `workspace/<name>`                                                                 |                                                      |
+| `account_entity(vm, linux_user)`             | `account/<linux user>`                                                             | `AgentRow.linux_user` or `VMRow.admin_username`      |
+| `path_entity(vm, path)`                      | `path/<normalized absolute path without its leading slash>`, such as `path/data/b` | one directory tree on the VM, by its normalized path |
+| `session_entity(name, workspace=, account=)` | `session/<name>`                                                                   |                                                      |
+| `console_entity(vm, name, members=)`         | `console/<name>`                                                                   | members are session entities                         |
 
 Accounts are keyed by Linux user rather than agent name because the account is the thing on the VM
 (`agents/manager/_common.py:109` derives `agt-<name>` at create; legacy rows keep their stored
 user), and the admin and every agent are distinct users on one VM, so no key collides.
 
-`grant-all` names a set no other entity owns. A grant-all agent must hold a grant for every
-workspace on its VM (`agents/grants.py:296`). Workspace create reads the set of grant-all agents
-(`workspaces/realize.py:209`), and agent create with `--grant-all-workspaces`, grant `--all` and
-revoke `--all` change that set and then read the set of workspaces (`agents/realize.py:225-230`,
-`agents/grants.py:104-110`, `:176-185`). Without an entity for that set, a workspace create and a
-grant-all agent create on one VM could each miss the other. Readers hold `grant-all` shared, writers
-exclusive.
+An agent's membership in a workspace's group has no entity. Adding one can create the group
+(`ensure_group`'s `groupadd -f`, reached from `add_to_workspace_group` and `join_workspace_group` in
+`agents/grants.py`), which must not happen beside that workspace's delete, so every operation that
+can create a group holds that workspace at least shared; joining a group without creating it
+(`add_existing_group_member`) needs no hold, and removing one tolerates a missing group or account.
+A workspace row already gone fails the removal with its typed error, so the caller keeps its own row
+and a rerun finishes. [Memberships, section 4](#rows-that-need-more-than-a-line) gives each
+operation's share and the races this admits.
 
-A `path` entity names a directory on the VM by a physical absolute path the guest reports, so path
-locks follow the same two-mode rule as everything else. Every name comes from the guest's lookup
-walk ([Workspace paths, section 4](#rows-that-need-more-than-a-line)), never from workstation
-normalization, which is unsafe across links and refuses the `..` that stored legacy paths keep on
-purpose (`workspaces/guest.py:51-70`). An operation that creates, fills, removes or recursively
-reads a workspace directory tree takes the walk's final path exclusive (for a delete, the entry it
-removes) and every directory the walk looked a name up in shared: every directory the kernel
-consults to reach the tree, including those reached between symbolic-link expansions, so moving any
-of them is refused while the operation runs. Each symbolic link the walk follows is also taken
-shared at its own entry (its directory joined with its name), so an unlink-only delete of that link,
-which takes the entry exclusive, is refused while the operation runs. A path entity's parent is the
-path of its parent directory (its string prefix), or the vm for a top-level directory, so the tree
-also adds each locked directory's prefixes shared. `/` is excluded: every path operation would hold
-it shared and none can hold it exclusive (a workspace path of `/` is refused at config validation),
-so it would never decide anything. Because a path's prefixes are its ancestors, the `(kind, name)`
-order still takes them first. Two operations on disjoint trees share only shared directories and
-proceed together; an operation inside a tree holds the tree's root shared, so an operation removing,
-filling or recursively reading that root (which holds it exclusive) is refused, and the reverse. An
-in-flight target is covered by its own exclusive lock until its operation ends; no pending record is
-needed.
+A `path` entity names a directory on the VM by its absolute path as stored, normalized on the
+workstation (`tree_entity` in `workspaces/locks.py`): `stored_workspace_path` drops empty and `.`
+components, then `posixpath.normpath` collapses `..` lexically. Nothing on the guest is consulted,
+so the request is complete at step 1 and the probe covers it. An operation that creates, fills,
+removes or recursively reads a workspace directory tree takes its path exclusive. A path entity's
+parent is the path of its parent directory (its string prefix), or the vm for a top-level directory,
+so the request holds each prefix shared. `/` is excluded: every path operation would hold it shared
+and none can hold it exclusive, so a path that normalizes to `/` is refused with `StateError` (a
+workspace path of `/` is also refused at config validation). Because a path's prefixes are its
+ancestors, the `(kind, name)` order still takes them first. Two operations on disjoint trees share
+only shared directories and proceed together; an operation inside a tree holds the tree's root
+shared, so an operation removing, filling or recursively reading that root (which holds it
+exclusive) is refused, and the reverse. An in-flight target is covered by its own exclusive lock
+until its operation ends; no pending record is needed. Paths compare as spelled, so a symbolic link
+that makes two spellings one directory makes two unrelated entities, and a `..` after a link names
+the lexical parent, not the physical one; FRD R5 accepts that race.
+
+A guest command keeps a stored path's `..` components (`stored_workspace_path`), so the kernel
+resolves `/a/b/../ws` through `/a/b` although the tree locked is `/a/ws`. Such a path's operation
+also holds shared each directory a `..` climbs out of, named the same way (`lookup_entities` in
+`workspaces/locks.py`: `/a/b` here), so removing or moving that directory meanwhile, which would
+leave the stored path naming nothing while its tree remains and let a delete drop the row of a tree
+it never removed, is refused. Only rows an earlier release stored as typed have such a path:
+workspace create and copy store the default path, whose `paths.vm_workspaces` refuses a `..`
+component at config validation, and rehome refuses one in its target. The guest operands stay as
+stored rather than taking the normalized spelling, since behind a symbolic link that would name, and
+could delete, a different directory.
+
+Lexical names also let a below-root spelling that reaches `/` through a symbolic link (`/srv/front`
+or `/srv/front/..` with `front` a link to `/`) pass the refusal of `/` above, so copy and rehome
+refuse a source the guest resolves to `/`, inside a request each already makes. Copy's source
+archive (`archive_tree` in `workspaces/guest.py`) enters the directory with `cd -P`, exits
+`RESOLVES_TO_ROOT_STATUS` when that directory is `/` by device and inode (`[ . -ef / ]`; bash as
+`/bin/sh` spells some of them `//` in `pwd -P`), and only then archives `.`, so the directory
+checked is the one read. Rehome's path checks (`_refuse_unusable_paths`) refuse a source that
+resolves to `/`, and its overlap check counts `/` as containing every path. Create, copy's
+destination, `session create --new-workspace` and rehome's target refuse an occupied target
+(`path_occupied`), and a path whose final entry is absent never resolves to `/`. Delete removes only
+the terminal entry: a final link is removed, not followed, and GNU `rm` refuses a final `..` and, by
+default (`--preserve-root`), `/` itself, so nothing it removes resolves to `/`. Repair takes no tree
+lock and has no such refusal yet (#999).
 
 ### Modes and requests
 
@@ -136,9 +152,9 @@ refuses anything below, and unrelated subtrees share only shared ancestors.
 ### Order
 
 Entities sort by `(kind order, name)` with the kind order of `EntityKind`. Every parent kind
-precedes its children's kinds (vm before all; workspace and account before grant and session;
-session before console), so an acquisition always takes ancestors before descendants and a refusal
-at a parent touches nothing below it. Sets on several VMs are acquired in VM name order, as
+precedes its children's kinds (vm before all; workspace and account before session; session before
+console), so an acquisition always takes ancestors before descendants and a refusal at a parent
+touches nothing below it. Sets on several VMs are acquired in VM name order, as
 `runtime_state/_selection.py:98` does today.
 
 The order also means two contending acquisitions cannot both be refused. If A is refused at `a`
@@ -173,21 +189,20 @@ class NativeLockSet:
   made before locking ([section 4](#rules)), and a runtime family's retry may drop targets, never
   add one ([Runtime families](#runtime-families)).
 - **Probe**: the same acquisition released at once, writing no record, over every entity of the
-  request except `path` entities, whose names exist only after the guest resolves them (step 5) and
-  which join the request at acquisition. It lets a command fail on a conflict before it prompts or
-  boots; it decides nothing, since the real acquisition follows.
+  request. It lets a command fail on a conflict before it prompts or boots; it decides nothing,
+  since the real acquisition follows.
 - **Require** (nested reuse, replacing today's `held=`): a nested operation states the request for
   what it changes and calls `held.require(request, database_path=db.path)` with its own
   `Database.path`; the set compares it resolved, and the request's VM, with its own, as
   `harness_setup/locking.py:45-48` does today, and checks it is still active. It then checks
   coverage: an entity is covered in mode `m` when the set holds it in mode `m` or stronger, or when
   the set holds the vm exclusive (nothing else can hold anything on the VM then). An exclusive on
-  any other ancestor does not cover: a grant or session has two parents, and exclusive on one says
-  nothing about the other. That is how `vm create` and `vm reinit` cover the VM facet's setup and
-  the admin account's setup under the vm exclusive. Coverage compares keys and modes, never parents,
-  so a nested console delete after a session's membership cascade still matches. Missing coverage
-  raises `StateError`, an interior contract. A nested operation never opens a second handle on an
-  entity its caller holds: within one process two handles conflict on both platforms.
+  any other ancestor does not cover: a session has two parents, and exclusive on one says nothing
+  about the other. That is how `vm create` and `vm reinit` cover the VM facet's setup and the admin
+  account's setup under the vm exclusive. Coverage compares keys and modes, never parents, so a
+  nested console delete after a session's membership cascade still matches. Missing coverage raises
+  `StateError`, an interior contract. A nested operation never opens a second handle on an entity
+  its caller holds: within one process two handles conflict on both platforms.
 - There is no upgrade: neither `flock` conversion (documented as non-atomic, `flock(2)`) nor
   `LockFileEx` (which cannot lock exclusive over its own shared range) upgrades safely, so each
   request names the strongest mode it will need.
@@ -208,11 +223,9 @@ for people.
     <h(vm)>.d/                                 0700
         workspace-<h(name)>
         account-<h(linux user)>
-        grant-all
-        grant-<h(workspace + "\0" + account)>
         session-<h(name)>
         console-<h(name)>
-        path-<h(resolved path)>
+        path-<h(normalized path)>
         holders/<16 hex>.json                  holder records
 ```
 
@@ -281,6 +294,12 @@ ERROR_LOCK_VIOLATION = 33
   available system resources" (LockFileEx documentation).
 - Both modes lock the same one-byte range at offset 0, the byte today's code locks.
 
+Whether a holder record's process is running (section 3): on POSIX `os.kill(pid, 0)`, where
+`ProcessLookupError` means it is gone and `PermissionError` (another user's process) that it runs;
+on Windows, where `os.kill(pid, 0)` sends the process a Ctrl+C, `OpenProcess` with
+`PROCESS_QUERY_LIMITED_INFORMATION` and `GetExitCodeProcess` compared with `STILL_ACTIVE` (259), a
+handle refused with `ERROR_ACCESS_DENIED` counting as running and any other refusal as gone.
+
 ### Interlock with an older agw
 
 Every release that has the lock (it is unchanged since v0.19.0, commit be88ad65e) takes the vm file
@@ -322,7 +341,7 @@ after a short delay, which the tests tolerate by polling for a bounded few secon
 opened non-inheritable (Python's default, PEP 446) and agw starts subprocesses with `close_fds`, so
 a surviving child such as an `ssh` process cannot keep a lock alive; the implementation must not
 pass these descriptors to children or `fork` without `exec`. A crashed holder leaves its holder
-record behind; [Stale records](#stale-records) removes it.
+record behind, whose process is gone; [Stale records](#stale-records) removes it.
 
 ### Why nothing deadlocks
 
@@ -331,11 +350,7 @@ nothing cannot be part of a wait cycle. The only bounded waits the design touche
 sections that acquire no native lock while held: the SSH config rebuild mutex
 ([section 5](#ssh-config-rebuild)), shadow-utils' own `lckpwdf`, dpkg's lock and the guest file
 program's lock (`execution/file_program.py:41-45`), each around one command or one file operation
-and each with a deadline. The holder's waiting lock on its own new record (section 3) is one more:
-the only other process that can hold that lock is a reader probing liveness, which holds it across a
-stat and at most an unlink, takes nothing else meanwhile, and loses it if it dies. The wait is still
-bounded at 1 s, after which the set runs without a record and its refusals fall back to the generic
-message.
+and each with a deadline. Holder records take no lock.
 
 ### Why not an existing lock
 
@@ -374,11 +389,10 @@ sanctioned acquisitions below):
 1. **Read**: the database reads that build the whole request. Target choosers that pick the entity
    belong here (session create's plan prompts, `sessions/manager/_create_plan.py:175`, `:349`,
    `:404`; copy's destination chooser, `workspaces/manager/_common.py:117`).
-2. **Probe** the request (`probe_locks`), without its `path` entities, which join at step 6: a
-   conflict fails here, naming its holder, before any prompt or boot. A command whose first
-   acquisition follows its read with no prompt or boot in between (`vm start` and `stop`, whose
-   brief intent set comes first, and `console remove-sessions`) has nothing to protect and skips the
-   probe.
+2. **Probe** the request (`probe_locks`): a conflict fails here, naming its holder, before any
+   prompt or boot. A command whose first acquisition follows its read with no prompt or boot in
+   between (`vm start` and `stop`, whose brief intent set comes first, and
+   `console remove-sessions`) has nothing to protect and skips the probe.
 3. **Confirm early**: the confirmations that today precede the gate (`workspace delete`,
    `workspaces/manager/delete.py:101`; `agent delete`, `agents/manager/lifecycle.py:324`;
    `vm delete`, `vms/manager/power.py:213`).
@@ -618,49 +632,38 @@ One JSON file per held set, `<h(vm)>.d/holders/<16 hex>.json`, mode 0600, its na
 `("agw",)`. The CLI layer sets it, never the service layer: one group class shared by the Typer apps
 (`cli/_app.py:17` and the apps in `cli/commands/`) overrides Click's `resolve_command` to append
 each resolved command name, so the label is the command path and contains no argument or option
-values. `acquired` is wall-clock acquisition time; `pid` is for diagnosis by hand only, and no
-refusal reads it, so `HolderInfo` does not carry it.
+values. `acquired` is wall-clock acquisition time; `pid` is the holder's process, which a refusal
+checks for liveness, and `HolderInfo` does not carry it.
 
 ### Write and remove
 
-- After acquisition succeeds, the holder creates the file with `O_CREAT | O_EXCL`, takes an
-  exclusive lock on it (POSIX `flock`; Windows `LockFileEx` exclusive at offset `1 << 62`, past the
-  content, so readers can still read it), and writes the JSON. It takes that lock waiting, since a
-  reader's liveness probe holds the record for an instant, bounded at 1 s (past that, the set runs
-  without a record). On POSIX it then checks the file is still linked (`os.fstat(fd).st_nlink`): a
-  reader that probed between the create and the lock found it free and removed it, so the holder
-  creates a fresh one. On Windows a reader cannot remove a file the holder has open. The handle and
-  its lock live as long as the set.
-- On release the holder retires the record first: it unlocks, closes and unlinks it, and only then
-  releases its first entity. A refusal during the handoff finds no record and prints the generic
-  message, never a former holder. On Windows the unlink can fail while a reader has the file open;
-  the failure is ignored, and the next reader finds the record unlocked and removes it.
+- After acquisition succeeds, the holder creates the file with `O_CREAT | O_EXCL`, mode 0600, and
+  writes the JSON. It takes no lock on it.
+- On release the holder removes the record first, and only then releases its first entity. A refusal
+  during the handoff finds no record and prints the generic message, never a former holder. On
+  Windows the removal fails while a reader has the file open; the failure is ignored, and the record
+  stays until a reader finds its process gone.
 
 ### Stale records
 
-A record is live exactly while its own lock is held, which the OS releases when the holder dies. A
-reader tests liveness by trying a shared lock on the record without waiting (same offset on
-Windows). Records are input from another process, so a reader reads at most `RECORD_MAX_BYTES` (1
-MiB) of one and skips a locked record that is larger or does not parse: a reader raced the holder's
-write, or the content is not a record this release wrote (nesting past the parser's recursion limit
-and an `acquired` that is not a finite number included). A record the platform will not open, lock
-or read (`ENOLCK`, say) counts as no record and is left in place. If the reader gets the lock, the
-holder is gone, or has created the file and not yet locked it:
+A record is live while its process runs ([Platform calls](#platform-calls)). A crashed holder's
+record outlives it, and the OS has released its locks, so a reader removes every record it parses
+whose process is gone, conflicting or not, and passes over it; crashed holders' records do not pile
+up. Records are input from another process, so a reader reads at most `RECORD_MAX_BYTES` (1 MiB) of
+one and skips, leaving in place, a record that is larger, unreadable or does not parse: a reader
+raced the holder's write, or the content is not a record this release wrote (nesting past the
+parser's recursion limit, an `acquired` that is not a finite number, and a `pid` that is not a
+positive integer below 2^31, the bound of `os.kill`'s C `int` and of Windows' DWORD without
+aliasing, included).
 
-- On POSIX the reader unlinks the record while still holding its shared lock, then unlocks and
-  closes. A holder waiting to lock that file gets the lock only after the unlink, so its link check
-  always sees the removal and recreates the record; there is no gap in which a live holder's record
-  can vanish unnoticed.
-- On Windows the reader unlocks and closes, then deletes. A live holder still has the file open
-  (Python opens without `FILE_SHARE_DELETE`), so the delete fails and is ignored; only a dead
-  holder's record can be removed.
-
-No pid is probed, so a reused pid cannot make a dead holder look alive.
+A process ID the OS has given to an unrelated process makes a crashed holder's record look live, so
+the refusal names an operation that has finished. That mislabel is accepted: the record only words
+the message, and the entity locks still decide.
 
 ### Naming the holder
 
-On a refusal at entity `e` in mode `m`, the refused process lists the VM's `holders/`, drops stale
-and malformed records, keeps those listing `e` in a mode that conflicts with `m`, and names the one
+On a refusal at entity `e` in mode `m`, the refused process lists the VM's `holders/`, keeps the
+records listing `e` in a mode that conflicts with `m` whose process is running, and names the one
 acquired earliest. The record is advisory: the OS lock already decided, so a missing record only
 falls back to the generic message.
 
@@ -682,11 +685,11 @@ primitive does not know; the subject and the holder already tell the operator wh
 
 Argument or option values, secret names or values, environment, hostnames, prompt answers, or
 anything else read from the operator, beyond its entity keys. The keys are entity names already in
-the database beside it, and the resolved paths of `path` entities, which a refusal needs to name the
-tree it is waiting for. Those paths are allowed because of where records live: the lock directory is
-created 0700 (`harness_setup/locking.py:53`) beside the operator's database in their own config
-directory (`db/__init__.py:88`), so only that OS user can read a record, and that user chose the
-paths. The only fields are the ones above.
+the database beside it, and the normalized paths of `path` entities, which a refusal needs to name
+the tree it is waiting for. Those paths are allowed because of where records live: the lock
+directory is created 0700 (`harness_setup/locking.py:53`) beside the operator's database in their
+own config directory (`db/__init__.py:88`), so only that OS user can read a record, and that user
+chose the paths. The only fields are the ones above.
 
 ## 4. Lock sets per command
 
@@ -702,12 +705,12 @@ paths. The only fields are the ones above.
   for workspaces, agents or consoles, which have none today.
 - **Read, lock, re-check.** Each acquisition takes its whole request, built from a step-1 read (a
   runtime family's retry may drop targets, never add one): the dependents an operation will change
-  (an agent's sessions, grants and consoles; a workspace's; the grant-all agents a workspace create
-  will grant) are all in it, and all of it is read before any native change. After acquiring, the
-  operation re-reads its rows and rebuilds its request from them; if a row it read changed, or the
-  rebuilt request names any other entity or mode than the one it holds (a dependent, grant or member
-  that came or went, and with it the session count an agent or workspace delete confirmed), it
-  refuses with `StateConflictError` before any native change.
+  (an agent's sessions and consoles; a workspace's; the workspaces whose memberships an agent reinit
+  or a bulk grant adds) are all in it, and all of it is read before any native change. After
+  acquiring, the operation re-reads its rows and rebuilds its request from them; if a row it read
+  changed, or the rebuilt request names any other entity or mode than the one it holds (a dependent,
+  workspace or member that came or went, and with it the session count an agent or workspace delete
+  confirmed), it refuses with `StateConflictError` before any native change.
 - **Lists are rewritten from what the final set shows.** A command that changes a console's lists
   (its members, their order, a member's shells) resolves only the secrets of what it adds at step 5,
   then reads the lists, derives positions and indexes, and writes them at step 8 under the console
@@ -740,9 +743,8 @@ recorded pids change under ordinary use):
 | agent row                  | presence, `vm_name`, `linux_user`, `grant_all`; agent reinit adds `template` and the desired overlay digest it saved                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | session row                | `session_uuid`, `workspace_name`, `agent_name`, `mode`; runtime families add `desired_runtime_state` against the intent they recorded, the desired overlay digest (`db.instance_state.get_desired_overlay`) they built from, and each launch definition's inputs (the session's template binding, its workspace's placement, its agent's account and their layer inputs); session create also refuses a session env secret step 5 did not resolve                                                                                                                                                                                                                                                                                                 |
 | console row and membership | presence, `vm_name`, `admin_shell`, the ordered member session names; a command that rewrites the list from the read under the set (`add-sessions`, `add-shell`) compares only the console row, and compares each session it adds by its session row's fields; console start, restart and stop compare the console row with their first read under their brief intent set before writing, then the console row and intent their brief intent write left, not a read under the final set, and their members through the lock request; `restore-session` adds the workspace its panes start in, by the workspace row's fields; `console create`, `add-sessions`, `add-shell` and `restore-session` also refuse a pane secret step 5 did not resolve |
-| the lock request           | every entity and mode of the request, ancestors included, against the request rebuilt from what the command reads under the set (`recheck.require_request_unchanged`), so any dependent the request was built from that came or went refuses: a deleted agent's or workspace's sessions, grants and the consoles holding its sessions; the grant-all agents a workspace create grants; the workspaces a grant-all writer grants or revokes; a console's members, which are its parents. `add-sessions` and `add-shell` build their request as they acquire, so for them it refuses only a membership change between building and holding it                                                                                                       |
+| the lock request           | every entity and mode of the request, ancestors included, against the request rebuilt from what the command reads under the set (`recheck.require_request_unchanged`), so any dependent the request was built from that came or went refuses: a deleted agent's or workspace's sessions and the consoles holding them; the workspaces a bulk grant or revoke holds; the workspaces an agent reinit replays; a console's members, which are its parents. `add-sessions` and `add-shell` build their request as they acquire, so for them it refuses only a membership change between building and holding it                                                                                                                                       |
 | layer inputs               | the template bindings and desired overlay record of the VM, and of the workspace and agent where given (`recheck.layer_inputs`; the VM's record carries its vm and admin layers), recorded when a command prepares from them before its final set: agent create and reinit and workspace create for their setup inputs, session create for its graph, its pending owners' setup and its existing workspace and agent, and the runtime families for each launch definition                                                                                                                                                                                                                                                                         |
-| path entities              | the lookup walk's recorded directories and final path for each stored path, walked again on the guest                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | guest probes               | the outcome of each probe the command re-runs: rehome's not-stopped sessions, source directory, unoccupied target and overlap; session delete's status and access checks; a runtime family's target status. `console add-sessions` and `add-shell` instead re-observe the console's tmux presence under the lock and sync to what they find, since nothing prepared before the lock (secrets, members, positions) depends on it                                                                                                                                                                                                                                                                                                                   |
 
 The runtime families refuse a target on any change to its launch definition's inputs because the
@@ -757,48 +759,117 @@ X is taken exclusive; every ancestor of an X entity is taken shared and not list
 shared entities. A console's ancestors are the vm and its member sessions with their workspaces and
 accounts. Gate says whether the command needs the VM running and so runs step 4.
 
-| Command                                                                                           | X                                                                                                                                                                            | S                                                   | Gate                                          |
-| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------- |
-| `vm create` (by name), `start`, `stop`, `delete`, `recover`, `set-desired-state`                  | vm                                                                                                                                                                           |                                                     | no                                            |
-| `vm reinit`, `rekey`                                                                              | vm                                                                                                                                                                           |                                                     | yes                                           |
-| `vm import-host-keys`                                                                             | vm, per VM                                                                                                                                                                   |                                                     | no                                            |
-| `vm confirm-release`                                                                              | vm                                                                                                                                                                           |                                                     | yes                                           |
-| `vm reconcile`                                                                                    | each session and console on the VM, per family; the vm when its own target is stopped                                                                                        |                                                     | per family, from intent                       |
-| access and observe commands                                                                       | none: admission only                                                                                                                                                         | vm                                                  | yes                                           |
-| `agent create`                                                                                    | account; with `--grant-all-workspaces` also grant-all and a grant per workspace on the VM                                                                                    |                                                     | yes                                           |
-| `agent reinit`                                                                                    | account, a grant per recorded grant it replays (`agents/manager/lifecycle.py:783`)                                                                                           |                                                     | yes                                           |
-| `agent delete`                                                                                    | account, each of its sessions, grants and consoles holding them; grant-all when the agent is grant-all                                                                       |                                                     | yes                                           |
-| `agent grant-workspaces`, `revoke-workspaces`                                                     | a grant per named workspace; `--all`: grant-all and a grant for every workspace on the VM, for both commands                                                                 | account (always, even with no workspace)            | yes                                           |
-| `workspace create`                                                                                | workspace, path(target), grant(workspace, admin), grant(workspace, agent) per grant-all agent                                                                                | grant-all                                           | yes                                           |
-| `workspace delete`                                                                                | workspace, path(its stored path, when it removes the files), each of its sessions, grants and consoles holding them                                                          |                                                     | yes                                           |
-| `workspace repair`                                                                                | workspace, grant(workspace, admin), a grant per agent holding one on it                                                                                                      |                                                     | yes                                           |
-| `workspace rehome`                                                                                | workspace, path(target), path(source)                                                                                                                                        |                                                     | yes                                           |
-| `workspace copy`                                                                                  | destination VM: workspace, path(target), grant(workspace, admin), grant per grant-all agent; source VM: path(source)                                                         | destination: grant-all; source VM: source workspace | yes, both VMs                                 |
-| `session create`                                                                                  | session; grant(workspace, agent) in agent mode; `--new-workspace` adds workspace, path(target), grant(workspace, admin) and the grant-all grants; `--new-agent` adds account | `--new-workspace`: grant-all                        | yes                                           |
-| `session start`, `restart`, `reconcile`                                                           | each selected session, per family                                                                                                                                            |                                                     | yes (reconcile: unless its targets only stop) |
-| `session stop`                                                                                    | each selected session, per family                                                                                                                                            |                                                     | no                                            |
-| `session set-desired-state`                                                                       | session                                                                                                                                                                      |                                                     | no                                            |
-| `session delete`                                                                                  | session; grant(workspace, agent) in agent mode; each console holding it                                                                                                      |                                                     | yes                                           |
-| `console create`, `start`, `restart`, `restore-session`                                           | console                                                                                                                                                                      |                                                     | yes                                           |
-| `console reconcile`                                                                               | console                                                                                                                                                                      |                                                     | unless it only stops                          |
-| `console stop`, `set-desired-state`, `delete`, `remove-sessions`, `reorder-sessions`, `add-shell` | console                                                                                                                                                                      |                                                     | no                                            |
-| `console add-sessions`                                                                            | console                                                                                                                                                                      | each added session                                  | no                                            |
-| `vm describe`, `vm verify-connection`, `vm logs`, every `describe` and `list`                     | none                                                                                                                                                                         |                                                     | no                                            |
+| Command                                                                                           | X                                                                                                               | S                                                                                                                        | Gate                                          |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `vm create` (by name), `start`, `stop`, `delete`, `recover`, `set-desired-state`                  | vm                                                                                                              |                                                                                                                          | no                                            |
+| `vm reinit`, `rekey`                                                                              | vm                                                                                                              |                                                                                                                          | yes                                           |
+| `vm import-host-keys`                                                                             | vm, per VM                                                                                                      |                                                                                                                          | no                                            |
+| `vm confirm-release`                                                                              | vm                                                                                                              |                                                                                                                          | yes                                           |
+| `vm reconcile`                                                                                    | each session and console on the VM, per family; the vm when its own target is stopped                           |                                                                                                                          | per family, from intent                       |
+| access and observe commands                                                                       | none: admission only                                                                                            | vm                                                                                                                       | yes                                           |
+| `agent create`                                                                                    | account                                                                                                         | with `--grant-all-workspaces`, every workspace on the VM                                                                 | yes                                           |
+| `agent reinit`                                                                                    | account                                                                                                         | each workspace whose membership it replays (`agents/manager/lifecycle.py:880`)                                           | yes                                           |
+| `agent delete`                                                                                    | account, each of its sessions and the consoles holding them                                                     |                                                                                                                          | yes                                           |
+| `agent grant-workspaces`, `revoke-workspaces`                                                     | none; `--all`: account                                                                                          | account (always, even with no workspace) and each named workspace; `--all`: every workspace on the VM, for both commands | yes                                           |
+| `workspace create`                                                                                | workspace, path(target)                                                                                         |                                                                                                                          | yes                                           |
+| `workspace delete`                                                                                | workspace, path(its stored path, when it removes the files), each of its sessions and the consoles holding them |                                                                                                                          | yes                                           |
+| `workspace repair`                                                                                | workspace                                                                                                       |                                                                                                                          | yes                                           |
+| `workspace rehome`                                                                                | workspace, path(target), path(source)                                                                           |                                                                                                                          | yes                                           |
+| `workspace copy`                                                                                  | destination VM: workspace, path(target); source VM: path(source)                                                | source VM: source workspace                                                                                              | yes, both VMs                                 |
+| `session create`                                                                                  | session; `--new-workspace` adds workspace and path(target); `--new-agent` adds account                          |                                                                                                                          | yes                                           |
+| `session start`, `restart`, `reconcile`                                                           | each selected session, per family                                                                               |                                                                                                                          | yes (reconcile: unless its targets only stop) |
+| `session stop`                                                                                    | each selected session, per family                                                                               |                                                                                                                          | no                                            |
+| `session set-desired-state`                                                                       | session                                                                                                         |                                                                                                                          | no                                            |
+| `session delete`                                                                                  | session; each console holding it                                                                                |                                                                                                                          | yes                                           |
+| `console create`, `start`, `restart`, `restore-session`                                           | console                                                                                                         |                                                                                                                          | yes                                           |
+| `console reconcile`                                                                               | console                                                                                                         |                                                                                                                          | unless it only stops                          |
+| `console stop`, `set-desired-state`, `delete`, `remove-sessions`, `reorder-sessions`, `add-shell` | console                                                                                                         |                                                                                                                          | no                                            |
+| `console add-sessions`                                                                            | console                                                                                                         | each added session                                                                                                       | no                                            |
+| `vm describe`, `vm verify-connection`, `vm logs`, every `describe` and `list`                     | none                                                                                                            |                                                                                                                          | no                                            |
 
 ### Rows that need more than a line
 
-**Grant-all.** Workspace create (and copy's destination, and `session create --new-workspace`) reads
-the grant-all agents at step 1, requests a grant for each, and re-reads them under its shared
-`grant-all`; agent create with grant-all and grant or revoke `--all` read the workspaces at step 1
-and re-read them under their exclusive `grant-all`, which no concurrent workspace create can hold.
-Both sides therefore finish their reads before any native change.
+**Memberships.** An agent's membership in a workspace's group has no entity. Adding one runs
+`groupadd -f` before `usermod -aG` (`add_to_workspace_group`), so beside that workspace's delete it
+could recreate the group the delete removed, with the agent in it, which nothing would ever fix.
+Every operation that adds memberships therefore holds those workspaces at least shared: grant (each
+named workspace, or every workspace on the VM with `--all`), agent create with
+`--grant-all-workspaces` (every workspace on the VM), agent reinit (each workspace whose membership
+it replays from its grant rows), session create (its workspace, a parent of its session), and
+workspace create, copy and repair (their own, exclusive). The one exception is a workspace created
+after the operation took its set, below: its group is joined with `usermod -aG` alone, never
+created. Revoke holds what grant holds. A named grant or revoke holds the account shared, even when
+the VM has no workspace, so an agent delete refuses it; with `--all` it holds the account exclusive,
+since the grant-all flag it writes is the account's state, which repair, following grant rows,
+cannot restore, so two bulk writers of one agent refuse each other. Removing a membership needs no
+workspace: `usermod -r -G` counts a missing user or group as removed, and a workspace row already
+gone fails agent delete with its row kept, so a rerun finishes it. Workspace delete and repair hold
+no account, since a membership change of an agent being deleted fails or is undone by `userdel -r`.
+Nor do workspace create and copy, whose grant-all pass (`materialize_grant_all_agents`) therefore
+cannot trust the grant-all agents it listed: for each, it reads the agent again and inserts the
+grant row in one transaction, only while the agent is still grant-all on this VM
+(`_insert_grant_if_grant_all`), then adds the membership as the Linux user that read found. An agent
+deleted, recreated without the flag or on another VM, or whose flag a `revoke --all` cleared, is
+skipped and gets no grant. A refused insert rolls its transaction back, so the pass never leaves the
+database write-locked, and is reported as an agent not added. A membership add that fails or is
+cancelled after the row committed keeps the row and warns: the agent was just read to be due the
+grant, a row with no membership grants no access, and `workspace repair` adds the membership a grant
+row lacks (its step 6, `to_add` in `workspaces/manager/repair.py`). The pass deletes nothing: the
+table has no uniqueness constraint (#1000), so an agent create or `grant --all` beside the workspace
+create can record the same grant in a row of its own, and SQLite reuses a deleted row's id, so an
+agent deleted and recreated meanwhile can hold the same relationship at the same id; neither says
+whose row it is. An agent deleted meanwhile takes the row with it by its cascade. A cancelled insert
+either rolled back or committed such a grant.
 
-**Bulk grant and revoke.** Both `--all` forms lock a grant for every workspace on the VM, not only
-the pairs already granted, and hold the account shared even when the VM has no workspace. Revoke's
-database delete is account-wide (`db/database.py:773`) while its native cleanup visits only the
-workspaces it snapshotted (`agents/grants.py:176`); locking only the granted pairs would let a named
-grant of another workspace add its membership and row in between, and the delete would then remove
-the row and leave the membership. With every pair locked, that grant is refused.
+Agent create with `--grant-all-workspaces` and `grant --all` hold the workspaces they read at step 1
+but grant every workspace they read after writing the agent's row or flag (`grant_every_workspace`),
+which is what makes the second race below safe. A workspace in that read but not in the set was
+created after the set was taken and can be deleted at any moment, so the pass only joins its group
+(`join_workspace_group`, through `add_existing_group_member`'s `usermod -aG`), which cannot recreate
+a group its delete removed, and skips the workspace when the group is already gone. `usermod`
+reports a missing user and a missing group alike, so the pass asks `getent passwd` (`user_exists`)
+which it was; a missing user, which the held account means nothing else will recreate, fails the
+command with a hint to reinit the agent, as it does for a workspace in the set. Workspace create,
+copy and `session create --new-workspace` create the group before they insert the workspace row
+(`create_vm_workspace` in `workspaces/backends/vm.py`, copy's `_unpack`), and workspace delete
+removes the group before the row (`workspaces/manager/delete.py`), so a group missing while the row
+exists is a delete in progress, never a create. The pass then writes the grant row in a transaction
+that requires the workspace row still on this VM with the group it joined, so a grant never lands
+for a workspace deleted meanwhile or binds a replacement of the same name on another VM; a
+membership it added for a workspace deleted meanwhile is in a group that delete's `groupdel`
+removes. Agent create re-checks no workspace list under its set, since a workspace that appears
+after its probe is granted by one side either way. Agent reinit does compare the workspaces it
+replays, and replays a grant row its set does not cover, written after it compared by a workspace
+create's grant-all pass, the same way: its group is only joined, and a group already gone is
+skipped.
+
+This admits races, each repaired by `workspace repair` or by running the same command again:
+
+- Two changes of one agent's membership in one workspace run together: a grant and a revoke, or
+  either beside a session create or delete for that agent and workspace (the session holds the
+  workspace and account shared). Each reads whether another grant row remains and then changes the
+  membership and its row (`grant_workspaces` and `revoke_workspaces` in `agents/grants.py`, the
+  implicit grant in `sessions/manager/_create_roll.py`, `delete_session`'s membership removal in
+  `sessions/manager/_delete.py`), so they can leave a member with no grant row or a grant row with
+  no membership. `workspace repair` reconciles the group with the rows (its step 6). A session whose
+  membership another command removed before it launched needs a restart once repaired.
+- A workspace create (or copy, or `session create --new-workspace`) beside an agent create with
+  `--grant-all-workspaces` or a `grant --all`: each writes its own row before it reads the other's
+  (`realize_workspace` and copy's `_unpack` insert the workspace row, then
+  `materialize_grant_all_agents` reads the grant-all agents; `realize_agent` inserts the agent row
+  and `grant_workspaces` sets the flag, then each reads the workspaces). SQLite serializes the
+  commits, so at least one of them reads the other's row and grants the pair; both granting is
+  idempotent (`usermod -aG`, `INSERT OR IGNORE`).
+- A workspace create beside a `revoke --all`: revoke clears and commits the agent's flag before it
+  lists the agent's grants (`revoke_workspaces`), and the new workspace's grant-all pass reads the
+  flag in the transaction that inserts its row, so either the pass sees the flag cleared and grants
+  nothing, or its row is in the list and is revoked. The pass adds the membership after its row
+  commits, so that add can land after the revoke removed the membership and the row, leaving a
+  member with no grant row, which `workspace repair` removes.
+- An agent-side grant-all pass beside a repair of a workspace created after the pass took its set:
+  the pass joins the group before it writes the grant row, so the repair, running between the two,
+  can remove the membership it finds without a row, leaving a grant row with no membership, which
+  the next `workspace repair` restores.
 
 **Workspace copy across two VMs.** One set per VM, probed and acquired in VM name order, one set
 when both are the same VM. The source workspace is held shared so it cannot be deleted, rehomed or
@@ -806,12 +877,13 @@ repaired mid-copy; sessions in it keep running. Copy's destination chooser (`_re
 `workspaces/manager/_common.py:117`, reached from `copy.py:140`) is step 1.
 
 **Session delete.** In agent mode it may remove the implicit grant and the group membership
-(`sessions/manager/_queries.py:253-262`), so it holds that grant exclusive, which refuses a
-concurrent `session create` for the same pair and a `revoke-workspaces` of it. When that grant is
-the agent's last on the workspace, the membership is removed before the session and grant rows are
-deleted ([Account files](#account-files)). Removing a console member changes the console, so it
-holds each console holding the session exclusive, with the console's other members shared, and its
-step-7 rebuild refuses when a console gained or lost the session meanwhile. Its confirmation
+(`delete_session` in `sessions/manager/_delete.py`), under the session's workspace and account
+shared, so a `session create` or `revoke-workspaces` for the same pair runs beside it
+([Memberships](#rows-that-need-more-than-a-line)). When that grant is the agent's last on the
+workspace, the membership is removed before the session and grant rows are deleted
+([Account files](#account-files)). Removing a console member changes the console, so it holds each
+console holding the session exclusive, with the console's other members shared, and its step-7
+rebuild refuses when a console gained or lost the session meanwhile. Its confirmation
 (`_queries.py:227`) is step 5, after its status and access probes. A status that needs a PID repair
 cannot be read before the set; it is left undecided there, and the repair and the decision run under
 the set. The empty-console, workspace and agent follow-on offers run after the set is released, all
@@ -819,15 +891,17 @@ in one shape: the delete each triggers runs its own sequence, whose re-check ref
 workspace or agent is no longer empty. A workspace or agent delete an offer triggers also refuses,
 when it reads its rows at step 1 and again under its set, a workspace whose explicit granters or an
 agent whose sessions or standing grants are no longer what the offer decided on. The step-7 request
-compare alone cannot see this, since a grant's policy can change (a grant-all grant revoked and
-granted again by name) while its grant entity stays the same. The cleanup reports a refused resource
-as kept. `console remove-sessions` offers the same way.
+compare alone cannot see this, since the request names no grant. The cleanup reports a refused
+resource as kept. `console remove-sessions` offers the same way.
 
 **Workspace repair.** Besides restoring the admin's and each granted agent's membership, repair
 removes guest members of the workspace group who hold no grant (`workspaces/manager/repair.py:329`).
-Those have no grant entity to lock, and none is needed: the workspace exclusive refuses every grant
-or revoke on that workspace, since each holds the workspace shared, so nothing can be adding them
-meanwhile.
+It reads the grants under its set, and the workspace exclusive refuses every grant, revoke, session
+create or delete, agent reinit and grant-all agent create on that workspace, since each holds the
+workspace shared, so nothing changes its memberships meanwhile, with one exception: a grant-all
+agent create, `grant --all` or reinit whose set was taken before the workspace was created holds no
+lock on it and joins its group anyway, which can leave a grant row with no membership
+([Memberships](#rows-that-need-more-than-a-line), the last admitted race).
 
 **`vm import-host-keys`.** Today it takes no lock. Each VM's `_import_one`
 (`vms/manager/host_keys.py:126-149`) runs under that VM's `{vm: exclusive}`; a refusal is a new
@@ -840,13 +914,13 @@ still runs.
 
 **Session create.** Plan prompts and graph build are step 1; `require_vm_ssh_boundary` and the gate
 (`sessions/manager/_create.py:413-414`) are step 4; `_preflight_and_resolve` (`:417`) is step 5; one
-acquisition covers the session, grants and any new workspace or account; the existing VM reload
+acquisition covers the session and any new workspace or account; the existing VM reload
 (`_create.py:378-386`) joins step 7. The held set is passed down the create's roll
 (`sessions/manager/_create_roll.py`) to `realize_workspace` and `realize_agent`, which `require` it;
 the session slice runs under it and takes no lock of its own. Rollback runs inside the set:
 `PendingAgentNode.teardown` and `PendingWorkspaceNode.teardown` call `delete_agent` and
 `delete_workspace` (`agents/nodes.py:219`, `workspaces/nodes.py:151`), whose requests name only this
-create's own account or workspace, session and grants, all already in the set, so a rollback is
+create's own account or workspace, its tree and session, all already in the set, so a rollback is
 never refused.
 
 **Workspace rehome.** Step 5 is pure observation: its not-stopped-sessions check observes statuses
@@ -866,63 +940,39 @@ removes the files. A recursive reader takes its source exclusive because a share
 managed move inside it run during the read: a rehome of `/tree` without `--remove-old` copying while
 a child rehome moves `/tree/before` to `/tree/after` with `--remove-old` would copy both names,
 where either serial order copies one. Disjoint trees still proceed together. Each operation also
-takes, shared, every directory and followed link its lookup walk reports ([Entities](#entities)).
+takes every ancestor directory of its trees shared ([Entities](#entities)).
 
-**The lookup walk.** One read-only guest helper, `native_locks.path_walk`, a plain-stdlib program
-run on the path's own VM like the guest file program, serves create, copy (once per VM: the source
-walk on the source VM, the destination walk on the destination VM), rehome and delete. It takes the
-stored paths as `stored_workspace_path` returns them (`workspaces/guest.py:51`), several in one
-call, and resolves each component by component as the kernel does: starting at `/`, it looks each
-name up in the current physical directory and records that directory; a `.` stays, a `..` records
-the current directory, where `..` is looked up, then moves to its parent; a symbolic link has its
-own entry (the current directory joined with its name) recorded as a followed link, is read with
-`readlink`, and its target's components are pushed in front of the rest, and an absolute target
-restarts from `/`; a missing name ends the physical part, and the remaining names are joined
-lexically, so a target not yet created or a directory already gone still resolves. Past 40 link
-expansions (the kernel's limit) it refuses with `StateError`, as the kernel would with `ELOOP`. For
-each path it emits, NUL-separated, every directory and followed link it recorded, then the final
-path. Its output is an external process's, so agw accepts it only when every name is UTF-8, absolute
-and in normal form (no empty, `.` or `..` component), and each list ends in a final path, one per
-stored path asked; anything else refuses with `StateError`. The walk runs at step 5, its names join
-the request at step 6, and it runs again at step 7; any difference in either list refuses with
-`StateConflictError`.
+**Naming the trees.** `workspaces/locks.py` builds each tree's entity on the workstation from the
+path as stored (`tree_entity`), and its request builders (`workspace_create_request`,
+`workspace_delete_request`, `workspace_rehome_request`, `workspace_copy_requests`, and
+`session_create_request` for a new workspace) name every tree at step 1, so the probe covers them,
+and step 7 compares the workspace row's `workspace_path`, which named the tree. Copy builds one
+request per VM, the source tree on the source VM and the target on the destination.
 
-The walk only names the locks; each body keeps operating on the spellings it uses today, with one
-exception. Workspace delete removes the path as `stored_workspace_path` normalizes it rather than
-the row's raw spelling, which it passes to `rm -rf` today (`workspaces/manager/delete.py:256`,
-`workspaces/backends/vm.py:287`): a stored trailing slash would make `rm` follow a final link and
-empty its target, the very removal the next sentences rule out. An operation that uses the referent
-(create, copy, rehome) has the walk follow the final component. Workspace delete only removes the
-terminal entry, so a stored path whose final component is a symbolic link is cleaned up by removing
-the link, never its target; for it the walk resolves every component but the last, names the entry
-itself (the resolved parent joined with the last name) without reading it, and delete locks that
-entry exclusive and the recorded directories shared. A dangling or cyclic final link therefore names
-one entry like any other and never refuses the delete. A final `..` names no entry, so it is walked
-in full. The cases today's delete tolerates keep their behavior: a path already missing walks to its
-lexical remainder, is locked, and its removal is the no-op it is today; a stored path that names no
-one directory (`stored_workspace_path` refusing it, `workspaces/manager/delete.py:66-73`) is not
-touched, so it takes no path lock.
+Each body keeps operating on the spellings it uses today, with one exception. Workspace delete
+removes the path as `stored_workspace_path` normalizes it rather than the row's raw spelling, which
+it passes to `rm -rf` today (`workspaces/manager/delete.py:256`, `workspaces/backends/vm.py:287`): a
+stored trailing slash would make `rm` follow a final link and empty its target. Delete removes only
+the terminal entry, so a stored path whose final component is a symbolic link is cleaned up by
+removing the link, never its target, and a dangling or cyclic final link is locked like any other
+path. A path already missing is locked, and its removal is the no-op it is today; a stored path that
+names no one directory (`stored_workspace_path` refusing it, `workspaces/manager/delete.py:66-73`)
+is not touched, so it takes no path lock.
 
 - The earlier tester case: A's rehome to `/data/B/new` holds `/data/B` shared, and B's rehome needs
   `/data/B` exclusive, so whichever acquires second is refused. Two creates of disjoint paths
   proceed together.
-- A followed link: workspace A stored at `/front/link`, a link to `/physical`, and B at
-  `/front/link/child`. A's delete takes the entry `/front/link` exclusive; B's rehome follows that
-  link, so it takes `/front/link` shared beside `/front` and `/physical`. Whichever acquires second
-  is refused, so B can no longer copy out of `/physical/child` while A removes the link its
-  old-spelling cleanup goes through.
-- Links in the middle: A's stored source `/front/link/a`, with `/front/link -> /middle/bridge` and
-  `/middle/bridge -> /physical`, walks through `/front`, `/middle` and `/physical` to `/physical/a`,
-  following the links `/front/link` and `/middle/bridge`. A holds those three directories and two
-  links shared and `/physical/a` exclusive, so a rehome of `/front` or `/middle`, or a delete of
-  either link, is refused while A runs. Two links (`/c/l1 -> /e`, `/e/d/l2 -> /f`, stored
-  `/c/l1/d/l2/a`) record `/c`, `/e`, `/e/d` and `/f` and the followed links `/c/l1` and `/e/d/l2`; a
-  `..` after a link (`/data/x -> /p/q`, stored `/data/x/../y`) records `/data`, `/p` and `/p/q` and
-  the followed link `/data/x`.
+- A legacy stored path `/home/admin/../srv/ws1` locks `/home/srv/ws1` exclusive and `/home` and
+  `/home/srv` shared, its lexical form, and `/home/admin` shared, the directory its lookup climbs
+  out of.
+- Links are not seen. With `/front/link -> /physical`, workspace A stored at `/front/link` and B at
+  `/physical/child` lock unrelated trees, so A's delete and B's rehome can run together. FRD R5
+  accepts that race: it needs a link that aliases two workspace paths.
 - No overlapping-workspace reads are needed. Any operation that could destroy or read another
-  workspace's tree holds that tree's root or an ancestor exclusive, and any operation working inside
-  it holds the root shared, so the path locks already refuse every concurrent overlap; an idle
-  workspace whose tree is not being changed constrains nothing, exactly as today.
+  workspace's tree by its stored spelling holds that tree's root or an ancestor exclusive, and any
+  operation working inside it holds the root shared, so the path locks refuse every concurrent
+  overlap of spellings; an idle workspace whose tree is not being changed constrains nothing,
+  exactly as today.
 - Nothing about what is allowed changes. A target inside or containing another workspace's tree is
   still accepted, as today, and the exact-target `mkdir` (`:228`) still reserves it.
 
@@ -932,21 +982,21 @@ the two operations do not overlap in time. That is not a locking question, and i
 
 ## 5. Shared state across entities
 
-| State                                    | Mechanism                                                                                                                                                                                                                                                                                                                                                           |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VM account and group files               | shadow-utils' own serialization, below; `ensure_group` made idempotent                                                                                                                                                                                                                                                                                              |
-| an agent's home and mail spool           | today's `userdel -r` under the account's exclusive, after a check that the account's processes stopped; a failed removal keeps the agent's row; a concurrent account edit on the VM waits on shadow's lock and past its 15 s fails as a retryable `CommandFailed` ([Agent account removal](#agent-account-removal))                                                 |
-| `/opt/agentworks/tmux-session.conf`      | already an atomic replace: `deploy_restricted_config` (`sessions/tmux.py:711-722`) writes through `Files.write`, an `O_EXCL` temporary with a fresh name renamed over the file (`execution/file_program.py:298-328`), whose parents tolerate a concurrent `mkdir` (`:126-129`)                                                                                      |
-| socket roots and per-account socket dirs | already convergent: each step of `ensure_agent_socket_root`, `ensure_agent_socket_dir` and `ensure_admin_socket_root` (`tmux.py:456-511`, `:607-632`) is `mkdir -p` or an absolute `chown`/`chmod`, so any interleaving ends in the same state                                                                                                                      |
-| stale socket cleanup                     | `cleanup_stale_sockets` (`tmux.py:546`) runs only from agent create and reinit (`agents/initializer.py:227`, under the account exclusive) and vm create and reinit (`vms/initializer/driver.py:349`, under the vm exclusive); a launch holds its account shared                                                                                                     |
-| workspace group membership               | the grant entity                                                                                                                                                                                                                                                                                                                                                    |
-| the grant-all agents and the workspaces  | the grant-all entity                                                                                                                                                                                                                                                                                                                                                |
-| workspace directory trees                | `path` entities: the walk's final path exclusive and every directory it looked a name up in shared, for whoever creates, fills, removes or recursively reads the tree ([Workspace paths, section 4](#rows-that-need-more-than-a-line)); the exact-target `mkdir` in create (`workspaces/backends/vm.py:127`) and rehome (`rehome.py:228`) still reserves the target |
-| console membership                       | the console entity, with its members as parents                                                                                                                                                                                                                                                                                                                     |
-| the dpkg lock                            | workspace repair's `acl` install (`workspaces/manager/repair.py:158`) gains `-o DPkg::Lock::Timeout=120` inside a 180 s install deadline, as `vms/recovery.py:117-118` uses, since two repairs of different workspaces can now run at once                                                                                                                          |
-| operation logs                           | each log gets a unique name created with an exclusive open ([Operation logs](#operation-logs))                                                                                                                                                                                                                                                                      |
-| operator SSH config                      | the SSH config rebuild mutex ([below](#ssh-config-rebuild))                                                                                                                                                                                                                                                                                                         |
-| host-key store                           | per-VM file written atomically (`execution/trust.py:242-261`) under the vm exclusive                                                                                                                                                                                                                                                                                |
+| State                                    | Mechanism                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VM account and group files               | shadow-utils' own serialization, below; `ensure_group` made idempotent                                                                                                                                                                                                                                                                              |
+| an agent's home and mail spool           | today's `userdel -r` under the account's exclusive, after a check that the account's processes stopped; a failed removal keeps the agent's row; a concurrent account edit on the VM waits on shadow's lock and past its 15 s fails as a retryable `CommandFailed` ([Agent account removal](#agent-account-removal))                                 |
+| `/opt/agentworks/tmux-session.conf`      | already an atomic replace: `deploy_restricted_config` (`sessions/tmux.py:711-722`) writes through `Files.write`, an `O_EXCL` temporary with a fresh name renamed over the file (`execution/file_program.py:298-328`), whose parents tolerate a concurrent `mkdir` (`:126-129`)                                                                      |
+| socket roots and per-account socket dirs | already convergent: each step of `ensure_agent_socket_root`, `ensure_agent_socket_dir` and `ensure_admin_socket_root` (`tmux.py:456-511`, `:607-632`) is `mkdir -p` or an absolute `chown`/`chmod`, so any interleaving ends in the same state                                                                                                      |
+| stale socket cleanup                     | `cleanup_stale_sockets` (`tmux.py:546`) runs only from agent create and reinit (`agents/initializer.py:227`, under the account exclusive) and vm create and reinit (`vms/initializer/driver.py:349`, under the vm exclusive); a launch holds its account shared                                                                                     |
+| workspace group membership               | the workspace held at least shared by whatever adds one, and the account shared by grant and revoke ([Memberships, section 4](#rows-that-need-more-than-a-line)); `workspace repair` reconciles what concurrent changes of one membership leave                                                                                                     |
+| the grant-all agents and the workspaces  | each side writes its row before reading the other's, so at least one grants the pair ([Memberships, section 4](#rows-that-need-more-than-a-line))                                                                                                                                                                                                   |
+| workspace directory trees                | `path` entities: the normalized path exclusive and every ancestor directory shared, for whoever creates, fills, removes or recursively reads the tree ([Workspace paths, section 4](#rows-that-need-more-than-a-line)); the exact-target `mkdir` in create (`workspaces/backends/vm.py:127`) and rehome (`rehome.py:228`) still reserves the target |
+| console membership                       | the console entity, with its members as parents                                                                                                                                                                                                                                                                                                     |
+| the dpkg lock                            | workspace repair's `acl` install (`workspaces/manager/repair.py:158`) gains `-o DPkg::Lock::Timeout=120` inside a 180 s install deadline, as `vms/recovery.py:117-118` uses, since two repairs of different workspaces can now run at once                                                                                                          |
+| operation logs                           | each log gets a unique name created with an exclusive open ([Operation logs](#operation-logs))                                                                                                                                                                                                                                                      |
+| operator SSH config                      | the SSH config rebuild mutex ([below](#ssh-config-rebuild))                                                                                                                                                                                                                                                                                         |
+| host-key store                           | per-VM file written atomically (`execution/trust.py:242-261`) under the vm exclusive                                                                                                                                                                                                                                                                |
 
 VS Code workspace files are written and removed per workspace inside workspace create and delete
 (`workspaces/backends/vm.py:350`, `workspaces/manager/delete.py:263`), under that workspace's
@@ -968,8 +1018,8 @@ check-then-delete (`sessions/tmux.py:542`) runs only under the vm exclusive and 
 Serializing the tools is not enough for every tool. `gpasswd -d` copies the group's member list
 before it takes the lock, then writes its copy back whole (shadow 4.13 `src/gpasswd.c:1016`, 4.17.4
 `:933`, and `lib/commonio.c:1063` for the whole-record replacement), so two removals of different
-agents from one group, each under its own grant, can each restore the member the other removed.
-Membership removal (`agents/grants.py:283`, `workspaces/manager/repair.py:332`) therefore moves to
+agents from one group, run at once, can each restore the member the other removed. Membership
+removal (`agents/grants.py:283`, `workspaces/manager/repair.py:332`) therefore moves to
 `usermod -r -G <group> <user>`, the same tool every addition already uses (`usermod -aG`). `usermod`
 locks and loads the group file in `open_files` before `update_group` reads any membership from the
 loaded copy (4.13 `src/usermod.c:1619-1630` and `:688-720`, the same order in 4.17.4), and `-rG`
@@ -1099,36 +1149,37 @@ read fields (`entity_kind`, `entity_name`, mode, `holder.command`, `holder.held_
 
 ### PR 2, the hierarchy
 
-| Test                     | Proves                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| conflict matrix          | the four mode pairs on one entity, within a process (two sets) and across processes (a subprocess holder), on both platforms                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| tree                     | a session change refuses a workspace change and the vm exclusive, and is refused by them; sessions in different workspaces and accounts coexist; workspace delete and agent delete on a shared session refuse one another                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ordering                 | two contending acquisitions never both fail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| probe                    | a conflicting probe raises naming the holder and writes no record; a free probe leaves nothing held; the probe never builds a `path` entity                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| crashed holder           | a killed subprocess holder frees every entity (bounded poll on Windows) and its record is removed by the next reader                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| old-version interlock    | a subprocess running today's algorithm inline (`flock` exclusive, or `msvcrt.locking` after `seek(0)`) refuses new shared and exclusive acquisitions with the fallback, and a new shared holder makes the old algorithm fail with its busy errno                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| holder naming            | the earliest conflicting live holder is named with its command, entity and age; a record with a free lock is deleted; a locked malformed one is skipped; non-conflicting records are ignored; a refusal during a holder's release finds no record and falls back; on POSIX a record a reader removes between its holder's create and lock is recreated, and a reader never unlinks a record whose holder has locked it; a refusal at a `path` entity names its resolved path; a holder whose record lock stays busy past 1 s runs without a record                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| operation label          | a command invoked through the CLI runner with a distinctive argument value records its command path and no part of that value; outside the CLI the label is `agw`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| nested reuse             | `require` acquires nothing; an uncovered or weaker entity, a different VM or database path, and a released set each raise `StateError`; the vm exclusive covers everything on the VM (the admin account's setup), while an account exclusive does not cover `grant/W+A` without `workspace/W` held; a console whose members changed still matches by key                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| prompt notice            | under a set acquired with `prompts=True`, every prompt helper and a resolver prompt show its notice exactly once, before the first prompt; under any other held set they raise `StateError`; with no set held they show nothing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| activation               | a cold VM boots under a transient vm exclusive and the body holds the vm shared; no boot on a Tailscale miss when the provider reports the VM running; `auto_start` under a shared set refuses; step 7 refuses each compared field's change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| recorded intent          | a family's or console's recorded intent survives a failure in its gate secrets, its provider observation and its boot; a start below a stopped-intent parent records intent and never prepares the VM                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| intent restore           | a family refused at (f) after recording intent reports blocked targets whose `restore_intent` is the `set-desired-state` command with the previous state, and an empty `restore_intent` when the previous state was a legacy NULL; a console or `vm start` or `stop` refused at its final set, busy or changed, carries the restore command on its `NativeLockBusyError` or `StateConflictError` only when its brief write changed the intent; a target whose recorded intent another command replaced before the refusal, or whose name another entity took, carries no restore words                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| family failure           | a refusal at (b), (d) or (f) at a session, console, workspace or account drops the targets that need it in the refused mode, the rest proceed, and a retry never adds a target: with session M held shared under console D's operation, a reconcile selecting M and stopped-intent console C, which contains M, drops M and reconciles C; a changed declaration fails its target alone; a busy vm, a failed provider observation, gate secret or boot fails the family; the invocation reports the others normally                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| account edit timeout     | against a scripted guest whose `userdel -r` holds shadow's lock past 15 s, a grant of another agent on that VM fails with its typed error carrying the tool's status, and a second agent delete fails the same way and keeps its row; each rerun after the removal succeeds; meanwhile a session attach and a session start of another agent on that VM are admitted                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| vm reconcile             | a `vm reconcile` whose VM target is running holds the vm shared, so an unrelated workspace create on that VM proceeds; with a stopped target it holds the vm exclusive                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| grant-all                | a workspace create and a grant-all agent create on one VM: one is refused before native work, and after a retry every grant-all agent has a grant for every workspace                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| bulk grant and revoke    | during `revoke-workspaces --all`, a named grant of a workspace the agent was not granted is refused; with no workspace on the VM, `--all` still holds the account shared, so an agent delete refuses it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| workspace paths          | a rehome into `/data/B/new` and a rehome of `/data/B` refuse one another; a rehome of `/tree` without `--remove-old` and a child rehome inside it refuse one another; the walk records `/front`, `/middle` and `/physical` and the followed links `/front/link` and `/middle/bridge` for `/front/link/a` through `/front/link -> /middle/bridge -> /physical`, `/c`, `/e`, `/e/d` and `/f` and the followed links `/c/l1` and `/e/d/l2` for two links, and `/data`, `/p` and `/p/q` and the followed link `/data/x` for `/data/x/../y`, and a rehome of any recorded directory is refused meanwhile; a historical `/home/admin/../srv/ws1` walks and locks `/home`, `/home/admin` and `/home/srv`; more than 40 link expansions refuse; two creates of disjoint paths proceed together; a delete of a workspace whose directory is gone still deletes; a delete of a path whose final component is a dangling link or a cyclic one (`/w/loop -> /w/loop`) locks the entry `/w/loop` exclusive and `/w` shared, does not refuse, and removes only the link, while a rehome from that cyclic path refuses; a walk that changes by step 7 refuses; a rehome of `/front/link/child` through `/front/link -> /physical` and a delete of the workspace stored at `/front/link` refuse one another |
-| native-home roots        | for Claude, Codex and Grok, a root outside HOME (an override to `/srv/shared`, or `~/.claude` linked to `/srv/shared`) leaves the user setup incomplete naming it and writes no settings, MCP entry, artifact file or native CLI change; a link that stays inside HOME (`~/.claude -> ~/.dotfiles/claude`) passes the HOME check; a HOME that is itself a link is compared by its physical path; claims recorded under a root outside HOME are dropped with a warning naming it, without reconciling it, and the next setup proceeds with the current root                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| console lists            | two concurrent `console add-shell` calls on one member keep both shells; a restore whose console, member or window changed before its final set refuses and makes no tmux change                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| restart declaration      | two restarts accepting overlays X then Y: the one whose accepted overlay was replaced refuses that target at (g)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| agent reinit declaration | a template or overlay changed after reinit's early save refuses it at step 7                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| family barrier           | no family takes its final set before every surviving family has finished (e)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| request validation       | two entities with one key and different parents, given as tuples, are refused before any keyed deduplication                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| prompt ownership         | two invocations in one process: a set one holds neither prints a notice for nor refuses a prompt of the other                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| rollback                 | a failing `session create --new-workspace --new-agent` unwinds without a refusal while unrelated holders exist on the VM                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| spec hand-off            | `session start --spec` hands the batch a session declaration; the batch's registry reads the pending layer, so clearing an unreadable stored overlay succeeds, and the overlay persists with the intent at (d); spec takes no guard of its own and `run_session_batch(held=)` is gone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Test                     | Proves                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| conflict matrix          | the four mode pairs on one entity, within a process (two sets) and across processes (a subprocess holder), on both platforms                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| tree                     | a session change refuses a workspace change and the vm exclusive, and is refused by them; sessions in different workspaces and accounts coexist; workspace delete and agent delete on a shared session refuse one another                                                                                                                                                                                                                                                                                                                                                              |
+| ordering                 | two contending acquisitions never both fail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| probe                    | a conflicting probe raises naming the holder and writes no record; a free probe leaves nothing held; the probe covers `path` entities                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| crashed holder           | a killed subprocess holder frees every entity (bounded poll on Windows), and the next reader whose refusal its record conflicts with removes the record, since its process is gone                                                                                                                                                                                                                                                                                                                                                                                                     |
+| old-version interlock    | a subprocess running today's algorithm inline (`flock` exclusive, or `msvcrt.locking` after `seek(0)`) refuses new shared and exclusive acquisitions with the fallback, and a new shared holder makes the old algorithm fail with its busy errno                                                                                                                                                                                                                                                                                                                                       |
+| holder naming            | the earliest conflicting running holder is named with its command, entity and age; every record whose process has exited is removed and a refusal it alone would name is generic; a record that is malformed, oversized or names a process ID outside 1 to 2^31 minus 1 is skipped and kept; non-conflicting records are ignored; a refusal during a holder's release finds no record and falls back; a refusal at a `path` entity names its path                                                                                                                                      |
+| process liveness         | on the running platform, this process and a running child are alive and a reaped child is not, and on POSIX a process the user may not signal is alive; Windows' check, through a stand-in kernel32, reads an open handle by its exit status (`STILL_ACTIVE` or unreadable is alive) and a refused handle by its error (access denied is alive), closing every handle it opened                                                                                                                                                                                                        |
+| operation label          | a command invoked through the CLI runner with a distinctive argument value records its command path and no part of that value; outside the CLI the label is `agw`                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| nested reuse             | `require` acquires nothing; an uncovered or weaker entity, a different VM or database path, and a released set each raise `StateError`; the vm exclusive covers everything on the VM (the admin account's setup), while an account exclusive does not cover `session/S` without its workspace held; a console whose members changed still matches by key                                                                                                                                                                                                                               |
+| prompt notice            | under a set acquired with `prompts=True`, every prompt helper and a resolver prompt show its notice exactly once, before the first prompt; under any other held set they raise `StateError`; with no set held they show nothing                                                                                                                                                                                                                                                                                                                                                        |
+| activation               | a cold VM boots under a transient vm exclusive and the body holds the vm shared; no boot on a Tailscale miss when the provider reports the VM running; `auto_start` under a shared set refuses; step 7 refuses each compared field's change                                                                                                                                                                                                                                                                                                                                            |
+| recorded intent          | a family's or console's recorded intent survives a failure in its gate secrets, its provider observation and its boot; a start below a stopped-intent parent records intent and never prepares the VM                                                                                                                                                                                                                                                                                                                                                                                  |
+| intent restore           | a family refused at (f) after recording intent reports blocked targets whose `restore_intent` is the `set-desired-state` command with the previous state, and an empty `restore_intent` when the previous state was a legacy NULL; a console or `vm start` or `stop` refused at its final set, busy or changed, carries the restore command on its `NativeLockBusyError` or `StateConflictError` only when its brief write changed the intent; a target whose recorded intent another command replaced before the refusal, or whose name another entity took, carries no restore words |
+| family failure           | a refusal at (b), (d) or (f) at a session, console, workspace or account drops the targets that need it in the refused mode, the rest proceed, and a retry never adds a target: with session M held shared under console D's operation, a reconcile selecting M and stopped-intent console C, which contains M, drops M and reconciles C; a changed declaration fails its target alone; a busy vm, a failed provider observation, gate secret or boot fails the family; the invocation reports the others normally                                                                     |
+| account edit timeout     | against a scripted guest whose `userdel -r` holds shadow's lock past 15 s, a grant of another agent on that VM fails with its typed error carrying the tool's status, and a second agent delete fails the same way and keeps its row; each rerun after the removal succeeds; meanwhile a session attach and a session start of another agent on that VM are admitted                                                                                                                                                                                                                   |
+| vm reconcile             | a `vm reconcile` whose VM target is running holds the vm shared, so an unrelated workspace create on that VM proceeds; with a stopped target it holds the vm exclusive                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| grant-all                | a workspace create and a grant-all agent create on one VM run together, and a grant-all agent create and a workspace delete refuse one another                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| bulk grant and revoke    | `--all` holds every workspace on the VM shared and the account exclusive, so it and a delete or repair of any of them refuse one another; with no workspace on the VM, `--all` still holds the account exclusive, so an agent delete refuses it; a grant and a revoke of one agent and workspace run together                                                                                                                                                                                                                                                                          |
+| workspace paths          | a rehome into `/data/B/new` and a rehome of `/data/B` refuse one another; a rehome of `/tree` without `--remove-old` and a child rehome inside it refuse one another; a delete of a tree and a copy from inside it refuse one another; a copy across VMs locks its source tree on the source VM and its target on the destination; operations on disjoint trees proceed together; a legacy `/home/admin/../srv//ws1/` locks `/home/srv/ws1` exclusive and `/home` and `/home/srv` shared; a path that normalizes to `/` refuses; a delete takes no tree when its path names none       |
+| native-home roots        | for Claude, Codex and Grok, a root outside HOME (an override to `/srv/shared`, or `~/.claude` linked to `/srv/shared`) leaves the user setup incomplete naming it and writes no settings, MCP entry, artifact file or native CLI change; a link that stays inside HOME (`~/.claude -> ~/.dotfiles/claude`) passes the HOME check; a HOME that is itself a link is compared by its physical path; claims recorded under a root outside HOME are dropped with a warning naming it, without reconciling it, and the next setup proceeds with the current root                             |
+| console lists            | two concurrent `console add-shell` calls on one member keep both shells; a restore whose console, member or window changed before its final set refuses and makes no tmux change                                                                                                                                                                                                                                                                                                                                                                                                       |
+| restart declaration      | two restarts accepting overlays X then Y: the one whose accepted overlay was replaced refuses that target at (g)                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| agent reinit declaration | a template or overlay changed after reinit's early save refuses it at step 7                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| family barrier           | no family takes its final set before every surviving family has finished (e)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| request validation       | two entities with one key and different parents, given as tuples, are refused before any keyed deduplication                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| prompt ownership         | two invocations in one process: a set one holds neither prints a notice for nor refuses a prompt of the other                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| rollback                 | a failing `session create --new-workspace --new-agent` unwinds without a refusal while unrelated holders exist on the VM                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| spec hand-off            | `session start --spec` hands the batch a session declaration; the batch's registry reads the pending layer, so clearing an unreadable stored overlay succeeds, and the overlay persists with the intent at (d); spec takes no guard of its own and `run_session_batch(held=)` is gone                                                                                                                                                                                                                                                                                                  |
 
 One concurrent pair per FRD story, plus the session-delete pairs, driven through the real manager
 functions with the scripted guest: the first operation is paused at a known guest command or stubbed
@@ -1145,8 +1196,8 @@ interleaving deterministic.
 | access during changes                         | `agent create` paused; `vm exec`, `session attach` and `session logs` admission         | admitted                              |
 | VM-wide refused while something below changes | `session start` paused; `vm stop`                                                       | `vm stop` refused, holder named       |
 | refusal names the holder                      | `workspace rehome` paused; `session start` in that workspace                            | refused naming rehome, workspace, age |
-| session delete and its grant                  | `session delete` (agent mode) paused; `session create` for the same workspace and agent | create refused                        |
-| session delete and revoke                     | `session delete` (agent mode) paused; `agent revoke-workspaces` of that workspace       | revoke refused                        |
+| session delete beside a create for its pair   | `session delete` (agent mode) paused; `session create` for the same workspace and agent | both succeed                          |
+| session delete beside a revoke of its pair    | `session delete` (agent mode) paused; `agent revoke-workspaces` of that workspace       | both succeed                          |
 
 PR 2's integration run also drives two account-editing operations at once on a trixie guest (for
 example an agent create beside a workspace create, which run `useradd` and `groupadd`/`usermod -aG`

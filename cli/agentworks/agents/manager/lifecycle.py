@@ -237,15 +237,12 @@ def create_agent(
         setup_failures: list[SetupFailure] = []
         with vm_node.locked(request) as held, output.section("Agent Initialization"):
             from agentworks.agents.realize import realize_agent
-            from agentworks.recheck import require_layers_unchanged, require_request_unchanged, require_vm_unchanged
+            from agentworks.recheck import require_layers_unchanged, require_vm_unchanged
 
             # The body runs on the row the gate admitted, the one compared here.
             vm = vm_node.row
             require_vm_unchanged(db, vm)
             require_layers_unchanged(db, "agent", name, layers, vm_name=vm.name)
-            require_request_unchanged(
-                "agent", name, request, agent_create_request(db, vm, name, grant_all=grant_all_workspaces)
-            )
 
             # realize_agent emits its own "Agent '<name>' created ..."
             # line (shared with the session-create ephemeral path), so it
@@ -304,8 +301,8 @@ def delete_agent(
     With ``only_if_unused`` it refuses an agent that is no longer unused
     (``agent_is_unused``: no session and no standing grant), for the offer
     to delete an agent a session delete left unused. It checks when it reads
-    its rows and again under its lock set, since a grant's policy can change
-    under an unchanged grant entity.
+    its rows and again under its lock set, since its lock set names no
+    grant.
 
     Orchestrated on the standalone path (``vm_node=None``, the command
     root and ``delete_session``'s agent-cleanup call):
@@ -426,7 +423,7 @@ def delete_agent(
         # The body runs on the row the gate admitted, the one compared here.
         vm = node.row
         # What the confirmation showed: the agent and the sessions it named,
-        # and the lock set as those rows and their grants and consoles build it now.
+        # and the lock set as those rows and their consoles build it now.
         require_vm_unchanged(db, vm)
         require_unchanged("agent", name, agent_fields(agent), agent_fields(db.get_agent(name)))
         require_request_unchanged("agent", name, request, agent_delete_request(db, agent, agent_sessions))
@@ -869,28 +866,31 @@ def reinit_agent(
                     # self-healing from the flag. The gap is fixed at its source
                     # (issue #321), not masked here.
                     #
-                    # add_to_workspace_group is idempotent (groupadd -f, then
-                    # usermod -aG), so running it unconditionally is a
-                    # no-op on the already-exists branch and a repair on the
-                    # recreate branch. This reconciles ON-VM state only: the
-                    # grant rows already exist, so we do NOT re-insert them.
-                    from agentworks.agents.grants import add_to_workspace_group
+                    # join_workspace_group is idempotent (usermod -aG, after
+                    # groupadd -f for a workspace the set holds), so running it
+                    # unconditionally is a no-op on the already-member branch
+                    # and a repair on the recreate branch. A grant row the
+                    # set does not cover was written after the set was taken,
+                    # by a workspace create's grant-all pass, and that
+                    # workspace can be deleted meanwhile, so its group is only
+                    # joined, never created: a group already gone means the
+                    # workspace is being deleted, and it is skipped. This
+                    # reconciles ON-VM state only: the grant rows already
+                    # exist, so we do NOT re-insert them.
+                    from agentworks.agents.grants import join_workspace_group
+                    from agentworks.workspaces.backends.vm import admin_access
 
                     reconciled = 0
                     for ws_name in db.list_granted_workspaces(name):
-                        try:
-                            add_to_workspace_group(vm, config, db, agent.linux_user, ws_name, logger=log)
-                            reconciled += 1
-                        except NotFoundError:
-                            # The only NotFoundError reachable here is the
-                            # workspace-gone case: list_granted_workspaces
-                            # returned this name, so the agent (and its grant
-                            # row) exist; _resolve_ws_group is the sole lookup,
-                            # and it raises only when the workspace row is
-                            # absent. workspace deletion is supposed to sweep an
-                            # agent's grants (revoke_workspace_grants), so a
-                            # grant row pointing at a deleted workspace is an
-                            # invariant violation, a bookkeeping bug elsewhere.
+                        granted_ws = db.get_workspace(ws_name)
+                        if granted_ws is None:
+                            # list_granted_workspaces returned this name, so
+                            # the agent (and its grant row) exist, but the
+                            # workspace row is gone. workspace deletion is
+                            # supposed to sweep an agent's grants
+                            # (revoke_workspace_grants), so a grant row
+                            # pointing at a deleted workspace is an invariant
+                            # violation, a bookkeeping bug elsewhere.
                             #
                             # We deliberately do NOT delete the stale row here.
                             # reinit's job is to reconcile ON-VM state to the
@@ -905,6 +905,15 @@ def reinit_agent(
                             output.warn(
                                 f"agent '{name}': skipping stale grant for workspace "
                                 f"'{ws_name}' (workspace no longer exists)"
+                            )
+                        elif join_workspace_group(
+                            admin_access(vm, config, log), held, granted_ws, name, agent.linux_user
+                        ):
+                            reconciled += 1
+                        else:
+                            output.detail(
+                                f"agent '{name}': skipped workspace '{ws_name}': its group is gone, "
+                                "so it is being deleted"
                             )
 
                     from agentworks.legacy_claude import checkpoint_conversion, legacy_component

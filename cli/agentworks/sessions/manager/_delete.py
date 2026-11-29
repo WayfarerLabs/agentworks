@@ -140,9 +140,11 @@ def _delete_session_runtime(
 ) -> list[str]:
     """Delete one selected definition and its runtime, asking first and acting under its lock set.
 
-    The set holds the session, in agent mode its implicit grant (whose
-    membership the delete may remove), and each console holding it, all
-    exclusive. Returns the consoles the session was a member of.
+    The set holds the session and each console holding it exclusive, and
+    with the session its workspace and account shared; a concurrent change
+    of the membership an agent-mode delete may remove is not refused, and
+    ``workspace repair`` fixes a mismatch it leaves. Returns the consoles
+    the session was a member of.
     """
     name = session.name
     selected_session_uuid = session.session_uuid

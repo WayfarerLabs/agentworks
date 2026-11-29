@@ -240,7 +240,7 @@ def test_an_offered_agent_keeps_a_grant_committed_while_the_offer_was_answered(
     assert guest.requests == []
 
 
-def test_a_workspace_whose_path_resolves_to_the_root_is_reported_as_a_failed_delete_not_as_kept(
+def test_a_workspace_whose_path_names_the_root_is_reported_as_a_failed_delete_not_as_kept(
     db: Database,
     make_config,  # noqa: ANN001
     guest: Guest,
@@ -248,15 +248,9 @@ def test_a_workspace_whose_path_resolves_to_the_root_is_reported_as_a_failed_del
     captured_output: CapturedOutput,
 ) -> None:
     """Nothing changed since cleanup chose it, so it warns and names the manual delete."""
-    from agentworks.native_locks.path_walk import PathWalk
-
     seed(db)
     reachable(monkeypatch, True)
-    # The guest resolves the stored path to '/', a link to the root, say.
-    monkeypatch.setattr(
-        "agentworks.workspaces.locks._walk",
-        lambda vm, config, paths, **kwargs: tuple(PathWalk(path, (), (), "/") for path in paths),
-    )
+    db.update_workspace_path("ws1", "/srv/..")
 
     _cleanup_now_empty_workspace(
         db, make_config(), _deleted_session(), yes=True, interaction=TtyInteractionPolicy.REFUSE

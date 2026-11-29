@@ -245,7 +245,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         else:
             realize_workspace(
                 db,
-                MagicMock(),
+                MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces")),
                 registry,
                 setup_failures=failures,
                 name=name,

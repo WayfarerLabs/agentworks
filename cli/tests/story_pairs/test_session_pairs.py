@@ -128,9 +128,10 @@ def _delete_agent_session_beside(db: Database, config: Config, monkeypatch: pyte
     assert db.get_session("work") is None
 
 
-def test_a_session_create_for_the_workspace_and_agent_of_a_session_being_deleted_is_refused(
+def test_a_session_create_for_the_workspace_and_agent_of_a_session_being_deleted_runs_beside_it(
     db: Database, make_config, runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Both hold the workspace and the agent's account shared; a membership mismatch they leave is repair's to fix."""
     seed_vm(db, "box")
     _seed_agent_session(db, "work")
     config = make_config()
@@ -144,13 +145,12 @@ def test_a_session_create_for_the_workspace_and_agent_of_a_session_being_deleted
 
     _delete_agent_session_beside(db, config, monkeypatch, pause)
 
-    refused = pause.result().refusal()
-    assert refused.entity_kind == "grant"
-    assert refused.holder is not None and refused.holder.command == ("agw", "session", "delete")
-    assert db.get_session("again") is None
+    assert pause.result().succeeded
+    assert db.get_session("again") is not None
+    assert db.has_any_grant("bot", "ws-box")
 
 
-def test_a_revoke_of_the_workspace_of_an_agent_session_being_deleted_is_refused(
+def test_a_revoke_of_the_workspace_of_an_agent_session_being_deleted_runs_beside_it(
     db: Database, make_config, runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from agentworks.agents.grants import revoke_workspaces
@@ -168,6 +168,5 @@ def test_a_revoke_of_the_workspace_of_an_agent_session_being_deleted_is_refused(
 
     _delete_agent_session_beside(db, config, monkeypatch, pause)
 
-    refused = pause.result().refusal()
-    assert refused.entity_kind == "grant"
-    assert refused.holder is not None and refused.holder.command == ("agw", "session", "delete")
+    assert pause.result().succeeded
+    assert not db.has_any_grant("bot", "ws-box")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
-import sys
+import os
 import time
 from typing import TYPE_CHECKING
 
@@ -20,11 +20,10 @@ from agentworks.native_locks import (
 )
 from agentworks.native_locks import _records as records_module
 from agentworks.native_locks import _sets as sets_module
-from agentworks.native_locks._files import holders_directory
-from agentworks.native_locks._os import try_lock as os_try_lock
 
 from ._lock_support import (
     VM,
+    exited_pid,
     fake_record,
     holder_process,
     labelled,
@@ -68,73 +67,89 @@ def test_the_earliest_conflicting_live_holder_is_named(database: Path) -> None:
     assert error.holder.held_for >= 0.05
 
 
-def test_a_holder_is_named_with_its_age(database: Path) -> None:
-    payload = record_payload("workspace/w", "exclusive", acquired=time.time() - 192, command=("agw", "vm", "reinit"))
-    with fake_record(database, payload, live=True), native_locks(database, SHARED_W):
+def test_a_running_holder_is_named_with_its_age(database: Path) -> None:
+    payload = record_payload(
+        "workspace/w", "exclusive", acquired=time.time() - 192, pid=os.getpid(), command=("agw", "vm", "reinit")
+    )
+    fake_record(database, payload)
+    with native_locks(database, SHARED_W):
         error = _refusal(database, EXCLUSIVE_W)
     assert error.holder is not None
     assert error.holder.command == ("agw", "vm", "reinit")
     assert 190 <= error.holder.held_for < 300
 
 
-def test_a_record_whose_lock_is_free_is_deleted(database: Path) -> None:
-    payload = record_payload("workspace/w", "exclusive", acquired=time.time() - 60)
-    with fake_record(database, payload, live=False) as stale, labelled("live"), native_locks(database, EXCLUSIVE_W):
+def test_a_record_whose_process_has_exited_is_removed_and_the_refusal_is_generic(database: Path) -> None:
+    with native_locks(database, SHARED_W):
+        # The set's own record goes, so the exited holder's is the only one left.
+        for record in records(database):
+            record.unlink()
+        payload = record_payload("workspace/w", "exclusive", acquired=time.time() - 60, pid=exited_pid())
+        stale = fake_record(database, payload)
         error = _refusal(database, EXCLUSIVE_W)
         assert not stale.exists()
+    assert (error.entity_kind, error.entity_name, error.holder) == ("workspace", "w", None)
+
+
+def test_a_record_whose_process_has_exited_yields_to_a_running_holder(database: Path) -> None:
+    earlier = record_payload("workspace/w", "exclusive", acquired=time.time() - 60, pid=exited_pid())
+    fake_record(database, earlier)
+    with labelled("live"), native_locks(database, EXCLUSIVE_W):
+        error = _refusal(database, EXCLUSIVE_W)
         assert len(records(database)) == 1
     assert error.holder is not None
     assert error.holder.command == ("agw", "live")
 
 
-def test_a_locked_record_that_does_not_parse_is_skipped(database: Path) -> None:
-    with fake_record(database, b'{"pid": 1, "comm', live=True) as partial, native_locks(database, EXCLUSIVE_W):
-        error = _refusal(database, EXCLUSIVE_W)
-        assert partial.exists()
-    assert error.holder is not None
-    assert error.holder.command == ("agw",)
-
-
 @pytest.mark.parametrize(
     "content",
     [
-        json.dumps(record_payload("workspace/w", "exclusive", acquired=float("nan"))).encode(),
-        json.dumps(record_payload("workspace/w", "exclusive", acquired=float("-inf"))).encode(),
-        json.dumps(record_payload("workspace/w", "exclusive", acquired=10**400)).encode(),
+        b'{"pid": 1, "comm',
+        json.dumps(record_payload("workspace/w", "exclusive", acquired=float("nan"), pid=os.getpid())).encode(),
+        json.dumps(record_payload("workspace/w", "exclusive", acquired=float("-inf"), pid=os.getpid())).encode(),
+        json.dumps(record_payload("workspace/w", "exclusive", acquired=10**400, pid=os.getpid())).encode(),
+        json.dumps(record_payload("workspace/w", "exclusive", acquired=time.time(), pid=0)).encode(),
+        json.dumps(record_payload("workspace/w", "exclusive", acquired=time.time(), pid=-1)).encode(),
+        json.dumps(record_payload("workspace/w", "exclusive", acquired=time.time(), pid=2**31)).encode(),
         b"[" * 100_000 + b"]" * 100_000,
         b" " * (records_module.RECORD_MAX_BYTES + 1),
     ],
-    ids=["nan-acquired", "infinite-acquired", "overflowing-acquired", "deeply-nested", "oversized"],
+    ids=[
+        "partial",
+        "nan-acquired",
+        "infinite-acquired",
+        "overflowing-acquired",
+        "zero-pid",
+        "negative-pid",
+        "huge-pid",
+        "deeply-nested",
+        "oversized",
+    ],
 )
-def test_a_locked_record_a_reader_cannot_trust_is_skipped(database: Path, content: bytes) -> None:
-    with fake_record(database, content, live=True), native_locks(database, EXCLUSIVE_W):
+def test_a_record_a_reader_cannot_trust_is_skipped_and_kept(database: Path, content: bytes) -> None:
+    untrusted = fake_record(database, content)
+    with native_locks(database, EXCLUSIVE_W):
         error = _refusal(database, EXCLUSIVE_W)
+    assert untrusted.exists()
     assert error.holder is not None
     assert error.holder.command == ("agw",)
 
 
-def test_a_record_the_platform_will_not_lock_leaves_the_refusal_unnamed(
-    database: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def no_locks(fd: int, mode: LockMode, *, offset: int = 0) -> bool:
-        raise OSError(errno.ENOLCK, "no locks available")
-
+def test_a_refusal_sweeps_every_record_whose_process_has_exited(database: Path) -> None:
+    unrelated = fake_record(
+        database, record_payload("workspace/x", "exclusive", acquired=time.time(), pid=exited_pid()), name="b1" * 8
+    )
     with native_locks(database, EXCLUSIVE_W):
-        monkeypatch.setattr(records_module, "try_lock", no_locks)
-        error = _refusal(database, EXCLUSIVE_W)
-    assert error.entity_name == "w" and error.holder is None
+        _refusal(database, EXCLUSIVE_W)
+        assert not unrelated.exists()
+        assert len(records(database)) == 1
 
 
 def test_records_that_do_not_conflict_are_ignored(database: Path) -> None:
     earlier = time.time() - 60
-    shared_w = record_payload("workspace/w", "shared", acquired=earlier)
-    other = record_payload("workspace/x", "exclusive", acquired=earlier)
-    with (
-        fake_record(database, shared_w, live=True, name="00000000000000a1"),
-        fake_record(database, other, live=True, name="00000000000000a2"),
-        labelled("live"),
-        native_locks(database, EXCLUSIVE_W),
-    ):
+    fake_record(database, record_payload("workspace/w", "shared", acquired=earlier, pid=os.getpid()), name="a1" * 8)
+    fake_record(database, record_payload("workspace/x", "exclusive", acquired=earlier, pid=os.getpid()), name="a2" * 8)
+    with labelled("live"), native_locks(database, EXCLUSIVE_W):
         error = _refusal(database, SHARED_W)
     assert error.holder is not None
     assert (error.holder.command, error.holder.mode) == (("agw", "live"), LockMode.EXCLUSIVE)
@@ -145,7 +160,7 @@ def test_a_refusal_during_a_holders_release_falls_back(database: Path, monkeypat
     during_release: list[NativeLockBusyError] = []
 
     def refuse_before_releasing(handles: list[object]) -> None:
-        # The holder has retired its record and still holds its entities.
+        # The holder has removed its record and still holds its entities.
         monkeypatch.setattr(sets_module, "_release", original)
         during_release.append(_refusal(database, EXCLUSIVE_W))
         original(handles)  # type: ignore[arg-type]
@@ -155,33 +170,7 @@ def test_a_refusal_during_a_holders_release_falls_back(database: Path, monkeypat
     assert [(error.entity_name, error.holder) for error in during_release] == [("w", None)]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="on Windows a reader cannot remove a file its holder has open")
-def test_a_record_removed_before_its_holder_locks_it_is_recreated(
-    database: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    original = records_module._lock_record
-    probes: list[int] = []
-
-    def reader_first(fd: int, deadline: object) -> bool:
-        if not probes:
-            directory = holders_directory(database.resolve(), VM)
-            probes.append(len(list(directory.glob("*.json"))))
-            # The reader finds the new file unlocked and removes it as stale.
-            records_module.find_holder(directory, workspace(), LockMode.EXCLUSIVE)
-            assert list(directory.glob("*.json")) == []
-        return original(fd, deadline)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(records_module, "_lock_record", reader_first)
-    with labelled("recreated"), native_locks(database, EXCLUSIVE_W):
-        assert probes == [1]
-        assert len(records(database)) == 1
-        error = _refusal(database, EXCLUSIVE_W)
-        assert len(records(database)) == 1
-    assert error.holder is not None
-    assert error.holder.command == ("agw", "recreated")
-
-
-def test_a_refusal_at_a_path_names_the_resolved_path(database: Path) -> None:
+def test_a_refusal_at_a_path_names_the_path(database: Path) -> None:
     with labelled("workspace", "rehome"), native_locks(database, LockRequest(exclusive=(path_entity(VM, "/data/b"),))):
         error = _refusal(database, LockRequest(exclusive=(path_entity(VM, "/data/b/new"),)))
     assert (error.entity_kind, error.entity_name, error.mode) == ("path", "/data/b", LockMode.SHARED)
@@ -189,34 +178,21 @@ def test_a_refusal_at_a_path_names_the_resolved_path(database: Path) -> None:
     assert (error.holder.command, error.holder.entity) == (("agw", "workspace", "rehome"), "path/data/b")
 
 
-def test_a_holder_whose_record_stays_busy_runs_without_one(database: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original = os_try_lock
-
-    def record_lock_busy(fd: int, mode: LockMode, *, offset: int = 0) -> bool:
-        if mode is LockMode.EXCLUSIVE and offset == records_module.RECORD_LOCK_OFFSET:
-            return False
-        return original(fd, mode, offset=offset)
-
-    monkeypatch.setattr(records_module, "try_lock", record_lock_busy)
-    monkeypatch.setattr(records_module, "RECORD_LOCK_WAIT_SECONDS", 0.05)
-    with native_locks(database, EXCLUSIVE_W):
-        assert records(database) == []
-        error = _refusal(database, EXCLUSIVE_W)
-    assert (error.entity_kind, error.entity_name, error.holder) == ("workspace", "w", None)
-
-
 def test_a_record_names_the_set_and_its_holder(database: Path) -> None:
     with labelled("session", "stop"), native_locks(database, LockRequest(exclusive=(session(),))):
         (path,) = records(database)
         content = json.loads(path.read_bytes())
-    assert set(content) == {"pid", "command", "acquired", "entities"}
-    assert content["command"] == ["agw", "session", "stop"]
-    assert content["entities"] == [
-        {"key": f"vm/{VM}", "mode": "shared"},
-        {"key": "workspace/w", "mode": "shared"},
-        {"key": "account/a", "mode": "shared"},
-        {"key": "session/s", "mode": "exclusive"},
-    ]
+    assert content == {
+        "pid": os.getpid(),
+        "command": ["agw", "session", "stop"],
+        "acquired": content["acquired"],
+        "entities": [
+            {"key": f"vm/{VM}", "mode": "shared"},
+            {"key": "workspace/w", "mode": "shared"},
+            {"key": "account/a", "mode": "shared"},
+            {"key": "session/s", "mode": "exclusive"},
+        ],
+    }
     assert records(database) == []
 
 

@@ -9,9 +9,9 @@ field it relied on differs.
 
 The lock set itself is re-checked the same way: the command builds its
 request again from what it reads under the set and refuses if any entity
-or mode differs (:func:`require_request_unchanged`), so a grant, session,
-member or workspace that came or went since the command read its rows is
-never acted on without its lock.
+or mode differs (:func:`require_request_unchanged`), so a session, member
+or workspace that came or went since the command read its rows is never
+acted on without its lock.
 
 Each ``*_fields`` function names those fields for one row and returns
 ``None`` for a missing row, so presence is compared too. Only identity and
