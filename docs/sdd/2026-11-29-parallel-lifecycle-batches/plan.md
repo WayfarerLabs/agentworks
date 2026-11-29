@@ -37,8 +37,9 @@ cycles do not consume published-round budget. Do not self-merge.
 
 ## Phase 1: evidence and design
 
-- [ ] Record current command, secret, lock, mutable-state and cancellation seams with source pins
-      and distinguish measured evidence from predicted costs.
+- [x] Record current command, secret, lock, mutable-state and cancellation seams at `716a3ec99`,
+      revalidating the native-lock delta at `782cdd79d`; distinguish source observations from
+      measured evidence (2026-11-29).
 - [ ] Before selecting the execution model for implementation, measure current installed-command
       reinit/start/restart phase and end-to-end latency on available disposable live resources.
       Record cold/warm state, sample counts, access/provider costs and guest shared-point waits.
@@ -50,10 +51,12 @@ cycles do not consume published-round budget. Do not self-merge.
 - [x] Obtain operator acceptance of FRD R1-R8 and record the actual ruling, including common-setup
       abort, attempt-all target execution and three feedback/fix rounds per PR (2026-11-29, Agention
       thread 3, message 10).
-- [ ] Independently review the architecture, execution boundary, migration and validation matrix
-      with project and complexity lanes at one pinned head.
-- [ ] Add a generic correctness/security lane for the cross-cutting execution and secret-lifetime
-      design, with adversarial verification of material claims.
+- [x] Independently review the architecture, execution boundary, migration and validation matrix
+      with project and complexity lanes at `63f96784a`, followed by scoped GCP implementation
+      reviews at `6737384b3` (2026-11-29). The live-baseline gate is not waived by these reviews.
+- [x] Add a generic correctness/security lane for ownership and secret lifetime at `d82ae3121`,
+      including adversarial verification of the final-observation race and native-set ownership;
+      review the new GCP implementation separately at `6737384b3` (2026-11-29).
 - [ ] Publish the complete draft artifacts with a signed checkpoint handoff and apply
       `review-requested`; absorb authorized design feedback before execution.
 - [x] Revalidate against merged native-lock simplification at `782cdd79d`, preserving public
@@ -67,8 +70,10 @@ concrete architecture that delivers the full operator surface.
 
 - [ ] Implement multi-name start/stop/restart alongside the existing bulk filters, with one
       planned-set consent and preserved per-target policy/modifiers.
-- [ ] Implement the caller-owned GCP power wait, shared safe classification and permanent timeout
-      documentation, preserving the other hard-wall wait consumers and no-compensation behavior.
+- [x] Implement the caller-owned GCP power wait, shared safe classification and permanent timeout
+      documentation at `6737384b3`, preserving the other hard-wall consumers and no-compensation
+      behavior; 416 focused tests pass after removing six redundant cases (2026-11-29). Live GCP
+      validation remains part of the later handoff gate.
 - [ ] Replace the explicit lifecycle family-union lifetime with target ownership, preserving
       separate VM/console reconciliation behavior and its tests.
 - [ ] Integrate independent start/restart execution and harness-state persistence with the shared

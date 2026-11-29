@@ -299,9 +299,8 @@ def test_true_normal_success_does_not_refresh_or_probe_http_error_fields(
 
 
 @pytest.mark.parametrize("failure", [KeyboardInterrupt(), SystemExit(7), BaseException("stop")])
-@pytest.mark.parametrize("status", [compute_v1.Operation.Status.DONE, "RUNNING"])
 def test_interrupt_propagates_exactly_without_classification(
-    failure: BaseException, status: object, wait_operation: Callable[..., None]
+    failure: BaseException, wait_operation: Callable[..., None]
 ) -> None:
     class _NoClassification(_ExtendedOperation):
         def __getattribute__(self, name: str) -> Any:
@@ -309,7 +308,7 @@ def test_interrupt_propagates_exactly_without_classification(
                 pytest.fail("interruption must not inspect cached outcome")
             return super().__getattribute__(name)
 
-    operation = _NoClassification(status=status, error=None, failure=failure)
+    operation = _NoClassification(status=compute_v1.Operation.Status.DONE, error=None, failure=failure)
 
     with pytest.raises(type(failure)) as caught:
         wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=29)

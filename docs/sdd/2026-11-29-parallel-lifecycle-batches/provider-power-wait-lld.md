@@ -53,9 +53,11 @@ a promise of instant Ctrl-C inside every synchronous SDK call. Local interruptio
 cloud action was canceled; retain the existing unknown-outcome/reconciliation behavior. Do not
 advertise a 300-second total command bound in help, errors or permanent documentation.
 
-Before a potentially slow common provider phase, identify the VM/action. Retain visible periodic
-wait reporting through the invocation's presentation mechanism; presentation must not gain native
-authority, SDK access or secret ownership. End that reporting before disposing the invocation.
+The batch coordinator identifies the VM/action before a potentially slow common provider phase and
+owns periodic wait reporting through the invocation's presentation mechanism. This is later batch
+presentation work, not output from this provider helper or a new ordinary-VM-command UI contract.
+Presentation must not gain native authority, SDK access or secret ownership. End that reporting
+before disposing the invocation.
 
 ## Validation
 
