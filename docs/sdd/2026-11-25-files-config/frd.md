@@ -1,7 +1,7 @@
 # Files config
 
-Status: accepted by the operator on 2026-11-28. R2, R3, R5 and R8 to R11 follow the operator's
-rulings of 2026-11-25 to 2026-11-28.
+Status: accepted by the operator on 2026-11-28. R2 to R5 and R8 to R11 follow the operator's rulings
+of 2026-11-25 to 2026-11-28.
 
 ## Purpose
 
@@ -70,9 +70,10 @@ same file.
 
 ### R4. Agentworks changes only what it wrote
 
-Agentworks replaces or removes only a file it recorded writing. A path where a file already exists
-that Agentworks did not write is refused, naming the path and the scope, and nothing is changed.
-Nothing is written or removed through a symbolic link.
+Agentworks replaces or removes only a file it recorded writing. A file Agentworks did not write that
+already holds exactly the declared content is adopted and recorded; any other existing file at a
+declared path is refused, naming the path and the scope, and nothing is changed. Nothing is written
+or removed through a symbolic link.
 
 ### R5. Secret files are an explicit choice to hold a secret at rest
 
@@ -119,8 +120,7 @@ resolved when they are used.
 Applying a scope's files is part of that scope's setup, so it follows the native lock hierarchy as
 the setup does. An operation that changes the same scope refuses, or is refused, at once, naming its
 holder. Operations on unrelated scopes of the VM proceed together. No lock is held while a secret
-source prompts. If a scope's declarations, applied set or secret bindings change while the operation
-prompts, the operation refuses rather than apply what it read before.
+source prompts.
 
 ## Out of scope
 
@@ -275,3 +275,32 @@ picked the existing verbs and wrote:]
 (`docs/guides/harness-facets.md`, `capabilities/base.py`), and files is a core operation like `env`,
 not a capability, so the design calls it a core operation applied at the VM, admin, agent and
 workspace scopes, and R3 notes where it parallels the `user` facet.]
+
+[Asked whether to use "a core operation applied at the VM, admin, agent and workspace scopes" for
+files rather than "multi-facet core operation", the operator chose:]
+
+> Core operation at scopes (recommended)
+
+[A proportionality review found two requirements driving disproportionate machinery: R4's refusal of
+every unrecorded file, which needs a claim protocol so a crash between writing and recording cannot
+strand a scope, and R11's last sentence, which needs a digest of every loaded config and manifest
+file compared under the lock. Asked whether to relax R4 so an existing file that already matches its
+declaration is adopted and only a differing file is refused, the operator chose:]
+
+> Relax (recommended)
+
+[Asked whether to drop R11's last sentence ("If a scope's declarations, applied set or secret
+bindings change while the operation prompts, the operation refuses rather than apply what it read
+before."), so that an edit made during a prompt shows as pending afterwards, the operator chose:]
+
+> Drop it (recommended)
+
+[Asked whether VM-scope secret files are root-only (`0600`), so that a secret every agent needs is
+declared per agent, or readable by a group the agents share, the operator chose:]
+
+> Root-only (recommended)
+
+[Asked whether to keep excluding secret files from `vm backup` and `workspace copy` archives, or to
+let archives carry them and say so in the ADR, the operator chose:]
+
+> Keep excluding (recommended)
