@@ -1,7 +1,8 @@
 # Parallel lifecycle batches
 
 Status: draft requirements for operator review. The operator authorized delivery of #778 and #992 on
-2026-11-29, with #936 landing first and #777 afterward.
+2026-11-29, with #777 afterward. #936 is investigation-only and does not block this effort if its
+historical failure cannot be established.
 
 ## Purpose
 
@@ -151,3 +152,13 @@ The operator accepted a combined start/restart design in Agention thread 3 on 20
 2026-11-29 the operator authorized the broader #992 scope and parallel design work, retaining #936
 first in the landing order. This draft states the resulting proposed requirements; acceptance will
 be recorded here before implementation changes the public contract.
+
+Later on 2026-11-29, the operator ruled on #936 in Agention thread 1:
+
+> Let's get a full picture here before we make any changes.
+>
+> And if we can't reproduce (or make a reasonable guess as to the failure more), this can just sit.
+> In that case, we should just focus on the session start changes.
+
+Accordingly, an unresolved #936 does not hold this effort. Prioritize session start/restart in the
+combined delivery; the approved broader agent-reinit and session-stop scope remains included.

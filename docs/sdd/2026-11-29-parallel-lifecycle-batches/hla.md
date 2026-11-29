@@ -159,10 +159,12 @@ admission.
 
 ## Delivery and dependencies
 
-The operator's landing order is #936, this effort, then #777. Analysis may overlap. Native-lock
-simplification PR #993 is external work: consume its settled public request API after it lands,
-without editing its FRD or requiring removed grant kinds. DB write transactions and Windows path
-fixes already landed in #988/#987.
+The operator's latest ruling leaves #936 investigation-only if its cause cannot be established; that
+does not block this effort. Prioritize session start/restart here, then deliver the remaining
+approved batching scope before #777. Analysis may overlap. Native-lock simplification PR #993 is
+external work: consume its settled public request API after it lands, without editing its FRD or
+requiring removed grant kinds. DB write transactions and Windows path fixes already landed in
+#988/#987.
 
 Use one design review vehicle first, then complete command slices only if the implementation diff is
 too broad for one review. Every slice must provide a complete working operator surface with matching

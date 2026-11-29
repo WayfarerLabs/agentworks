@@ -30,13 +30,13 @@ so this effort needs no temporary compatibility alias or removal-release deadlin
 
 ## Transition mechanics
 
-1. Extract agent reinit preparation/execution behind the existing public wrapper, preserving all
-   existing single-target regressions.
-2. Add the new complete agent batch surface and only the shared helpers it uses. Ship matching
+1. Extend explicit session lifecycle orchestration, prioritizing start/restart, and add only the
+   shared helpers those complete commands use. Keep family reconciliation callers on their existing
+   contract unless the new implementation is proven equivalent for them too. Ship matching
    docs/completions in that same coherent change.
-3. Extend explicit session lifecycle orchestration to consume the shared contracts. Keep family
-   reconciliation callers on their existing contract unless the new implementation is proven
-   equivalent for them too.
+2. Extract agent reinit preparation/execution behind the existing public wrapper, preserving all
+   existing single-target regressions.
+3. Add the complete agent batch surface using the shared contracts, with matching docs/completions.
 4. Remove replaced serial batch branches and unused transitional adapters once the session surface
    uses the new path. Do not keep two competing batch APIs.
 5. Promote the surviving execution/secret/output contracts into permanent docs, run final acceptance

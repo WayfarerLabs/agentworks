@@ -1,8 +1,9 @@
 # Parallel lifecycle batches: delivery plan
 
 Owner: the operator-directed `agw-ns-onboard-disco` effort lead. Scope: #778 plus #992. Landing
-order: #936 first, this effort next, #777 afterward. Source/design work proceeds in parallel. No
-existing effort's locked or owned artifacts change.
+order: #936 only if a supported correction is established, this effort, #777 afterward. An
+unresolved #936 may sit under the operator's latest ruling; it does not block batching.
+Source/design work proceeds in parallel. No existing effort's locked or owned artifacts change.
 
 ## Governing material
 
@@ -15,16 +16,17 @@ existing effort's locked or owned artifacts change.
 ## Delivery vehicle and authority
 
 Use a draft design-review PR on `feat/parallel-lifecycle-batches`. The first implementation slice
-will extend that PR into complete batch agent reinit, including every shared primitive it actually
-consumes. A second portable stacked PR will deliver complete multi-name/parallel session lifecycle
-only if the full implementation exceeds one reviewable diff; it bases on the first branch and does
-not introduce a second design stream. These are independently useful command surfaces, not an
-unused-framework PR followed by its first consumer.
+will extend that PR into complete multi-name/parallel session lifecycle, prioritizing start/restart
+and including every shared primitive it actually consumes. A second portable stacked PR will deliver
+complete batch agent reinit only if the full implementation exceeds one reviewable diff; it bases on
+the first branch and does not introduce a second design stream. These are independently useful
+command surfaces, not an unused-framework PR followed by its first consumer.
 
 The first slice must receive clean material-feedback disposition before work is stacked above it.
-Both slices must preserve the operator's #936-first landing order. Every SDD PR carries
-`sdd:parallel-lifecycle-batches`; a label/checkpoint is applied only with a pushed coherent head and
-signed handoff. The final slice carries `locked.md`, never the initial design checkpoint.
+Both slices must preserve the operator's conditional #936 ruling and keep #777 after batching. Every
+SDD PR carries `sdd:parallel-lifecycle-batches`; a label/checkpoint is applied only with a pushed
+coherent head and signed handoff. The final slice carries `locked.md`, never the initial design
+checkpoint.
 
 The operator authorized up to three published PR feedback/fix iterations. Whether that is per PR or
 shared is asked in Agention thread 3; count it as three total until clarified. Wait at least an hour
@@ -56,7 +58,29 @@ self-merge.
 Definition of done: accepted requirements, no unresolved material design finding, and a reviewed
 concrete architecture that delivers the full operator surface.
 
-## Phase 2: complete batch agent reinit
+## Phase 2: complete session lifecycle batches
+
+- [ ] Implement multi-name start/stop/restart alongside the existing bulk filters, with one
+      planned-set consent and preserved per-target policy/modifiers.
+- [ ] Replace the explicit lifecycle family-union lifetime with target ownership, preserving
+      separate VM/console reconciliation behavior and its tests.
+- [ ] Integrate independent start/restart execution and harness-state persistence with the shared
+      interaction and admission contracts.
+- [ ] Integrate dedicated teardown with the one job budget, preserving immutable authority,
+      caller-side receipts/CAS, legacy ordering and bulk admin access.
+- [ ] Prove runtime replacement, off-parent, uncertain transport, stop-on-error, partial failure and
+      interruption/reporting boundaries without unsafe retries.
+- [ ] Remove replaced serial batch branches and all unconsumed transition code.
+- [ ] Update completions, CLI/service names, guides and permanent architecture in the same change
+      that makes each statement true.
+- [ ] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
+      checks and separate Linux/Windows real-backend validation.
+
+Definition of done: all three session commands deliver the same explicit batch contract, without
+regressions to resume, force-new, intent, identity, teardown or single-name behavior. No hidden
+nested concurrency exceeds the requested cap.
+
+## Phase 3: complete batch agent reinit
 
 - [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
       intent-retention/retry tests green.
@@ -78,28 +102,6 @@ concrete architecture that delivers the full operator surface.
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
 evidence identifies the actual artifact.
-
-## Phase 3: complete session lifecycle batches
-
-- [ ] Implement multi-name start/stop/restart alongside the existing bulk filters, with one
-      planned-set consent and preserved per-target policy/modifiers.
-- [ ] Replace the explicit lifecycle family-union lifetime with target ownership, preserving
-      separate VM/console reconciliation behavior and its tests.
-- [ ] Integrate independent start/restart execution and harness-state persistence with the shared
-      interaction and admission contracts.
-- [ ] Integrate dedicated teardown with the one job budget, preserving immutable authority,
-      caller-side receipts/CAS, legacy ordering and bulk admin access.
-- [ ] Prove runtime replacement, off-parent, uncertain transport, stop-on-error, partial failure and
-      interruption/reporting boundaries without unsafe retries.
-- [ ] Remove replaced serial batch branches and all unconsumed transition code.
-- [ ] Update completions, CLI/service names, guides and permanent architecture in the same change
-      that makes each statement true.
-- [ ] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
-      checks and separate Linux/Windows real-backend validation.
-
-Definition of done: all three session commands deliver the same explicit batch contract, without
-regressions to resume, force-new, intent, identity, teardown or single-name behavior. No hidden
-nested concurrency exceeds the requested cap.
 
 ## Acceptance matrix
 
