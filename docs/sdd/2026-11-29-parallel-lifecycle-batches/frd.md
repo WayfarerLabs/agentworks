@@ -1,8 +1,9 @@
 # Parallel lifecycle batches
 
-Status: draft requirements for operator review. The operator authorized delivery of #778 and #992 on
-2026-11-29, with #777 afterward. #936 is investigation-only and does not block this effort if its
-historical failure cannot be established.
+Status: accepted requirements, with the later error-policy ruling below governing over the original
+R3/R6 proposals. The operator authorized delivery of #778 and #992 on 2026-11-29, with #777
+afterward. #936 is investigation-only and does not block this effort if its historical failure
+cannot be established.
 
 ## Purpose
 
@@ -162,3 +163,31 @@ Later on 2026-11-29, the operator ruled on #936 in Agention thread 1:
 
 Accordingly, an unresolved #936 does not hold this effort. Prioritize session start/restart in the
 combined delivery; the approved broader agent-reinit and session-stop scope remains included.
+
+### Acceptance and error-policy ruling, 2026-11-29
+
+The operator accepted R1-R8 in Agention thread 3, message 10, together with the following ruling. It
+supersedes the earlier partial-secret-success and stop-on-error proposals in R3 and R6:
+
+> So the only thing I would add to this is that we want to make sure that we're not introducing
+> non-deterministic behavior around errors. So in my mind, there's a common kind of setup path where
+> we're resolving the filters, fetching secrets, that sort of stuff. Obviously, any failure there
+> just aborts the whole thing. But once we actually get to the parallel work, if we were to let a
+> failure on one branch, you know, stop or abort other branches, then that's inherently
+> non-deterministic and racy. So in my mind, the honest, predictable answer here is that once we've
+> decided to do the parallel work, we attempt each branch, kind of regardless of the success of
+> other branches, and then we just have to aggregate the failures and status across all the
+> branches. So please push back if that doesn't make sense, but to me, that's the right thing to do
+> here.
+
+The same operator message answered the feedback/fix budget question with "Three per PR".
+
+### GCP activation ownership ruling, 2026-11-29
+
+In Agention thread 3, message 13, the operator selected "Include GCP ownership fix" rather than
+preserving the existing detached-wait exception, with this note:
+
+> Yeah, unless you think this is risky or wrong, I'd rather make this all consistent now.
+
+This includes the concrete ordinary-activation wait in the effort. It is not an approval to weaken
+its existing timeout contract or redesign unrelated provider routes without a specific ruling.

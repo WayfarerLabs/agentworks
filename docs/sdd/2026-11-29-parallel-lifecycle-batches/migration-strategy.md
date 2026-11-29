@@ -19,7 +19,7 @@ agw agent reinit first second third
 agw agent reinit --all --vm build-vm --inherits-from-template shared-mixin
 agw agent reinit --all --template tool-agent --jobs 1 --yes
 agw session start build review
-agw session restart --all --vm build-vm --jobs 4 --stop-on-error --yes
+agw session restart --all --vm build-vm --jobs 4 --yes
 agw session stop build review --jobs 2 --yes
 ```
 
@@ -62,6 +62,10 @@ Completing either agent releases its set while remaining work continues. The fin
 non-successful because of the blocked target, with successful peers left applied. Re-running the
 desired selection is supported idempotent repair, not an automatic retry of an uncertain individual
 operation.
+
+If the shared credential fails to resolve, none of the agent branches starts. Once dispatch begins,
+every branch is attempted regardless of a peer's failure; a queued branch is not abandoned based on
+which active branch happened to finish first. The final ordered summary aggregates their outcomes.
 
 ## Risks and safeguards
 

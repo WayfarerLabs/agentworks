@@ -70,6 +70,31 @@ hooks without a batch consumer are out of scope. Sources:
 `cli/agentworks/plugins/azure/platform.py:689-699` and
 `cli/agentworks/capabilities/vm_platform/wall_bound.py:54-92`, baseline `716a3ec99`.
 
+The concrete ordinary-activation inventory at that same base distinguishes these paths:
+
+| Provider | Reachable wait ownership                                                                                                                                                                              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AWS      | Raw cached SDK start/waiter/status calls are synchronous; no command cancellation token or explicit total deadline.                                                                                   |
+| Azure    | Raw SDK activation/poller/status calls are synchronous; no explicit total deadline on the start poller.                                                                                               |
+| GCP      | Start/resume reaches a 300-second `call_within(operation.result, ...)` wait that can leave its daemon and authenticated SDK operation running. Status has an SDK timeout, not a universal wall bound. |
+| Proxmox  | Synchronous HTTP/task polling; socket timeouts and between-request task budgets are not total response bounds.                                                                                        |
+| Lima     | Status has a 10-second subprocess timeout; start has no Agentworks timeout. The local client is owned/reaped, but killing SSH does not prove remote completion.                                       |
+| WSL2     | Synchronous start/status and an explicitly owned keeper hold, with subprocess/acknowledgement bounds and cleanup; no detached provider SDK call.                                                      |
+
+Sources: `plugins/aws/platform.py:603-670`, `plugins/azure/platform.py:689-696,855-865`,
+`plugins/gcp/platform.py:705-762`, `plugins/gcp/errors.py:203-215`,
+`plugins/proxmox/platform.py:486-529`, `plugins/proxmox/api.py:174-209,333-351`,
+`capabilities/vm_platform/lima.py:718-727,790-797`, and
+`capabilities/vm_platform/wsl2.py:484-634,1047-1053,1128-1133`, all relative to `cli/agentworks/` at
+the baseline. These are source observations, not backend measurements.
+
+The GCP daemon captures its bound SDK operation and a copied context, not an explicit Resolver or
+RunContext; clearing delivery dictionaries does not revoke its retained SDK credentials. This is a
+reachable R7 disposition question, not evidence that new batch worker ownership is solved.
+Infrastructure preparation remains on the coordinator. `_await_tailnet` uses `VMAccess` and
+reachability waiting, not public-SSH/root-script routes, so those routes do not justify adding root
+channel cancellation here (`vms/manager/tailscale.py:88-105`).
+
 ## Refuted or do not rely on
 
 - A frozen prepared dataclass is not immutable transitively: current session preparations contain

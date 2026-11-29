@@ -7,7 +7,7 @@ Source/design work proceeds in parallel. No existing effort's locked or owned ar
 
 ## Governing material
 
-- [Requirements](frd.md), pending operator acceptance.
+- [Requirements](frd.md), accepted with the dated attempt-all error-policy ruling.
 - [Architecture](hla.md).
 - [Execution and ownership LLD](execution-lld.md).
 - [Research](prior-art-research.md).
@@ -28,11 +28,10 @@ SDD PR carries `sdd:parallel-lifecycle-batches`; a label/checkpoint is applied o
 coherent head and signed handoff. The final slice carries `locked.md`, never the initial design
 checkpoint.
 
-The operator authorized up to three published PR feedback/fix iterations. Whether that is per PR or
-shared is asked in Agention thread 3; count it as three total until clarified. Wait at least an hour
-after each published handoff and for its separate integration result before starting a subsequent
-fix round. Private correction/review cycles do not consume published-round budget. Do not
-self-merge.
+The operator authorized up to three published PR feedback/fix iterations per PR, confirmed in
+Agention thread 3, message 10. Wait at least an hour after each published handoff and for its
+separate integration result before starting a subsequent fix round. Private correction/review cycles
+do not consume published-round budget. Do not self-merge.
 
 ## Phase 1: evidence and design
 
@@ -45,7 +44,9 @@ self-merge.
       measurement, obtain an explicit operator ruling before substituting a source-only choice.
 - [ ] Inventory reachable provider activation/hold lifetimes, including calls without deadlines and
       detached-wrapper ownership. Resolve any concrete R7 scope gap before implementing it.
-- [ ] Obtain operator acceptance of FRD R1-R8 and record the actual ruling.
+- [x] Obtain operator acceptance of FRD R1-R8 and record the actual ruling, including common-setup
+      abort, attempt-all target execution and three feedback/fix rounds per PR (2026-11-29, Agention
+      thread 3, message 10).
 - [ ] Independently review the architecture, execution boundary, migration and validation matrix
       with project and complexity lanes at one pinned head.
 - [ ] Add a generic correctness/security lane for the cross-cutting execution and secret-lifetime
@@ -68,8 +69,8 @@ concrete architecture that delivers the full operator surface.
       interaction and admission contracts.
 - [ ] Integrate dedicated teardown with the one job budget, preserving immutable authority,
       caller-side receipts/CAS, legacy ordering and bulk admin access.
-- [ ] Prove runtime replacement, off-parent, uncertain transport, stop-on-error, partial failure and
-      interruption/reporting boundaries without unsafe retries.
+- [ ] Prove runtime replacement, off-parent, uncertain transport, common-setup abort, attempt-all
+      execution after target failure and interruption/reporting boundaries without unsafe retries.
 - [ ] Remove replaced serial batch branches and all unconsumed transition code.
 - [ ] Update completions, CLI/service names, guides and permanent architecture in the same change
       that makes each statement true.
@@ -86,13 +87,13 @@ nested concurrency exceeds the requested cap.
       intent-retention/retry tests green.
 - [ ] Implement explicit names and bulk VM/template/inheritance selection; validate the complete
       deterministic set and one-target-only modifiers.
-- [ ] Implement one confirmation, partial distinct-secret resolution and scoped source-disabled
-      target values, with cache disposal on every exit.
+- [ ] Implement one confirmation, all-or-nothing distinct-secret resolution and scoped
+      source-disabled target values, with cache disposal on every exit.
 - [ ] Implement bounded conflict-aware admission, actual per-target native sets and fresh
-      identity/declaration/request checks, plus --jobs and stop-on-error.
+      identity/declaration/request checks and --jobs, without peer-failure admission barriers.
 - [ ] Implement independent DB/node/harness/log ownership, target-labelled output and cooperative
       active-I/O cancellation with drain/recovery semantics.
-- [ ] Cover shared guest file/account contention, external busy targets, skipped dependencies,
+- [ ] Cover shared guest file/account contention, external busy targets, common setup failures,
       interrupted work and per-target result/log reporting.
 - [ ] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
       reference and permanent execution/secret documentation.
@@ -105,17 +106,17 @@ evidence identifies the actual artifact.
 
 ## Acceptance matrix
 
-| Boundary                         | Required evidence                                                                                                            |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Selection and grammar            | Service and CLI tests, actual installed multi-name/CSV/invalid requests, bash/zsh/PowerShell completion checks               |
-| Secret union and partial failure | Counting source fixtures with successful and failed shared names, scoped canaries, actual CLI controls, no persistent values |
-| Independent/conflicting targets  | Barrier-driven behavioral tests and actual native lock holders across processes                                              |
-| Per-target state ownership       | Real SQLite and native locks, worker contexts, declaration replacement and harness state tests                               |
-| Active cancellation              | Owned child I/O, queued and running targets, post-effect receipt/recovery, Windows client process observations               |
-| Guest shared points              | Measured file/account lock waits during a real same-VM parallel reinit batch                                                 |
-| Performance                      | Recorded serial/parallel sample counts and phase/end-to-end distributions; no safety assertion based on timing alone         |
-| Platform/workstation             | Linux and Windows workstation CLI; remote Lima and WSL2 where the independent bed reaches them; every gap named              |
-| Packaging                        | Frozen non-editable artifact, imported-source provenance and payload/record parity at the exact reviewed head                |
+| Boundary                        | Required evidence                                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Selection and grammar           | Service and CLI tests, actual installed multi-name/CSV/invalid requests, bash/zsh/PowerShell completion checks                 |
+| Secret union and setup abort    | Counting source fixtures, no target dispatch after common failures, scoped canaries, actual CLI controls, no persistent values |
+| Independent/conflicting targets | Barrier-driven behavioral tests and actual native lock holders across processes                                                |
+| Per-target state ownership      | Real SQLite and native locks, worker contexts, declaration replacement and harness state tests                                 |
+| Active cancellation             | Owned child I/O, queued and running targets, post-effect receipt/recovery, Windows client process observations                 |
+| Guest shared points             | Measured file/account lock waits during a real same-VM parallel reinit batch                                                   |
+| Performance                     | Recorded serial/parallel sample counts and phase/end-to-end distributions; no safety assertion based on timing alone           |
+| Platform/workstation            | Linux and Windows workstation CLI; remote Lima and WSL2 where the independent bed reaches them; every gap named                |
+| Packaging                       | Frozen non-editable artifact, imported-source provenance and payload/record parity at the exact reviewed head                  |
 
 ## Phase 4: handoff and closeout
 

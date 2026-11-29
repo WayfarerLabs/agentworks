@@ -37,14 +37,17 @@ not carry a second domain or executor selector.
 
 ## Preparation and the walk-away boundary
 
-Preparation is coordinator-owned, with no target worker running. It validates local state,
+Common preparation is coordinator-owned, with no target worker running. It validates local state,
 declarations, executable prerequisites and confirmation policy, then registers the complete union
 before its resolution pass. Predictable selection errors are request errors, not a collection of
 partially run targets.
 
-This preparation is read-only. In particular, extracting reinit must not move its existing accepted
-template/spec writes before confirmation. Declaration/intent acceptance remains an explicit stage
-after consent under the existing authority; accepted intent still survives a later setup failure.
+Initial planning is read-only. In particular, extracting reinit must not move its existing accepted
+template/spec writes before confirmation. Declaration/intent acceptance and infrastructure readiness
+remain explicit common stages after consent under the existing authority. All common prerequisites
+must succeed before dispatch. A common failure aborts the invocation, not a selected subset.
+Accepted intent or a completed provider activation survives a later setup failure and is reported
+accurately; the batch does not add cross-target rollback.
 
 The current activation contract sometimes resolves gate credentials before guest preflight. Retain
 the existing no-double-resolution mechanism: register all known provider and workload names, memoize
@@ -57,18 +60,16 @@ The confirmed set is fixed. Declaration or identity changes while prompts are op
 updating the set; the affected target refuses its fresh recheck. Cancellation at confirmation or
 secret collection prevents dispatch.
 
-## Partial secret results
+## All-or-nothing secrets, scoped execution
 
-Extend `ResolutionBatch` with an explicit public subset projection so a caller can require the
-outcomes for named dependencies without exposing or inspecting its private dictionary. Keep the
-current all-or-nothing method for ordinary callers. Extend Resolver through a single internal
-resolution implementation, not a second source-chain driver. A failed source attempt is memoized
-just as a successful one; no target can trigger it again.
+Keep the existing `ResolutionBatch.complete_or_raise` contract. The one resolution pass must
+complete successfully before any target worker starts. A failed source attempt aborts common setup;
+it is not converted into per-target dependency skips. Do not add a partial-result projection API,
+inspect private value dictionaries, or introduce a second source-chain driver.
 
-The coordinator maps each target to its needed names. A target with a failed dependency is skipped
-with value-free diagnostics. A shared provider failure skips all targets requiring that provider; a
-workload-only failure skips only its consumers. If stop-on-error is selected, these pre-dispatch
-failures prevent new target execution; otherwise independent targets proceed.
+The coordinator maps each target to its declared names and delivers only that subset after the
+successful boundary, using the existing scoped-secret contract. Cached provider values participate
+in that same ownership. No worker can resolve a source again.
 
 The worker receives an owned, closeable cached-value projection. A context lookup still enforces
 declared names. No backend-capable Resolver is shared with workers, and no new registration after
@@ -81,7 +82,7 @@ only after the last consumer has drained.
 Use one small dispatcher for lifecycle targets, with command-specific callbacks. It tracks pending,
 active and finished targets. A target is eligible when:
 
-1. no cancellation or stop-on-error barrier is active;
+1. no explicit invocation cancellation is active;
 2. the invocation job budget has capacity;
 3. its expanded request modes do not conflict with active targets on the same VM.
 
@@ -98,9 +99,9 @@ target's internal sequential SSH requests do not consume a second pool budget; c
 native stop work must participate in the same admission budget rather than multiply it.
 
 An external lock refusal records blocked and releases that target's local resources. Do not retry
-automatically. A non-success closes admission only when stop-on-error was requested. Already active
-targets complete under their own semantics; untouched targets receive a skipped result with the
-policy reason.
+automatically. A branch non-success never closes admission or cancels active peers; pending eligible
+targets still run, including with `--jobs 1`. Target failures are result data, not a signal to set
+the invocation cancellation event. Only explicit operator cancellation stops new target admission.
 
 ## Domain-owned execution
 
@@ -214,10 +215,10 @@ non-success returns nonzero; interruption retains the established cancellation s
 ## Behavioral validation
 
 - Use barriers to prove independent overlap, conflict serialization, one job budget,
-  release-before-batch-end and stop-on-error admission, not wall-clock thresholds as a safety
-  oracle.
-- Count provider calls to prove distinct-secret deduplication, including failed names; use canary
-  values to verify target scope and redaction without credentials.
+  release-before-batch-end and attempt-all admission after branch failures, not wall-clock
+  thresholds as a safety oracle.
+- Count secret-source calls to prove distinct-name deduplication and common-failure abort before any
+  target starts. Use canary values to verify target scope and redaction without credentials.
 - Use actual SQLite connections and native locks, including Windows selection, to catch facade
   sharing and file lifetime errors.
 - Complete stop B before A: releasing B after its caller-side acknowledgement must leave A busy,

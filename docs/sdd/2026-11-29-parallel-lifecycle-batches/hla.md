@@ -14,8 +14,9 @@ and recovery.
 CLI operands and filters
   -> deterministic local selection and target snapshots
   -> local validation, target graph/preflight and planned lock requests
-  -> one confirmation and distinct-secret collection
-  -> activate required VM routes with cached provider credentials
+  -> one confirmation and all-or-nothing distinct-secret collection
+  -> complete common VM-route preparation with cached provider credentials
+  -> any common setup failure aborts before target dispatch
   -> bounded conflict-aware dispatch
        -> own target context / DB facade / graph / log
        -> acquire own native set and recheck snapshot
@@ -90,17 +91,18 @@ reconciliation happen before that release. Later coordinator aggregation cannot 
 completed result using a fresh observation taken after another command could have legally changed
 the resource.
 
-## Resolve once, project per target
+## Resolve once, scope per target
 
-Use the existing declaration walk and secret union. Extend the structured resolution result with a
-scoped successful-subset projection and value-free per-name outcomes. Preserve `complete_or_raise`
-for existing all-or-nothing callers. The batch must not inspect private value dictionaries or
+Use the existing declaration walk, secret union and all-or-nothing `complete_or_raise` boundary. Any
+selection, shared validation, secret or common infrastructure failure prevents target dispatch. No
+partial-success secret API is needed. The batch must not inspect private value dictionaries or
 resolve a provider again for each target.
 
-Construct the target-to-secret dependency map before dispatch. A failed name skips every dependent
-target. Successful targets receive only their declared subset through the existing scoped context,
-including cached provider values. A worker's graph recheck refuses any drift that would require
-another secret.
+Construct the target-to-secret dependency map before dispatch. After all required names resolve,
+targets receive only their declared subset through the existing scoped context, including cached
+provider values. A worker's graph recheck refuses any drift that would require another secret. Once
+target dispatch begins, one branch's failure does not close admission or cancel a peer; every
+selected branch is attempted and its result is aggregated. There is no stop-on-error option.
 
 Workers receive a source-disabled value view, not the coordinator's mutable Resolver. Each view is
 closed after its target, and invocation storage is cleared only after all consumers have drained.
@@ -154,8 +156,10 @@ sufficient; an interactive dashboard is not required.
 Use value-free immutable target results, delivered to the coordinator. Keep success, failure,
 blocked, skipped and canceled distinct. Record real log paths, explain missing logs, retain
 restore-intent diagnostics and uncertain runtime evidence, and summarize every selected target once.
-Non-success affects aggregate exit status; only the explicit stop-on-error policy stops peer
-admission.
+Non-success affects aggregate exit status but never peer admission. Only explicit operator
+cancellation, not a branch failure, requests cancellation of the invocation. Common setup failure
+aborts before dispatch and reports any already accepted intent or infrastructure effects truthfully;
+it is not a transaction that rolls those effects back.
 
 ## Delivery and dependencies
 
@@ -163,8 +167,8 @@ The operator's latest ruling leaves #936 investigation-only if its cause cannot 
 does not block this effort. Prioritize session start/restart here, then deliver the remaining
 approved batching scope before #777. Analysis may overlap. Native-lock simplification PR #993 is
 external work: consume its settled public request API after it lands, without editing its FRD or
-requiring removed grant kinds. The DB write-transaction and Windows-path fixes already landed in PRs
-#988 and #987.
+requiring removed grant kinds. PRs #988 and #987 already delivered the DB write-transaction and
+Windows-path fixes.
 
 Use one design review vehicle first, then complete command slices only if the implementation diff is
 too broad for one review. Every slice must provide a complete working operator surface with matching
