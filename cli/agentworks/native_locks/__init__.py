@@ -27,9 +27,10 @@ Every native mutation locks what it changes. The rules:
   so nothing deadlocks, and two contending acquisitions never both fail.
 - **No upgrade.** Neither ``flock`` nor ``LockFileEx`` converts a held shared
   lock to exclusive safely, so a request names the strongest mode it needs.
-- **Records are advisory.** Each held set keeps a holder record so a refusal
-  can name who holds what; the OS locks alone decide, and a missing or stale
-  record only makes the message generic.
+- **Records are advisory.** Each held set keeps a holder record, with its
+  process ID, so a refusal can name who holds what; the OS locks alone
+  decide, and a missing record, or one whose process has exited, only
+  makes the message generic.
 - **No prompt under a set** except at the acquisitions marked
   ``prompts=True``, which show a notice before their first prompt; a prompt
   under any other held set raises (:func:`prompt_notice`).
