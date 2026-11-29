@@ -93,12 +93,41 @@ def test_a_stored_spelling_is_locked_by_its_normalized_path(db: Database) -> Non
     request = workspace_rehome_request(legacy, "/data/ws1")
     assert _paths(request) == {
         "path/home": LockMode.SHARED,
+        "path/home/admin": LockMode.SHARED,
         "path/home/srv": LockMode.SHARED,
         "path/home/srv/ws1": LockMode.EXCLUSIVE,
         "path/data": LockMode.SHARED,
         "path/data/ws1": LockMode.EXCLUSIVE,
     }
     _refuse_each_other(db, request, workspace_rehome_request(_workspace(db, "srv", "/home/srv"), "/srv"))
+
+
+def test_a_directory_a_stored_path_climbs_out_of_is_held_against_its_removal(db: Database) -> None:
+    """The guest reaches ``/a/b/../ws`` through ``/a/b``: removing or moving ``/a/b`` meanwhile is refused."""
+    legacy = _workspace(db, "legacy", "/a/b/../c/../ws")
+    vm = db.get_vm(VM)
+    climbed = {"path/a/b": LockMode.SHARED, "path/a/c": LockMode.SHARED}
+    delete = workspace_delete_request(db, legacy, "/a/b/../c/../ws")
+    rehome = workspace_rehome_request(legacy, "/data/ws")
+    (copy,) = workspace_copy_requests(CONFIG, legacy, vm, "copied").values()  # type: ignore[arg-type]
+    for request in (delete, rehome, copy):
+        assert climbed.items() <= _paths(request).items()
+        assert _paths(request)["path/a/ws"] is LockMode.EXCLUSIVE
+    for directory in ("/a/b", "/a/c"):
+        holder = _workspace(db, "at" + directory.replace("/", "-"), directory)
+        _refuse_each_other(db, delete, workspace_delete_request(db, holder, directory))
+        _refuse_each_other(db, rehome, workspace_rehome_request(holder, f"/srv{directory}"))
+    _run_together(db, delete, workspace_delete_request(db, _workspace(db, "inside", "/a/b/x"), "/a/b/x"))
+
+
+def test_a_path_climbing_out_of_the_root_holds_nothing_for_it(db: Database) -> None:
+    legacy = _workspace(db, "legacy", "/../srv/ws")
+    assert _paths(workspace_rehome_request(legacy, "/data/ws")) == {
+        "path/srv": LockMode.SHARED,
+        "path/srv/ws": LockMode.EXCLUSIVE,
+        "path/data": LockMode.SHARED,
+        "path/data/ws": LockMode.EXCLUSIVE,
+    }
 
 
 def test_a_path_that_names_the_root_is_refused(db: Database) -> None:

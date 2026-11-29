@@ -3,7 +3,9 @@
 A workspace operation locks its workspace by name, and every tree it
 creates, fills, removes or reads whole as a ``path`` entity named from the
 tree's path on the workstation (:func:`tree_entity`), so its request is
-complete at step 1 and the probe covers it.
+complete at step 1 and the probe covers it. A stored path the guest reaches
+through a ``..`` component also holds shared the directories that lookup
+climbs out of (:func:`lookup_entities`).
 """
 
 from __future__ import annotations
@@ -45,6 +47,24 @@ def tree_entity(vm: str, path: str) -> Entity:
     return path_entity(vm, normalized)
 
 
+def lookup_entities(vm: str, path: str) -> tuple[Entity, ...]:
+    """The ``path`` entities of the directories the guest's lookup of ``path`` climbs out of, to hold shared.
+
+    A guest command keeps a stored path's ``..`` components, so the kernel
+    resolves ``/a/b/../ws`` through ``/a/b`` although :func:`tree_entity`
+    locks ``/a/ws``. Holding each directory a ``..`` climbs out of, named as
+    :func:`tree_entity` names a path, refuses an operation that would remove
+    or move it meanwhile, which would leave the stored path naming nothing
+    while its tree remains. Only a path an earlier release stored as typed
+    has a ``..`` component; a path with none has no such directory. ``/``
+    is never an entity and is always there, so a lookup climbing out of it
+    adds nothing. ``path`` is refused as :func:`tree_entity` refuses it.
+    """
+    parts = stored_workspace_path(path)[1:].split("/")
+    climbed = (posixpath.normpath("/" + "/".join(parts[:index])) for index, part in enumerate(parts) if part == "..")
+    return tuple(dict.fromkeys(path_entity(vm, directory) for directory in climbed if directory != "/"))
+
+
 def workspace_create_request(config: Config, vm: VMRow, name: str) -> LockRequest:
     """Creating workspace ``name`` on ``vm``: the workspace and its tree at the default path, exclusive.
 
@@ -58,33 +78,52 @@ def workspace_create_request(config: Config, vm: VMRow, name: str) -> LockReques
     )
 
 
-def workspace_request(workspace: WorkspaceRow, *more: Entity) -> LockRequest:
-    """``workspace`` exclusive, with ``more`` exclusive beside it."""
-    return LockRequest(exclusive=(workspace_entity_for(workspace), *more))
+def workspace_request(workspace: WorkspaceRow) -> LockRequest:
+    """``workspace`` exclusive: what repair holds."""
+    return LockRequest(exclusive=(workspace_entity_for(workspace),))
 
 
 def workspace_delete_request(db: Database, workspace: WorkspaceRow, stored_path: str | None) -> LockRequest:
     """Deleting ``workspace``: it, each of its sessions and the consoles holding them, and its tree, all exclusive.
 
     ``stored_path`` is the workspace's normalized stored path, or ``None``
-    when it names no one directory, whose tree is then not locked.
+    when it names no one directory, whose tree is then not locked. The
+    directories its lookup climbs out of are held shared
+    (:func:`lookup_entities`).
     """
     sessions = db.list_sessions(workspace_name=workspace.name)
     tree: tuple[Entity, ...] = ()
+    lookups: tuple[Entity, ...] = ()
     if stored_path is not None:
         tree = (tree_entity(workspace.vm_name, stored_path),)
-    return workspace_request(
-        workspace,
-        *(session_entity_for(db, session) for session in sessions),
-        *consoles_holding(db, sessions),
-        *tree,
+        lookups = lookup_entities(workspace.vm_name, stored_path)
+    return LockRequest(
+        exclusive=(
+            workspace_entity_for(workspace),
+            *(session_entity_for(db, session) for session in sessions),
+            *consoles_holding(db, sessions),
+            *tree,
+        ),
+        shared=lookups,
     )
 
 
 def workspace_rehome_request(workspace: WorkspaceRow, new_path: str) -> LockRequest:
-    """Moving ``workspace`` to ``new_path``: it and both trees exclusive, since the source is read whole."""
+    """Moving ``workspace`` to ``new_path``: it and both trees exclusive, since the source is read whole.
+
+    The directories the source's lookup climbs out of are held shared
+    (:func:`lookup_entities`); the target, which the file operations accept,
+    has none.
+    """
     vm = workspace.vm_name
-    return workspace_request(workspace, tree_entity(vm, workspace.workspace_path), tree_entity(vm, new_path))
+    return LockRequest(
+        exclusive=(
+            workspace_entity_for(workspace),
+            tree_entity(vm, workspace.workspace_path),
+            tree_entity(vm, new_path),
+        ),
+        shared=lookup_entities(vm, workspace.workspace_path),
+    )
 
 
 def workspace_copy_requests(
@@ -95,17 +134,16 @@ def workspace_copy_requests(
     The destination takes what workspace create takes. The source tree is
     read whole, so it is held exclusive, and the source workspace shared,
     so it cannot be deleted, rehomed or repaired mid-copy while its sessions
-    keep running. Both on one VM make one request.
+    keep running; the directories the source's lookup climbs out of are
+    held shared too (:func:`lookup_entities`). Both on one VM make one
+    request.
     """
     created = workspace_create_request(config, destination_vm, name)
     source_tree = tree_entity(source.vm_name, source.workspace_path)
+    source_shared = (workspace_entity_for(source), *lookup_entities(source.vm_name, source.workspace_path))
     if source.vm_name == destination_vm.name:
-        return {
-            source.vm_name: LockRequest(
-                exclusive=(*created.exclusive, source_tree), shared=(workspace_entity_for(source),)
-            )
-        }
+        return {source.vm_name: LockRequest(exclusive=(*created.exclusive, source_tree), shared=source_shared)}
     return {
-        source.vm_name: LockRequest(exclusive=(source_tree,), shared=(workspace_entity_for(source),)),
+        source.vm_name: LockRequest(exclusive=(source_tree,), shared=source_shared),
         destination_vm.name: created,
     }
