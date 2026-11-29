@@ -8,6 +8,7 @@ import pytest
 
 from agentworks.agents import grants
 from agentworks.db import Database
+from agentworks.errors import BusyStateError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,7 +52,16 @@ def _recreate_on_another_vm(db: Database) -> None:
     db.insert_agent("bot", "other", "agt-bot", grant_all=True)
 
 
-@pytest.mark.parametrize("change", [_clear_flag, _delete, _recreate_without_flag, _recreate_on_another_vm])
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(_clear_flag, id="flag-cleared"),
+        # The foreign key refuses this insert even without the re-read: the case guards that backstop.
+        pytest.param(_delete, id="deleted-fk-backstop"),
+        pytest.param(_recreate_without_flag, id="recreated-without-flag"),
+        pytest.param(_recreate_on_another_vm, id="recreated-on-another-vm"),
+    ],
+)
 def test_an_agent_no_longer_grant_all_after_the_listing_gets_no_grant(
     db: Database, monkeypatch: pytest.MonkeyPatch, change: Callable[[Database], None]
 ) -> None:
@@ -105,3 +115,18 @@ def test_a_refused_grant_insert_ends_its_transaction(db: Database, monkeypatch: 
         other.close()
     agent = db.get_agent("bot")
     assert agent is not None and not agent.grant_all
+
+
+def test_a_busy_database_grants_nothing_and_raises_nothing(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whether the agent is still grant-all was never read, so nothing is granted and the create carries on."""
+    vm = _seed(db)
+    added = _record_group_adds(monkeypatch)
+
+    def busy(*args: object) -> None:
+        raise BusyStateError()
+
+    monkeypatch.setattr(grants, "_insert_grant_if_grant_all", busy)
+    grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+
+    assert db.list_agent_grants("bot") == []
+    assert added == []

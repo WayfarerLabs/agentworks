@@ -20,14 +20,14 @@ from typing import TYPE_CHECKING
 from agentworks import output
 from agentworks.agents.locks import grant_request
 from agentworks.agents.manager import agent_scope
-from agentworks.errors import AgentworksError, NotFoundError, ValidationError
+from agentworks.errors import AgentworksError, BusyStateError, NotFoundError, StateError, ValidationError
 from agentworks.execution.requests import Command
 from agentworks.naming import LINUX_GROUPNAME_MAX_LENGTH
 from agentworks.native_locks import LockMode, probe_locks
 from agentworks.native_locks.rows import workspace_entity_for
 from agentworks.recheck import agent_fields, require_request_unchanged, require_unchanged, require_vm_unchanged
 from agentworks.vms.manager import gated_vm_boundary, operation_log
-from agentworks.workspaces.guest import add_existing_group_member, ensure_group, remove_group_member
+from agentworks.workspaces.guest import add_existing_group_member, ensure_group, remove_group_member, user_exists
 
 if TYPE_CHECKING:
     from agentworks.config import Config
@@ -362,16 +362,18 @@ def grant_every_workspace(
     deleted at any moment, so its group is joined but never created
     (:func:`join_workspace_group`) and a group already gone skips it. Each
     grant row is written in its own transaction, and only while that
-    workspace's row is still the one on ``vm`` whose group was joined, so a
-    grant never binds a replacement of the same name, here or on another VM.
-    A membership that outlives a skipped row belongs to a group the
-    workspace's delete removes.
+    workspace's row is still on ``vm`` with the group that was joined, so a
+    grant never binds a replacement of the same name on another VM; a
+    replacement on ``vm`` is due the grant anyway, as this agent is
+    grant-all there. A membership that outlives a skipped row belongs to a
+    group the workspace's delete removes. A database that stays busy raises
+    ``BusyStateError``.
     """
     from agentworks.workspaces.backends.vm import admin_access
 
     admin = admin_access(vm, config, None)
     for ws in db.list_workspaces(vm_name=vm.name):
-        if not join_workspace_group(admin, held, ws, linux_user):
+        if not join_workspace_group(admin, held, ws, agent_name, linux_user):
             output.detail(f"Skipped workspace '{ws.name}': its group is gone, so it is being deleted")
             continue
         with db.transaction():
@@ -384,19 +386,34 @@ def grant_every_workspace(
             output.detail(f"Skipped workspace '{ws.name}': deleted while it was being granted")
 
 
-def join_workspace_group(admin: VMAccess, held: NativeLockSet, workspace: WorkspaceRow, linux_user: str) -> bool:
-    """Add ``linux_user`` to ``workspace``'s group, creating the group only while ``held`` holds the workspace.
+def join_workspace_group(
+    admin: VMAccess, held: NativeLockSet, workspace: WorkspaceRow, agent_name: str, linux_user: str
+) -> bool:
+    """Add agent ``agent_name``'s ``linux_user`` to ``workspace``'s group, creating it only while ``held`` holds it.
 
     A workspace the caller's set holds cannot be deleted meanwhile, so its
     group is ensured first (``groupadd -f``), which also restores one lost
     on the VM. One the set does not hold can be deleted at any moment, and
     creating its group then would leave a group no workspace owns, which a
-    later workspace of that name would inherit; its group is only joined.
-    Returns ``False``, having changed nothing, when the group is absent.
+    later workspace of that name would inherit; its group is only joined,
+    and ``False`` reports it absent, with nothing changed. A missing Linux
+    user raises ``StateError``: the caller holds the agent's account, so the
+    user is not coming back on its own.
     """
-    if held.covers(workspace_entity_for(workspace), LockMode.SHARED):
+    covered = held.covers(workspace_entity_for(workspace), LockMode.SHARED)
+    if covered:
         admin.run(ensure_group(workspace.linux_group), check=True)
-    return add_existing_group_member(admin, linux_user, workspace.linux_group)
+    if add_existing_group_member(admin, linux_user, workspace.linux_group):
+        return True
+    # With the group just ensured, only the user can be missing; otherwise ask.
+    if covered or not user_exists(admin, linux_user):
+        raise StateError(
+            f"agent '{agent_name}' has no Linux user '{linux_user}' on VM '{admin.vm_name}'",
+            entity_kind="agent",
+            entity_name=agent_name,
+            hint=f"Recreate the agent's account with 'agw agent reinit {agent_name}'.",
+        )
+    return False
 
 
 def materialize_grant_all_agents(
@@ -437,13 +454,16 @@ def materialize_grant_all_agents(
     clears the flag before it lists the agent's grants, or an agent delete
     and recreate of the same name, never leaves a grant the agent is no
     longer due. The caller holds the workspace exclusive, so its row and
-    group stay put.
+    group stay put. An agent whose read the busy database refused is
+    reported apart from the failures, since whether it is still due the
+    grant is unknown.
     """
     grant_all_agents = db.list_agents_on_vm_with_grant_all(vm.name)
     if not grant_all_agents:
         return
     added = 0
     failed: list[str] = []
+    undecided: list[str] = []
     for candidate in grant_all_agents:
         try:
             agent = _insert_grant_if_grant_all(db, vm, candidate.name, workspace_name)
@@ -458,6 +478,11 @@ def materialize_grant_all_agents(
             )
             _revert_grant_on_failure(db, candidate.name, workspace_name)
             raise
+        except BusyStateError:
+            # Whether the agent is still grant-all was never read, so it is
+            # not reported as due a grant.
+            undecided.append(candidate.name)
+            continue
         except Exception as e:
             failed.append(candidate.name)
             output.warn(f"Failed to insert grant for agent '{candidate.name}' on workspace '{workspace_name}': {e}")
@@ -492,6 +517,11 @@ def materialize_grant_all_agents(
         output.warn(
             f"Grant-all agents not added: {', '.join(failed)}. "
             f"Re-grant manually with 'agent grant-workspaces <name> {workspace_name}'."
+        )
+    if undecided:
+        output.warn(
+            f"Grant-all agents not checked, as the state database stayed busy: {', '.join(undecided)}. "
+            f"Any of them still granted all workspaces needs 'agent grant-workspaces <name> {workspace_name}'."
         )
 
 

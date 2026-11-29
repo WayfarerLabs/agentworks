@@ -906,7 +906,9 @@ def reinit_agent(
                                 f"agent '{name}': skipping stale grant for workspace "
                                 f"'{ws_name}' (workspace no longer exists)"
                             )
-                        elif join_workspace_group(admin_access(vm, config, log), held, granted_ws, agent.linux_user):
+                        elif join_workspace_group(
+                            admin_access(vm, config, log), held, granted_ws, name, agent.linux_user
+                        ):
                             reconciled += 1
                         else:
                             output.detail(

@@ -2,8 +2,9 @@
 
 The scripts take a path or name only as a positional parameter: :func:`script`
 quotes each once into a ``set --`` line, so the source refers to it as ``"$1"``
-and never interpolates it. :func:`ensure_group`, :func:`add_existing_group_member`
-and :func:`remove_group_member` are shared with the agents' workspace grants.
+and never interpolates it. :func:`ensure_group`, :func:`add_existing_group_member`,
+:func:`user_exists` and :func:`remove_group_member` are shared with the agents'
+workspace grants.
 """
 
 from __future__ import annotations
@@ -124,12 +125,13 @@ def add_existing_group_member(access: VMAccess, user: str, group: str) -> bool:
     """Adds ``user`` to the Linux group ``group`` as root, never creating the group.
 
     Returns ``False`` when ``usermod -aG`` reports the user or the group
-    missing (:data:`USERMOD_NOT_FOUND_STATUS`), having changed nothing; a
-    caller whose account is held reads that as the group being gone. Any
-    other status raises ``CommandFailed``, and an outcome that is not a
-    completion raises its typed error. Unlike :func:`ensure_group` followed
-    by ``usermod -aG``, it is safe beside a delete of the group's workspace:
-    it cannot recreate a group that delete removed.
+    missing (:data:`USERMOD_NOT_FOUND_STATUS`), having changed nothing; the
+    status does not say which, so a caller that must know asks
+    :func:`user_exists`. Any other status raises ``CommandFailed``, and an
+    outcome that is not a completion raises its typed error. Unlike
+    :func:`ensure_group` followed by ``usermod -aG``, it is safe beside a
+    delete of the group's workspace: it cannot recreate a group that delete
+    removed.
     """
     request = Command(("usermod", "-aG", group, user), elevated=True)
     result = access.run(request)
@@ -142,6 +144,27 @@ def add_existing_group_member(access: VMAccess, user: str, group: str) -> bool:
     error.add_hint(
         f"'usermod -aG {group} {user}' did not add the membership; run 'agw vm logs {access.vm_name}' for its output."
     )
+    raise error
+
+
+GETENT_KEY_NOT_FOUND_STATUS = 2
+"""The ``getent`` status for a key the database does not hold."""
+
+
+def user_exists(access: VMAccess, user: str) -> bool:
+    """Whether the Linux user ``user`` exists, by ``getent passwd``.
+
+    A status other than found (0) or not found
+    (:data:`GETENT_KEY_NOT_FOUND_STATUS`) raises ``CommandFailed``, and an
+    outcome that is not a completion raises its typed error.
+    """
+    request = Command(("getent", "passwd", user), deadline=PROBE_DEADLINE)
+    result = access.run(request)
+    status = result.require_completed(access.vm_name)
+    if status in (0, GETENT_KEY_NOT_FOUND_STATUS):
+        return status == 0
+    error = CommandFailed(access.vm_name, status, result, streams_logged=request.log_streams)
+    error.add_hint(f"'getent passwd {user}' failed; run 'agw vm logs {access.vm_name}' for its output.")
     raise error
 
 

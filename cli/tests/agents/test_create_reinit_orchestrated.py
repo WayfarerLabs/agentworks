@@ -1031,12 +1031,12 @@ def test_agent_scope_reaches_node_readiness(
 # -- grant-all rides the realization body -------------------------------------
 
 
-def _record_joins(monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, str]]) -> None:
-    """Stand in for the group join: record each ``(linux_user, workspace)`` and report the group present."""
+def _record_joins(monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, str]], *, present: bool = True) -> None:
+    """Stand in for the group join: record each ``(linux_user, workspace)`` and report whether the group is present."""
 
-    def join(admin: object, held: object, workspace: Any, linux_user: str) -> bool:
+    def join(admin: object, held: object, workspace: Any, agent_name: str, linux_user: str) -> bool:
         calls.append((linux_user, workspace.name))
-        return True
+        return present
 
     monkeypatch.setattr(agent_grants, "join_workspace_group", join)
 
@@ -1162,7 +1162,7 @@ def test_reinit_joins_through_its_lock_set(
     _reachable(monkeypatch, True)
     covered: list[bool] = []
 
-    def join(admin: object, held: Any, workspace: Any, linux_user: str) -> bool:
+    def join(admin: object, held: Any, workspace: Any, agent_name: str, linux_user: str) -> bool:
         covered.append(held.covers(workspace_entity("box", workspace.name), LockMode.SHARED))
         return True
 
@@ -1171,6 +1171,29 @@ def test_reinit_joins_through_its_lock_set(
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
     assert covered == [True]
+
+
+def test_reinit_skips_a_grant_whose_group_is_gone(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """A group found absent means its workspace is being deleted: reinit skips it,
+    finishes, and leaves the grant row for that delete to remove."""
+    config = make_config()
+    _seed_vm(db)
+    _seed_granted_agent(db, ["ws1"])
+    _reachable(monkeypatch, True)
+    joined: list[tuple[str, str]] = []
+    _record_joins(monkeypatch, joined, present=False)
+
+    agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert joined == [("agt-dev", "ws1")]
+    assert db.list_granted_workspaces("dev") == ["ws1"]
+    assert (Role.RESULT, 0, "Agent 'dev' reinitialized") in captured_output.lines
 
 
 def test_reinit_reconcile_does_not_reinsert_grant_rows(
@@ -1438,7 +1461,12 @@ def test_native_failure_preserves_agent_and_continues_sibling_grants_and_ssh(
 
     monkeypatch.setattr(ShellIntegration, "user_init", fail_setup)
     monkeypatch.setattr(CodexIntegration, "user_init", sibling_setup)
-    monkeypatch.setattr(agent_grants, "join_workspace_group", lambda *a: events.append("grant") is None)
+
+    def join(*args: object) -> bool:
+        events.append("grant")
+        return True
+
+    monkeypatch.setattr(agent_grants, "join_workspace_group", join)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: events.append("ssh"))
     monkeypatch.setattr(agent_initializer, "delete_agent_on_vm", lambda *a, **k: pytest.fail("agent unwound"))
     spec = '{"harness_integrations": {"shell": {}, "codex": {}}}'
