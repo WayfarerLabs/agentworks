@@ -3,9 +3,9 @@
 POSIX (Linux and macOS) uses ``flock``, which locks the whole open file
 description. Windows uses ``LockFileEx`` through ``ctypes``, because
 ``msvcrt.locking`` has no shared mode, on one byte at ``offset``; POSIX
-ignores ``offset``. Both modes of an entity lock take byte 0, the byte every
-release since v0.19.0 locks with ``msvcrt.locking``, so an older process
-and a new one refuse each other in either order.
+ignores ``offset``. Both modes of an entity lock take byte 0, the byte 0.19
+locks exclusive with ``msvcrt.locking``, so a 0.19 process and a new one
+refuse each other in either order.
 
 Within one process two opens of one file conflict like two processes on
 both platforms, so a nested operation must reuse its caller's handle rather

@@ -65,6 +65,11 @@ concurrently on a live VM from Linux, macOS and Windows workstations (two unrela
 succeed together, a conflicting one fails at once naming its holder), and no doc describes the
 single guard.
 
+## Fixes after release
+
+- [x] Lock files use short digests, so lock paths fit under Windows' default 260-character limit,
+      and a lock file that cannot be created reports its path (#986).
+
 ## Closeout
 
 - [ ] Write `locked.md`.
