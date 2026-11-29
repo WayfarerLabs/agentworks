@@ -819,6 +819,41 @@ def test_revoke_all_warns_about_remaining_implicit_access(
     assert "agent still has implicit access via sessions to: ws1" in captured_output.warnings
 
 
+def test_revoke_all_leaves_no_grant_from_a_workspace_create_beside_it(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workspace created while the revoke runs is granted by its own grant-all
+    pass. Revoke clears the flag before it lists the agent's grants, so that
+    pass either sees the flag cleared or wrote a row the list then holds; here
+    it runs just after the list, and grants nothing."""
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    db.update_agent_grant_all("a1", True)
+    db.insert_agent_grant("a1", "ws1", "explicit")
+    _reachable(monkeypatch, True)
+    listed = db.list_granted_workspaces
+
+    def list_then_create(agent_name: str) -> list[str]:
+        granted = listed(agent_name)
+        _seed_workspace(db, vm_name="box", name="late")
+        vm = db.get_vm("box")
+        assert vm is not None
+        agent_grants.materialize_grant_all_agents(db, config, vm, "late")
+        return granted
+
+    monkeypatch.setattr(db, "list_granted_workspaces", list_then_create)
+    agent_grants.revoke_workspaces(
+        db, config, agent_name="a1", workspace_names=[], revoke_all=True, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    assert db.list_agent_grants("a1") == []
+    assert not any("usermod -aG ws-late" in c for c in target.commands)
+
+
 def test_delete_asks_and_resolves_with_nothing_locked_then_refuses_a_session_added_since(
     db: Database,
     make_config,  # noqa: ANN001

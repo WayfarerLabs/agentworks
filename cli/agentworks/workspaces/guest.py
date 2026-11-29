@@ -2,8 +2,8 @@
 
 The scripts take a path or name only as a positional parameter: :func:`script`
 quotes each once into a ``set --`` line, so the source refers to it as ``"$1"``
-and never interpolates it. :func:`ensure_group` and :func:`remove_group_member`
-are shared with the agents' workspace grants.
+and never interpolates it. :func:`ensure_group`, :func:`add_existing_group_member`
+and :func:`remove_group_member` are shared with the agents' workspace grants.
 """
 
 from __future__ import annotations
@@ -116,7 +116,36 @@ def ensure_group(group: str) -> Command:
     return Command(("/usr/sbin/groupadd", "-f", group), elevated=True)
 
 
-GROUP_MEMBER_ABSENT_STATUSES = frozenset({0, 6})
+USERMOD_NOT_FOUND_STATUS = 6
+"""The ``usermod`` status (``E_NOTFOUND``) for a user or a group that does not exist."""
+
+
+def add_existing_group_member(access: VMAccess, user: str, group: str) -> bool:
+    """Adds ``user`` to the Linux group ``group`` as root, never creating the group.
+
+    Returns ``False`` when ``usermod -aG`` reports the user or the group
+    missing (:data:`USERMOD_NOT_FOUND_STATUS`), having changed nothing; a
+    caller whose account is held reads that as the group being gone. Any
+    other status raises ``CommandFailed``, and an outcome that is not a
+    completion raises its typed error. Unlike :func:`ensure_group` followed
+    by ``usermod -aG``, it is safe beside a delete of the group's workspace:
+    it cannot recreate a group that delete removed.
+    """
+    request = Command(("usermod", "-aG", group, user), elevated=True)
+    result = access.run(request)
+    status = result.require_completed(access.vm_name)
+    if status == 0:
+        return True
+    if status == USERMOD_NOT_FOUND_STATUS:
+        return False
+    error = CommandFailed(access.vm_name, status, result, streams_logged=request.log_streams)
+    error.add_hint(
+        f"'usermod -aG {group} {user}' did not add the membership; run 'agw vm logs {access.vm_name}' for its output."
+    )
+    raise error
+
+
+GROUP_MEMBER_ABSENT_STATUSES = frozenset({0, USERMOD_NOT_FOUND_STATUS})
 """The ``usermod -r -G`` statuses after which the user is not in the group.
 
 0 is a removal, or a user who was not a member; 6 (``E_NOTFOUND``) is a

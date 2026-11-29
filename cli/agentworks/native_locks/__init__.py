@@ -9,10 +9,11 @@ Every native mutation locks what it changes. The rules:
   together, each ``session``; and below the vm and its member sessions,
   each console. :class:`Entity` enforces each kind's parents.
 - **Memberships have no entity.** Adding an agent to a workspace's group can
-  create the group, so whatever adds one holds that workspace at least
-  shared; removing one tolerates a group, account or workspace already
-  gone. Two operations changing one agent's membership in one workspace can
-  run together and leave a mismatch ``workspace repair`` fixes.
+  create the group, so whatever may create it holds that workspace at least
+  shared; joining an existing group without creating it needs no hold, and
+  removing one tolerates a group, account or workspace already gone. Two
+  operations changing one agent's membership in one workspace can run
+  together and leave a mismatch ``workspace repair`` fixes.
 - **Two modes.** An operation holds exclusive every entity it changes and
   shared every ancestor of those, which :class:`LockRequest` adds itself.
   Two holds of one entity conflict unless both are shared, so a change

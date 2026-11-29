@@ -230,7 +230,7 @@ def realize_agent(
         if grant_all_workspaces:
             from agentworks.agents.grants import grant_every_workspace
 
-            grant_every_workspace(db, config, vm, name, linux_user)
+            grant_every_workspace(db, config, vm, name, linux_user, held)
 
         # Refresh operator SSH config so `ssh <prefix><vm>--<agent>` works.
         # Declarative rebuild from DB state picks up the new agent row.

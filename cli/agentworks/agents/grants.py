@@ -15,7 +15,6 @@ pass every workspace-inserting path runs
 
 from __future__ import annotations
 
-import sqlite3
 from typing import TYPE_CHECKING
 
 from agentworks import output
@@ -24,14 +23,17 @@ from agentworks.agents.manager import agent_scope
 from agentworks.errors import AgentworksError, NotFoundError, ValidationError
 from agentworks.execution.requests import Command
 from agentworks.naming import LINUX_GROUPNAME_MAX_LENGTH
-from agentworks.native_locks import probe_locks
+from agentworks.native_locks import LockMode, probe_locks
+from agentworks.native_locks.rows import workspace_entity_for
 from agentworks.recheck import agent_fields, require_request_unchanged, require_unchanged, require_vm_unchanged
 from agentworks.vms.manager import gated_vm_boundary, operation_log
-from agentworks.workspaces.guest import ensure_group, remove_group_member
+from agentworks.workspaces.guest import add_existing_group_member, ensure_group, remove_group_member
 
 if TYPE_CHECKING:
     from agentworks.config import Config
-    from agentworks.db import AgentRow, Database, VMRow
+    from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
+    from agentworks.execution.access import VMAccess
+    from agentworks.native_locks import NativeLockSet
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.vms.initializer.phase_a import OperationLog
 
@@ -111,7 +113,7 @@ def grant_workspaces(
             scope=agent_scope(db, vm.name, agent_name),
             interaction=interaction,
         ) as (vm_node, _resolver, _ctx),
-        vm_node.locked(request),
+        vm_node.locked(request) as held,
     ):
         # The body runs on the row the gate admitted, the one compared here.
         vm = vm_node.row
@@ -121,7 +123,7 @@ def grant_workspaces(
         )
         if grant_all:
             db.update_agent_grant_all(agent_name, True)
-            grant_every_workspace(db, config, vm, agent_name, agent.linux_user)
+            grant_every_workspace(db, config, vm, agent_name, agent.linux_user, held)
             output.result(f"Agent '{agent_name}' granted access to all workspaces")
             return
 
@@ -209,13 +211,18 @@ def revoke_workspaces(
                 raise
 
         if revoke_all:
-            # Snapshot the granted workspaces BEFORE deleting any rows.
-            # Taking it afterwards missed explicitly-granted-only
-            # workspaces (their rows were already gone, so they never
-            # reached the group-removal branch and the on-VM group
-            # membership survived the revoke; issue #189).
-            granted = db.list_granted_workspaces(agent_name)
+            # The flag is cleared, and committed, BEFORE the granted
+            # workspaces are listed: a workspace create's grant-all pass
+            # beside this revoke reads the flag in the transaction that
+            # inserts its row, so either it sees the flag cleared and grants
+            # nothing, or its row is in the list below and is revoked.
+            # The list is taken BEFORE deleting any rows. Taking it
+            # afterwards missed explicitly-granted-only workspaces (their
+            # rows were already gone, so they never reached the
+            # group-removal branch and the on-VM group membership survived
+            # the revoke; issue #189).
             db.update_agent_grant_all(agent_name, False)
+            granted = db.list_granted_workspaces(agent_name)
             # Where the explicit grant is the last one, the membership goes
             # before the row, so a failed removal keeps the row to retry from.
             remaining_implicit: list[str] = []
@@ -342,28 +349,54 @@ def holds_other_grant(
 # -- Grant-all materialization ---------------------------------------------
 
 
-def grant_every_workspace(db: Database, config: Config, vm: VMRow, agent_name: str, linux_user: str) -> None:
+def grant_every_workspace(
+    db: Database, config: Config, vm: VMRow, agent_name: str, linux_user: str, held: NativeLockSet
+) -> None:
     """Grant a grant-all agent every workspace on ``vm`` as it is now, skipping one deleted meanwhile.
 
-    The caller has already written the agent's row or its grant-all flag, and
-    the workspaces are read only now: a workspace create beside it writes its
-    row before it reads the grant-all agents, so this pass or that create's
-    grants each new workspace. A workspace this read finds but the caller's
-    lock set does not name can be deleted before its grant lands; it is
-    skipped, as agent reinit skips one, rather than failing a pass whose
-    agent row is already committed. Each grant row is written in its own
-    transaction, so a foreign-key refusal rolls back instead of leaving the
-    database write-locked.
+    The caller holds ``held``, with the agent's account exclusive, and has
+    already written the agent's row or its grant-all flag; the workspaces are
+    read only now, so a workspace create beside it, which writes its row
+    before it reads the grant-all agents, is granted by this pass or by that
+    create. A workspace this read finds but ``held`` does not hold can be
+    deleted at any moment, so its group is joined but never created
+    (:func:`join_workspace_group`) and a group already gone skips it. Each
+    grant row is written in its own transaction, and only while that
+    workspace's row is still the one on ``vm`` whose group was joined, so a
+    grant never binds a replacement of the same name, here or on another VM.
+    A membership that outlives a skipped row belongs to a group the
+    workspace's delete removes.
     """
+    from agentworks.workspaces.backends.vm import admin_access
+
+    admin = admin_access(vm, config, None)
     for ws in db.list_workspaces(vm_name=vm.name):
-        try:
-            add_to_workspace_group(vm, config, db, linux_user, ws.name, logger=None)
-            with db.transaction():
+        if not join_workspace_group(admin, held, ws, linux_user):
+            output.detail(f"Skipped workspace '{ws.name}': its group is gone, so it is being deleted")
+            continue
+        with db.transaction():
+            current = db.get_workspace(ws.name)
+            found = None if current is None else (current.vm_name, current.linux_group)
+            same_workspace = found == (vm.name, ws.linux_group)
+            if same_workspace:
                 db.insert_agent_grant(agent_name, ws.name, "explicit")
-        except (NotFoundError, sqlite3.IntegrityError):
-            if db.get_workspace(ws.name) is not None:
-                raise
+        if not same_workspace:
             output.detail(f"Skipped workspace '{ws.name}': deleted while it was being granted")
+
+
+def join_workspace_group(admin: VMAccess, held: NativeLockSet, workspace: WorkspaceRow, linux_user: str) -> bool:
+    """Add ``linux_user`` to ``workspace``'s group, creating the group only while ``held`` holds the workspace.
+
+    A workspace the caller's set holds cannot be deleted meanwhile, so its
+    group is ensured first (``groupadd -f``), which also restores one lost
+    on the VM. One the set does not hold can be deleted at any moment, and
+    creating its group then would leave a group no workspace owns, which a
+    later workspace of that name would inherit; its group is only joined.
+    Returns ``False``, having changed nothing, when the group is absent.
+    """
+    if held.covers(workspace_entity_for(workspace), LockMode.SHARED):
+        admin.run(ensure_group(workspace.linux_group), check=True)
+    return add_existing_group_member(admin, linux_user, workspace.linux_group)
 
 
 def materialize_grant_all_agents(
@@ -396,29 +429,41 @@ def materialize_grant_all_agents(
     would have VM-side membership with no DB grant backing it (a silent
     authorization drift). With this ordering, a group-add failure can be
     cleanly compensated by deleting the just-inserted grant row.
+
+    The pass holds no agent's account, so the agents it lists can change
+    before their grants land. Each row is inserted in a transaction that
+    first reads the agent again and requires it still grant-all on ``vm``
+    (``_insert_grant_if_grant_all``), so a concurrent ``revoke --all``, which
+    clears the flag before it lists the agent's grants, or an agent delete
+    and recreate of the same name, never leaves a grant the agent is no
+    longer due. The caller holds the workspace exclusive, so its row and
+    group stay put.
     """
     grant_all_agents = db.list_agents_on_vm_with_grant_all(vm.name)
     if not grant_all_agents:
         return
     added = 0
     failed: list[str] = []
-    for agent in grant_all_agents:
+    for candidate in grant_all_agents:
         try:
-            db.insert_agent_grant(agent.name, workspace_name, "explicit")
+            agent = _insert_grant_if_grant_all(db, vm, candidate.name, workspace_name)
         except KeyboardInterrupt:
             # sqlite commits inside a C call; KI can surface after the
             # commit but before we move on, leaving an inserted row.
             # Best-effort revert and re-raise to preserve the SIGINT
             # contract.
             output.warn(
-                f"Cancelled while inserting grant for agent '{agent.name}' on "
+                f"Cancelled while inserting grant for agent '{candidate.name}' on "
                 f"workspace '{workspace_name}'. Reverting in case the insert committed."
             )
-            _revert_grant_on_failure(db, agent.name, workspace_name)
+            _revert_grant_on_failure(db, candidate.name, workspace_name)
             raise
         except Exception as e:
-            failed.append(agent.name)
-            output.warn(f"Failed to insert grant for agent '{agent.name}' on workspace '{workspace_name}': {e}")
+            failed.append(candidate.name)
+            output.warn(f"Failed to insert grant for agent '{candidate.name}' on workspace '{workspace_name}': {e}")
+            continue
+        if agent is None:
+            output.detail(f"Skipped agent '{candidate.name}': no longer a grant-all agent on VM '{vm.name}'")
             continue
         try:
             add_to_workspace_group(vm, config, db, agent.linux_user, workspace_name, logger=logger)
@@ -448,6 +493,24 @@ def materialize_grant_all_agents(
             f"Grant-all agents not added: {', '.join(failed)}. "
             f"Re-grant manually with 'agent grant-workspaces <name> {workspace_name}'."
         )
+
+
+def _insert_grant_if_grant_all(db: Database, vm: VMRow, agent_name: str, workspace_name: str) -> AgentRow | None:
+    """Insert ``agent_name``'s explicit grant on ``workspace_name`` if the agent is still grant-all on ``vm``.
+
+    The agent is read again and the row inserted in one transaction. Returns
+    the agent's row as read there, whose Linux user the
+    membership then uses, or ``None`` with nothing written when the agent is
+    gone, recreated without the flag or on another VM, or had the flag
+    cleared. A failure rolls the transaction back, so it never leaves the
+    database write-locked.
+    """
+    with db.transaction():
+        agent = db.get_agent(agent_name)
+        if agent is None or not agent.grant_all or agent.vm_name != vm.name:
+            return None
+        db.insert_agent_grant(agent_name, workspace_name, "explicit")
+        return agent
 
 
 def _revert_grant_on_failure(db: Database, agent_name: str, ws_name: str) -> None:

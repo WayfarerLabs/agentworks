@@ -7,7 +7,9 @@ console that came or went in between refuses the command.
 
 Adding an agent to a workspace's group can create the group, so every
 operation that adds memberships holds those workspaces shared, which
-refuses their deletion meanwhile. Removing a membership tolerates a group
+refuses their deletion meanwhile; a workspace created after the set was
+taken has its group joined but never created
+(``grants.join_workspace_group``). Removing a membership tolerates a group
 already gone, so agent delete names none.
 """
 

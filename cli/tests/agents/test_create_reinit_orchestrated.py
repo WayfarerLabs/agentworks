@@ -1031,6 +1031,16 @@ def test_agent_scope_reaches_node_readiness(
 # -- grant-all rides the realization body -------------------------------------
 
 
+def _record_joins(monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, str]]) -> None:
+    """Stand in for the group join: record each ``(linux_user, workspace)`` and report the group present."""
+
+    def join(admin: object, held: object, workspace: Any, linux_user: str) -> bool:
+        calls.append((linux_user, workspace.name))
+        return True
+
+    monkeypatch.setattr(agent_grants, "join_workspace_group", join)
+
+
 def test_create_grant_all_reconciles_between_insert_and_sync(
     db: Database,
     make_config,  # noqa: ANN001
@@ -1050,11 +1060,7 @@ def test_create_grant_all_reconciles_between_insert_and_sync(
     db._conn.commit()
     _reachable(monkeypatch, True)
     group_adds: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: group_adds.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, group_adds)
 
     agent_manager.create_agent(
         db, config, name="dev", vm_name="box", grant_all_workspaces=True, interaction=TtyInteractionPolicy.REFUSE
@@ -1124,23 +1130,47 @@ def test_reinit_reconciles_recorded_grants_onto_the_vm(
     grants were never reconciled onto the VM after reinit (which silently
     lost workspace access when the user step had recreated a gone user).
     This asserts the reconcile runs and adds the agent to its granted
-    workspace's group. Fails without the fix, because reinit never called
-    ``add_to_workspace_group``. (See the section note: this pins the
+    workspace's group. Fails without the fix, because reinit never joined
+    the agent to a group. (See the section note: this pins the
     reconcile, not which user-step branch ran.)"""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
     group_adds: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: group_adds.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, group_adds)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
     assert group_adds == [("agt-dev", "ws1")]
+
+
+def test_reinit_joins_through_its_lock_set(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """The replay runs under the set reinit holds, which covers each workspace it
+    compared, so those groups may be ensured and a lost one is restored."""
+    from agentworks.native_locks import LockMode, workspace_entity
+
+    config = make_config()
+    _seed_vm(db)
+    _seed_granted_agent(db, ["ws1"])
+    _reachable(monkeypatch, True)
+    covered: list[bool] = []
+
+    def join(admin: object, held: Any, workspace: Any, linux_user: str) -> bool:
+        covered.append(held.covers(workspace_entity("box", workspace.name), LockMode.SHARED))
+        return True
+
+    monkeypatch.setattr(agent_grants, "join_workspace_group", join)
+
+    agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert covered == [True]
 
 
 def test_reinit_reconcile_does_not_reinsert_grant_rows(
@@ -1152,13 +1182,13 @@ def test_reinit_reconcile_does_not_reinsert_grant_rows(
 ) -> None:
     """The reconcile touches ON-VM state only. The grant rows already exist
     on reinit (unlike create's initial grant_all materialization), so reinit
-    must NOT re-insert or duplicate them: only ``add_to_workspace_group``
+    must NOT re-insert or duplicate them: only ``join_workspace_group``
     runs, never ``insert_agent_grant``."""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
-    monkeypatch.setattr(agent_grants, "add_to_workspace_group", lambda *a, **k: None)
+    _record_joins(monkeypatch, [])
 
     before = len(db.list_agent_grants("dev"))
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
@@ -1175,19 +1205,15 @@ def test_reinit_reconcile_is_idempotent_across_repeated_reinits(
     captured_output,  # noqa: ANN001
 ) -> None:
     """The reconcile runs on every reinit and is safe to repeat because it is
-    idempotent: ``add_to_workspace_group`` is ``groupadd -f`` then
-    ``usermod -aG``, a no-op once membership holds. A second reinit still
+    idempotent: ``join_workspace_group`` is ``usermod -aG``, after
+    ``groupadd -f`` for a workspace the set holds, a no-op once membership holds. A second reinit still
     invokes it, completes cleanly, and duplicates no grant rows."""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
     calls: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: calls.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, calls)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
@@ -1206,27 +1232,24 @@ def test_reinit_skips_stale_grant_and_reconciles_the_rest(
 ) -> None:
     """A grant row pointing at a since-deleted workspace is an invariant
     violation (workspace delete should sweep its grants), but reinit is a
-    repair command and must not crash on stale DB state. ``_resolve_ws_group``
-    raises NotFoundError, which reinit catches per workspace: it warns, skips
-    that workspace, and reconciles the rest. Simulated by making
-    ``add_to_workspace_group`` raise NotFoundError for the stale workspace
-    while the healthy one succeeds. Reinit completes without raising."""
+    repair command and must not crash on stale DB state: it warns, skips
+    that workspace, and reconciles the rest. The stale row is made by
+    deleting its workspace with foreign keys off. Reinit completes without
+    raising."""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["good", "stale"])
+    db._conn.execute("PRAGMA foreign_keys = OFF")
+    db._conn.execute("DELETE FROM workspaces WHERE name = 'stale'")
+    db._conn.commit()
+    db._conn.execute("PRAGMA foreign_keys = ON")
     _reachable(monkeypatch, True)
-    done: list[str] = []
-
-    def _fake(vm: Any, config_: Any, db_: Any, linux_user: str, ws: str, **k: Any) -> None:
-        if ws == "stale":
-            raise NotFoundError("workspace 'stale' not found", entity_kind="workspace", entity_name="stale")
-        done.append(ws)
-
-    monkeypatch.setattr(agent_grants, "add_to_workspace_group", _fake)
+    joined: list[tuple[str, str]] = []
+    _record_joins(monkeypatch, joined)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)  # must not raise
 
-    assert done == ["good"]  # the healthy grant was still reconciled
+    assert joined == [("agt-dev", "good")]  # the healthy grant was still reconciled
     assert any("stale" in w and "skipping stale grant" in w for w in captured_output.warnings)
     assert (Role.RESULT, 0, "Agent 'dev' reinitialized") in captured_output.lines
 
@@ -1241,7 +1264,7 @@ def test_reinit_reconciles_grant_all_agent_via_materialized_rows(
     """A grant_all agent IS reconciled on reinit, from the recorded grant rows
     (``db.list_granted_workspaces``). This seeds a real grant_all agent (flag
     set, one 'explicit' row per workspace, the shape grant_all materializes) and
-    asserts the reconcile invoked ``add_to_workspace_group`` for that workspace.
+    asserts the reconcile joined the agent to that workspace's group.
     Fails without the reconcile (same discriminator as the explicit-grant
     regression test). Also asserts the success summary line names the reconciled
     count (issue #280 item 5).
@@ -1257,11 +1280,7 @@ def test_reinit_reconciles_grant_all_agent_via_materialized_rows(
     _seed_grant_all_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
     group_adds: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: group_adds.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, group_adds)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
@@ -1419,7 +1438,7 @@ def test_native_failure_preserves_agent_and_continues_sibling_grants_and_ssh(
 
     monkeypatch.setattr(ShellIntegration, "user_init", fail_setup)
     monkeypatch.setattr(CodexIntegration, "user_init", sibling_setup)
-    monkeypatch.setattr(agent_grants, "add_to_workspace_group", lambda *a, **k: events.append("grant"))
+    monkeypatch.setattr(agent_grants, "join_workspace_group", lambda *a: events.append("grant") is None)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: events.append("ssh"))
     monkeypatch.setattr(agent_initializer, "delete_agent_on_vm", lambda *a, **k: pytest.fail("agent unwound"))
     spec = '{"harness_integrations": {"shell": {}, "codex": {}}}'

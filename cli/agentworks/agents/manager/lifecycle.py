@@ -866,28 +866,31 @@ def reinit_agent(
                     # self-healing from the flag. The gap is fixed at its source
                     # (issue #321), not masked here.
                     #
-                    # add_to_workspace_group is idempotent (groupadd -f, then
-                    # usermod -aG), so running it unconditionally is a
-                    # no-op on the already-exists branch and a repair on the
-                    # recreate branch. This reconciles ON-VM state only: the
-                    # grant rows already exist, so we do NOT re-insert them.
-                    from agentworks.agents.grants import add_to_workspace_group
+                    # join_workspace_group is idempotent (usermod -aG, after
+                    # groupadd -f for a workspace the set holds), so running it
+                    # unconditionally is a no-op on the already-member branch
+                    # and a repair on the recreate branch. A grant row the
+                    # set does not cover was written after the set was taken,
+                    # by a workspace create's grant-all pass, and that
+                    # workspace can be deleted meanwhile, so its group is only
+                    # joined, never created: a group already gone means the
+                    # workspace is being deleted, and it is skipped. This
+                    # reconciles ON-VM state only: the grant rows already
+                    # exist, so we do NOT re-insert them.
+                    from agentworks.agents.grants import join_workspace_group
+                    from agentworks.workspaces.backends.vm import admin_access
 
                     reconciled = 0
                     for ws_name in db.list_granted_workspaces(name):
-                        try:
-                            add_to_workspace_group(vm, config, db, agent.linux_user, ws_name, logger=log)
-                            reconciled += 1
-                        except NotFoundError:
-                            # The only NotFoundError reachable here is the
-                            # workspace-gone case: list_granted_workspaces
-                            # returned this name, so the agent (and its grant
-                            # row) exist; _resolve_ws_group is the sole lookup,
-                            # and it raises only when the workspace row is
-                            # absent. workspace deletion is supposed to sweep an
-                            # agent's grants (revoke_workspace_grants), so a
-                            # grant row pointing at a deleted workspace is an
-                            # invariant violation, a bookkeeping bug elsewhere.
+                        granted_ws = db.get_workspace(ws_name)
+                        if granted_ws is None:
+                            # list_granted_workspaces returned this name, so
+                            # the agent (and its grant row) exist, but the
+                            # workspace row is gone. workspace deletion is
+                            # supposed to sweep an agent's grants
+                            # (revoke_workspace_grants), so a grant row
+                            # pointing at a deleted workspace is an invariant
+                            # violation, a bookkeeping bug elsewhere.
                             #
                             # We deliberately do NOT delete the stale row here.
                             # reinit's job is to reconcile ON-VM state to the
@@ -902,6 +905,13 @@ def reinit_agent(
                             output.warn(
                                 f"agent '{name}': skipping stale grant for workspace "
                                 f"'{ws_name}' (workspace no longer exists)"
+                            )
+                        elif join_workspace_group(admin_access(vm, config, log), held, granted_ws, agent.linux_user):
+                            reconciled += 1
+                        else:
+                            output.detail(
+                                f"agent '{name}': skipped workspace '{ws_name}': its group is gone, "
+                                "so it is being deleted"
                             )
 
                     # Confirm the repair to an operator recovering a truly-gone
