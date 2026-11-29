@@ -690,12 +690,16 @@ staging change, target write, or native lock. Provider observation may need its 
 credentials. Off-guest checks remain conditional on later activation.
 
 Mutating operations lock what they change, at four levels: the VM, each workspace and account (an
-agent's or the admin's), and each session below its workspace and account, with consoles, grants and
+agent's or the admin's), and each session below its workspace and account, with consoles and
 workspace directory trees locked too. An operation holds exclusive what it changes and shared
 everything above it, so it is refused by an operation that changes something it depends on (above,
 at or below it), while operations in unrelated workspaces, agents and sessions on one VM run
-together. A refused command fails at once, naming the operation that holds the lock, the entity it
-holds and for how long, for example
+together. A directory tree is locked by its path as stored, so two paths a symbolic link makes one
+directory do not refuse each other. Grants and revokes hold the workspace and the agent's account
+shared, so two of them for one agent and workspace can run together; if they leave the workspace
+group out of line with the recorded grants, `agw workspace repair` brings it back. A refused command
+fails at once, naming the operation that holds the lock, the entity it holds and for how long, for
+example
 ``Error: session/build on VM 'dev' is blocked: `agw workspace rehome` has held workspace/api for 3m12s``;
 retry when that operation finishes. A 0.19 `agw` still running during an upgrade locks the whole VM
 for most changes it makes and is reported without a name. A 0.20.0 or 0.20.1 `agw` has only the
