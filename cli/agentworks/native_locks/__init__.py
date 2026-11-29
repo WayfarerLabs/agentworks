@@ -61,10 +61,10 @@ prompt, only once every family is prepared. The orchestration README
 describes them.
 
 The vm level keeps the file and byte every release since v0.19.0 locks.
-0.19 locks it exclusive for each native mutation, so a 0.19 process and this
-one exclude each other. The files below the vm level were renamed after
-0.20.1, so a 0.20.0 or 0.20.1 process contends with this one only at the vm
-level. The OS releases every lock when its holder exits or crashes.
+0.19 locks it exclusive for the native mutations it guards, so a 0.19
+process and this one exclude each other there. The files below the vm
+level were renamed after 0.20.1, so a 0.20.0 or 0.20.1 process contends with
+this one only at the vm level. The OS releases every lock when its holder exits or crashes.
 """
 
 from ._entities import (

@@ -698,7 +698,7 @@ together. A refused command fails at once, naming the operation that holds the l
 holds and for how long, for example
 ``Error: session/build on VM 'dev' is blocked: `agw workspace rehome` has held workspace/api for 3m12s``;
 retry when that operation finishes. A 0.19 `agw` still running during an upgrade locks the whole VM
-for each change it makes and is reported without a name. A 0.20.0 or 0.20.1 `agw` has only the
+for most changes it makes and is reported without a name. A 0.20.0 or 0.20.1 `agw` has only the
 VM-wide lock in common with this release, so the two can change the same workspace, account or
 session at once: let its commands finish before upgrading.
 

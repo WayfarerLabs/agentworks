@@ -875,9 +875,9 @@ operation, the entity it holds and for how long (see the busy paragraph of the
 [command reference](../../cli/command-reference.md)).
 
 A 0.19 `agw` still running during the upgrade, in another terminal or by a script, still excludes
-and is excluded by this release on the same VM, so nothing races; its refusals of 0.20 commands keep
-the old message, and 0.20's refusals of it name no holder. Let such commands finish, or stop them,
-before relying on concurrent work.
+and is excluded by this release on the same VM for the changes 0.19 guards; its refusals of 0.20
+commands keep the old message, and 0.20's refusals of it name no holder. Let such commands finish,
+or stop them, before relying on concurrent work.
 
 Releases after 0.20.1 give the lock files of everything below the VM shorter names, so that no lock
 path is longer than the VM's own lock file, which fits Windows' default 260-character limit while
