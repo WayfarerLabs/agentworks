@@ -113,12 +113,15 @@ def archive_tree(path: str) -> Script:
     ``/`` through a symbolic link passes it; this program refuses such a
     path on the guest, exiting :data:`RESOLVES_TO_ROOT_STATUS` before it
     reads anything. It enters the directory physically first and archives
-    ``.`` from there, so the directory checked is the one archived. No
-    deadline: a tree takes as long as the link needs.
+    ``.`` from there, so the directory checked is the one archived. The
+    check compares the directory's device and inode with ``/``'s
+    (``test -ef``), not a spelling: bash as ``/bin/sh`` prints ``//`` from
+    ``pwd -P`` for some spellings of ``/``. No deadline: a tree takes as
+    long as the link needs.
     """
     return script(
         'cd -P -- "$1" || exit 1\n'
-        'if [ "$(pwd -P)" = / ]; then echo "refusing a workspace path that resolves to /" >&2; exit 3; fi\n'
+        'if [ . -ef / ]; then echo "refusing a workspace path that resolves to /" >&2; exit 3; fi\n'
         "exec tar czf - .",
         path,
     )
