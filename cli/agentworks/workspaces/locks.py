@@ -58,7 +58,10 @@ def lookup_entities(vm: str, path: str) -> tuple[Entity, ...]:
     while its tree remains. Only a path an earlier release stored as typed
     has a ``..`` component; a path with none has no such directory. ``/``
     is never an entity and is always there, so a lookup climbing out of it
-    adds nothing. ``path`` is refused as :func:`tree_entity` refuses it.
+    adds nothing. A path that is not absolute is refused as
+    :func:`~agentworks.workspaces.guest.stored_workspace_path` refuses it;
+    every caller also names the path's tree with :func:`tree_entity`, which
+    refuses the rest, such as a path that normalizes to ``/``.
     """
     parts = stored_workspace_path(path)[1:].split("/")
     climbed = (posixpath.normpath("/" + "/".join(parts[:index])) for index, part in enumerate(parts) if part == "..")
@@ -78,8 +81,8 @@ def workspace_create_request(config: Config, vm: VMRow, name: str) -> LockReques
     )
 
 
-def workspace_request(workspace: WorkspaceRow) -> LockRequest:
-    """``workspace`` exclusive: what repair holds."""
+def workspace_repair_request(workspace: WorkspaceRow) -> LockRequest:
+    """Repairing ``workspace``: it exclusive."""
     return LockRequest(exclusive=(workspace_entity_for(workspace),))
 
 

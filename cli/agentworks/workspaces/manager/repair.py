@@ -138,9 +138,9 @@ def repair_workspace(
     ws_path = stored_workspace_path(ws.workspace_path)
 
     from agentworks.native_locks import probe_locks
-    from agentworks.workspaces.locks import workspace_request
+    from agentworks.workspaces.locks import workspace_repair_request
 
-    request = workspace_request(ws)
+    request = workspace_repair_request(ws)
     probe_locks(db.path, request)
     with (
         gated_vm_boundary(
