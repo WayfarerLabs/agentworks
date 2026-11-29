@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -19,8 +18,6 @@ from agentworks.native_locks import (
     workspace_entity,
 )
 from agentworks.native_locks._files import holders_directory
-from agentworks.native_locks._os import try_lock, unlock
-from agentworks.native_locks._records import RECORD_LOCK_OFFSET
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -115,33 +112,26 @@ def labelled(*words: str) -> Iterator[None]:
         operation_label.reset(token)
 
 
-@contextmanager
-def fake_record(database: Path, payload: object, *, live: bool, name: str = "0123456789abcdef") -> Iterator[Path]:
-    """A record written by hand: held open and locked by this test when ``live``, as a live holder would.
-
-    A record that is not live is left closed, as a dead holder leaves it.
-    """
+def fake_record(database: Path, payload: object, *, name: str = "0123456789abcdef") -> Path:
+    """A record written by hand, as a holder whose process is ``payload``'s ``pid`` would write it."""
     directory = holders_directory(database.resolve(), VM)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{name}.json"
-    content = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-    path.write_bytes(content)
-    if not live:
-        yield path
-        return
-    fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))
-    try:
-        assert try_lock(fd, LockMode.EXCLUSIVE, offset=RECORD_LOCK_OFFSET)
-        try:
-            yield path
-        finally:
-            unlock(fd, offset=RECORD_LOCK_OFFSET)
-    finally:
-        os.close(fd)
+    path.write_bytes(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+    return path
 
 
-def record_payload(key: str, mode: str, *, acquired: float, command: tuple[str, ...] = ("agw", "fake")) -> object:
-    return {"pid": 1, "command": list(command), "acquired": acquired, "entities": [{"key": key, "mode": mode}]}
+def exited_pid() -> int:
+    """The process ID of a process that has exited and been reaped."""
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process.wait(timeout=15)
+    return process.pid
+
+
+def record_payload(
+    key: str, mode: str, *, acquired: float, pid: int, command: tuple[str, ...] = ("agw", "fake")
+) -> object:
+    return {"pid": pid, "command": list(command), "acquired": acquired, "entities": [{"key": key, "mode": mode}]}
 
 
 @contextmanager

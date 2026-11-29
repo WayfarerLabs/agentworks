@@ -121,8 +121,8 @@ def test_two_contending_acquisitions_never_both_fail(database: Path, monkeypatch
     original = os_try_lock
     step = threading.Barrier(2)
 
-    def lockstep_try_lock(fd: int, mode: LockMode, *, offset: int = 0) -> bool:
-        locked = original(fd, mode, offset=offset)
+    def lockstep_try_lock(fd: int, mode: LockMode) -> bool:
+        locked = original(fd, mode)
         # Each thread waits for the other's attempt; once one thread is done, the barrier breaks and the other runs on.
         with contextlib.suppress(threading.BrokenBarrierError):
             step.wait(timeout=0.5)
