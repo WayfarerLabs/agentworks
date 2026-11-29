@@ -102,6 +102,28 @@ def script(source: str, *args: str, elevated: bool = False, deadline: float | No
     return Script(prefix + source, Shell.SH, elevated=elevated, deadline=deadline)
 
 
+RESOLVES_TO_ROOT_STATUS = 3
+"""The status of :func:`archive_tree` when its directory resolves to ``/``; neither ``cd`` nor ``tar`` exits 3."""
+
+
+def archive_tree(path: str) -> Script:
+    """Writes a gzip tar of the directory at ``path`` to stdout, unelevated, refusing one that resolves to ``/``.
+
+    The lock planning names trees lexically, so a stored path that reaches
+    ``/`` through a symbolic link passes it; this program refuses such a
+    path on the guest, exiting :data:`RESOLVES_TO_ROOT_STATUS` before it
+    reads anything. It enters the directory physically first and archives
+    ``.`` from there, so the directory checked is the one archived. No
+    deadline: a tree takes as long as the link needs.
+    """
+    return script(
+        'cd -P -- "$1" || exit 1\n'
+        'if [ "$(pwd -P)" = / ]; then echo "refusing a workspace path that resolves to /" >&2; exit 3; fi\n'
+        "exec tar czf - .",
+        path,
+    )
+
+
 def path_occupied(path: str) -> Script:
     """Exits 0 when anything, a dangling link included, is at ``path``: what create and copy refuse to reuse."""
     return script('test -e "$1" || test -L "$1"', path, deadline=PROBE_DEADLINE)

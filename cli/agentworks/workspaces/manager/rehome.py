@@ -145,8 +145,18 @@ def _refuse_unusable_paths(probe: VMAccess, old_path: str, new_path: str, *, ws_
             entity_name=ws_name,
         )
     # A link can make different spellings one directory, and the copy would
-    # then write into its own source before --remove-old removes it.
-    _refuse_overlap(*_resolved_paths(probe, old_path, new_path), ws_name=ws_name)
+    # then write into its own source before --remove-old removes it. The
+    # lock planning names trees lexically, so a source reached through a
+    # link to '/' is refused here, from the same resolution.
+    resolved_old, resolved_new = _resolved_paths(probe, old_path, new_path)
+    for spelled, resolved in ((old_path, resolved_old), (new_path, resolved_new)):
+        if resolved == "/":
+            raise StateError(
+                f"{spelled} resolves to '/' on VM '{probe.vm_name}'",
+                entity_kind="workspace",
+                entity_name=ws_name,
+            )
+    _refuse_overlap(resolved_old, resolved_new, ws_name=ws_name)
 
 
 def _rehome_vm(
@@ -357,13 +367,18 @@ def _rehome_vm(
 
 
 def _refuse_overlap(old_path: str, new_path: str, *, ws_name: str) -> None:
-    """Refuse a target that is the source, inside it, or contains it."""
-    if (new_path + "/").startswith(old_path + "/") or (old_path + "/").startswith(new_path + "/"):
+    """Refuse a target that is the source, inside it, or contains it; ``/`` contains every path."""
+    if _within(new_path, old_path) or _within(old_path, new_path):
         raise ValidationError(
             "source and target paths overlap",
             entity_kind="workspace",
             entity_name=ws_name,
         )
+
+
+def _within(path: str, directory: str) -> bool:
+    """Whether absolute ``path`` is ``directory`` or below it, ``/`` included as a directory."""
+    return path == directory or path.startswith(directory.rstrip("/") + "/")
 
 
 def _resolved_paths(access: VMAccess, old_path: str, new_path: str) -> tuple[str, str]:

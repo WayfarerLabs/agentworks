@@ -24,6 +24,7 @@ from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
 from agentworks.workspaces.acls import workspace_acl_commands
+from agentworks.workspaces.guest import archive_tree
 from tests.vm_access_support import install_access_recorder
 from tests.workspaces._lifecycle_support import (
     ConvergingGuest,
@@ -47,7 +48,7 @@ if TYPE_CHECKING:
     from tests.conftest import CapturedOutput
     from tests.vm_access_support import Call
 
-PACK = starts("tar", "czf")
+SOURCE_ARCHIVE = archive_tree("/srv/ws1")
 UNPACK = starts("tar", "xzf")
 
 
@@ -59,7 +60,7 @@ class CopyGuest(Guest):
         self._pack_events = events
 
     def respond(self, request: object) -> Result | None:
-        if PACK(request):
+        if request == SOURCE_ARCHIVE:
             self._pack_events.append("pack")
         if is_occupancy_probe(request):
             return Result(Completed(1))
@@ -148,7 +149,7 @@ def test_copy_streams_the_source_tree_into_the_destination_with_nothing_staged(
     fake = _wire_copy(monkeypatch, [])
     archive = b"\x1f\x8b fixture archive \r\n\x00"
     delivered: list[tuple[Path, bytes]] = []
-    source = Command(("tar", "czf", "-", "-C", "/srv/ws1", "."))
+    source = SOURCE_ARCHIVE
 
     def answer(call: Call) -> Result | None:
         request = call.request

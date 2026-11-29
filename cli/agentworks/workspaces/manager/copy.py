@@ -15,6 +15,7 @@ from agentworks.errors import (
     StateConflictError,
     StateError,
 )
+from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import Command, FromFile, ToFile
 from agentworks.naming import validate_name
 from agentworks.native_locks import probe_locks
@@ -23,7 +24,13 @@ from agentworks.recheck import require_unchanged, require_vm_unchanged, workspac
 from agentworks.remote_presence import TEST_FALSE_STATUS, probe_presence
 from agentworks.vms.manager import gated_vm_boundary
 from agentworks.workspaces.backends.vm import default_workspace_path
-from agentworks.workspaces.guest import FIND_DEADLINE, ensure_group, path_occupied
+from agentworks.workspaces.guest import (
+    FIND_DEADLINE,
+    RESOLVES_TO_ROOT_STATUS,
+    archive_tree,
+    ensure_group,
+    path_occupied,
+)
 from agentworks.workspaces.locks import workspace_copy_requests
 from agentworks.workspaces.manager._common import _guard_vm_status, _resolve_vm, _workspace_scope
 
@@ -32,6 +39,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
+    from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.vms.initializer.phase_a import OperationLog
     from agentworks.vms.initializer.steps import InitLog
@@ -182,11 +190,7 @@ def copy_workspace(
                 # Unelevated, as the admin, who can read every workspace. The
                 # sink removes a partial archive on any other completion.
                 try:
-                    admin_access(src_vm, config, source_log).run(
-                        Command(("tar", "czf", "-", "-C", src_ws.workspace_path, ".")),
-                        stdout=ToFile(archive),
-                        check=True,
-                    )
+                    _pack(admin_access(src_vm, config, source_log), src_ws.workspace_path, archive, source_name)
                 except AgentworksError as error:
                     error.add_hint(f"Operation log: {source_log.display_path}")
                     raise
@@ -208,6 +212,22 @@ def copy_workspace(
                     raise _copy_failure(error, dest_name, lg) from error
 
     output.result(f"Workspace '{source_name}' copied to '{dest_name}'")
+
+
+def _pack(access: VMAccess, source_path: str, archive: Path, source_name: str) -> None:
+    """Write the source tree's archive to ``archive``, refusing a source that resolves to ``/`` on the guest."""
+    request = archive_tree(source_path)
+    result = access.run(request, stdout=ToFile(archive))
+    status = result.require_completed(access.vm_name)
+    if status == RESOLVES_TO_ROOT_STATUS:
+        raise StateError(
+            f"workspace path {source_path!r} of workspace '{source_name}' resolves to '/' on VM '{access.vm_name}'",
+            entity_kind="workspace",
+            entity_name=source_name,
+            hint="Move the workspace below '/' with 'agw workspace rehome', or delete it.",
+        )
+    if status != 0:
+        raise CommandFailed(access.vm_name, status, result, streams_logged=request.log_streams)
 
 
 def _copy_failure(error: Exception, ws_name: str, log: OperationLog) -> ExternalError:
