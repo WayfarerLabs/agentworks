@@ -45,6 +45,31 @@ operations authored. Source:
 [ADR 0019](../../adrs/0019-orchestration-layer-command-plans-over-node-graphs.md) and
 `cli/agentworks/orchestration/README.md`.
 
+### Stop completion has a separate owner-thread boundary
+
+The existing native teardown future contains remote work; its caller persists the receipt/CAS and
+notifies the runtime invocation. A remote future finishing therefore cannot release a stop target's
+set. Keep coordinator-owned per-target sets through acknowledgement, with remote-only workers. The
+current native set implementation removes a released set from the context by object identity,
+allowing independently held sets to leave in completion order on their owner thread. Sources:
+`cli/agentworks/sessions/manager/_teardown.py:529-669` and
+`cli/agentworks/native_locks/_sets.py:126-154`, baseline `716a3ec99`.
+
+An independent private reviewer exercised actual Linux native locks at design pin `bf41f765a`:
+entered A then B, released A first, observed A free, B still busy and unrelated C free; the prompt
+guard retained only B and cleared after its release. This is a narrow API viability check, not
+batch-CLI, Windows or backend acceptance. The implementation must cover both completion orders.
+
+### Provider completion is not universally bounded
+
+Current Azure activation waits on `begin_start(...).result()` without a timeout. Separately,
+`wall_bound.call_within` can return a timeout while its daemon call continues. Do not claim a
+universal deadline or equate draining such a wrapper with completion of its underlying consumer.
+Only concrete reachable calls in this effort justify cancellation changes; provisioning root-channel
+hooks without a batch consumer are out of scope. Sources:
+`cli/agentworks/plugins/azure/platform.py:689-699` and
+`cli/agentworks/capabilities/vm_platform/wall_bound.py:54-92`, baseline `716a3ec99`.
+
 ## Refuted or do not rely on
 
 - A frozen prepared dataclass is not immutable transitively: current session preparations contain
@@ -59,6 +84,8 @@ operations authored. Source:
 
 ## Open measurements
 
+- Current serial installed-command phase baselines are a pre-implementation gate, not inferred from
+  the source inventory. The private design review has not supplied live batch measurements.
 - End-to-end serial versus parallel reinit and launch latency on real backends.
 - Actual maximum simultaneous SSH handshakes and guest account/file-lock wait.
 - Cancellation and cleanup latency on Windows and remote Lima.

@@ -20,8 +20,9 @@ CLI operands and filters
        -> own target context / DB facade / graph / log
        -> acquire own native set and recheck snapshot
        -> authenticated readiness and domain work
-       -> preserve evidence, report result, dispose values, release set
-  -> drain all submitted work / final observations / aggregate result
+       -> final validation / persistence / acknowledged immutable result
+       -> dispose target values and release set on its owner thread
+  -> drain all submitted work / aggregate immutable results
 ```
 
 Ordinary single-name commands use the same domain primitives without a new batch confirmation or
@@ -48,14 +49,20 @@ facade.
 For stop, retain the existing immutable dedicated-teardown authority and caller-side completion
 receipt/persistence discipline. Integrate admission and the job budget with that pool rather than
 nesting another unrestricted pool around it. Legacy shared-server stop stays exact-session work,
-ordered against conflicting targets, and cannot gain dedicated-server authority from batching.
+ordered against conflicting targets, and cannot gain dedicated-server authority from batching. The
+coordinator owns each stop set through caller-side receipt reconciliation and acknowledged
+notification; remote workers consume immutable authority only. Launch and reinit workers instead own
+their own sets/facades. The shared dispatcher accommodates these authored domain callbacks, not a
+universal cross-thread transfer of lock ownership.
 
 ### Agent reinit
 
 Extract the existing reinit into an authored preparation stage and a cached-value execution stage.
 Preparation captures the agent identity, route, template/layers, required secret names and native
 request. Worker execution opens its own database/graph/log, acquires its own set, rechecks the
-capture and applies the existing setup and grant-replay behavior.
+capture and applies the existing setup and grant-replay behavior. Read-only planning does not accept
+declaration intent; existing accepted-intent writes remain after consent under their required
+authority.
 
 The single-target accepted template/spec intent survives a later setup failure today. Preserve that
 recovery contract; a batch is not a transaction over all agents, and successful peers are not rolled
@@ -70,14 +77,18 @@ before slow work and periodic progress while no target has produced a new result
 target native locks while collecting secrets.
 
 Use deterministic ordering for selected targets and final results. Schedule an eligible target only
-when its expanded native request modes do not conflict with any active target and both invocation
-and VM budgets permit it. A pending conflicting target does not block an unrelated later target.
-Reuse native request builders and their ancestor closure; do not duplicate the entity tree.
+when its expanded native request modes do not conflict with any active target and the invocation job
+budget permits it. That bound also caps each VM without duplicate accounting. A pending conflicting
+target does not block an unrelated later target. Reuse native request builders and their ancestor
+closure; do not duplicate the entity tree.
 
 A planner's conflict decision is an admission optimization, never a lock. Actual acquisition remains
 authoritative. A refusal caused by another command produces a blocked result immediately. Do not
 retry uncertain mutations or introduce a second lock-wait policy. Releasing a completed target's set
-lets an unrelated command proceed before the rest of this batch finishes.
+lets an unrelated command proceed before the rest of this batch finishes. Final validation and
+reconciliation happen before that release. Later coordinator aggregation cannot reclassify a
+completed result using a fresh observation taken after another command could have legally changed
+the resource.
 
 ## Resolve once, project per target
 
@@ -99,9 +110,9 @@ contract is no retained references beyond their owned invocation lifetime, not m
 
 ## Mutable state stays target-owned
 
-- Each worker constructs and closes its own database facade and graph. Queries and short
-  transactions use the current DB protocol; no transaction spans remote I/O, a prompt or waiting for
-  another worker.
+- Each launch/reinit worker constructs and closes its own database facade and graph; stop keeps
+  caller-owned per-target facades with remote-only workers. Queries and short transactions use the
+  current DB protocol; no transaction spans remote I/O, a prompt or waiting for another worker.
 - Each target has its own mutable VM-node lock binding and harness instance. Shared configuration is
   treated as immutable input, not ambient worker state.
 - The coordinator enters and exits VM activation holds. Workers receive route observations and their
@@ -124,10 +135,13 @@ canceled. Active commands observe cancellation and follow their existing interru
 with bounded cleanup allowed to run without being repeatedly interrupted by the same request.
 Already-established teardown receipts still reconcile on the caller before their locks are released.
 
-An external provider SDK may only observe cancellation at its supported boundary; its existing
-deadline remains in force and the coordinator drains that operation. The CLI must disclose draining
-rather than silently exit or advertise an instantaneous remote rollback. A second interrupt must not
-convert indeterminate native work into a false stopped result.
+An external provider SDK may only observe cancellation at its supported boundary. Some existing
+activation calls have no timeout, and some bounded wrappers elsewhere can leave the underlying call
+running. Do not claim a universal provider deadline or treat wrapper completion as consumer drain.
+Inventory the reachable activation/hold calls before implementation, retain ownership until actual
+consumers finish, and escalate any required new provider contract rather than hide it in batching.
+The CLI must disclose draining rather than silently exit or advertise an instantaneous remote
+rollback. A second interrupt must not convert indeterminate native work into a false stopped result.
 
 ## Output and result model
 

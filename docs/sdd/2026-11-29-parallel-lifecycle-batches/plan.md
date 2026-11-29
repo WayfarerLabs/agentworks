@@ -36,6 +36,13 @@ self-merge.
 
 - [ ] Record current command, secret, lock, mutable-state and cancellation seams with source pins
       and distinguish measured evidence from predicted costs.
+- [ ] Before selecting the execution model for implementation, measure current installed-command
+      reinit/start/restart phase and end-to-end latency on available disposable live resources.
+      Record cold/warm state, sample counts, access/provider costs and guest shared-point waits.
+      Source call counts are not a baseline. If the independent bed cannot supply a required
+      measurement, obtain an explicit operator ruling before substituting a source-only choice.
+- [ ] Inventory reachable provider activation/hold lifetimes, including calls without deadlines and
+      detached-wrapper ownership. Resolve any concrete R7 scope gap before implementing it.
 - [ ] Obtain operator acceptance of FRD R1-R8 and record the actual ruling.
 - [ ] Independently review the architecture, execution boundary, migration and validation matrix
       with project and complexity lanes at one pinned head.
@@ -106,7 +113,7 @@ nested concurrency exceeds the requested cap.
 | Guest shared points              | Measured file/account lock waits during a real same-VM parallel reinit batch                                                 |
 | Performance                      | Recorded serial/parallel sample counts and phase/end-to-end distributions; no safety assertion based on timing alone         |
 | Platform/workstation             | Linux and Windows workstation CLI; remote Lima and WSL2 where the independent bed reaches them; every gap named              |
-| Packaging                        | Frozen noneditable artifact, imported-source provenance and payload/record parity at the exact reviewed head                 |
+| Packaging                        | Frozen non-editable artifact, imported-source provenance and payload/record parity at the exact reviewed head                |
 
 ## Phase 4: handoff and closeout
 

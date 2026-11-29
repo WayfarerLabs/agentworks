@@ -57,10 +57,10 @@ cannot silently add targets to an approved batch.
 ### R3. One interaction boundary
 
 Show the selected targets and obtain one batch confirmation before work starts. Support the ordinary
-noninteractive confirmation policy and `--yes`; a missing confirmation refuses without partial work.
-Resolve the union of required secrets once at the batch boundary, before target execution, using the
-existing source policy and scoped delivery contract. Each distinct secret has one source-chain
-resolution attempt per invocation, including a cached failure.
+non-interactive confirmation policy and `--yes`; a missing confirmation refuses without partial
+work. Resolve the union of required secrets once at the batch boundary, before target execution,
+using the existing source policy and scoped delivery contract. Each distinct secret has one
+source-chain resolution attempt per invocation, including a cached failure.
 
 Targets receive only their declared subset. Keep values in memory only for this invocation, never in
 job arguments, temporary files, persistent caches or logs. No worker prompts or performs a new
