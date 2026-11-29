@@ -95,6 +95,27 @@ Infrastructure preparation remains on the coordinator. `_await_tailnet` uses `VM
 reachability waiting, not public-SSH/root-script routes, so those routes do not justify adding root
 channel cancellation here (`vms/manager/tailscale.py:88-105`).
 
+The operator subsequently included the power ownership correction and accepted caller-owned waiting
+with a nominal polling timeout. [The power-wait LLD](provider-power-wait-lld.md) records that
+response; the source inventory is not a permanent exception to R7.
+
+### Revalidation after native-lock simplification
+
+At main `782cdd79d` (0.20.2), `agent_reinit_request(db, agent)` and `session_request(db, session)`
+retain their interfaces and full ancestor mode closure. Reinit now holds the account exclusive and
+recorded workspaces shared; session lifecycle holds its session exclusive with workspace/account/VM
+ancestors shared. Distinct accounts may therefore share a workspace without conflicting, while
+reinit conflicts with a session using its account.
+
+The final request/identity rechecks and owner-thread release rules remain. Removed grant kinds and
+guest path walking must not return in the scheduler. Path requests use normalized spelled paths, not
+physical alias identity; holder PID records remain advisory. Reinit's current `join_workspace_group`
+preserves covered-workspace creation versus uncovered join-only semantics. Sources:
+`agents/locks.py:60-63`, `native_locks/rows.py:48-88`, `native_locks/_entities.py:170-199`,
+`recheck.py:51-61`, `agents/manager/lifecycle.py:869-919`, and `agents/grants.py:389-413`, relative
+to `cli/agentworks/` at that pin. This is source revalidation, not renewed Linux/Windows behavioral
+acceptance.
+
 ## Refuted or do not rely on
 
 - A frozen prepared dataclass is not immutable transitively: current session preparations contain

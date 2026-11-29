@@ -10,6 +10,7 @@ Source/design work proceeds in parallel. No existing effort's locked or owned ar
 - [Requirements](frd.md), accepted with the dated attempt-all error-policy ruling.
 - [Architecture](hla.md).
 - [Execution and ownership LLD](execution-lld.md).
+- [GCP power-wait LLD](provider-power-wait-lld.md).
 - [Research](prior-art-research.md).
 - [Transition](migration-strategy.md).
 
@@ -30,8 +31,9 @@ checkpoint.
 
 The operator authorized up to three published PR feedback/fix iterations per PR, confirmed in
 Agention thread 3, message 10. Wait at least an hour after each published handoff and for its
-separate integration result before starting a subsequent fix round. Private correction/review cycles
-do not consume published-round budget. Do not self-merge.
+separate integration result for a ready implementation handoff before starting a subsequent fix
+round. Draft design checkpoints request review, not a live-validation run. Private correction/review
+cycles do not consume published-round budget. Do not self-merge.
 
 ## Phase 1: evidence and design
 
@@ -42,8 +44,9 @@ do not consume published-round budget. Do not self-merge.
       Record cold/warm state, sample counts, access/provider costs and guest shared-point waits.
       Source call counts are not a baseline. If the independent bed cannot supply a required
       measurement, obtain an explicit operator ruling before substituting a source-only choice.
-- [ ] Inventory reachable provider activation/hold lifetimes, including calls without deadlines and
-      detached-wrapper ownership. Resolve any concrete R7 scope gap before implementing it.
+- [x] Inventory reachable provider activation/hold lifetimes, including calls without deadlines and
+      detached-wrapper ownership; record the accepted power-only synchronous GCP wait and nominal
+      timeout tradeoff (2026-11-29, Agention thread 3, messages 13 and 17).
 - [x] Obtain operator acceptance of FRD R1-R8 and record the actual ruling, including common-setup
       abort, attempt-all target execution and three feedback/fix rounds per PR (2026-11-29, Agention
       thread 3, message 10).
@@ -53,8 +56,9 @@ do not consume published-round budget. Do not self-merge.
       design, with adversarial verification of material claims.
 - [ ] Publish the complete draft artifacts with a signed checkpoint handoff and apply
       `review-requested`; absorb authorized design feedback before execution.
-- [ ] Revalidate against merged native-lock simplification without changing its requirements or
-      implementing its removed concepts in the scheduler.
+- [x] Revalidate against merged native-lock simplification at `782cdd79d`, preserving public
+      builders, full-mode rechecks, owner-thread release, spelled paths and covered-workspace
+      membership behavior without restoring removed grant entities or guest walks (2026-11-29).
 
 Definition of done: accepted requirements, no unresolved material design finding, and a reviewed
 concrete architecture that delivers the full operator surface.
@@ -63,6 +67,8 @@ concrete architecture that delivers the full operator surface.
 
 - [ ] Implement multi-name start/stop/restart alongside the existing bulk filters, with one
       planned-set consent and preserved per-target policy/modifiers.
+- [ ] Implement the caller-owned GCP power wait, shared safe classification and permanent timeout
+      documentation, preserving the other hard-wall wait consumers and no-compensation behavior.
 - [ ] Replace the explicit lifecycle family-union lifetime with target ownership, preserving
       separate VM/console reconciliation behavior and its tests.
 - [ ] Integrate independent start/restart execution and harness-state persistence with the shared

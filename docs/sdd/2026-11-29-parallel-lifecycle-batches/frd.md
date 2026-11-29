@@ -191,3 +191,8 @@ preserving the existing detached-wait exception, with this note:
 
 This includes the concrete ordinary-activation wait in the effort. It is not an approval to weaken
 its existing timeout contract or redesign unrelated provider routes without a specific ruling.
+
+In Agention thread 3, message 17, the operator supplied that specific ruling: "Caller-owned power
+wait", answering whether to use caller-owned power waits with a nominal polling timeout or require
+strict wall-clock isolation too. The accepted option retains the nominal 300-second polling budget,
+with an in-flight refresh able to overrun it, and removes the escaped SDK thread for power waits.

@@ -1,7 +1,8 @@
 # Parallel lifecycle batches: architecture
 
-Status: draft response to [the proposed requirements](frd.md). Baseline:
-`716a3ec9952857745a5dbafb6f2414dcc3429230`, 2026-11-29.
+Status: draft response to [the accepted requirements and rulings](frd.md). Initial inventory:
+`716a3ec9952857745a5dbafb6f2414dcc3429230`, 2026-11-29. Current main baseline after the native-lock
+simplification: `782cdd79dc79a67862e696b6e4c1fe3b6d4ef3f8` (0.20.2).
 
 ## Shape
 
@@ -138,13 +139,15 @@ canceled. Active commands observe cancellation and follow their existing interru
 with bounded cleanup allowed to run without being repeatedly interrupted by the same request.
 Already-established teardown receipts still reconcile on the caller before their locks are released.
 
-An external provider SDK may only observe cancellation at its supported boundary. Some existing
-activation calls have no timeout, and some bounded wrappers elsewhere can leave the underlying call
-running. Do not claim a universal provider deadline or treat wrapper completion as consumer drain.
-Inventory the reachable activation/hold calls before implementation, retain ownership until actual
-consumers finish, and escalate any required new provider contract rather than hide it in batching.
-The CLI must disclose draining rather than silently exit or advertise an instantaneous remote
-rollback. A second interrupt must not convert indeterminate native work into a false stopped result.
+An external provider SDK may only observe cancellation at its supported boundary. Common
+infrastructure preparation remains coordinator-owned. Apply the accepted
+[GCP power-wait correction](provider-power-wait-lld.md): start/resume/stop wait synchronously
+without an escaped SDK thread, retaining a nominal polling timeout rather than a hard total return
+bound. Other existing synchronous provider limitations remain accurately disclosed. Keep the
+unrelated hard-wall route/create/delete helper unchanged, and do not treat a timeout wrapper
+returning as proof that its underlying consumer finished. The CLI must disclose draining rather than
+silently exit or advertise an instantaneous remote rollback. A second interrupt must not convert
+indeterminate native work into a false stopped result.
 
 ## Output and result model
 
@@ -166,9 +169,8 @@ it is not a transaction that rolls those effects back.
 The operator's latest ruling leaves #936 investigation-only if its cause cannot be established; that
 does not block this effort. Prioritize session start/restart here, then deliver the remaining
 approved batching scope before #777. Analysis may overlap. Native-lock simplification PR #993 is
-external work: consume its settled public request API after it lands, without editing its FRD or
-requiring removed grant kinds. PRs #988 and #987 already delivered the DB write-transaction and
-Windows-path fixes.
+merged: consume its public request API without editing its FRD or requiring removed grant kinds. PRs
+#988 and #987 already delivered the DB write-transaction and Windows-path fixes.
 
 Use one design review vehicle first, then complete command slices only if the implementation diff is
 too broad for one review. Every slice must provide a complete working operator surface with matching

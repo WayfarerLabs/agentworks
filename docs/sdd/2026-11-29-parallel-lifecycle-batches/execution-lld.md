@@ -117,6 +117,11 @@ The extraction must not change `create_agent` or replay its own source resolutio
 Shared account/file operations retain their current guest serialization. Record their actual waits
 during live batch validation.
 
+At main `782cdd79d`, reinit uses exclusive account plus shared recorded workspaces, with no grant
+entities. Preserve `join_workspace_group`: a newly observed grant outside the held snapshot may join
+an existing group but must not create it. Do not strengthen the existing repairable membership-drift
+contract or restore the removed guest path walk as part of batching.
+
 ### Session start and restart
 
 Separate the explicit lifecycle batch from VM-family reconciliation without duplicating the
@@ -183,11 +188,14 @@ values are disposed. Do not assume an existing deadline: for example, Azure acti
 waits on `begin_start(...).result()` without a timeout, and a bounded wrapper elsewhere can abandon
 its underlying daemon call. Draining that wrapper is not proof its underlying call has finished.
 
-Inventory the actual activation/hold calls before implementation. Preserve and name inherited
-provider limitations, report ongoing drain, and do not route a new secret-bearing target operation
-through a detached wrapper. If satisfying R7 at a reachable provider boundary requires new provider
-ownership/cancellation behavior, bring that concrete scope decision to the operator rather than
-silently weakening the requirement or redesigning unrelated provisioning.
+The completed source inventory and operator ruling require the narrow
+[caller-owned GCP power wait](provider-power-wait-lld.md), with its explicit nominal-timeout
+tradeoff. Keep common infrastructure preparation on the coordinator. A target graph must not
+silently repeat activation in a worker after that boundary; if its fresh readiness/identity check no
+longer holds, that branch reports failure without activating a changed route or abandoning peers.
+Preserve other inherited synchronous provider limitations, report ongoing wait, and do not route a
+new secret-bearing target operation through a detached wrapper. Unrelated provisioning/root-route
+contracts do not change.
 
 Cancellation is shielded only for bounded existing cleanup/receipt reconciliation that must finish
 after an established effect. No new target work may begin through that shield. Final results

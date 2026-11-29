@@ -2,15 +2,16 @@
 
 ## Starting state, 2026-11-29
 
-Baseline `716a3ec99`:
+Initial inventory `716a3ec99`, revalidated after native-lock simplification at main `782cdd79d`
+(0.20.2):
 
 - Agent reinit accepts one name, plus `--update-template` and `--spec`.
 - Session start/stop/restart accept one name or an existing filtered `--all`.
 - Session batches share a secret boundary and VM-family lock lifetime. Launches are serial;
   dedicated bulk teardown already overlaps up to eight native tasks.
 - Current prepared session objects retain mutable graph/database references.
-- Native locks and DB write-transaction/Windows-path corrections are on main. PR #993 is
-  independently simplifying the lock model and may change this base.
+- Native locks, their #993 simplification and DB write-transaction/Windows-path corrections are on
+  main. Current requests no longer include grant entities or guest path walking.
 
 ## Target command shape
 
@@ -72,8 +73,11 @@ which active branch happened to finish first. The final ordered summary aggregat
 - A changed declaration while secrets are collected must refuse that target's recheck, not widen its
   secret view or selected set.
 - Shared live nodes or DB facades must not cross worker ownership boundaries.
+- Reinit retains `join_workspace_group` semantics for newly observed grants: do not recreate a group
+  outside the held workspace snapshot. Membership drift retains its existing repair contract.
 - New cancellation must preserve existing uncertainty and completion receipts.
-- Native lock simplification is consumed by interface and revalidated at its merged pin; do not
-  encode removed kinds in a second scheduler model.
+- Native requests retain normalized spelled-path semantics, not physical alias equivalence. Consume
+  the merged public builders and full mode closure; do not restore removed kinds or guest walks in a
+  second scheduler model.
 - Full Windows and actual backend acceptance remain required, not inferred from Linux thread tests
   or a matching version string.
