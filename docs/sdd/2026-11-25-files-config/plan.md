@@ -26,8 +26,8 @@ One implementation PR after the design merges, as the HLA's Delivery section set
 pieces are useless apart. Each box is done when its LLD section is implemented, its tests in the
 LLD's test plan pass, and the repository's gates are green.
 
-- [ ] Schema: `files` on the four templates, merge, graph edges, and the key rules at load (LLD
-      section 2).
+- [ ] Schema: `files` on the four templates, merge, graph edges, and the key rules at load and at
+      preparation (LLD sections 2 and 4).
 - [ ] Applied set: the `files` key, its codec in backup and doctor, and the kind-neutral `compare`
       (LLD section 3).
 - [ ] Application: preparation and redactions, forbidden roots under the lock, the `observe`

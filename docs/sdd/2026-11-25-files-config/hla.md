@@ -89,9 +89,11 @@ the command registers it by name with the resolver that resolves the scope's set
 | Workspace | relative to the workspace root | any `.git` component                                                                                   |
 
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
-LLD names them. The workspaces root and existing workspaces are known only on the VM, so a VM path
-is checked against them where it lands, and paths harness setup and artifact publication choose
-while they run are guarded there.
+LLD names them. Facts known only when an operation prepares are checked then, before any prompt: a
+VM path naming the admin's sudoers grant, and an account path that is, holds or lies inside the
+dotfiles destination, which the later dotfiles sync replaces. The workspaces root and existing
+workspaces are known only on the VM, so a VM path is checked against them where it lands, and paths
+harness setup and artifact publication choose while they run are guarded there.
 
 **Modes** are fixed by scope:
 
@@ -137,8 +139,9 @@ The step:
    declared.
 4. **Records** each change as it is confirmed, as artifact publication does, so a failure part way
    leaves at most one file the record does not show: the next application adopts it while it holds
-   its declared content. A fresh agent or workspace buffers the record until its row commits, as
-   native setup does today; a failed create removes the place, and its files with it.
+   its declared content, and the LLD names the cases it does not converge from. A fresh agent or
+   workspace buffers the record until its row commits, as native setup does today; a failed create
+   removes the place, and its files with it.
 
 An adopted file is Agentworks' from then on: removing its declaration removes the file, and it takes
 the scope's fixed mode and owner, so an executable bit is not kept.
@@ -149,11 +152,11 @@ recovery steps, and it exits non-zero.
 
 Harness setup chooses its paths only while it runs, so the files step, which runs first, hands it
 the scope's paths as reserved: writing a native settings or MCP document over one fails that
-integration's setup, and artifact publication neither adopts nor removes one, dropping it from its
-own record instead. A collision is therefore caught on the first create; in the other order, the
-files step meets an existing unrecorded file and refuses it unless it already holds the declared
-content (R4). One path never has two Agentworks owners. Plugin contents the native CLIs place inside
-a tool home are not guarded.
+integration's setup, and artifact publication neither adopts, publishes nor removes one, dropping
+any it owns from its own record instead. A collision is therefore caught on the first create; in the
+other order, the files step meets an existing unrecorded file and refuses it unless it already holds
+the declared content (R4). One path never has two Agentworks owners. Plugin contents the native CLIs
+place inside a tool home are not guarded.
 
 Workspace files are also excluded from Git through owned `info/exclude` pairs when the workspace has
 a clone, reusing `reconcile_workspace_excludes` with a files origin.
@@ -245,7 +248,8 @@ changes for `env` is only when a declaration takes effect, which is that follow-
 
 One implementation PR after the design merges, since the pieces are useless apart:
 
-- the `files` schema on the four templates, merge handling, and path validation at load;
+- the `files` schema on the four templates, merge handling, and path validation at load and at
+  preparation;
 - the files step in each setup, the observe operation, ownership and adoption, the reserved paths,
   and secret redaction;
 - the `files` applied slice and the comparison;
