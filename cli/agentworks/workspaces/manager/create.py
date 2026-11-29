@@ -236,7 +236,7 @@ def create_workspace(
     from agentworks.native_locks import probe_locks
     from agentworks.workspaces.locks import workspace_create_request
 
-    request = workspace_create_request(db, vm, ws_name)
+    request = workspace_create_request(vm.name, ws_name)
     probe_locks(db.path, request)
 
     # BUILD: the command names its direct resources (this VM, the
@@ -309,7 +309,6 @@ def create_workspace(
 
         from agentworks.recheck import (
             require_layers_unchanged,
-            require_request_unchanged,
             require_unchanged,
             require_vm_unchanged,
             workspace_fields,
@@ -328,7 +327,6 @@ def create_workspace(
         require_vm_unchanged(db, vm)
         require_layers_unchanged(db, "workspace", ws_name, layers, vm_name=vm.name)
         require_unchanged("workspace", ws_name, None, workspace_fields(db.get_workspace(ws_name)))
-        require_request_unchanged("vm", vm.name, request, workspace_create_request(db, vm, ws_name))
         require_trees_unchanged(vm, config, trees)
 
         setup_failures: list[SetupFailure] = []

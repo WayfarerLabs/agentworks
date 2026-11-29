@@ -919,14 +919,13 @@ def test_revoke_all_refuses_a_workspace_created_between_its_probe_and_its_lock(
     assert not any(c.startswith("usermod") for c in target.commands)
 
 
-def test_delete_refuses_a_grant_added_between_its_probe_and_its_lock(
+def test_delete_removes_a_membership_granted_between_its_probe_and_its_lock(
     db: Database,
     make_config,  # noqa: ANN001
     target: _FakeAdminGuest,
     synced: list[object],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from agentworks.errors import StateConflictError
     from tests.conftest import change_after_probe
 
     config = make_config()
@@ -935,12 +934,11 @@ def test_delete_refuses_a_grant_added_between_its_probe_and_its_lock(
     _reachable(monkeypatch, True)
     ran = change_after_probe(monkeypatch, lambda: db.insert_agent_grant("a1", "ws1", "explicit"))
 
-    with pytest.raises(StateConflictError):
-        agent_manager.delete_agent(db, config, name="a1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+    agent_manager.delete_agent(db, config, name="a1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
 
     assert ran
-    assert db.get_agent("a1") is not None
-    assert not any("userdel" in c for c in target.commands)
+    assert db.get_agent("a1") is None
+    assert any("usermod -r -G ws-ws1 agt-a1" in c for c in target.commands)
 
 
 def test_delete_tears_down_the_session_rows_as_they_are_under_its_lock(

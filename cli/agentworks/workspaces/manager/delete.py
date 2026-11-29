@@ -47,9 +47,8 @@ def delete_workspace(
     granters (:func:`workspace_external_explicit_granters`) are not exactly
     those, for the offer to delete a workspace a session delete left empty:
     the offer named the grants the delete revokes. It checks when it reads
-    its rows and again under its lock set. The request compare alone cannot
-    see the second: a grant-all agent's materialized grant turned into a
-    standing explicit one keeps the same grant entity.
+    its rows and again under its lock set, since its lock set names no
+    grant.
 
     Orchestrated on the standalone path (``vm_node=None``, the command
     root and ``delete_session``'s workspace-cleanup call):
@@ -203,7 +202,7 @@ def delete_workspace(
         # node to lock through.
         _keepalive_stack.enter_context(lock_through(node, db.path, locked))
         # What the confirmation showed: the workspace and the sessions it counted,
-        # and the lock set as its grants, sessions and consoles build it now.
+        # and the lock set as its sessions and consoles build it now.
         if vm is not None:
             require_vm_unchanged(db, vm)
         require_unchanged("workspace", name, workspace_fields(ws), workspace_fields(db.get_workspace(name)))
@@ -328,35 +327,17 @@ def _require_offered_granters(db: Database, name: str, offered: Sequence[str] | 
 
 
 def _workspace_delete_request(db: Database, ws: WorkspaceRow) -> LockRequest:
-    """Workspace delete's lock set without its tree.
+    """Workspace delete's lock set without its tree: the workspace, each of its sessions and the consoles holding them.
 
-    The workspace, each of its sessions, its grants (the admin's and each
-    granted agent's) and the consoles holding its sessions, all exclusive.
-    A workspace whose VM row is gone has no admin to name, so it locks the
-    agents' grants alone.
+    All exclusive.
     """
     from agentworks.native_locks import LockRequest
-    from agentworks.native_locks.rows import (
-        admin_account_entity,
-        agent_account_entity,
-        consoles_holding,
-        grant_entity_for,
-        session_entity_for,
-        workspace_entity_for,
-    )
+    from agentworks.native_locks.rows import consoles_holding, session_entity_for, workspace_entity_for
 
     sessions = db.list_sessions(workspace_name=ws.name)
-    vm = db.get_vm(ws.vm_name)
-    accounts = [] if vm is None else [admin_account_entity(vm)]
-    accounts.extend(
-        agent_account_entity(agent)
-        for agent in db.list_agents(vm_name=ws.vm_name)
-        if ws.name in db.list_granted_workspaces(agent.name)
-    )
     exclusive = (
         workspace_entity_for(ws),
         *(session_entity_for(db, session) for session in sessions),
-        *(grant_entity_for(ws, account) for account in accounts),
         *consoles_holding(db, sessions),
     )
     return LockRequest(exclusive=exclusive)

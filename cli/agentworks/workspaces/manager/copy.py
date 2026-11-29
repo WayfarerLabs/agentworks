@@ -19,7 +19,7 @@ from agentworks.execution.requests import Command, FromFile, ToFile
 from agentworks.naming import validate_name
 from agentworks.native_locks import probe_locks
 from agentworks.path_rendering import format_host_path
-from agentworks.recheck import require_request_unchanged, require_unchanged, require_vm_unchanged, workspace_fields
+from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
 from agentworks.remote_presence import TEST_FALSE_STATUS, probe_presence
 from agentworks.vms.manager import gated_vm_boundary
 from agentworks.workspaces.backends.vm import default_workspace_path
@@ -66,9 +66,8 @@ def copy_workspace(
     scope) nests on the same stack so both VMs stay held; the same-VM
     case reuses the source composition with no second boundary. Each VM's
     lock set is probed before the gates: on the destination the new
-    workspace, its target tree, the admin's grant and one per grant-all
-    agent, with grant-all shared; on the source its tree, read whole and so
-    exclusive, with the source workspace shared. With every prompt
+    workspace and its target tree; on the source its tree, read whole and
+    so exclusive, with the source workspace shared. With every prompt
     answered, the trees are walked on their VMs and each VM's set is taken
     in VM name order (one set when both are the same VM) and held across
     the pack and the unpack; the rows and walks read before are read again.
@@ -124,7 +123,7 @@ def copy_workspace(
             # is a read like the others, and every prompt precedes the guards.
             dest_vm = _resolve_vm(db, vm_name)
             _guard_vm_status(dest_vm)
-            requests = _copy_requests(db, src_ws, src_vm, dest_vm, dest_name)
+            requests = _copy_requests(src_ws, src_vm, dest_vm, dest_name)
             for locked_vm in sorted(requests):
                 probe_locks(db.path, requests[locked_vm])
             registry = load_request_registry(config, live_database=db)
@@ -179,12 +178,6 @@ def copy_workspace(
                 require_vm_unchanged(db, node.row)
             require_trees_unchanged(src_vm, config, source_tree)
             require_trees_unchanged(dest_vm, config, target_tree)
-            require_request_unchanged(
-                "vm",
-                dest_vm.name,
-                requests[dest_vm.name],
-                _copy_requests(db, src_ws, src_vm, dest_vm, dest_name)[dest_vm.name],
-            )
             require_unchanged(
                 "workspace", source_name, workspace_fields(src_ws), workspace_fields(db.get_workspace(source_name))
             )
@@ -332,9 +325,7 @@ def _unpack(db: Database, config: Config, dest_vm: VMRow, dest_name: str, archiv
     output.detail(f"VS Code workspace: {format_host_path(vscode_path)}")
 
 
-def _copy_requests(
-    db: Database, src_ws: WorkspaceRow, src_vm: VMRow, dest_vm: VMRow, dest_name: str
-) -> dict[str, LockRequest]:
+def _copy_requests(src_ws: WorkspaceRow, src_vm: VMRow, dest_vm: VMRow, dest_name: str) -> dict[str, LockRequest]:
     """Copy's lock set per VM, without its trees.
 
     The destination creates ``dest_name`` as workspace create does; the
@@ -345,7 +336,7 @@ def _copy_requests(
     from agentworks.native_locks.rows import workspace_entity_for
     from agentworks.workspaces.locks import workspace_create_request
 
-    destination = workspace_create_request(db, dest_vm, dest_name)
+    destination = workspace_create_request(dest_vm.name, dest_name)
     source = workspace_entity_for(src_ws)
     if src_vm.name == dest_vm.name:
         merged = LockRequest(exclusive=destination.exclusive, shared=(*destination.shared, source))

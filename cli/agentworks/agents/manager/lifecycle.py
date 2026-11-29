@@ -304,8 +304,8 @@ def delete_agent(
     With ``only_if_unused`` it refuses an agent that is no longer unused
     (``agent_is_unused``: no session and no standing grant), for the offer
     to delete an agent a session delete left unused. It checks when it reads
-    its rows and again under its lock set, since a grant's policy can change
-    under an unchanged grant entity.
+    its rows and again under its lock set, since its lock set names no
+    grant.
 
     Orchestrated on the standalone path (``vm_node=None``, the command
     root and ``delete_session``'s agent-cleanup call):
@@ -426,7 +426,7 @@ def delete_agent(
         # The body runs on the row the gate admitted, the one compared here.
         vm = node.row
         # What the confirmation showed: the agent and the sessions it named,
-        # and the lock set as those rows and their grants and consoles build it now.
+        # and the lock set as those rows and their consoles build it now.
         require_vm_unchanged(db, vm)
         require_unchanged("agent", name, agent_fields(agent), agent_fields(db.get_agent(name)))
         require_request_unchanged("agent", name, request, agent_delete_request(db, agent, agent_sessions))

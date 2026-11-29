@@ -73,11 +73,11 @@ def grant_workspaces(
     just-in-time values seed the boundary resolver), and the
     held-active span covers the group-membership SSH work. The
     empty-request and unknown-agent validations stay pre-gate: they
-    fail with zero prompts and zero VM starts. The lock set (a grant per
-    named workspace, or with ``grant_all`` the grant-all set and a grant
-    for every workspace on the VM, with the account shared) is probed
-    before the gate and taken after it and its secrets; the agent row, and
-    with ``grant_all`` the VM's workspaces, are read again under it.
+    fail with zero prompts and zero VM starts. The lock set (the account
+    and each named workspace, or with ``grant_all`` every workspace on the
+    VM, all shared) is probed before the gate and taken after it and its
+    secrets; the agent row, and with ``grant_all`` the VM's workspaces, are
+    read again under it.
     """
     if not grant_all and not workspace_names:
         raise ValidationError(
@@ -156,8 +156,8 @@ def revoke_workspaces(
     gate open before the preflight sweep, the held-active span
     covering the group-membership SSH work, the empty-request /
     unknown-agent validations pre-gate, and the same lock set, taken
-    after the gate: ``revoke_all`` locks a grant for every workspace on the
-    VM, not only the granted ones, since its row delete is account-wide.
+    after the gate: ``revoke_all`` holds every workspace on the VM, not
+    only the granted ones.
     """
     if not revoke_all and not workspace_names:
         raise ValidationError(

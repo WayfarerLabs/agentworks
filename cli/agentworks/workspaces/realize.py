@@ -130,7 +130,7 @@ def realize_workspace(
     from agentworks.harness_setup.lifecycle import require_prepared_setup
     from agentworks.workspaces.locks import workspace_create_request
 
-    held.require(workspace_create_request(db, vm, name), database_path=db.path)
+    held.require(workspace_create_request(vm.name, name), database_path=db.path)
     require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_inputs is None else (setup_inputs,))
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the

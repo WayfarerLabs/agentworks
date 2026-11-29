@@ -3,11 +3,16 @@
 Every native mutation locks what it changes. The rules:
 
 - **The tree.** Locks name entities within one VM: the ``vm``; below it each
-  ``workspace``, ``account`` (an agent's or the admin's, by Linux user),
-  the ``grant-all`` set, and each ``path`` (a directory tree on
-  the guest, whose parent is its parent directory); below a workspace and an
-  account together, each ``session`` and ``grant``; and below the vm and its
-  member sessions, each console. :class:`Entity` enforces each kind's parents.
+  ``workspace``, ``account`` (an agent's or the admin's, by Linux user) and
+  ``path`` (a directory tree on the guest, whose parent is its parent
+  directory); below a workspace and an account together, each ``session``;
+  and below the vm and its member sessions, each console. :class:`Entity`
+  enforces each kind's parents.
+- **Memberships have no entity.** Adding an agent to a workspace's group can
+  create the group, so whatever adds one holds that workspace at least
+  shared; removing one tolerates a group, account or workspace already
+  gone. Two operations changing one agent's membership in one workspace can
+  run together and leave a mismatch ``workspace repair`` fixes.
 - **Two modes.** An operation holds exclusive every entity it changes and
   shared every ancestor of those, which :class:`LockRequest` adds itself.
   Two holds of one entity conflict unless both are shared, so a change
@@ -75,8 +80,6 @@ from ._entities import (
     LockRequest,
     account_entity,
     console_entity,
-    grant_all_entity,
-    grant_entity,
     path_entity,
     session_entity,
     vm_entity,
@@ -96,8 +99,6 @@ __all__ = [
     "NativeLockSet",
     "account_entity",
     "console_entity",
-    "grant_all_entity",
-    "grant_entity",
     "native_locks",
     "open_lock_file",
     "operation_label",

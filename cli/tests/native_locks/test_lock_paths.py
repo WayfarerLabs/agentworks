@@ -13,8 +13,6 @@ from agentworks.native_locks import (
     NativeLockBusyError,
     account_entity,
     console_entity,
-    grant_all_entity,
-    grant_entity,
     native_locks,
     path_entity,
     session_entity,
@@ -38,9 +36,7 @@ def _every_kind() -> LockRequest:
     session = session_entity("s", workspace=workspace, account=account)
     return LockRequest(
         exclusive=(
-            grant_entity(workspace, account),
             console_entity(VM, "c", members=(session,)),
-            grant_all_entity(VM),
             path_entity(VM, "/p/q"),
         )
     )

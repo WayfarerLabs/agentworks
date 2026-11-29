@@ -17,7 +17,6 @@ from ._entities import (
     LockRequest,
     account_entity,
     console_entity,
-    grant_entity,
     path_entity,
     session_entity,
     vm_entity,
@@ -59,11 +58,6 @@ def admin_account_entity(vm: VMRow) -> Entity:
     return account_entity(vm.name, vm.admin_username)
 
 
-def grant_entity_for(workspace: WorkspaceRow, account: Entity) -> Entity:
-    """``account``'s membership in ``workspace``'s group."""
-    return grant_entity(workspace_entity_for(workspace), account)
-
-
 def session_entity_for(db: Database, session: SessionRow) -> Entity:
     """A session below its workspace and its account: its agent's, or the VM admin's in admin mode."""
     workspace = _workspace_of(db, session)
@@ -75,14 +69,6 @@ def session_entity_for(db: Database, session: SessionRow) -> Entity:
 def session_account(db: Database, session: SessionRow) -> Entity:
     """The account a session runs as."""
     return _account_in(db, session, _workspace_of(db, session))
-
-
-def session_grant_entity(db: Database, session: SessionRow) -> Entity | None:
-    """The implicit grant an agent-mode session holds on its workspace, or ``None`` in admin mode."""
-    if session.agent_name is None:
-        return None
-    workspace = _workspace_of(db, session)
-    return grant_entity_for(workspace, _account_in(db, session, workspace))
 
 
 def _workspace_of(db: Database, session: SessionRow) -> WorkspaceRow:

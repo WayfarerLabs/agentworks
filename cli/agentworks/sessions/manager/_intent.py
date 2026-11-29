@@ -68,17 +68,16 @@ def session_request(db: Database, session: SessionRow) -> LockRequest:
     return LockRequest(exclusive=(session_entity_for(db, session),))
 
 
-def session_create_request(db: Database, plan: SessionPlan) -> LockRequest:
+def session_create_request(plan: SessionPlan) -> LockRequest:
     """Session create's lock set, without a new workspace's tree.
 
-    The session, and in agent mode its implicit grant, exclusive; a new
-    workspace adds what workspace create takes (the workspace, the admin's
-    grant and the grant-all agents' grants, with grant-all shared), and a
-    new agent its account. Each new entity is locked by name before its row
-    exists.
+    The session exclusive, which holds its workspace and account shared and
+    so covers the membership an agent-mode session adds. A new workspace
+    adds what workspace create takes, and a new agent its account, each
+    exclusive and locked by name before its row exists.
     """
     from agentworks.agents.manager import derive_linux_user
-    from agentworks.native_locks import LockRequest, account_entity, grant_entity, session_entity, workspace_entity
+    from agentworks.native_locks import LockRequest, account_entity, session_entity, workspace_entity
     from agentworks.native_locks.rows import admin_account_entity, agent_account_entity
     from agentworks.workspaces.locks import workspace_create_request
 
@@ -90,29 +89,21 @@ def session_create_request(db: Database, plan: SessionPlan) -> LockRequest:
         account = account_entity(vm.name, derive_linux_user(plan.agent_name))
     else:
         account = agent_account_entity(plan.existing_agent)
-    exclusive = [session_entity(plan.name, workspace=workspace, account=account)]
-    shared: list[Entity] = []
-    if plan.agent_name is not None:
-        exclusive.append(grant_entity(workspace, account))
+    exclusive: list[Entity] = [session_entity(plan.name, workspace=workspace, account=account)]
     if plan.new_agent:
         exclusive.append(account)
     if plan.new_workspace:
-        created = workspace_create_request(db, vm, plan.workspace_name)
-        exclusive.extend(created.exclusive)
-        shared.extend(created.shared)
-    return LockRequest(exclusive=tuple(exclusive), shared=tuple(shared))
+        exclusive.extend(workspace_create_request(vm.name, plan.workspace_name).exclusive)
+    return LockRequest(exclusive=tuple(exclusive))
 
 
 def session_delete_request(db: Database, session: SessionRow) -> LockRequest:
-    """Session delete's set: the session, in agent mode its implicit grant, and each console holding it, exclusive."""
-    from agentworks.native_locks import LockRequest
-    from agentworks.native_locks.rows import consoles_holding, session_entity_for, session_grant_entity
+    """Session delete's set: the session and each console holding it, exclusive.
 
-    grant = session_grant_entity(db, session)
-    return LockRequest(
-        exclusive=(
-            session_entity_for(db, session),
-            *(() if grant is None else (grant,)),
-            *consoles_holding(db, [session]),
-        )
-    )
+    The session holds its workspace and account shared, which covers the
+    membership an agent-mode delete may remove with its implicit grant.
+    """
+    from agentworks.native_locks import LockRequest
+    from agentworks.native_locks.rows import consoles_holding, session_entity_for
+
+    return LockRequest(exclusive=(session_entity_for(db, session), *consoles_holding(db, [session])))

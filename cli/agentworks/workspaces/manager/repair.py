@@ -13,7 +13,7 @@ from agentworks import output
 from agentworks.errors import NotFoundError
 from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, CaptureOutput, Command
 from agentworks.execution.results import Completed
-from agentworks.recheck import require_request_unchanged, require_unchanged, require_vm_unchanged, workspace_fields
+from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
 from agentworks.vms.initializer.steps import describe_failure, status
 from agentworks.vms.manager import gated_vm_boundary
 from agentworks.workspaces.acls import ACL_DEADLINE, apply_workspace_acls
@@ -105,10 +105,11 @@ def repair_workspace(
     its just-in-time values seeding the boundary resolver, and the
     whole SSH convergence body runs inside the held-active span. The
     not-found checks stay pre-boundary: a refusal costs zero prompts,
-    zero resolves, and zero gate events. The lock set (the workspace, the
-    admin's grant and one per granted agent) is probed before the gate and
-    taken after it and its secrets; the workspace row and its granted
-    agents are read again under it.
+    zero resolves, and zero gate events. The lock set, the workspace
+    exclusive, is probed before the gate and taken after it and its
+    secrets; the workspace row is read again under it. Every grant or
+    revoke on the workspace holds it shared, so the memberships repair
+    reconciles cannot change meanwhile.
     """
     from agentworks.agents.manager import AGENT_PREFIX
     from agentworks.bootstrap import load_request_registry
@@ -137,9 +138,9 @@ def repair_workspace(
     ws_path = stored_workspace_path(ws.workspace_path)
 
     from agentworks.native_locks import probe_locks
-    from agentworks.workspaces.locks import workspace_grants, workspace_request
+    from agentworks.workspaces.locks import workspace_request
 
-    request = workspace_request(ws, *workspace_grants(db, vm, ws))
+    request = workspace_request(ws)
     probe_locks(db.path, request)
     with (
         gated_vm_boundary(
@@ -157,7 +158,6 @@ def repair_workspace(
         vm = vm_node.row
         require_vm_unchanged(db, vm)
         require_unchanged("workspace", name, workspace_fields(ws), workspace_fields(db.get_workspace(name)))
-        require_request_unchanged("workspace", name, request, workspace_request(ws, *workspace_grants(db, vm, ws)))
         admin = admin_access(vm, config, log)
         ws_group = ws.linux_group
         fixes = 0

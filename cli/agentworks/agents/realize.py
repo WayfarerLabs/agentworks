@@ -86,8 +86,10 @@ def realize_agent(
     half-made agent. Native setup failures join ``setup_failures`` while the
     agent row and completed setup progress are committed. Returns the inserted row.
 
-    Runs under the caller's ``held`` set, which must cover
-    :func:`agentworks.agents.locks.agent_create_request`; it acquires nothing.
+    Runs under the caller's ``held`` set, which must hold the agent's
+    account exclusive; it acquires nothing. The grant-all pass reads the
+    workspaces after the row is inserted, so it can reach one created after
+    the caller built its set, which the set does not name.
     """
     # DRIFT GUARD (Phase 7, recipe use-gate): this choreography is itself never
     # gated; the recipe gate (``ensure_recipe_enabled``) lives at each COMMAND
@@ -116,11 +118,10 @@ def realize_agent(
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.agents.locks import agent_create_request
     from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.native_locks import LockRequest, account_entity
 
-    request = agent_create_request(db, vm, name, grant_all=grant_all_workspaces)
-    held.require(request, database_path=db.path)
+    held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_inputs is None else (setup_inputs,))
     log = OperationLogFile(
         vm.name,

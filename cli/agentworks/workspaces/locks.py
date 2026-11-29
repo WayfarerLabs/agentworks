@@ -1,9 +1,9 @@
 """The lock sets of workspace operations, and the workspace trees they lock through the guest's lookup walk.
 
-A workspace operation locks its workspace and grants from rows it read at
-step 1, and every tree it creates, fills, removes or reads whole as a
-``path`` entity named by the walk at step 5 (``native_locks.path_walk``).
-The walk runs again under the set (step 7); a different result refuses.
+A workspace operation locks its workspace by name, and every tree it
+creates, fills, removes or reads whole as a ``path`` entity named by the
+walk at step 5 (``native_locks.path_walk``). The walk runs again under the
+set (step 7); a different result refuses.
 """
 
 from __future__ import annotations
@@ -11,21 +11,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agentworks.native_locks import LockRequest, grant_all_entity
-from agentworks.native_locks.rows import (
-    admin_account_entity,
-    agent_account_entity,
-    grant_entity_for,
-    path_entities,
-    workspace_entity_for,
-)
+from agentworks.native_locks import LockRequest, workspace_entity
+from agentworks.native_locks.rows import path_entities, workspace_entity_for
 from agentworks.recheck import require_unchanged
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from agentworks.config import Config
-    from agentworks.db import Database, VMRow, WorkspaceRow
+    from agentworks.db import VMRow, WorkspaceRow
     from agentworks.native_locks import Entity
     from agentworks.native_locks.path_walk import PathWalk
 
@@ -75,30 +69,13 @@ def with_trees(request: LockRequest, *trees: TreeLocks) -> LockRequest:
     return LockRequest(exclusive=(*request.exclusive, *exclusive), shared=(*request.shared, *shared))
 
 
-def workspace_create_request(db: Database, vm: VMRow, name: str) -> LockRequest:
-    """Creating workspace ``name``: its entity, the admin's grant and one per grant-all agent, with grant-all shared.
+def workspace_create_request(vm: str, name: str) -> LockRequest:
+    """Creating workspace ``name``: its entity, exclusive, without its tree.
 
     The workspace is locked by name before its row exists, so two creates
     of one name refuse each other.
     """
-    from agentworks.native_locks import grant_entity, workspace_entity
-
-    workspace = workspace_entity(vm.name, name)
-    agents = db.list_agents_on_vm_with_grant_all(vm.name)
-    grants = (
-        grant_entity(workspace, admin_account_entity(vm)),
-        *(grant_entity(workspace, agent_account_entity(agent)) for agent in agents),
-    )
-    return LockRequest(exclusive=(workspace, *grants), shared=(grant_all_entity(vm.name),))
-
-
-def workspace_grants(db: Database, vm: VMRow, workspace: WorkspaceRow) -> tuple[Entity, ...]:
-    """The admin's grant on ``workspace`` and one per agent holding a grant there."""
-    accounts = [admin_account_entity(vm)]
-    for agent in db.list_agents(vm_name=vm.name):
-        if workspace.name in db.list_granted_workspaces(agent.name):
-            accounts.append(agent_account_entity(agent))
-    return tuple(grant_entity_for(workspace, account) for account in accounts)
+    return LockRequest(exclusive=(workspace_entity(vm, name),))
 
 
 def workspace_request(workspace: WorkspaceRow, *more: Entity) -> LockRequest:

@@ -385,7 +385,6 @@ def create_session(
         agent_fields,
         layer_inputs,
         require_layers_unchanged,
-        require_request_unchanged,
         require_unchanged,
         require_vm_unchanged,
         workspace_fields,
@@ -452,7 +451,7 @@ def create_session(
 
     from ._intent import session_create_request
 
-    request = session_create_request(db, plan)
+    request = session_create_request(plan)
     probe_locks(db.path, request)
     require_vm_ssh_boundary(db, config, graph.vm_node.row)
     with activation_gate(graph.vm_node, gate_secret_resolver(config, registry, graph.resolver)):
@@ -495,7 +494,6 @@ def create_session(
                 workspace_name=None if plan.existing_ws is None else plan.existing_ws.name,
                 agent_name=None if plan.existing_agent is None else plan.existing_agent.name,
             )
-            require_request_unchanged("session", plan.name, request, session_create_request(db, plan))
             for tree in trees:
                 require_trees_unchanged(vm, config, tree)
             if db.get_session(plan.name) is not None:
