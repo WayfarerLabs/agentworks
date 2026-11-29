@@ -10,10 +10,10 @@ Status: draft. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). C
 | Module                         | Holds                                                                                    |
 | ------------------------------ | ---------------------------------------------------------------------------------------- |
 | `declared_files/entry.py`      | `FileEntry` and its three arms, the per-scope table types, `file_references`             |
-| `declared_files/paths.py`      | the key rules per scope, at load and at preparation                                      |
+| `declared_files/paths.py`      | the key rules per scope, at load                                                         |
 | `declared_files/record.py`     | the `files` payload codec: `encode_`, `decode_`, `canonicalize_`, `read_`, `write_files` |
 | `declared_files/prepare.py`    | `PreparedFiles`: resolution before the lock, redactions                                  |
-| `declared_files/apply.py`      | `FilesPlace`, `apply_files`: observe, ownership, write, remove, prune, record            |
+| `declared_files/apply.py`      | `FilesPlace`, `apply_files`: observe, ownership, write, remove, record                   |
 | `declared_files/inspection.py` | the describe comparison and the pending-change warning                                   |
 | `applied_set.py`               | kind-neutral: `SetComparison`, `compare`, `warn_pending`                                 |
 
@@ -112,17 +112,13 @@ later setup step rewrites on every run and an operator might plausibly declare:
 
 A path a later Agentworks change starts rewriting conflicts with a declared file until it is listed.
 
-At preparation, where the facts exist ([section 4](#4-preparation-before-the-lock)):
-
-- a VM key is refused at or beneath `config.paths.vm_workspaces`, and at the admin's grant
-  `/etc/sudoers.d/<admin>` by exact name (`capabilities/vm_platform/sudoers.py:29-33`); the
-  operator's own sudoers fragments stay allowed;
-- an account key is refused when it is, holds or lies inside the effective dotfiles destination,
-  rendered and expanded as setup does (`vms/initializer/driver.py:641-660`,
-  `agents/initializer.py:400-415`, `sources.py:241-255`).
-
-Harness setup and artifact publication choose their paths during setup, so they are guarded there
-([section 8](#8-ownership-and-removal)).
+The workspaces root and existing workspaces are known only on the VM, so a VM key is checked against
+them, and against the physical paths of the load-time roots, where it lands
+([section 7](#7-observe)). Harness setup and artifact publication choose their paths during setup,
+so they are guarded there ([section 8](#8-ownership-and-removal)). Other collisions need no list: a
+file Agentworks writes before the files step runs, such as the admin's sudoers grant
+(`capabilities/vm_platform/sudoers.py:29-33`), is an existing file that R4 refuses unless the
+declaration matches it byte for byte.
 
 ## 3. The applied set
 
@@ -143,7 +139,6 @@ Harness setup and artifact publication choose their paths during setup, so they 
           "content": { "kind": "secret", "name": "kubeconfig" }
         }
       ],
-      "created_dirs": [".kube"],
       "git_excludes": []
     }
   }
@@ -155,13 +150,11 @@ Harness setup and artifact publication choose their paths during setup, so they 
   record.
 - `mode`: the fixed mode the entry was written with, derived from its scope and content kind.
 - `content`: `{"kind": "plaintext", "sha256"}`, `{"kind": "secret", "name"}`, or
-  `{"kind": "source", "source", "sha256", "commit"?}`.
-- `created_dirs`: directories an application created that still hold a declared key, per component
-  because a directory one entry created can outlive it under another entry.
+  `{"kind": "source", "source"}`.
 - `git_excludes` (workspace only): exclusion claims as `NativeClaim` dumps
   (`harness_setup/model.py:19-38`).
 
-Entries sort by key and directories by path, so equal sets encode identically.
+Entries sort by key, so equal sets encode identically.
 
 ### Codec
 
@@ -184,23 +177,20 @@ def compare(wanted: Mapping[str, Hashable], recorded: Mapping[str, Hashable]) ->
 ```
 
 Files project each entry to a tuple of mode and reference: `(mode, "plaintext", sha256)`,
-`(mode, "secret", name)`, `(mode, "source", source, sha256)` for a workstation file, or
-`(mode, "source", source)` for a Git reference. The declared side hashes a workstation file locally,
-bounded as capture is, so an edited local file compares as changed; one that cannot be read projects
-its digest as `null`, which also compares as changed. A Git source is not fetched, and a secret's
-value is never compared: upstream content behind an unchanged reference is not a declaration change
-(R9). `declared_by` is not compared. An absent component is the empty mapping.
+`(mode, "secret", name)` or `(mode, "source", source)`. A secret's value and a source's content are
+not compared: content behind an unchanged reference is not a declaration change (R9). `declared_by`
+is not compared. An absent component is the empty mapping.
 
 ## 4. Preparation, before the lock
 
 `PreparedFiles` is built per component from the resolved template and its provenance
 (`vms/templates.py:263`, `agents/templates.py:134`, `workspaces/templates.py:129`,
-`vms/admin_templates.py:21`). It applies the preparation-time key rules, captures each `source` once
-with `PackageCapture.capture` (`package_sources.py:162-175`; one member, no directory, fetched on
-the workstation as artifact sources are), and registers each secret by name with
-`resolver.register_name` (`secrets/resolver.py:128-144`), joining the command's one prompt. After
-`resolver.resolve()`, `contents(values)` gives each key's bytes (secrets encoded UTF-8, text and
-sources verbatim) and `redactions(values)` the file secrets' values.
+`vms/admin_templates.py:21`). It captures each `source` once with `PackageCapture.capture`
+(`package_sources.py:162-175`; one member, no directory, fetched on the workstation as artifact
+sources are), and registers each secret by name with `resolver.register_name`
+(`secrets/resolver.py:128-144`), joining the command's one prompt. After `resolver.resolve()`,
+`contents(values)` gives each key's bytes (secrets encoded UTF-8, text and sources verbatim) and
+`redactions(values)` the file secrets' values.
 
 The redactions join every operation log the step writes into, whether or not native setup inputs
 exist: `vms/manager/lifecycle.py:472-479`, `vms/manager/reinit.py:376-380`,
@@ -260,22 +250,22 @@ class FilesPlace:
     elevated: bool              # VM files only
     forbidden: tuple[str, ...]  # VM only, from section 5
 
-def apply_files(writer: Files, admin: Files, place: FilesPlace, desired, recorded, claimed_elsewhere,
+def apply_files(writer: Files, admin: Files, place: FilesPlace, desired, recorded,
                 checkpoint) -> AppliedComponent: ...
 ```
 
 1. **Observe** every desired and recorded key in one request ([section 7](#7-observe)).
 2. **Decide** each key ([section 8](#8-ownership-and-removal)). Any refusal raises before anything
    is written.
-3. **Write** each entry whose observed digest or mode differs from its content and fixed mode, and
-   each adopted entry once, with
+3. **Write** each entry whose observed digest, mode or owner differs from its content and the
+   scope's fixed mode and owner with
    `writer.write_if(path, data, expected=<observed digest or None>, mode, parent_mode, group, elevated)`
-   (`execution/files.py:166-200`). An unchanged recorded secret matches its observed digest and is
-   skipped; a rotated one is rewritten.
+   (`execution/files.py:166-200`), with a checkpoint after each. An unchanged recorded secret
+   matches its observed digest and is skipped; a rotated one is rewritten. An adopted file that
+   already matches is recorded without a write.
 4. **Remove** each recorded key no longer declared: `remove_if(path, expected=<observed digest>)`
-   (`execution/files.py:291-295`), then prune.
-5. **Record** the new set in one checkpoint, then **exclude** workspace paths from Git
-   ([section 9](#9-workspace-git-exclusion)).
+   (`execution/files.py:291-295`), with a checkpoint after each.
+5. **Exclude** workspace paths from Git ([section 9](#9-workspace-git-exclusion)).
 
 Parent modes are publication's (`artifacts/publication.py:299-303`): `0755` as root, `0700` in a
 home, `2770` in a workspace. Existing workspaces use the row's `linux_group` (`recheck.py:86`),
@@ -308,19 +298,20 @@ ACL, traversal, membership) still run, and repair then exits non-zero by raising
 `execution/file_program.py` gains one read-only batched operation, `observe`, beside `read` and
 `stat` (`_READERS`, `execution/file_program.py:468`). For each path it walks with `_Walk`
 (`:98-140`), so a link on any component is reported as `link` (`ELOOP`, `:89-95`) and a file where a
-directory belongs as `other`. It reports how many parent components are missing, and the
-destination's state through `_stat`'s logic (`:214-241`): `absent`, `directory`, `other` or `file`
-with digest and mode. `Files.observe(paths, elevated)` (`execution/files.py:139-164` is its sibling)
-adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`), since its output carries digests.
+directory belongs as `other`. It reports the destination's state through `_stat`'s logic
+(`:214-241`): `absent`, `directory`, `other` or `file` with digest, mode, uid and gid, which the
+same `fstat` already reads (`:226-229`). It also returns the physical path of each forbidden root,
+resolved as `_PHYSICAL_PATHS` resolves a tool home's roots (`artifacts/native/layout.py:53`), a
+missing tail taken as spelled. `Files.observe(paths, roots, elevated)` (`execution/files.py:139-164`
+is its sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`), since its output carries digests.
 
 A link on any component, the root included, is refused: the file program would refuse that path at
 its first write (`execution/file_program.py:13-15`), and with no link the physical path is the
 spelling, so load-time containment holds on the guest. A VM key that is or lies beneath a forbidden
-root, as spelled, is refused, with `resolve_user_layout`'s comparison
-(`artifacts/native/layout.py:109`), whose `_inside` (`:148-150`) moves to `execution/files.py` as
-`is_beneath`. The forbidden roots are not resolved on the guest, so a guest whose `/home` is itself
-a link is outside what this check guards. A workspace adds `<root>/.git` to the batch to learn
-whether it has a clone.
+root's physical path is refused, so a linked `/home` or workspaces root is covered too; that
+comparison is `resolve_user_layout`'s (`artifacts/native/layout.py:109`), whose `_inside`
+(`:148-150`) moves to `execution/files.py` as `is_beneath`. A workspace adds `<root>/.git` to the
+batch to learn whether it has a clone.
 
 ## 8. Ownership and removal
 
@@ -342,9 +333,9 @@ filled by `apply_vm_setup`, `apply_agent_setup` and `apply_workspace_setup`
   reserved path, so the integration's setup fails with a reason naming the declared file and joins
   the operation's setup failures.
 
-`publish_artifacts` (`artifacts/publication.py:129-274`) needs no reservation: it skips an existing
-file that differs from its artifact and adopts only a byte-identical one, which is harmless
-whichever records it.
+`publish_artifacts` (`artifacts/publication.py:129-274`) never adopts a reserved path (`:266-270`),
+and when it retires one it drops the path from its own record without removing the file (`:207`), so
+one path never has two Agentworks owners and neither owner's retirement deletes the other's file.
 
 Since files run before harness setup in every operation, this catches a collision on the first
 create. In the other order, harness setup having written the path in an earlier operation, the files
@@ -352,28 +343,36 @@ step meets an existing unrecorded file and refuses it unless it already holds th
 (R4). Plugin and marketplace contents are placed by the native CLI inside the tool home, at paths
 Agentworks does not choose; a declared file there is not guarded.
 
-| Recorded | Observed                                  | Declared: outcome                      | Undeclared: outcome                                 |
-| -------- | ----------------------------------------- | -------------------------------------- | --------------------------------------------------- |
-| no       | `absent`                                  | write                                  | (not applicable)                                    |
-| no       | `file` holding the declared content       | adopt: rewrite once and record         | (not applicable)                                    |
-| no       | anything else                             | refuse: not written by Agentworks (R4) | (not applicable)                                    |
-| yes      | `file`                                    | rewrite when digest or mode differ     | remove                                              |
-| yes      | `absent`                                  | write                                  | drop from the record                                |
-| yes      | `link`, `directory`, `other` or forbidden | refuse (R4)                            | drop from the record with a warning, path untouched |
+| Recorded | Observed                                  | Declared: outcome                              | Undeclared: outcome                                 |
+| -------- | ----------------------------------------- | ---------------------------------------------- | --------------------------------------------------- |
+| no       | `absent`                                  | write                                          | (not applicable)                                    |
+| no       | `file` holding the declared content       | adopt: record, rewrite if mode or owner differ | (not applicable)                                    |
+| no       | anything else                             | refuse: no record of it (R4)                   | (not applicable)                                    |
+| yes      | `file`                                    | rewrite when digest, mode or owner differ      | remove                                              |
+| yes      | `absent`                                  | write                                          | drop from the record                                |
+| yes      | `link`, `directory`, `other` or forbidden | refuse (R4)                                    | drop from the record with a warning, path untouched |
 
-A refusal names the path and the scope.
+A refusal names the path and the scope, and says that removing the file lets Agentworks write it.
 
 A file holds the declared content when its observed digest equals the digest of the bytes the step
 would write; for a secret that is the resolved value, hashed in memory and never recorded. An
-adopted file is rewritten once with the same bytes, so its owner and mode become the scope's.
+adopted file is Agentworks' from then on: removing its declaration removes it, and it takes the
+scope's fixed mode and owner, so an executable bit is not kept.
 
-The step records once, after its last change. A failure part way leaves state the next application
-converges from: a new file written but not yet recorded holds its declared content and is adopted,
-an entry rewritten but still carrying its old reference compares as changed and is rewritten, and a
-removed one still recorded is observed `absent` and dropped. The one case it does not converge from
-is a new file written, the failure, and then that entry's content changed before the next
-application: the file is refused as not written by Agentworks, naming the path, and removing it
-clears the refusal.
+The step checkpoints after each confirmed write or removal, so a failure part way leaves at most the
+one file being written in a state the record does not show:
+
+- a new file still holding its declared content is adopted by the next application;
+- a new file whose content changed before the next application (an edited declaration, a rotated
+  secret or a moved Git reference) is refused, naming the path, and removing it clears the refusal;
+- a new file whose entry was removed from the declaration before the next application is never
+  observed again and stays on the VM;
+- a rewritten entry still carrying its old reference compares as changed and is rewritten, and a
+  removed one still recorded is observed `absent` and dropped.
+
+`write_if` opens the existing file as the writer (`execution/file_program.py:311`), so a file the
+scope's writer cannot read, such as a root-owned file in an account home, fails its write as a
+denial naming the path, after the changes before it are recorded.
 
 An existing owner (VM after Phase A, `vm reinit`, `agent reinit`, `workspace repair`) writes each
 checkpoint with `replace_applied_slices` (`db/instance_state.py:533-577`). A fresh agent or
@@ -384,14 +383,12 @@ removes the place with its files (`agents/realize.py:106-115`, `workspaces/reali
 that rollback fails no row exists, and a retried create refuses the leftover home
 (`agents/initializer.py:66-83`) or occupied path.
 
-Publication recovers a crash the same way, by adopting a matching unowned file
-(`artifacts/publication.py:203`, `:218`, `:268-273`). Reused: conditional `write_if`/`remove_if`
-against the observed digest, refusing a directory at a file destination (`_observe`, `:284-289`),
-pruning with the retained-root warning (`:209-216`), parent modes.
+Reused from publication: a checkpoint after each change (`artifacts/publication.py:203`, `:218`,
+`:268-273`), adopting a matching unowned file, conditional `write_if`/`remove_if` against the
+observed digest, refusing a directory at a file destination (`_observe`, `:284-289`), and parent
+modes.
 
-Removal prunes empty parents up to the highest recorded created directory above the file
-(`prune_empty_parents`, `execution/files.py:297-310`), stopping at the first non-empty one;
-`created_dirs` then keeps only directories that still hold a declared key.
+Removal leaves parent directories in place, as R6 asks only for files.
 
 ## 9. Workspace Git exclusion
 
@@ -400,8 +397,9 @@ When the workspace has a clone or the record holds exclusion claims, the step ca
 set to the declared paths and the record's `git_excludes` as `claims`, saving them in the record.
 `integration` is renamed `origin`, and a `label` selects the marker word and message noun: files
 write `# agentworks files <marker>` where artifacts keep `# agentworks artifact <marker>`
-(`:58-61`), so the two never read each other's pairs. Problems warn and leave the files applied
-(`:172`). Workspace delete and rehome treat these claims as artifact claims, beside
+(`:58-61`), so each pair's comment names what wrote it. The marker digest already includes the
+origin (`:56-59`), so the two never read each other's pairs. Problems warn and leave the files
+applied (`:172`). Workspace delete and rehome treat these claims as artifact claims, beside
 `workspaces/manager/delete.py:256` and `workspaces/manager/rehome.py:315` (`prior_workspace`,
 `harness_setup/cleanup.py:179-189`).
 
@@ -426,9 +424,8 @@ apply to it. The new ADR states this.
 ## 11. Pending changes
 
 A scope's files are not current when its declared set differs from its record. Describe computes it
-from the declarations and the record: it resolves no secret, fetches no Git source and connects to
-nothing, and reads only the workstation files that `source` entries name, to hash them
-([section 3](#comparison)).
+from the declarations and the record alone: it resolves no secret, captures no source and connects
+to nothing.
 
 Describe reuses `comparisons` (`instance_description.py:97-103`). `include_declared_files`, beside
 `include_native_setup` (`harness_setup/inspection.py:25-56`), adds one `InstanceComparison` per
@@ -476,18 +473,18 @@ Remedies: VM and admin files `agw vm reinit <vm>`, agent `agw agent reinit <agen
 Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support.py`,
 `tests/_initializer_support.py` and `tests/instance_state_support.py`.
 
-| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                                |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R1          | each model accepts the three forms and refuses zero or two; a session template refuses `files`; layers merge by key; a secret entry yields an auto-declared secret edge attributed to its layer                                                                                                                                                                      |
-| R2          | in request order, VM then admin files precede `_preserve_ssh_host_keys`, agent files precede the profile write, workspace files precede native setup, repair's follow group membership; no scope's files appear in another's set                                                                                                                                     |
-| R3          | the key table row by row, one path per list entry; the workspaces root, the admin grant and the dotfiles destination refused at preparation; `observe` run locally on POSIX against a temporary tree reports links (root included) and missing parents; a refusal issues no write                                                                                    |
-| R4          | an unrecorded file holding the declared content, a secret's included, is adopted, rewritten once and recorded; an unrecorded differing file refuses with no write; a recorded file edited on the guest is rewritten; a declared settings or MCP document fails that integration's setup on the first create; an undeclared recorded link is dropped untouched        |
-| R5          | a VM secret file is written `0600` as root's; the record, operation log, describe output and request arguments hold no secret value; an unresolvable secret refuses before any guest request; real GNU tar, run locally on POSIX against a temporary tree with each command's exact options and members, omits the recorded secret files, a key holding `*` included |
-| R6          | an undeclared entry is removed and its created parents pruned, a shared parent kept; owner delete leaves no `files` record                                                                                                                                                                                                                                           |
-| R7, R9      | describe and `agw resource show` never print a `text` value; describe shows the record with modes, `match` or `drift` with each added, changed and removed path and the remedy, and connects to nothing; a rotated secret or a changed Git source is not drift, an edited workstation-file source is; two compositions of one scope warn once                        |
-| R8          | codec round trip and canonical form; decode refuses a bad key, content kind or component; editing a template and running `agent shell` issues no file request and leaves the record unchanged                                                                                                                                                                        |
-| R10         | `compare` and `warn_pending` driven by a second, test-only projection                                                                                                                                                                                                                                                                                                |
-| R11         | every command's lock request is unchanged by files; a failure after each write leaves state the next application converges from, and the one case it does not refuses naming the path                                                                                                                                                                                |
+| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1          | each model accepts the three forms and refuses zero or two; a session template refuses `files`; layers merge by key; a secret entry yields an auto-declared secret edge attributed to its layer                                                                                                                                                                                                                                                         |
+| R2          | in request order, VM then admin files precede `_preserve_ssh_host_keys`, agent files precede the profile write, workspace files precede native setup, repair's follow group membership; no scope's files appear in another's set                                                                                                                                                                                                                        |
+| R3          | the key table row by row, one path per list entry; `observe` run locally on POSIX against a temporary tree reports links (root included) and the physical paths of linked roots; a VM key under the workspaces root, a workspace, or a linked `/home` is refused where it lands; a refusal issues no write                                                                                                                                              |
+| R4          | an unrecorded file holding the declared content, a secret's included, is recorded, and rewritten only when its mode or owner differ; an unrecorded differing file refuses with no write; a recorded file edited or re-owned on the guest is rewritten; a declared settings or MCP document fails that integration's setup on the first create; publication neither adopts nor removes a reserved path; an undeclared recorded link is dropped untouched |
+| R5          | a VM secret file is written `0600` as root's; the record, operation log, describe output and request arguments hold no secret value; an unresolvable secret refuses before any guest request; real GNU tar, run locally on POSIX against a temporary tree with each command's exact options and members, omits the recorded secret files, a key holding `*` included                                                                                    |
+| R6          | an undeclared entry is removed and its parent directories kept; owner delete leaves no `files` record; a failure after each write or removal leaves a record the next application converges from, and each case section 8 names behaves as it says                                                                                                                                                                                                      |
+| R7, R9      | describe and `agw resource show` never print a `text` value; describe shows the record with modes, `match` or `drift` with each added, changed and removed path and the remedy, and connects to nothing; a rotated secret or changed source content is not drift; two compositions of one scope warn once                                                                                                                                               |
+| R8          | codec round trip and canonical form; decode refuses a bad key, content kind or component; editing a template and running `agent shell` issues no file request and leaves the record unchanged                                                                                                                                                                                                                                                           |
+| R10         | `compare` and `warn_pending` driven by a second, test-only projection                                                                                                                                                                                                                                                                                                                                                                                   |
+| R11         | every command's lock request is unchanged by files                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 Repair pins: file secrets prompt at repair's gate in the same session as its other gate secrets, and
 a refusal before the gate (missing workspace or VM) makes zero resolves and zero prompts, as repair
@@ -502,10 +499,10 @@ its bytes, CRLF included, kept. `observe`'s local tests skip on Windows, as the 
 
 - ADR `docs/adrs/0028-secret-files-at-rest-at-their-scope.md`: secret files are an explicit,
   declared exception held at rest for the life of their scope, never archived off the VM by
-  `vm backup` or `workspace copy`. It qualifies ADR 0013's Status sentence "the decision itself
-  remains CLI-side injection with no VM-side secret storage"
-  (`docs/adrs/0013-cli-side-secret-injection.md:7-9`) as holding for `env`, and adds an Amended line
-  there, as the earlier amendment did (`:11-17`).
+  `vm backup` or `workspace copy`, and an existing file adopted at a declared path is Agentworks'
+  from then on. It qualifies ADR 0013's Status sentence "the decision itself remains CLI-side
+  injection with no VM-side secret storage" (`docs/adrs/0013-cli-side-secret-injection.md:7-9`) as
+  holding for `env`, and adds an Amended line there, as the earlier amendment did (`:11-17`).
 - `cli/agentworks/sample-config.toml:159-164`: "never persists secret values to disk" holds for
   `env`, with a pointer to secret files.
 - `docs/guides/idempotency.md`: a files row in the VM reinit, agent reinit and workspace repair step
@@ -514,7 +511,8 @@ its bytes, CRLF included, kept. `observe`'s local tests skip on Windows, as the 
   removes undeclared ones.
 - `cli/README.md:295-360`: a `files` subsection beside `env`.
 - `cli/agentworks/guide/guide-content/templating.md`, where `env` is taught: `files`, noting that
-  `text` is literal and takes no `${agw:...}` references.
+  `text` is literal and takes no `${agw:...}` references, that modes are fixed by scope, and that a
+  matching file already at a declared path is adopted and removed with its declaration.
 - `cli/agentworks/secrets/guide-content/secrets.md`: secret files at rest, and that a VM secret file
   is root's alone, so a secret every agent needs is declared on each agent.
 - `db/README.md`: the `files` key and its owners.
