@@ -472,7 +472,9 @@ def materialize_grant_all_agents(
             # grant the agent was just read to be due, whose missing
             # membership 'workspace repair' adds.
             output.warn(
-                f"Cancelled while inserting grant for agent '{candidate.name}' on workspace '{workspace_name}'."
+                f"Cancelled while inserting grant for agent '{candidate.name}' on workspace '{workspace_name}'. "
+                "The grant may have been recorded without its group membership; "
+                f"run 'agw workspace repair {workspace_name}' to add it."
             )
             raise
         except BusyStateError:
@@ -545,9 +547,11 @@ def _insert_grant_if_grant_all(
 def _revert_grant_on_failure(db: Database, row_id: int | None, agent_name: str, ws_name: str) -> None:
     """Best-effort: drop the grant row this pass inserted after the on-VM group add failed (or was cancelled).
 
-    Only that row goes, by its id: an agent create or ``grant --all``
-    beside this pass can have recorded the same relationship in a row of
-    its own, with its membership, and that grant stands. Used by
+    Only that row goes, by its id and while it still records this grant:
+    an agent create or ``grant --all`` beside this pass can have recorded
+    the same relationship in a row of its own, with its membership, and
+    that grant stands. A ``row_id`` of ``None``, an insert ``INSERT OR
+    IGNORE`` ignored, leaves nothing of this pass's to revert. Used by
     :func:`materialize_grant_all_agents` to keep DB and VM authorization
     aligned. A failure to revert is logged but does not raise, so it never
     masks the caller's original exception (or KeyboardInterrupt).
@@ -556,7 +560,7 @@ def _revert_grant_on_failure(db: Database, row_id: int | None, agent_name: str, 
         return
     try:
         with db.transaction():
-            db.delete_agent_grant_row(row_id)
+            db.delete_explicit_agent_grant_row(row_id, agent_name, ws_name)
     except Exception as revert_err:
         output.warn(
             f"Could not revert grant for '{agent_name}' on workspace '{ws_name}': "

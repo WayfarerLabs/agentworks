@@ -167,3 +167,17 @@ def test_a_cancelled_insert_leaves_another_command_s_grant(db: Database, monkeyp
         grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
 
     assert len(db.list_agent_grants("bot")) == 1
+
+
+def test_a_revert_keeps_another_grant_that_reused_the_row_id(db: Database) -> None:
+    """The pass's row went with a cascade and another grant took its id; the revert leaves that grant."""
+    _seed(db)
+    db.insert_agent("other", "box", "agt-other")
+    row_id = db.insert_agent_grant("bot", "new", "explicit")
+    assert row_id is not None
+    db.delete_agent("bot")
+    assert db.insert_agent_grant("other", "new", "explicit") == row_id
+
+    grants._revert_grant_on_failure(db, row_id, "bot", "new")
+
+    assert db.list_granted_workspaces("other") == ["new"]
