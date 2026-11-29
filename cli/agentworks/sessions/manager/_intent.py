@@ -72,10 +72,15 @@ def session_request(db: Database, session: SessionRow) -> LockRequest:
 def session_create_request(config: Config, plan: SessionPlan) -> LockRequest:
     """Session create's lock set: the session exclusive, with what creating its workspace or agent takes.
 
-    The session holds its workspace and account shared, which covers the
-    membership an agent-mode session adds. A new workspace adds what
-    workspace create takes (the workspace and its tree), and a new agent
-    its account, each exclusive and locked by name before its row exists.
+    The session holds its workspace and account shared, which refuses the
+    workspace's delete while an agent-mode session adds its membership. It
+    does not refuse another change of that membership: a session delete
+    removing the agent's last grant on the workspace can run beside it and
+    leave the new session's grant without a membership, which
+    ``workspace repair`` restores and a restart of the session then picks
+    up. A new workspace adds what workspace create takes (the workspace and
+    its tree), and a new agent its account, each exclusive and locked by
+    name before its row exists.
     """
     from agentworks.agents.manager import derive_linux_user
     from agentworks.native_locks import LockRequest, account_entity, session_entity, workspace_entity
@@ -103,8 +108,11 @@ def session_create_request(config: Config, plan: SessionPlan) -> LockRequest:
 def session_delete_request(db: Database, session: SessionRow) -> LockRequest:
     """Session delete's set: the session and each console holding it, exclusive.
 
-    The session holds its workspace and account shared, which covers the
-    membership an agent-mode delete may remove with its implicit grant.
+    The session holds its workspace and account shared. That does not
+    refuse another change of the membership an agent-mode delete may remove
+    with its implicit grant: a session create or a grant for the same agent
+    and workspace can run beside it, and a mismatch they leave is
+    ``workspace repair``'s to fix.
     """
     from agentworks.native_locks import LockRequest
     from agentworks.native_locks.rows import consoles_holding, session_entity_for
