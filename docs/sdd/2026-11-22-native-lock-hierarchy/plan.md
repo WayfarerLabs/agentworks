@@ -76,14 +76,14 @@ The operator ruled on 2026-11-29 to simplify before locking, after a proportiona
 the core right-sized and three pieces built past "preventing the major collisions".
 
 - [ ] Record the operator's amendment of R5 in the FRD.
-- [ ] Path locks: build each workspace path's lock chain on the workstation from its stored path,
+- [x] Path locks: build each workspace path's lock chain on the workstation from its stored path,
       and retire the guest walk and its second walk under the lock set.
-- [ ] Holder records: a record carrying the holder's process ID, checked for liveness on refusal on
+- [x] Holder records: a record carrying the holder's process ID, checked for liveness on refusal on
       POSIX and Windows, replacing the record lock protocol.
-- [ ] Grants: retire the `grant` and `grant-all` kinds; grant and revoke hold the workspace and the
+- [x] Grants: retire the `grant` and `grant-all` kinds; grant and revoke hold the workspace and the
       account shared (exclusive for `--all`), membership adders hold their workspaces shared, and
       each race this admits is one `workspace repair` or a re-run of the same command fixes.
-- [ ] HLA, LLD and collateral describe the simplified design.
+- [x] HLA, LLD and collateral describe the simplified design.
 - [ ] Private review loop, integration testing on a live VM from a Linux workstation, and published
       feedback addressed.
 
