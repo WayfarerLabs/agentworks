@@ -247,14 +247,15 @@ Some writes reach state no single entity owns. Each gets an explicit home:
   those workspaces at least shared: grant (the named workspaces, or every workspace with `--all`),
   agent create with grant-all (every workspace), agent reinit (each workspace it replays), session
   create (its own), and workspace create, copy and repair (theirs exclusive). Revoke holds the same
-  as grant, and grant and revoke hold the account shared, so an agent delete refuses them. Removing
-  a membership tolerates a group, account or workspace already gone, and removes the membership
-  before deleting the last grant row. Two operations changing one agent's membership in one
-  workspace (grants, revokes, a session create or delete) can run together, and a mismatch between
-  the group and the grant rows they leave is one `workspace repair` fixes (FRD R5). A workspace
-  create and a grant-all agent create can run together too: each writes its own row before reading
-  the other's, so at least one of them grants the pair. A `revoke --all` beside a workspace create
-  can leave the new workspace granted to the agent; running the revoke again removes it.
+  as grant, and grant and revoke hold the account shared, so an agent delete refuses them, or
+  exclusive with `--all`, since the grant-all flag is the account's state. Removing a membership
+  tolerates a group, account or workspace already gone, and removes the membership before deleting
+  the last grant row. Two operations changing one agent's membership in one workspace (grants,
+  revokes, a session create or delete) can run together, and a mismatch between the group and the
+  grant rows they leave is one `workspace repair` fixes (FRD R5). A workspace create and a grant-all
+  agent create can run together too: each writes its own row before reading the other's, so at least
+  one of them grants the pair. A `revoke --all` beside a workspace create can leave the new
+  workspace granted to the agent; running the revoke again removes it.
 
 Every mutator takes the lock for what it changes, including those the single guard still misses:
 grant and revoke (the workspace and the account, shared), workspace repair and copy's destination
