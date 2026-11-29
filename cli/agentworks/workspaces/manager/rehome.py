@@ -147,15 +147,19 @@ def _refuse_unusable_paths(probe: VMAccess, old_path: str, new_path: str, *, ws_
     # A link can make different spellings one directory, and the copy would
     # then write into its own source before --remove-old removes it. The
     # lock planning names trees lexically, so a source reached through a
-    # link to '/' is refused here, from the same resolution.
+    # link to '/' is refused here, from the same resolution; the target's
+    # final entry is absent after the check above, so it cannot resolve to '/'.
     resolved_old, resolved_new = _resolved_paths(probe, old_path, new_path)
-    for spelled, resolved in ((old_path, resolved_old), (new_path, resolved_new)):
-        if resolved == "/":
-            raise StateError(
-                f"{spelled} resolves to '/' on VM '{probe.vm_name}'",
-                entity_kind="workspace",
-                entity_name=ws_name,
-            )
+    if resolved_old == "/":
+        raise StateError(
+            f"source directory {old_path} resolves to '/' on VM '{probe.vm_name}'",
+            entity_kind="workspace",
+            entity_name=ws_name,
+            hint=(
+                f"On VM '{probe.vm_name}', change the symbolic link in {old_path} so the path names the "
+                "workspace's own directory, then run the command again."
+            ),
+        )
     _refuse_overlap(resolved_old, resolved_new, ws_name=ws_name)
 
 

@@ -107,17 +107,18 @@ stored rather than taking the normalized spelling, since behind a symbolic link 
 could delete, a different directory.
 
 Lexical names also let a below-root spelling that reaches `/` through a symbolic link (`/srv/front`
-or `/srv/front/..` with `front` a link to `/`) pass the refusal of `/` above, so each recursive
-operation refuses an operand the guest resolves to `/`, inside a request it already makes. Copy's
-source archive (`archive_tree` in `workspaces/guest.py`) enters the directory with `cd -P`, exits
-`RESOLVES_TO_ROOT_STATUS` when `pwd -P` is `/`, and only then archives `.`, so the directory checked
-is the one read. Rehome's path checks (`_refuse_unusable_paths`) refuse a source or target that
+or `/srv/front/..` with `front` a link to `/`) pass the refusal of `/` above, so copy and rehome
+refuse a source the guest resolves to `/`, inside a request each already makes. Copy's source
+archive (`archive_tree` in `workspaces/guest.py`) enters the directory with `cd -P`, exits
+`RESOLVES_TO_ROOT_STATUS` when that directory is `/` by device and inode (`[ . -ef / ]`; bash as
+`/bin/sh` spells some of them `//` in `pwd -P`), and only then archives `.`, so the directory
+checked is the one read. Rehome's path checks (`_refuse_unusable_paths`) refuse a source that
 resolves to `/`, and its overlap check counts `/` as containing every path. Create, copy's
 destination, `session create --new-workspace` and rehome's target refuse an occupied target
 (`path_occupied`), and a path whose final entry is absent never resolves to `/`. Delete removes only
 the terminal entry: a final link is removed, not followed, and GNU `rm` refuses a final `..` and, by
 default (`--preserve-root`), `/` itself, so nothing it removes resolves to `/`. Repair takes no tree
-lock and has no such refusal.
+lock and has no such refusal yet (#999).
 
 ### Modes and requests
 
@@ -811,11 +812,13 @@ grant row in one transaction, only while the agent is still grant-all on this VM
 deleted, recreated without the flag or on another VM, or whose flag a `revoke --all` cleared, is
 skipped and gets no grant. A refused insert rolls its transaction back, so the pass never leaves the
 database write-locked, and is reported as an agent not added. A failed or cancelled membership add
-reverts the one row the pass inserted, by its row id (`_revert_grant_on_failure`): the table has no
-uniqueness constraint, so an agent create or `grant --all` beside the workspace create can have
-recorded the same grant in a row of its own, with its membership, and that grant stands. An insert
-cancelled mid-transaction is not reverted: it either rolled back, or committed a grant the agent was
-just read to be due, whose missing membership `workspace repair` adds.
+reverts the one row the pass inserted, by its row id and only while that row still records this
+grant (`_revert_grant_on_failure`, `delete_explicit_agent_grant_row`): the table has no uniqueness
+constraint (#1000), so an agent create or `grant --all` beside the workspace create can have
+recorded the same grant in a row of its own, with its membership, and that grant stands; and SQLite
+reuses a deleted row's id, so a row a cascade removed meanwhile cannot take another grant with it.
+An insert cancelled mid-transaction is not reverted: it either rolled back, or committed a grant the
+agent was just read to be due, whose missing membership `workspace repair` adds.
 
 Agent create with `--grant-all-workspaces` and `grant --all` hold the workspaces they read at step 1
 but grant every workspace they read after writing the agent's row or flag (`grant_every_workspace`),

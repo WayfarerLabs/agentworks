@@ -236,13 +236,13 @@ Some writes reach state no single entity owns. Each gets an explicit home:
   which guest commands resolve through the directory before it, also holds each such directory
   shared, so it cannot be removed under them. Nothing on the guest is consulted, so a symbolic link
   that makes two spellings one directory makes two unrelated trees; that race is accepted (FRD R5).
-  Because the names are lexical, a recursive operation refuses an operand the guest resolves to `/`
-  inside a request it already makes: copy's source archive and rehome's path resolution. Delete
-  removes the stored path in its normalized spelling, so a stored trailing slash cannot make the
-  removal follow a final link into its target. The rehome that would move a workspace into
-  `/data/B/new` holds `/data/B` shared, so a removal of `/data/B` is refused while it runs, and work
-  in disjoint trees still runs together. A nested layout that already exists keeps today's behavior,
-  including what a later `--remove-old` does to it (#957).
+  Because the names are lexical, copy's source archive and rehome's path resolution refuse a source
+  the guest resolves to `/`, inside a request each already makes; repair has no such refusal yet
+  (#999). Delete removes the stored path in its normalized spelling, so a stored trailing slash
+  cannot make the removal follow a final link into its target. The rehome that would move a
+  workspace into `/data/B/new` holds `/data/B` shared, so a removal of `/data/B` is refused while it
+  runs, and work in disjoint trees still runs together. A nested layout that already exists keeps
+  today's behavior, including what a later `--remove-old` does to it (#957).
 - **Stale socket cleanup across one agent's sessions** runs under that account's exclusive lock
   (agent create and reinit) or the vm exclusive (vm reinit and create), so no session of that agent
   is starting meanwhile.

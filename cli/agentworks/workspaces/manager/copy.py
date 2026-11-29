@@ -224,7 +224,10 @@ def _pack(access: VMAccess, source_path: str, archive: Path, source_name: str) -
             f"workspace path {source_path!r} of workspace '{source_name}' resolves to '/' on VM '{access.vm_name}'",
             entity_kind="workspace",
             entity_name=source_name,
-            hint="Move the workspace below '/' with 'agw workspace rehome', or delete it.",
+            hint=(
+                f"On VM '{access.vm_name}', change the symbolic link in {source_path!r} so the path names the "
+                "workspace's own directory, then run the command again."
+            ),
         )
     if status != 0:
         raise CommandFailed(access.vm_name, status, result, streams_logged=request.log_streams)
