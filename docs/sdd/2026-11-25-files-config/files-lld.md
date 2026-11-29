@@ -149,8 +149,7 @@ prepares, and run then, before any prompt ([section 4](#4-preparation-before-the
           "declared_by": { "kind": "agent-template", "name": "dev" },
           "content": { "kind": "secret", "name": "kubeconfig" }
         }
-      ],
-      "git_excludes": []
+      ]
     }
   }
 }
@@ -246,9 +245,11 @@ the command:
    For the VM that is `/home`, `/root`, the Agentworks trees, `config.paths.vm_workspaces`, every
    workspace row's `stored_workspace_path` (`workspaces/guest.py:55`) and every account home; for a
    workspace, every other workspace and every account home; for an account, every workspace and
-   every other account home. A workspace nested in another (rehome accepts a destination inside a
-   different workspace, `workspaces/manager/rehome.py:132`) or a home holding a workspace therefore
-   never puts one file in two scopes.
+   every other account home. A root counts only where it lies beneath the component's own root,
+   since only those can hold one of its keys: an inner workspace's files are its own, while the
+   outer workspace's keys stop at the inner root. A workspace nested in another (rehome accepts a
+   destination inside a different workspace, `workspaces/manager/rehome.py:132`) or a home holding a
+   workspace therefore never puts one file in two scopes.
 
 `workspace repair` now prepares files from its stored template binding and overlay before its gate,
 so under its lock it also runs the layer re-check `session create` uses, `require_layers_unchanged`
@@ -364,13 +365,13 @@ filled by `apply_vm_setup`, `apply_agent_setup` and `apply_workspace_setup`
   (`:266-270`).
 
 A path can already belong to the scope's artifact record, as when the operator moves an artifact to
-a `files` entry with the same content. When the files step adopts such a path it removes it from the
-artifact record, through the native setup codec, in the same atomic `replace_applied_slices` call as
-its own checkpoint (`db/instance_state.py:533-540`), under the same lock; dispatch re-reads its
-record after the files step (`harness_setup/dispatch.py:149`), so the hand-off is never written back
-stale. The hand-off holds whether or not harness setup runs afterwards, as it does not in
-`workspace repair`. One path never has two Agentworks owners, and neither owner's retirement deletes
-the other's file.
+a `files` entry. Whenever the files step takes such a path, by adopting the file or by writing it
+because the file is absent, it removes it from the artifact record, through the native setup codec,
+in the same atomic `replace_applied_slices` call as its own checkpoint
+(`db/instance_state.py:533-540`), under the same lock; dispatch re-reads its record after the files
+step (`harness_setup/dispatch.py:149`), so the hand-off is never written back stale. The hand-off
+holds whether or not harness setup runs afterwards, as it does not in `workspace repair`. One path
+never has two Agentworks owners, and neither owner's retirement deletes the other's file.
 
 Since files run before harness setup in every operation, this catches a collision on the first
 create. In the other order, harness setup having written the path in an earlier operation, the files

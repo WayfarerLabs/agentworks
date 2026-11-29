@@ -35,7 +35,8 @@ LLD's test plan pass, and the repository's gates are green.
       harness setup and artifact publication, removal with a checkpoint per change, Git exclusion,
       in every create, reinit and repair, with repair resolving its template before its gate (LLD
       sections 4 to 9).
-- [ ] Secret files excluded from `vm backup` and `workspace copy` (LLD section 10).
+- [ ] Secret files kept in their scope: excluded from `vm backup` and `workspace copy`, and removed
+      from the tree `workspace rehome` keeps (LLD section 10).
 - [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
       describe and show, the warning at the composition roots, the remedies (LLD section 11).
 - [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
