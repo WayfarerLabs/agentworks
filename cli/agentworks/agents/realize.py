@@ -228,11 +228,9 @@ def realize_agent(
     with report_overlay_outcome(None if defer_overlay_report else overlay_outcome):
         # If grant_all, add to all existing workspace groups
         if grant_all_workspaces:
-            from agentworks.agents.grants import add_to_workspace_group
+            from agentworks.agents.grants import grant_every_workspace
 
-            for ws in db.list_workspaces(vm_name=vm.name):
-                add_to_workspace_group(vm, config, db, linux_user, ws.name, logger=None)
-                db.insert_agent_grant(name, ws.name, "explicit")
+            grant_every_workspace(db, config, vm, name, linux_user)
 
         # Refresh operator SSH config so `ssh <prefix><vm>--<agent>` works.
         # Declarative rebuild from DB state picks up the new agent row.

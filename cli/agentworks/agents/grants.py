@@ -15,6 +15,7 @@ pass every workspace-inserting path runs
 
 from __future__ import annotations
 
+import sqlite3
 from typing import TYPE_CHECKING
 
 from agentworks import output
@@ -120,10 +121,7 @@ def grant_workspaces(
         )
         if grant_all:
             db.update_agent_grant_all(agent_name, True)
-            # Add to all existing workspace groups on this VM
-            for ws in db.list_workspaces(vm_name=vm.name):
-                add_to_workspace_group(vm, config, db, agent.linux_user, ws.name, logger=None)
-                db.insert_agent_grant(agent_name, ws.name, "explicit")
+            grant_every_workspace(db, config, vm, agent_name, agent.linux_user)
             output.result(f"Agent '{agent_name}' granted access to all workspaces")
             return
 
@@ -342,6 +340,27 @@ def holds_other_grant(
 
 
 # -- Grant-all materialization ---------------------------------------------
+
+
+def grant_every_workspace(db: Database, config: Config, vm: VMRow, agent_name: str, linux_user: str) -> None:
+    """Grant a grant-all agent every workspace on ``vm`` as it is now, skipping one deleted meanwhile.
+
+    The caller has already written the agent's row or its grant-all flag, and
+    the workspaces are read only now: a workspace create beside it writes its
+    row before it reads the grant-all agents, so this pass or that create's
+    grants each new workspace. A workspace this read finds but the caller's
+    lock set does not name can be deleted before its grant lands; it is
+    skipped, as agent reinit skips one, rather than failing a pass whose
+    agent row is already committed.
+    """
+    for ws in db.list_workspaces(vm_name=vm.name):
+        try:
+            add_to_workspace_group(vm, config, db, linux_user, ws.name, logger=None)
+            db.insert_agent_grant(agent_name, ws.name, "explicit")
+        except (NotFoundError, sqlite3.IntegrityError):
+            if db.get_workspace(ws.name) is not None:
+                raise
+            output.detail(f"Skipped workspace '{ws.name}': deleted while it was being granted")
 
 
 def materialize_grant_all_agents(
