@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -130,3 +131,39 @@ def test_a_busy_database_grants_nothing_and_raises_nothing(db: Database, monkeyp
 
     assert db.list_agent_grants("bot") == []
     assert added == []
+
+
+def _fail_group_add(monkeypatch: pytest.MonkeyPatch, error: BaseException) -> None:
+    def add(vm: object, config: object, db: Database, user: str, workspace: str, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(grants, "add_to_workspace_group", add)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("fixture group add failure"), KeyboardInterrupt()], ids=type)
+def test_a_failed_group_add_reverts_only_this_pass_s_row(
+    db: Database, monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    """An agent create beside the workspace create recorded the same grant in a row of its own; that row stands."""
+    vm = _seed(db)
+    db.insert_agent_grant("bot", "new", "explicit")
+    _fail_group_add(monkeypatch, error)
+
+    with pytest.raises(KeyboardInterrupt) if isinstance(error, KeyboardInterrupt) else contextlib.nullcontext():
+        grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+
+    assert len(db.list_agent_grants("bot")) == 1
+
+
+def test_a_cancelled_insert_leaves_another_command_s_grant(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    vm = _seed(db)
+    db.insert_agent_grant("bot", "new", "explicit")
+
+    def cancelled(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(grants, "_insert_grant_if_grant_all", cancelled)
+    with pytest.raises(KeyboardInterrupt):
+        grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+
+    assert len(db.list_agent_grants("bot")) == 1

@@ -800,13 +800,26 @@ class Database:
         workspace_name: str,
         grant_type: str,
         session_name: str | None = None,
-    ) -> None:
-        self._conn.execute(
+    ) -> int | None:
+        """Insert one grant row, returning its row id, or ``None`` when the insert was ignored.
+
+        The table has no uniqueness constraint, so a relationship another
+        command already recorded gains a second row; a caller that undoes its
+        own insert deletes it by this id (:meth:`delete_agent_grant_row`),
+        never by the relationship, which would take the other row too.
+        """
+        cursor = self._conn.execute(
             "INSERT OR IGNORE INTO agent_workspace_grants "
             "(agent_name, workspace_name, grant_type, session_name) "
             "VALUES (?, ?, ?, ?)",
             (agent_name, workspace_name, grant_type, session_name),
         )
+        self._commit_unless_in_tx()
+        return cursor.lastrowid if cursor.rowcount == 1 else None
+
+    def delete_agent_grant_row(self, row_id: int) -> None:
+        """Delete the one grant row :meth:`insert_agent_grant` returned ``row_id`` for."""
+        self._conn.execute("DELETE FROM agent_workspace_grants WHERE rowid = ?", (row_id,))
         self._commit_unless_in_tx()
 
     def delete_agent_grant(

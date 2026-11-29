@@ -466,17 +466,14 @@ def materialize_grant_all_agents(
     undecided: list[str] = []
     for candidate in grant_all_agents:
         try:
-            agent = _insert_grant_if_grant_all(db, vm, candidate.name, workspace_name)
+            inserted = _insert_grant_if_grant_all(db, vm, candidate.name, workspace_name)
         except KeyboardInterrupt:
-            # sqlite commits inside a C call; KI can surface after the
-            # commit but before we move on, leaving an inserted row.
-            # Best-effort revert and re-raise to preserve the SIGINT
-            # contract.
+            # Not reverted: the transaction either rolled back, or committed a
+            # grant the agent was just read to be due, whose missing
+            # membership 'workspace repair' adds.
             output.warn(
-                f"Cancelled while inserting grant for agent '{candidate.name}' on "
-                f"workspace '{workspace_name}'. Reverting in case the insert committed."
+                f"Cancelled while inserting grant for agent '{candidate.name}' on workspace '{workspace_name}'."
             )
-            _revert_grant_on_failure(db, candidate.name, workspace_name)
             raise
         except BusyStateError:
             # Whether the agent is still grant-all was never read, so it is
@@ -487,9 +484,10 @@ def materialize_grant_all_agents(
             failed.append(candidate.name)
             output.warn(f"Failed to insert grant for agent '{candidate.name}' on workspace '{workspace_name}': {e}")
             continue
-        if agent is None:
+        if inserted is None:
             output.detail(f"Skipped agent '{candidate.name}': no longer a grant-all agent on VM '{vm.name}'")
             continue
+        agent, row_id = inserted
         try:
             add_to_workspace_group(vm, config, db, agent.linux_user, workspace_name, logger=logger)
             added += 1
@@ -502,7 +500,7 @@ def materialize_grant_all_agents(
                 f"Cancelled while adding agent '{agent.name}' to workspace "
                 f"'{workspace_name}' group. Reverting just-inserted DB grant."
             )
-            _revert_grant_on_failure(db, agent.name, workspace_name)
+            _revert_grant_on_failure(db, row_id, agent.name, workspace_name)
             raise
         except Exception as e:
             failed.append(agent.name)
@@ -510,7 +508,7 @@ def materialize_grant_all_agents(
                 f"Failed to add agent '{agent.name}' to workspace '{workspace_name}' "
                 f"group: {e}. Reverting DB grant to keep state consistent."
             )
-            _revert_grant_on_failure(db, agent.name, workspace_name)
+            _revert_grant_on_failure(db, row_id, agent.name, workspace_name)
     if added:
         output.detail(f"Added {added} grant-all agent(s) to workspace")
     if failed:
@@ -525,38 +523,45 @@ def materialize_grant_all_agents(
         )
 
 
-def _insert_grant_if_grant_all(db: Database, vm: VMRow, agent_name: str, workspace_name: str) -> AgentRow | None:
+def _insert_grant_if_grant_all(
+    db: Database, vm: VMRow, agent_name: str, workspace_name: str
+) -> tuple[AgentRow, int | None] | None:
     """Insert ``agent_name``'s explicit grant on ``workspace_name`` if the agent is still grant-all on ``vm``.
 
     The agent is read again and the row inserted in one transaction. Returns
-    the agent's row as read there, whose Linux user the
-    membership then uses, or ``None`` with nothing written when the agent is
-    gone, recreated without the flag or on another VM, or had the flag
-    cleared. A failure rolls the transaction back, so it never leaves the
-    database write-locked.
+    the agent's row as read there, whose Linux user the membership then
+    uses, with the inserted row's id, or ``None`` with nothing written when
+    the agent is gone, recreated without the flag or on another VM, or had
+    the flag cleared. A failure rolls the transaction back, so it never
+    leaves the database write-locked.
     """
     with db.transaction():
         agent = db.get_agent(agent_name)
         if agent is None or not agent.grant_all or agent.vm_name != vm.name:
             return None
-        db.insert_agent_grant(agent_name, workspace_name, "explicit")
-        return agent
+        return agent, db.insert_agent_grant(agent_name, workspace_name, "explicit")
 
 
-def _revert_grant_on_failure(db: Database, agent_name: str, ws_name: str) -> None:
-    """Best-effort: drop a just-inserted explicit grant after the on-VM
-    group add failed (or was cancelled). Used by
+def _revert_grant_on_failure(db: Database, row_id: int | None, agent_name: str, ws_name: str) -> None:
+    """Best-effort: drop the grant row this pass inserted after the on-VM group add failed (or was cancelled).
+
+    Only that row goes, by its id: an agent create or ``grant --all``
+    beside this pass can have recorded the same relationship in a row of
+    its own, with its membership, and that grant stands. Used by
     :func:`materialize_grant_all_agents` to keep DB and VM authorization
-    aligned. A failure to revert is logged but does not raise, so it
-    never masks the caller's original exception (or KeyboardInterrupt)."""
+    aligned. A failure to revert is logged but does not raise, so it never
+    masks the caller's original exception (or KeyboardInterrupt).
+    """
+    if row_id is None:
+        return
     try:
-        db.delete_agent_grant(agent_name, ws_name, "explicit")
+        with db.transaction():
+            db.delete_agent_grant_row(row_id)
     except Exception as revert_err:
         output.warn(
             f"Could not revert grant for '{agent_name}' on workspace '{ws_name}': "
             f"{revert_err}. DB has a grant row with no VM-side group membership; "
-            f"re-run 'agent grant-workspaces {agent_name} {ws_name}' or "
-            f"revoke explicitly."
+            f"'agw workspace repair {ws_name}' adds the membership, or revoke the grant explicitly."
         )
 
 
