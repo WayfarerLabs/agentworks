@@ -1,0 +1,75 @@
+# Parallel batches: transition
+
+## Starting state, 2026-11-29
+
+Baseline `716a3ec99`:
+
+- Agent reinit accepts one name, plus `--update-template` and `--spec`.
+- Session start/stop/restart accept one name or an existing filtered `--all`.
+- Session batches share a secret boundary and VM-family lock lifetime. Launches are serial;
+  dedicated bulk teardown already overlaps up to eight native tasks.
+- Current prepared session objects retain mutable graph/database references.
+- Native locks and DB write-transaction/Windows-path corrections are on main. PR #993 is
+  independently simplifying the lock model and may change this base.
+
+## Target command shape
+
+```sh
+agw agent reinit first second third
+agw agent reinit --all --vm build-vm --inherits-from-template shared-mixin
+agw agent reinit --all --template tool-agent --jobs 1 --yes
+agw session start build review
+agw session restart --all --vm build-vm --jobs 4 --stop-on-error --yes
+agw session stop build review --jobs 2 --yes
+```
+
+Single-name invocations retain their existing confirmation and modifier behavior. The new bulk agent
+template filter is distinct from `--update-template`. Multi-name/`--all` forms receive a whole-batch
+confirmation and final target summary. No old command or capability contract is renamed or removed,
+so this effort needs no temporary compatibility alias or removal-release deadline.
+
+## Transition mechanics
+
+1. Extract agent reinit preparation/execution behind the existing public wrapper, preserving all
+   existing single-target regressions.
+2. Add the new complete agent batch surface and only the shared helpers it uses. Ship matching
+   docs/completions in that same coherent change.
+3. Extend explicit session lifecycle orchestration to consume the shared contracts. Keep family
+   reconciliation callers on their existing contract unless the new implementation is proven
+   equivalent for them too.
+4. Remove replaced serial batch branches and unused transitional adapters once the session surface
+   uses the new path. Do not keep two competing batch APIs.
+5. Promote the surviving execution/secret/output contracts into permanent docs, run final acceptance
+   and lock this SDD with the final implementation PR.
+
+## Data and state
+
+No schema migration, persisted job, queued secret value or new durable runtime identity is required.
+Existing row UUIDs, desired intent, run IDs, native process fingerprints and declaration layers
+remain authoritative. Preparation snapshots are invocation-local. Each target still uses existing
+conditional writes and repair semantics; the batch is not a database transaction across targets.
+
+If a failure occurs after accepted target intent, retain it and its supported restore/retry
+diagnostic. Do not roll back successful independent targets or discard a runtime whose absence is
+unproved.
+
+## Example: shared mixin rollout
+
+The operator changes one declared mixin, then selects all agents inheriting it. The request
+validates and displays a fixed list. Its shared credential resolves once. Two independent agents
+begin together under their own sets; a third with an external conflicting holder reports blocked.
+Completing either agent releases its set while remaining work continues. The final summary is
+non-successful because of the blocked target, with successful peers left applied. Re-running the
+desired selection is supported idempotent repair, not an automatic retry of an uncertain individual
+operation.
+
+## Risks and safeguards
+
+- A changed declaration while secrets are collected must refuse that target's recheck, not widen its
+  secret view or selected set.
+- Shared live nodes or DB facades must not cross worker ownership boundaries.
+- New cancellation must preserve existing uncertainty and completion receipts.
+- Native lock simplification is consumed by interface and revalidated at its merged pin; do not
+  encode removed kinds in a second scheduler model.
+- Full Windows and actual backend acceptance remain required, not inferred from Linux thread tests
+  or a matching version string.

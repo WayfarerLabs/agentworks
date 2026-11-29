@@ -1,0 +1,153 @@
+# Parallel lifecycle batches
+
+Status: draft requirements for operator review. The operator authorized delivery of #778 and #992 on
+2026-11-29, with #936 landing first and #777 afterward.
+
+## Purpose
+
+Applying a shared template or artifact change to several agents should be one operation, not a
+succession of individually prompted commands. Starting, stopping or restarting several sessions
+should accept the selected names and overlap independent work without making unrelated operator
+commands wait.
+
+Native locks already identify conflicting operations. This effort uses that authority rather than
+introducing a second ownership model. Secret collection, confirmation, cancellation and useful
+results remain properties of the whole command, even when target execution overlaps.
+
+## Operator stories
+
+- Reinitialize seven agents affected by a shared template change, approving each distinct secret
+  once rather than once per agent.
+- Select agents by VM, exact stored template, or inheritance from a mixin, and see the complete
+  selected set before approving it.
+- Start, stop or restart three explicitly named sessions without three commands.
+- Let unrelated targets proceed when one target is busy or needs an unavailable secret, while
+  receiving a truthful non-success result for the whole request.
+- Stop dispatching new targets after an error, or interrupt the entire batch, without leaving
+  unowned background work or claiming uncertain mutations failed without effects.
+
+## Requirements
+
+### R1. Explicit names and bulk selection
+
+`agent reinit` accepts several agent names. `session start`, `session stop` and `session restart`
+accept several session names alongside their existing `--all` forms. Explicit names and `--all` are
+mutually exclusive. Validate names, duplicates, filters and incompatible modifiers before
+confirmation, secret collection or mutation. Unknown names refuse the request rather than silently
+producing a smaller batch.
+
+One ordinary named target keeps its existing command behavior. A batch is a multi-name or `--all`
+request; the batch controls also permit an explicitly requested one-target batch. Existing
+per-target resume, `--force-new`, restart consent, force-recovery and instance-spec behavior remain
+defined and supported. Any modifier requiring a single target is refused for larger selections, not
+silently applied to an arbitrary member.
+
+### R2. Agent filters
+
+`agent reinit --all` supports VM, exact-template and inherited-template filters. The exact-template
+filter matches the agent's recorded selected template. Inherited-template selection follows the
+current declared template graph transitively, including the selected template itself. CSV values
+within one filter are ORed; different filters are ANDed. Unknown filter names are errors.
+
+Keep template replacement distinct from selection. The existing `--update-template` remains a
+replacement operation, not a filter. Existing session bulk filters retain their meaning and compose
+with the batch controls. Selection is deterministic and is shown before work begins; later changes
+cannot silently add targets to an approved batch.
+
+### R3. One interaction boundary
+
+Show the selected targets and obtain one batch confirmation before work starts. Support the ordinary
+noninteractive confirmation policy and `--yes`; a missing confirmation refuses without partial work.
+Resolve the union of required secrets once at the batch boundary, before target execution, using the
+existing source policy and scoped delivery contract. Each distinct secret has one source-chain
+resolution attempt per invocation, including a cached failure.
+
+Targets receive only their declared subset. Keep values in memory only for this invocation, never in
+job arguments, temporary files, persistent caches or logs. No worker prompts or performs a new
+source lookup. A required-secret failure names and skips its dependent targets while independent
+targets may proceed. Provider, activation and workload dependencies participate in the same
+ownership and no-double-resolution rules; activating a VM cannot introduce a late prompt. An
+operator abort at any prompt cancels the invocation, not just one target.
+
+### R4. Native ownership and independent progress
+
+Build each target's request using the same native request builders as the single-target operation.
+Nonconflicting targets may run together; targets whose expanded lock modes conflict are ordered
+within the batch instead of racing to acquire the same lock. Each target acquires and releases its
+own lock set while it executes. The batch does not retain a VM-family union that unnecessarily
+blocks unrelated commands after one member finishes.
+
+Recheck target identity, route, declaration and lock request after acquisition. Do not apply a
+prepared operation to a same-name replacement. An external lock holder causes that target to be
+reported as blocked, with the existing holder diagnostic; it does not cancel independent work.
+Refusal remains fail-fast rather than an implicit lock wait or an unbounded retry loop.
+
+### R5. Bounded execution
+
+Provide `--jobs N` with a positive bound and a measured conservative default. Bound simultaneous
+work for the invocation and for each VM; do not multiply the bound through nested teardown pools or
+hidden per-target executors. `--jobs 1` uses the same selection, interaction and result contract
+with serial execution. The implementation must demonstrate overlap for independent targets and
+serialization for conflicting targets, rather than merely creating threads.
+
+Each target owns its mutable runtime, database access, capability/harness state, operation log and
+execution resources. Native entity locks do not make a shared SQLite connection or a mutable node
+safe for concurrent use. Shared guest file and account updates must retain their existing
+correctness and bounded-wait contracts under actual concurrent execution.
+
+### R6. Results and failure policy
+
+Output identifies the target while work proceeds and explains any wait before the first long
+operation. End with one result per selected target, distinguishing success, failure, external
+blocking, skipped dependencies and cancellation, with the reason and the operation log path when one
+exists. Never invent a log for work that did not run or expose another target's secret in a
+diagnostic.
+
+Return success only when every selected target succeeded. A blocked or skipped target is a
+non-successful batch outcome but is not a reason to abort unrelated targets by default.
+`--stop-on-error` stops new dispatch after the first non-successful target; work already dispatched
+may finish. A prerequisite failure discovered before dispatch obeys that policy too. Report
+untouched targets explicitly, not as successes.
+
+### R7. Interruption and resource lifetime
+
+Ctrl-C stops new submissions and requests cancellation of every in-flight target. Each target
+retains its single-target cleanup and recovery semantics. Do not equate canceling a future with
+interrupting its running I/O, or killing the local SSH client with proving that a remote mutation
+did not happen. Preserve uncertain runtime and persistence evidence for supported recovery.
+
+Drain or reconcile every submitted operation before releasing the locks and values it may still use.
+Return the normal interrupted-command status with truthful per-target outcomes. No worker, execution
+client, guest fixture or secret-bearing context may outlive the command without an explicit existing
+runtime ownership contract. Secret copies and invocation caches are cleared on success, failure,
+prompt abort and execution interruption.
+
+### R8. Complete public surface and validation
+
+Update service functions, CLI grammar, function/variable names, help, completions, guides, command
+reference and permanent architecture documentation together. Do not leave the old serial path as an
+unexplained alternate batch behavior. Preserve established single-name compatibility without adding
+a gratuitous deprecation or bumping internal capability contracts.
+
+Prove selection, one-collection/scoped secrets, lock scheduling, external refusal, per-target state
+ownership, partial outcomes, stop-on-error and interruption with behavioral tests. Validate the
+actual installed CLI and native locks on Linux and Windows workstations, including same-VM
+concurrency and unrelated concurrent commands. Compare serial and bounded-parallel execution with
+measured timings. The live lane must name unavailable beds and untested paths explicitly.
+
+## Out of scope
+
+- Fixing the separate console/member-session lifetime issue #936 here.
+- Changing named-stop identity or absence proof to optimize latency (#777).
+- Per-session security containment (#715), distributed locks across workstations, a daemon, a
+  persistent job queue or automatic background retries.
+- Replacing the existing orchestration layer with a generic plan interpreter.
+- Eliminating one approval per distinct secret in a provider that authorizes each read (#370). This
+  effort removes repeated reads across targets, not provider policy.
+
+## Acceptance and rulings
+
+The operator accepted a combined start/restart design in Agention thread 3 on 2026-11-26. On
+2026-11-29 the operator authorized the broader #992 scope and parallel design work, retaining #936
+first in the landing order. This draft states the resulting proposed requirements; acceptance will
+be recorded here before implementation changes the public contract.

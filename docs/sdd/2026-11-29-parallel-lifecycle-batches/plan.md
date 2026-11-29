@@ -1,0 +1,124 @@
+# Parallel lifecycle batches: delivery plan
+
+Owner: the operator-directed `agw-ns-onboard-disco` effort lead. Scope: #778 plus #992. Landing
+order: #936 first, this effort next, #777 afterward. Source/design work proceeds in parallel. No
+existing effort's locked or owned artifacts change.
+
+## Governing material
+
+- [Requirements](frd.md), pending operator acceptance.
+- [Architecture](hla.md).
+- [Execution and ownership LLD](execution-lld.md).
+- [Research](prior-art-research.md).
+- [Transition](migration-strategy.md).
+
+## Delivery vehicle and authority
+
+Use a draft design-review PR on `feat/parallel-lifecycle-batches`. The first implementation slice
+will extend that PR into complete batch agent reinit, including every shared primitive it actually
+consumes. A second portable stacked PR will deliver complete multi-name/parallel session lifecycle
+only if the full implementation exceeds one reviewable diff; it bases on the first branch and does
+not introduce a second design stream. These are independently useful command surfaces, not an
+unused-framework PR followed by its first consumer.
+
+The first slice must receive clean material-feedback disposition before work is stacked above it.
+Both slices must preserve the operator's #936-first landing order. Every SDD PR carries
+`sdd:parallel-lifecycle-batches`; a label/checkpoint is applied only with a pushed coherent head and
+signed handoff. The final slice carries `locked.md`, never the initial design checkpoint.
+
+The operator authorized up to three published PR feedback/fix iterations. Whether that is per PR or
+shared is asked in Agention thread 3; count it as three total until clarified. Wait at least an hour
+after each published handoff and for its separate integration result before starting a subsequent
+fix round. Private correction/review cycles do not consume published-round budget. Do not
+self-merge.
+
+## Phase 1: evidence and design
+
+- [ ] Record current command, secret, lock, mutable-state and cancellation seams with source pins
+      and distinguish measured evidence from predicted costs.
+- [ ] Obtain operator acceptance of FRD R1-R8 and record the actual ruling.
+- [ ] Independently review the architecture, execution boundary, migration and validation matrix
+      with project and complexity lanes at one pinned head.
+- [ ] Add a generic correctness/security lane for the cross-cutting execution and secret-lifetime
+      design, with adversarial verification of material claims.
+- [ ] Publish the complete draft artifacts with a signed checkpoint handoff and apply
+      `review-requested`; absorb authorized design feedback before execution.
+- [ ] Revalidate against merged native-lock simplification without changing its requirements or
+      implementing its removed concepts in the scheduler.
+
+Definition of done: accepted requirements, no unresolved material design finding, and a reviewed
+concrete architecture that delivers the full operator surface.
+
+## Phase 2: complete batch agent reinit
+
+- [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
+      intent-retention/retry tests green.
+- [ ] Implement explicit names and bulk VM/template/inheritance selection; validate the complete
+      deterministic set and one-target-only modifiers.
+- [ ] Implement one confirmation, partial distinct-secret resolution and scoped source-disabled
+      target values, with cache disposal on every exit.
+- [ ] Implement bounded conflict-aware admission, actual per-target native sets and fresh
+      identity/declaration/request checks, plus --jobs and stop-on-error.
+- [ ] Implement independent DB/node/harness/log ownership, target-labelled output and cooperative
+      active-I/O cancellation with drain/recovery semantics.
+- [ ] Cover shared guest file/account contention, external busy targets, skipped dependencies,
+      interrupted work and per-target result/log reporting.
+- [ ] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
+      reference and permanent execution/secret documentation.
+- [ ] Run required exact-head gates, private lanes, package provenance checks and separate
+      installed-CLI/live acceptance before marking the PR ready.
+
+Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
+behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
+evidence identifies the actual artifact.
+
+## Phase 3: complete session lifecycle batches
+
+- [ ] Implement multi-name start/stop/restart alongside the existing bulk filters, with one
+      planned-set consent and preserved per-target policy/modifiers.
+- [ ] Replace the explicit lifecycle family-union lifetime with target ownership, preserving
+      separate VM/console reconciliation behavior and its tests.
+- [ ] Integrate independent start/restart execution and harness-state persistence with the shared
+      interaction and admission contracts.
+- [ ] Integrate dedicated teardown with the one job budget, preserving immutable authority,
+      caller-side receipts/CAS, legacy ordering and bulk admin access.
+- [ ] Prove runtime replacement, off-parent, uncertain transport, stop-on-error, partial failure and
+      interruption/reporting boundaries without unsafe retries.
+- [ ] Remove replaced serial batch branches and all unconsumed transition code.
+- [ ] Update completions, CLI/service names, guides and permanent architecture in the same change
+      that makes each statement true.
+- [ ] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
+      checks and separate Linux/Windows real-backend validation.
+
+Definition of done: all three session commands deliver the same explicit batch contract, without
+regressions to resume, force-new, intent, identity, teardown or single-name behavior. No hidden
+nested concurrency exceeds the requested cap.
+
+## Acceptance matrix
+
+| Boundary                         | Required evidence                                                                                                            |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Selection and grammar            | Service and CLI tests, actual installed multi-name/CSV/invalid requests, bash/zsh/PowerShell completion checks               |
+| Secret union and partial failure | Counting source fixtures with successful and failed shared names, scoped canaries, actual CLI controls, no persistent values |
+| Independent/conflicting targets  | Barrier-driven behavioral tests and actual native lock holders across processes                                              |
+| Per-target state ownership       | Real SQLite and native locks, worker contexts, declaration replacement and harness state tests                               |
+| Active cancellation              | Owned child I/O, queued and running targets, post-effect receipt/recovery, Windows client process observations               |
+| Guest shared points              | Measured file/account lock waits during a real same-VM parallel reinit batch                                                 |
+| Performance                      | Recorded serial/parallel sample counts and phase/end-to-end distributions; no safety assertion based on timing alone         |
+| Platform/workstation             | Linux and Windows workstation CLI; remote Lima and WSL2 where the independent bed reaches them; every gap named              |
+| Packaging                        | Frozen noneditable artifact, imported-source provenance and payload/record parity at the exact reviewed head                 |
+
+## Phase 4: handoff and closeout
+
+- [ ] Critically read each published review and independent integration report; batch authorized
+      fixes only after the wait/report gate, preserving scope.
+- [ ] Re-run the bound private lanes and exact-head validation after each changed handoff, and
+      resolve only threads with nothing still owed.
+- [ ] Audit every R1-R8 requirement against actual current evidence and track any unresolved issue
+      rather than calling partial implementation complete.
+- [ ] Promote surviving contracts into permanent homes and add an honest lockfile in the final
+      implementation PR with no premature completion boxes.
+- [ ] Confirm every PR is pushed, CI-green, conflict-free, complete and ready to merge in the agreed
+      order; preserve the operator's merge authority.
+- [ ] Retire only this session's temporary runtimes/worktrees, retain scoped receipts and artifact,
+      and settle Agention matters that are actually over.

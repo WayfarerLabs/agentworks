@@ -1,0 +1,192 @@
+# Target execution and ownership
+
+This is the draft implementation response to [R1-R8](frd.md), not an extension of the native-lock
+entity hierarchy. Names below describe responsibilities; implementation may use existing equivalent
+types rather than parallel copies.
+
+## Selection and plans
+
+The service layer validates the complete request. The CLI parses operands and options and delegates;
+it does not reproduce manager checks. Represent a selection as an ordered tuple, retaining explicit
+operand order and sorting a bulk inventory by name. Reject duplicate operands and unknown names
+before any interactive or mutating stage. Reject filters without `--all` and explicit names combined
+with `--all`.
+
+Agent bulk selection adds `--vm`, `--template` and `--inherits-from-template`. The last filter uses
+the existing inheritance resolver, not a second DFS. It includes the bound template itself. Resolve
+current template declarations and detect cycles with the normal diagnostics. An absent/retired
+binding is not silently treated as a matching default template. Validate every CSV name before
+matching the inventory.
+
+Preserve `--update-template` and `--spec` on one named agent; reject them on a multi-agent or bulk
+request in this iteration. Preserve session `--spec` on one named session and refuse it for
+larger/bulk requests. These operators edit instance intent, not the selection criteria. Shared
+template changes are the ordinary mass-reinit path this effort addresses.
+
+A value-free target plan contains:
+
+- domain, name, VM route and native request modes;
+- the stable row identity and declaration/layer evidence used to prepare it;
+- the deterministic required-secret names, including provider dependencies;
+- operation and command-specific flags, never resolved secret values;
+- the single-target recheck and execution path, not an interpreted task graph.
+
+Do not serialize a prepared graph or a database facade into a generic job. Keep the typed
+command-specific plan and an authored executor for each operation.
+
+## Preparation and the walk-away boundary
+
+Preparation is coordinator-owned, with no target worker running. It validates local state,
+declarations, executable prerequisites and confirmation policy, then registers the complete union
+before its resolution pass. Predictable selection errors are request errors, not a collection of
+partially run targets.
+
+The current activation contract sometimes resolves gate credentials before guest preflight. Retain
+the existing no-double-resolution mechanism: register all known provider and workload names, memoize
+early required gate outcomes, and include them in the completed boundary. Any later gate consumes
+only the cached result. If authenticated guest preparation is necessary to discover a new secret,
+move that dependency discovery into declarative/local preparation instead of allowing worker
+prompts.
+
+The confirmed set is fixed. Declaration or identity changes while prompts are open do not authorize
+updating the set; the affected target refuses its fresh recheck. Cancellation at confirmation or
+secret collection prevents dispatch.
+
+## Partial secret results
+
+Extend `ResolutionBatch` with an explicit public subset projection so a caller can require the
+outcomes for named dependencies without exposing or inspecting its private dictionary. Keep the
+current all-or-nothing method for ordinary callers. Extend Resolver through a single internal
+resolution implementation, not a second source-chain driver. A failed source attempt is memoized
+just as a successful one; no target can trigger it again.
+
+The coordinator maps each target to its needed names. A target with a failed dependency is skipped
+with value-free diagnostics. A shared provider failure skips all targets requiring that provider; a
+workload-only failure skips only its consumers. If stop-on-error is selected, these pre-dispatch
+failures prevent new target execution; otherwise independent targets proceed.
+
+The worker receives an owned, closeable cached-value projection. A context lookup still enforces
+declared names. No backend-capable Resolver is shared with workers, and no new registration after
+the boundary is accepted. A worker reconstructing its graph rechecks the declaration/secret
+footprint before any new mutation. Each consumer clears its copies; the coordinator closes its batch
+only after the last consumer has drained.
+
+## Bounded conflict-aware admission
+
+Use one small dispatcher for lifecycle targets, with command-specific callbacks. It tracks pending,
+active and finished targets. A target is eligible when:
+
+1. no cancellation or stop-on-error barrier is active;
+2. invocation and VM job budgets have capacity;
+3. its expanded request modes do not conflict with active targets on the same VM.
+
+Two maps conflict when they name the same entity and at least one requests exclusive mode. Include
+the native builder's shared ancestor closure. Different VMs do not conflict through this mechanism.
+Iterate pending targets in stable order, skipping temporarily ineligible entries to admit an
+unrelated one; retry admission after each completion. This is in-process ordering, not waiting on an
+external lock. Actual acquisition can still refuse.
+
+Start with a candidate default of four jobs, subject to recorded live evidence before final
+acceptance. `--jobs N` sets the overall bound, and no VM may exceed that bound either. Do not add an
+unrequested separate tuning surface before a measurement demonstrates the need. A target's internal
+sequential SSH requests do not consume a second pool budget; concurrent internal native stop work
+must participate in the same admission budget rather than multiply it.
+
+An external lock refusal records blocked and releases that target's local resources. Do not retry
+automatically. A non-success closes admission only when stop-on-error was requested. Already active
+targets complete under their own semantics; untouched targets receive a skipped result with the
+policy reason.
+
+## Domain-owned execution
+
+### Agent reinit
+
+Extract preparation and execution from `reinit_agent`, retaining the existing single-target entry as
+a wrapper. Preserve declaration acceptance and later intent-retention semantics. The batch prepares
+every target's declaration and secret needs, then runs target setup with cached values. Each target
+builds its own live node, registry binding, database facade and operation log. It performs the
+existing final identity/layer/request recheck under its account-scoped set.
+
+The extraction must not change `create_agent` or replay its own source resolution inside a worker.
+Shared account/file operations retain their current guest serialization. Record their actual waits
+during live batch validation.
+
+### Session start and restart
+
+Separate the explicit lifecycle batch from VM-family reconciliation without duplicating the
+underlying launch, continuation or persistence algorithms. Preserve the already-running ordinary
+start behavior and `--force-new` refusal; restart consent is collected with the planned set before
+dispatch.
+
+Accept and recheck target intent under the existing native authority, while keeping whole-batch
+secret collection outside target execution locks. Per-target graphs contain no shared mutable
+VM-node lock field. Harness decisions and state writes remain target-owned and compare against the
+correct current row. Do not reuse a frozen prepared object that embeds the coordinator database.
+
+### Session stop
+
+Keep stop-only paths from activating an off VM. Preserve the named owner route and the public bulk
+stop's existing admin route rather than introducing a direct-agent SSH prerequisite on bulk stop.
+The native executor still owns exact dedicated teardown authority, duplicate-owner validation,
+receipt persistence and caller-thread completion reconciliation. Extend that dispatch with the job
+budget/admission policy instead of nesting a second executor around stop-all.
+
+Legacy shared-server work remains ordered and exact-session only. Unreachable or uncertain native
+identity never becomes permission to kill a numeric PID. Retain the current CAS predicates and
+evidence when a parent is off or a receipt cannot establish absence.
+
+## Cooperative cancellation
+
+Add an invocation-owned cancellation event and independent per-target execution contexts. The
+coordinator handles Ctrl-C, closes admission and signals every active context. Worker entry and safe
+operation checkpoints observe the event. Ordinary SSH and local root-channel pump paths observe it
+while active as well.
+
+Use a narrow execution context rather than adding batch parameters to every business method. It is
+inactive outside this invocation. Enter each worker with an explicitly constructed context; do not
+copy ambient native lock authority from the coordinator. A canceled-before-dispatch request raises
+before spawning. An interrupted delivered request remains potentially executed and follows the
+existing uncertainty/recovery discipline.
+
+Do not rely on `Future.cancel()` for active work, asynchronous Python exception injection, broad
+process-group kills or a second interrupt as a cleanup proof. Pump cleanup owns and reaps only its
+client. Active provider calls drain through their existing deadline when they have no supported
+cancellation API.
+
+Cancellation is shielded only for bounded existing cleanup/receipt reconciliation that must finish
+after an established effect. No new target work may begin through that shield. Final results
+preserve completed successes, distinguish queued skips and interrupted active work, and return the
+normal interrupted invocation status. Logs and locks stay valid until all submitted consumers have
+stopped using them.
+
+## Output and results
+
+Provide per-flow target attribution through the semantic output API and serialize emission through
+one handler. Do not swap the process-global handler in each worker. Split multiline presentation
+consistently so every emitted line carries its target, while semantic warning/error roles and
+section depth survive. Machine-output suppression remains effective in worker contexts.
+
+Each target owns an operation log. Report its actual path when created, including on a partially
+failed target; use an explicit missing-log reason for work skipped before logging. A failure to
+write or close a log remains a real failure, not a reported success. All values used for redaction
+are registered before logging.
+
+The coordinator receives value-free immutable results and emits the final ordered summary. Every
+selected target has exactly one terminal outcome: success, failed, blocked, skipped or canceled. An
+exception from reporting must not abandon already submitted native work. Non-interruption
+non-success returns nonzero; interruption retains the established cancellation status.
+
+## Behavioral validation
+
+- Use barriers to prove independent overlap, conflict serialization, one job budget,
+  release-before-batch-end and stop-on-error admission, not wall-clock thresholds as a safety
+  oracle.
+- Count provider calls to prove distinct-secret deduplication, including failed names; use canary
+  values to verify target scope and redaction without credentials.
+- Use actual SQLite connections and native locks, including Windows selection, to catch facade
+  sharing and file lifetime errors.
+- Interrupt before dispatch, during active pipe I/O, after an established native effect and during
+  completion reporting. Verify exact owned process/resource cleanup and retained uncertain state.
+- Exercise the actual installed commands on disposable real resources. Compare serial and parallel
+  timing separately from correctness assertions, and retain original nonzero outcomes rather than
+  replaying them into a pass.
