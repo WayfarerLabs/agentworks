@@ -50,15 +50,7 @@ def entity_lock_path(database_path: Path, entity: Entity) -> Path:
     """
     if entity.kind is EntityKind.VM:
         return _lock_directory(database_path) / _digest(entity.vm)
-    directory = _vm_directory(database_path, entity.vm)
-    if entity.kind is EntityKind.GRANT_ALL:
-        return directory / str(entity.kind)
-    if entity.kind is EntityKind.GRANT:
-        workspace, account = entity.parents
-        file_key = workspace.name + "\0" + account.name
-    else:
-        file_key = entity.name
-    return directory / f"{entity.kind}-{_short_digest(file_key)}"
+    return _vm_directory(database_path, entity.vm) / f"{entity.kind}-{_short_digest(entity.name)}"
 
 
 def holders_directory(database_path: Path, vm: str) -> Path:

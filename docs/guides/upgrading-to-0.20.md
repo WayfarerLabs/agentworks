@@ -867,11 +867,11 @@ Earlier releases let one command at a time change anything on a VM: a second com
 `another operation is changing native state on this VM`, even when the two touched unrelated
 workspaces, agents or sessions, and access commands such as `vm shell` and `session attach` failed
 for as long as any long operation ran. This release locks the VM, each workspace, each account (an
-agent's or the admin's), each session, and the grants, consoles and workspace directory trees
-between them, so commands on unrelated parts of a VM run together. A command is refused only by an
-operation that changes something it depends on, and access commands only by a VM-wide one
-(`vm stop`, `delete`, `rekey`, `recover`, `reinit`). Refusals still fail at once, and now name the
-operation, the entity it holds and for how long (see the busy paragraph of the
+agent's or the admin's), each session, and the consoles and workspace directory trees between them,
+so commands on unrelated parts of a VM run together. A command is refused only by an operation that
+changes something it depends on, and access commands only by a VM-wide one (`vm stop`, `delete`,
+`rekey`, `recover`, `reinit`). Refusals still fail at once, and now name the operation, the entity
+it holds and for how long (see the busy paragraph of the
 [command reference](../../cli/command-reference.md)).
 
 A 0.19 `agw` still running during the upgrade, in another terminal or by a script, still excludes

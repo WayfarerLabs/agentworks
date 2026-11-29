@@ -47,7 +47,9 @@ def owner(db, tmp_path):
     source = tmp_path / "hint.md"
     source.write_text("first capture\n")
     bundle = ArtifactBundle(name="team", hints={"setup": HintArtifactSpec(source=str(source))})
-    config = SimpleNamespace(artifact_bundles={"team": bundle}, agent_templates={})
+    config = SimpleNamespace(
+        artifact_bundles={"team": bundle}, agent_templates={}, paths=SimpleNamespace(vm_workspaces="/srv/workspaces")
+    )
     registry = cast(Registry, _StubRegistry(config))
     vm = db.insert_vm("vm", "lima", "vm")
     target = LocalFixtureAccount(tmp_path / "native")

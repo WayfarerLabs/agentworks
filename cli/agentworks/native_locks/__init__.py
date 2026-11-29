@@ -3,11 +3,18 @@
 Every native mutation locks what it changes. The rules:
 
 - **The tree.** Locks name entities within one VM: the ``vm``; below it each
-  ``workspace``, ``account`` (an agent's or the admin's, by Linux user),
-  the ``grant-all`` set, and each ``path`` (a directory tree on
-  the guest, whose parent is its parent directory); below a workspace and an
-  account together, each ``session`` and ``grant``; and below the vm and its
-  member sessions, each console. :class:`Entity` enforces each kind's parents.
+  ``workspace``, ``account`` (an agent's or the admin's, by Linux user) and
+  ``path`` (a directory tree on the guest by its normalized path, whose
+  parent is its parent directory); below a workspace and an account
+  together, each ``session``; and below the vm and its member sessions,
+  each console. :class:`Entity` enforces each kind's parents.
+- **Memberships have no entity.** Adding an agent to a workspace's group can
+  create the group, so whatever may create it holds that workspace at least
+  shared; joining an existing group without creating it needs no hold, and
+  removing one tolerates a missing group or account, while a workspace row
+  already gone fails it with its typed error for a rerun to finish. Two
+  operations changing one agent's membership in one workspace can run
+  together and leave a mismatch ``workspace repair`` fixes.
 - **Two modes.** An operation holds exclusive every entity it changes and
   shared every ancestor of those, which :class:`LockRequest` adds itself.
   Two holds of one entity conflict unless both are shared, so a change
@@ -27,9 +34,10 @@ Every native mutation locks what it changes. The rules:
   so nothing deadlocks, and two contending acquisitions never both fail.
 - **No upgrade.** Neither ``flock`` nor ``LockFileEx`` converts a held shared
   lock to exclusive safely, so a request names the strongest mode it needs.
-- **Records are advisory.** Each held set keeps a holder record so a refusal
-  can name who holds what; the OS locks alone decide, and a missing or stale
-  record only makes the message generic.
+- **Records are advisory.** Each held set keeps a holder record, with its
+  process ID, so a refusal can name who holds what; the OS locks alone
+  decide, and a missing record, or one whose process has exited, only
+  makes the message generic.
 - **No prompt under a set** except at the acquisitions marked
   ``prompts=True``, which show a notice before their first prompt; a prompt
   under any other held set raises (:func:`prompt_notice`).
@@ -38,8 +46,8 @@ Every command that changes native state, except the runtime families below,
 runs one sequence, whose steps code comments cite by number:
 
 1. **Read** the rows that build the whole request, target choosers included.
-2. **Probe** the request (:func:`probe_locks`), without its ``path``
-   entities, so a conflict fails before any prompt or boot.
+2. **Probe** the request (:func:`probe_locks`), so a conflict fails before
+   any prompt or boot.
 3. **Confirm early**: confirmations that need no guest observation.
 4. **Gate**, when the command needs the VM running and it is not confirmed
    active: resolve the gate secrets and observe the provider, boot a stopped
@@ -74,8 +82,6 @@ from ._entities import (
     LockRequest,
     account_entity,
     console_entity,
-    grant_all_entity,
-    grant_entity,
     path_entity,
     session_entity,
     vm_entity,
@@ -95,8 +101,6 @@ __all__ = [
     "NativeLockSet",
     "account_entity",
     "console_entity",
-    "grant_all_entity",
-    "grant_entity",
     "native_locks",
     "open_lock_file",
     "operation_label",
