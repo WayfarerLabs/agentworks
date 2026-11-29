@@ -450,8 +450,9 @@ and it shipped with that PR:
   above. A `recommended` one warns.
 - **Some failures still abort:** shared persistence failures, cancellation, and unexpected internal
   errors.
-- **Activating an unsupported facet is still refused up front**, before any owner mutates, as the
-  2026-10-31 confirmation above requires. It is not collected as a facet failure.
+- **Activating an unsupported facet is still refused up front**, before the owner's setup changes
+  any native state, as the 2026-10-31 confirmation above requires. It is not collected as a facet
+  failure.
 
 **Explicit integration enablement (operator, 2026-09-06).** A harness integration is enabled only by
 being selected on the resource, even when its config is entirely default. An available plugin, a

@@ -615,9 +615,10 @@ state home rather than an interim one.
       the interim-state-home question, session start and resume are one method taking a
       `HarnessLaunchIntent` rather than two methods, and the harness-integration contract is at
       version 3 rather than 1
-- [ ] Picked up by an effort lead; HLA, plan, and LLDs are the lead's
-- [ ] Implementation phases per that plan
-- [ ] Locked
+- [x] Picked up by an effort lead; HLA, plan, and LLDs are the lead's
+- [x] Implementation phases per that plan
+- [x] Locked jointly with agent artifacts (PR #887, merged 2026-11-12 as `bd3da970`; lockfiles dated
+      2026-11-11). See the 2026-11-29 closure bookkeeping below
 
 Carried into this charter from the prior "not yet spawned" entry, so the rulings survive the move:
 
@@ -927,8 +928,10 @@ Merges and closures since the transport reset entry, recorded from GitHub state.
   and agent-artifacts). Implements the 2026-10-31 facet independence ruling and the 2026-11-04
   continuation ruling (see `target-state.md`): setup adopts matching native entries, preserves and
   reports differing operator entries, continues independent facets after a failure, and reports
-  every failure at the end. Neither SDD is locked by it: both plans keep their live acceptance and
-  lock items open.
+  every failure at the end. It left both SDDs open, with live acceptance and the lock still to do.
+- **Harness scope framework and agent artifacts locked** (PR #887, merged 2026-11-12 as `bd3da970`;
+  both lockfiles dated 2026-11-11). One joint closeout completes both acceptance plans and adds both
+  locks, which closes wave 4 and the agent-artifacts child.
 - **transport-take2 in four PRs**, merged in stack order:
   - **Design** (PR #856, merged 2026-11-08 as `f78ffb3f`): the HLA and plan, plus the operator's
     2026-10-31 FRD amendments. No runtime change.
