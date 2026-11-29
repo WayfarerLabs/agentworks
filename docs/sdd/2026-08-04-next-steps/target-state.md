@@ -437,6 +437,22 @@ will settle its future with the harness scope framework's lead:
 > I'm not ready to abandon that recommend/required thing yet. I'll discuss it with the harness facet
 > lead.
 
+**A facet's failure does not stop its siblings (operator, 2026-11-04; recorded 2026-11-29).** The
+2026-10-31 refusal bullet left open whether a facet's own failure ends the whole initialization. The
+harness scope framework's lead and the saga lead both recommended fail-fast. The operator chose
+continuation instead
+([recorded on PR #862](https://github.com/WayfarerLabs/agentworks/pull/862#issuecomment-6638116414)),
+and it shipped with that PR:
+
+- **Independent facets continue** after a facet fails, keep the progress they confirmed, and report
+  every failure in one terminal report at the end. The command then exits unsuccessfully.
+- **Only an explicit `required` prerequisite blocks dependent work**, per the 2026-11-01 ruling
+  above. A `recommended` one warns.
+- **Some failures still abort:** shared persistence failures, cancellation, and unexpected internal
+  errors.
+- **Activating an unsupported facet is still refused up front**, before any owner mutates, as the
+  2026-10-31 confirmation above requires. It is not collected as a facet failure.
+
 **Explicit integration enablement (operator, 2026-09-06).** A harness integration is enabled only by
 being selected on the resource, even when its config is entirely default. An available plugin, a
 default config, or an implemented method never attaches one implicitly. The generic shell stays
