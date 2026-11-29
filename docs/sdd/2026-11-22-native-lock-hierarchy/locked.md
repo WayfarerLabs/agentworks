@@ -12,14 +12,15 @@
   write lock up front (#985);
 - the simplification, [#993](https://github.com/WayfarerLabs/agentworks/pull/993).
 
-The last three were unreleased when the effort locked, after 0.20.1.
+The last three shipped in 0.20.2.
 
 ## What shipped
 
 The `native_locks` package replaced the single per-VM native mutation guard, as the HLA and LLD
 describe. PR 2 also shipped two pieces with no plan box of their own:
 
-- **Restore hints:** a refusal after recorded intent says how to restore the old intent.
+- **Restore hints:** a refusal after recorded intent says how to restore the old intent, where that
+  intent can still be restored.
 - **Tool homes:** a harness tool home must resolve beneath the account's physical HOME.
 
 **The simplification.** After release, a proportionality review found the core of the design
@@ -73,6 +74,11 @@ No permanent doc refers to this directory.
     create, workspaces with a grant-all agent, a rehome, `revoke --all` then `grant --all`, repair,
     agent reinit and two concurrent workspace creates. All passed. Its one optional finding was
     [declined](https://github.com/WayfarerLabs/agentworks/pull/993#issuecomment-7263910787).
+- **#982 (this closeout):** its integration run drove 23 commands live from a Linux workstation
+  against Lima, on 0.20.2's code. Two workspaces were rehomed at once, to different targets, and
+  both succeeded. A repair launched during a rehome refused and named the rehome as its holder. A
+  named grant and revoke ran at once and left the grant rows and group membership in agreement. The
+  [report](https://github.com/WayfarerLabs/agentworks/pull/982#issuecomment-7264547615).
 - **CI:** green on each PR's merged head, on Linux and Windows. The Windows job runs the primitive's
   conflict tests through `LockFileEx`. There is no macOS job.
 
@@ -82,13 +88,11 @@ No permanent doc refers to this directory.
   #973 without them, on the tester's merge-as-is recommendation. One of the gaps backs a design
   assumption: that shadow-utils serializes concurrent account edits and group-member removals, which
   no run has observed on trixie.
-- **The simplification's last plan box did not run:**
-  - a refused command naming its holder on a guest;
-  - forced failures and cancellations of the grant-all passes;
-  - a macOS CI job.
-- **Source review only:** #993's fixes for workspace copy, legacy `..` paths and paths that resolve
-  to `/` were checked by source review only. No guest run covered them, or the accepted races. No
-  Windows or macOS workstation drove a guest.
+- **The simplification's last plan box did not run:** forced failures and cancellations of the
+  grant-all passes, and a macOS CI job.
+- **No guest run:** #993's fixes for workspace copy, legacy `..` paths and paths that resolve to `/`
+  were checked by source review and host-side regression tests, not on a guest. Neither were the
+  accepted races. No Windows or macOS workstation drove a guest.
 
 [#981](https://github.com/WayfarerLabs/agentworks/issues/981) tracks the outstanding live
 validation. The operator's ruling "Simplify now, before locking" chose locking after the

@@ -89,8 +89,8 @@ the core right-sized and three pieces built past "preventing the major collision
 - [x] HLA, LLD and collateral describe the simplified design.
 - [x] Private review loop, integration testing on a live VM from a Linux workstation, and published
       feedback addressed.
-- [ ] A refused command naming its holder on a live guest, forced failures and cancellations of the
-      grant-all passes, and a macOS CI job (#981).
+- [ ] Forced failures and cancellations of the grant-all passes on a live guest, and a macOS CI job
+      (#981).
 
 Done when the three pieces are retired, the lock tests pass in CI on Linux, macOS and Windows, and
 the tester has driven a workspace rehome, a grant and revoke, and a refused command naming its
