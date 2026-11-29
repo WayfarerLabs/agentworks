@@ -11,7 +11,8 @@ Every native mutation locks what it changes. The rules:
 - **Memberships have no entity.** Adding an agent to a workspace's group can
   create the group, so whatever may create it holds that workspace at least
   shared; joining an existing group without creating it needs no hold, and
-  removing one tolerates a group, account or workspace already gone. Two
+  removing one tolerates a missing group or account, while a workspace row
+  already gone fails it with its typed error for a rerun to finish. Two
   operations changing one agent's membership in one workspace can run
   together and leave a mismatch ``workspace repair`` fixes.
 - **Two modes.** An operation holds exclusive every entity it changes and

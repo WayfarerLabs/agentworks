@@ -236,8 +236,10 @@ Some writes reach state no single entity owns. Each gets an explicit home:
   which guest commands resolve through the directory before it, also holds each such directory
   shared, so it cannot be removed under them. Nothing on the guest is consulted, so a symbolic link
   that makes two spellings one directory makes two unrelated trees; that race is accepted (FRD R5).
-  Delete removes the stored path in its normalized spelling, so a stored trailing slash cannot make
-  the removal follow a final link into its target. The rehome that would move a workspace into
+  Because the names are lexical, a recursive operation refuses an operand the guest resolves to `/`
+  inside a request it already makes: copy's source archive and rehome's path resolution. Delete
+  removes the stored path in its normalized spelling, so a stored trailing slash cannot make the
+  removal follow a final link into its target. The rehome that would move a workspace into
   `/data/B/new` holds `/data/B` shared, so a removal of `/data/B` is refused while it runs, and work
   in disjoint trees still runs together. A nested layout that already exists keeps today's behavior,
   including what a later `--remove-old` does to it (#957).
@@ -254,16 +256,17 @@ Some writes reach state no single entity owns. Each gets an explicit home:
   write its grant row only while that workspace is still on the VM; reinit writes no rows. Revoke
   holds the same as grant, and grant and revoke hold the account shared, so an agent delete refuses
   them, or exclusive with `--all`, since the grant-all flag is the account's state. Removing a
-  membership tolerates a group, account or workspace already gone, and removes the membership before
-  deleting the last grant row. Two operations changing one agent's membership in one workspace
-  (grants, revokes, a session create or delete) can run together, and a mismatch between the group
-  and the grant rows they leave is one `workspace repair` fixes (FRD R5). A workspace create and a
-  grant-all agent create can run together too: each writes its own row before reading the other's,
-  so at least one of them grants the pair. A workspace create's grant-all pass holds no agent's
-  account, so it writes each grant row only while that agent is still grant-all on the VM, read in
-  the same transaction; `revoke --all` clears the flag before it lists the grants to remove, so a
-  grant beside it is either never written or revoked, and at most a membership with no grant row,
-  which repair removes, is left.
+  membership tolerates a missing group or account, fails with its typed error when the workspace row
+  is already gone so a rerun finishes, and removes the membership before deleting the last grant
+  row. Two operations changing one agent's membership in one workspace (grants, revokes, a session
+  create or delete) can run together, and a mismatch between the group and the grant rows they leave
+  is one `workspace repair` fixes (FRD R5). A workspace create and a grant-all agent create can run
+  together too: each writes its own row before reading the other's, so at least one of them grants
+  the pair. A workspace create's grant-all pass holds no agent's account, so it writes each grant
+  row only while that agent is still grant-all on the VM, read in the same transaction;
+  `revoke --all` clears the flag before it lists the grants to remove, so a grant beside it is
+  either never written or revoked, and at most a membership with no grant row, which repair removes,
+  is left.
 
 Every mutator takes the lock for what it changes, including those the single guard still misses:
 grant and revoke (the workspace and the account, shared), workspace repair and copy's destination

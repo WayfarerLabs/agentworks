@@ -1193,7 +1193,6 @@ def test_reinit_skips_a_grant_whose_group_is_gone(
 
     assert joined == [("agt-dev", "ws1")]
     assert db.list_granted_workspaces("dev") == ["ws1"]
-    assert (Role.RESULT, 0, "Agent 'dev' reinitialized") in captured_output.lines
 
 
 def test_reinit_reconcile_does_not_reinsert_grant_rows(

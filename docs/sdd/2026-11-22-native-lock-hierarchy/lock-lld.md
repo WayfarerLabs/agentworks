@@ -73,8 +73,9 @@ An agent's membership in a workspace's group has no entity. Adding one can creat
 (`ensure_group`'s `groupadd -f`, reached from `add_to_workspace_group` and `join_workspace_group` in
 `agents/grants.py`), which must not happen beside that workspace's delete, so every operation that
 can create a group holds that workspace at least shared; joining a group without creating it
-(`add_existing_group_member`) needs no hold, and removing one tolerates a group, account or
-workspace already gone. [Memberships, section 4](#rows-that-need-more-than-a-line) gives each
+(`add_existing_group_member`) needs no hold, and removing one tolerates a missing group or account.
+A workspace row already gone fails the removal with its typed error, so the caller keeps its own row
+and a rerun finishes. [Memberships, section 4](#rows-that-need-more-than-a-line) gives each
 operation's share and the races this admits.
 
 A `path` entity names a directory on the VM by its absolute path as stored, normalized on the
@@ -104,6 +105,19 @@ workspace create and copy store the default path, whose `paths.vm_workspaces` re
 component at config validation, and rehome refuses one in its target. The guest operands stay as
 stored rather than taking the normalized spelling, since behind a symbolic link that would name, and
 could delete, a different directory.
+
+Lexical names also let a below-root spelling that reaches `/` through a symbolic link (`/srv/front`
+or `/srv/front/..` with `front` a link to `/`) pass the refusal of `/` above, so each recursive
+operation refuses an operand the guest resolves to `/`, inside a request it already makes. Copy's
+source archive (`archive_tree` in `workspaces/guest.py`) enters the directory with `cd -P`, exits
+`RESOLVES_TO_ROOT_STATUS` when `pwd -P` is `/`, and only then archives `.`, so the directory checked
+is the one read. Rehome's path checks (`_refuse_unusable_paths`) refuse a source or target that
+resolves to `/`, and its overlap check counts `/` as containing every path. Create, copy's
+destination, `session create --new-workspace` and rehome's target refuse an occupied target
+(`path_occupied`), and a path whose final entry is absent never resolves to `/`. Delete removes only
+the terminal entry: a final link is removed, not followed, and GNU `rm` refuses a final `..` and, by
+default (`--preserve-root`), `/` itself, so nothing it removes resolves to `/`. Repair takes no tree
+lock and has no such refusal.
 
 ### Modes and requests
 
@@ -796,8 +810,12 @@ grant row in one transaction, only while the agent is still grant-all on this VM
 (`_insert_grant_if_grant_all`), then adds the membership as the Linux user that read found. An agent
 deleted, recreated without the flag or on another VM, or whose flag a `revoke --all` cleared, is
 skipped and gets no grant. A refused insert rolls its transaction back, so the pass never leaves the
-database write-locked, and is reported as an agent not added; a failed membership add reverts that
-grant row.
+database write-locked, and is reported as an agent not added. A failed or cancelled membership add
+reverts the one row the pass inserted, by its row id (`_revert_grant_on_failure`): the table has no
+uniqueness constraint, so an agent create or `grant --all` beside the workspace create can have
+recorded the same grant in a row of its own, with its membership, and that grant stands. An insert
+cancelled mid-transaction is not reverted: it either rolled back, or committed a grant the agent was
+just read to be due, whose missing membership `workspace repair` adds.
 
 Agent create with `--grant-all-workspaces` and `grant --all` hold the workspaces they read at step 1
 but grant every workspace they read after writing the agent's row or flag (`grant_every_workspace`),
