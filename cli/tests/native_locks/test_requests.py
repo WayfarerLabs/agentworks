@@ -126,12 +126,13 @@ def test_free_probe_leaves_nothing_held(database: Path) -> None:
         pass
 
 
-def test_probe_leaves_path_entities_to_the_acquisition(database: Path) -> None:
+def test_probe_covers_path_entities(database: Path) -> None:
     request = LockRequest(exclusive=(workspace(), path_entity(VM, "/data/w")))
-    with native_locks(database, LockRequest(exclusive=(path_entity(VM, "/data"),))):
+    with (
+        native_locks(database, LockRequest(exclusive=(path_entity(VM, "/data"),))),
+        pytest.raises(NativeLockBusyError) as caught,
+    ):
         probe_locks(database, request)
-        with pytest.raises(NativeLockBusyError) as caught, native_locks(database, request):
-            pass
     assert (caught.value.entity_kind, caught.value.entity_name) == ("path", "/data")
 
 

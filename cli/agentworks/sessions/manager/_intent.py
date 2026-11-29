@@ -11,6 +11,7 @@ from agentworks.native_locks import LockRequest, native_locks
 from agentworks.native_locks.rows import session_entity_for
 
 if TYPE_CHECKING:
+    from agentworks.config import Config
     from agentworks.db import Database, SessionRow
     from agentworks.native_locks import Entity, NativeLockSet
 
@@ -68,17 +69,18 @@ def session_request(db: Database, session: SessionRow) -> LockRequest:
     return LockRequest(exclusive=(session_entity_for(db, session),))
 
 
-def session_create_request(plan: SessionPlan) -> LockRequest:
-    """Session create's lock set, without a new workspace's tree.
+def session_create_request(config: Config, plan: SessionPlan) -> LockRequest:
+    """Session create's lock set: the session exclusive, with what creating its workspace or agent takes.
 
-    The session exclusive, which holds its workspace and account shared and
-    so covers the membership an agent-mode session adds. A new workspace
-    adds what workspace create takes, and a new agent its account, each
-    exclusive and locked by name before its row exists.
+    The session holds its workspace and account shared, which covers the
+    membership an agent-mode session adds. A new workspace adds what
+    workspace create takes (the workspace and its tree), and a new agent
+    its account, each exclusive and locked by name before its row exists.
     """
     from agentworks.agents.manager import derive_linux_user
     from agentworks.native_locks import LockRequest, account_entity, session_entity, workspace_entity
     from agentworks.native_locks.rows import admin_account_entity, agent_account_entity
+    from agentworks.workspaces.backends.vm import default_workspace_path
     from agentworks.workspaces.locks import workspace_create_request
 
     vm = plan.vm
@@ -93,7 +95,8 @@ def session_create_request(plan: SessionPlan) -> LockRequest:
     if plan.new_agent:
         exclusive.append(account)
     if plan.new_workspace:
-        exclusive.extend(workspace_create_request(vm.name, plan.workspace_name).exclusive)
+        path = default_workspace_path(config, plan.workspace_name)
+        exclusive.extend(workspace_create_request(vm.name, plan.workspace_name, path).exclusive)
     return LockRequest(exclusive=tuple(exclusive))
 
 

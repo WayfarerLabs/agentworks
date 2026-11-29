@@ -7,7 +7,7 @@ import io
 import os
 import sqlite3
 import tempfile
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -274,37 +274,6 @@ def write_cfg(
     if manifests:
         write_manifests(config_dir, *manifests)
     return path
-
-
-@pytest.fixture(autouse=True)
-def _lexical_path_walk(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Name workspace path locks from each stored path's spelling in every non-integration test.
-
-    The lookup walk is a guest program the scripted guests do not run, and
-    its resolution is proved by its own tests (``tests/native_locks``), which
-    call it directly. Here a path with no links is assumed: its directories
-    are its proper prefixes and its final path is itself. Integration tests
-    walk the real VM.
-    """
-    if request.node.get_closest_marker("integration") is not None:
-        return
-    import posixpath
-
-    from agentworks.native_locks import path_walk
-    from agentworks.workspaces import locks
-
-    def lexical(
-        vm: object, config: object, paths: Sequence[str], *, unlink_only: bool
-    ) -> tuple[path_walk.PathWalk, ...]:
-        walks = []
-        for path in paths:
-            final = posixpath.normpath(path)
-            parts = final.strip("/").split("/")
-            directories = tuple("/" + "/".join(parts[:index]) for index in range(1, len(parts)))
-            walks.append(path_walk.PathWalk(path, directories, (), final))
-        return tuple(walks)
-
-    monkeypatch.setattr(locks, "_walk", lexical)
 
 
 @pytest.fixture(autouse=True)

@@ -93,17 +93,19 @@ def account_entity(vm: str, linux_user: str) -> Entity:
     return Entity(vm, EntityKind.ACCOUNT, linux_user, (vm_entity(vm),))
 
 
-def path_entity(vm: str, resolved_path: str) -> Entity:
-    """A directory tree on the VM by the physical path the guest's lookup walk reported.
+def path_entity(vm: str, path: str) -> Entity:
+    """A directory tree on the VM by its normalized absolute path.
 
     Its parent is the entity of its parent directory, or the vm for a
-    top-level directory; ``/`` itself is never an entity.
+    top-level directory; ``/`` itself is never an entity. Paths are compared
+    as spelled, so a symbolic link that makes two spellings one directory
+    makes two entities.
     """
-    if not _is_path_name(resolved_path):
-        raise ValueError(f"path entity {resolved_path!r} is not a normalized absolute path below '/'")
+    if not _is_path_name(path):
+        raise ValueError(f"path entity {path!r} is not a normalized absolute path below '/'")
     entity = vm_entity(vm)
     prefix = ""
-    for part in resolved_path[1:].split("/"):
+    for part in path[1:].split("/"):
         prefix = f"{prefix}/{part}"
         entity = Entity(vm, EntityKind.PATH, prefix, (entity,))
     return entity

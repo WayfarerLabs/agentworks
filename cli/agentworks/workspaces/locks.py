@@ -1,83 +1,110 @@
-"""The lock sets of workspace operations, and the workspace trees they lock through the guest's lookup walk.
+"""The lock sets of workspace operations, and the workspace trees they lock.
 
 A workspace operation locks its workspace by name, and every tree it
-creates, fills, removes or reads whole as a ``path`` entity named by the
-walk at step 5 (``native_locks.path_walk``). The walk runs again under the
-set (step 7); a different result refuses.
+creates, fills, removes or reads whole as a ``path`` entity named from the
+tree's path on the workstation (:func:`tree_entity`), so its request is
+complete at step 1 and the probe covers it.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import posixpath
 from typing import TYPE_CHECKING
 
-from agentworks.native_locks import LockRequest, workspace_entity
-from agentworks.native_locks.rows import path_entities, workspace_entity_for
-from agentworks.recheck import require_unchanged
+from agentworks.errors import StateError
+from agentworks.native_locks import LockRequest, path_entity, workspace_entity
+from agentworks.native_locks.rows import consoles_holding, session_entity_for, workspace_entity_for
+from agentworks.workspaces.guest import stored_workspace_path
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from agentworks.config import Config
-    from agentworks.db import VMRow, WorkspaceRow
+    from agentworks.db import Database, VMRow, WorkspaceRow
     from agentworks.native_locks import Entity
-    from agentworks.native_locks.path_walk import PathWalk
 
 
-@dataclass(frozen=True)
-class TreeLocks:
-    """The walked trees of one operation on one VM: the paths it asked for, how it walked them, and what they name."""
+def tree_entity(vm: str, path: str) -> Entity:
+    """The ``path`` entity of the workspace tree at ``path`` on ``vm``.
 
-    vm: str
-    paths: tuple[str, ...]
-    unlink_only: bool
-    walks: tuple[PathWalk, ...]
-
-    def exclusive(self) -> tuple[Entity, ...]:
-        """Each tree's final path (for a delete, the entry it removes)."""
-        return tuple(path_entities(self.vm, walk)[0] for walk in self.walks)
-
-    def shared(self) -> tuple[Entity, ...]:
-        """Every directory and followed link the walks looked a name up in."""
-        return tuple(entity for walk in self.walks for entity in path_entities(self.vm, walk)[1])
-
-
-def walk_trees(vm: VMRow, config: Config, paths: Sequence[str], *, unlink_only: bool = False) -> TreeLocks:
-    """Walk ``paths`` (stored spellings) on ``vm`` as the admin, at step 5."""
-    return TreeLocks(vm.name, tuple(paths), unlink_only, _walk(vm, config, paths, unlink_only=unlink_only))
-
-
-def _walk(vm: VMRow, config: Config, paths: Sequence[str], *, unlink_only: bool) -> tuple[PathWalk, ...]:
-    """Run the guest's lookup walk for ``paths`` through the admin's access."""
-    from agentworks import execution
-    from agentworks.execution.access import Admin
-    from agentworks.native_locks.path_walk import walk_paths
-
-    return walk_paths(execution.vm_access(vm, config, Admin()), paths, unlink_only=unlink_only)
+    The path is normalized as spelled, ``..`` components collapsed, so its
+    ancestors are its proper prefixes and nothing on the VM is consulted. A
+    symbolic link can make two spellings one directory; their trees then
+    lock independently. ``path`` is a stored workspace path or a target
+    path, and one that is not absolute refuses as
+    :func:`~agentworks.workspaces.guest.stored_workspace_path` does. A path
+    that normalizes to ``/`` names no tree any operation may hold and is
+    refused as a plain ``StateError``.
+    """
+    normalized = posixpath.normpath(stored_workspace_path(path))
+    if normalized == "/":
+        raise StateError(
+            f"workspace path {path!r} on VM '{vm}' names '/'",
+            entity_kind="vm",
+            entity_name=vm,
+            hint="Store the workspace at a directory below '/'.",
+        )
+    return path_entity(vm, normalized)
 
 
-def require_trees_unchanged(vm: VMRow, config: Config, trees: TreeLocks) -> None:
-    """Under the set: walk the same paths again and refuse if any directory, link or final path moved."""
-    again = walk_trees(vm, config, trees.paths, unlink_only=trees.unlink_only)
-    require_unchanged("vm", vm.name, trees.walks, again.walks)
-
-
-def with_trees(request: LockRequest, *trees: TreeLocks) -> LockRequest:
-    """``request`` with the walked trees joined: their final paths exclusive, their lookups shared."""
-    exclusive = tuple(entity for tree in trees for entity in tree.exclusive())
-    shared = tuple(entity for tree in trees for entity in tree.shared())
-    return LockRequest(exclusive=(*request.exclusive, *exclusive), shared=(*request.shared, *shared))
-
-
-def workspace_create_request(vm: str, name: str) -> LockRequest:
-    """Creating workspace ``name``: its entity, exclusive, without its tree.
+def workspace_create_request(vm: str, name: str, path: str) -> LockRequest:
+    """Creating workspace ``name`` at ``path``: the workspace and its tree, exclusive.
 
     The workspace is locked by name before its row exists, so two creates
     of one name refuse each other.
     """
-    return LockRequest(exclusive=(workspace_entity(vm, name),))
+    return LockRequest(exclusive=(workspace_entity(vm, name), tree_entity(vm, path)))
 
 
 def workspace_request(workspace: WorkspaceRow, *more: Entity) -> LockRequest:
     """``workspace`` exclusive, with ``more`` exclusive beside it."""
     return LockRequest(exclusive=(workspace_entity_for(workspace), *more))
+
+
+def workspace_delete_request(db: Database, workspace: WorkspaceRow, stored_path: str | None) -> LockRequest:
+    """Deleting ``workspace``: it, each of its sessions and the consoles holding them, and its tree, all exclusive.
+
+    ``stored_path`` is the workspace's normalized stored path, or ``None``
+    when it names no one directory. The tree is locked only when there is
+    one and the VM row still exists, since only then are its files removed.
+    """
+    sessions = db.list_sessions(workspace_name=workspace.name)
+    tree: tuple[Entity, ...] = ()
+    if stored_path is not None and db.get_vm(workspace.vm_name) is not None:
+        tree = (tree_entity(workspace.vm_name, stored_path),)
+    return workspace_request(
+        workspace,
+        *(session_entity_for(db, session) for session in sessions),
+        *consoles_holding(db, sessions),
+        *tree,
+    )
+
+
+def workspace_rehome_request(workspace: WorkspaceRow, new_path: str) -> LockRequest:
+    """Moving ``workspace`` to ``new_path``: it and both trees exclusive, since the source is read whole."""
+    vm = workspace.vm_name
+    return workspace_request(workspace, tree_entity(vm, workspace.workspace_path), tree_entity(vm, new_path))
+
+
+def workspace_copy_requests(
+    config: Config, source: WorkspaceRow, destination_vm: VMRow, name: str
+) -> dict[str, LockRequest]:
+    """Copying ``source`` to a new workspace ``name`` on ``destination_vm``: one request per VM.
+
+    The destination takes what workspace create takes. The source tree is
+    read whole, so it is held exclusive, and the source workspace shared,
+    so it cannot be deleted, rehomed or repaired mid-copy while its sessions
+    keep running. Both on one VM make one request.
+    """
+    from agentworks.workspaces.backends.vm import default_workspace_path
+
+    created = workspace_create_request(destination_vm.name, name, default_workspace_path(config, name))
+    source_tree = tree_entity(source.vm_name, source.workspace_path)
+    if source.vm_name == destination_vm.name:
+        return {
+            source.vm_name: LockRequest(
+                exclusive=(*created.exclusive, source_tree), shared=(workspace_entity_for(source),)
+            )
+        }
+    return {
+        source.vm_name: LockRequest(exclusive=(source_tree,), shared=(workspace_entity_for(source),)),
+        destination_vm.name: created,
+    }

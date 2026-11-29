@@ -9,7 +9,7 @@ import pytest
 from agentworks.agents.locks import agent_create_request, agent_reinit_request, grant_request
 from agentworks.native_locks import LockMode, LockRequest, NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import agent_account_entity
-from agentworks.workspaces.locks import workspace_create_request, workspace_request
+from agentworks.workspaces.locks import workspace_create_request, workspace_delete_request, workspace_request
 
 if TYPE_CHECKING:
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
@@ -67,9 +67,10 @@ def test_a_grant_and_a_revoke_of_one_agent_and_workspace_run_together(db: Databa
     _run_together(db, grant_request(db, vm, agent, ["a"], every=False), grant_request(db, vm, agent, [], every=True))
 
 
-def test_a_grant_refuses_and_is_refused_by_a_change_of_its_workspace(db: Database) -> None:
+def test_a_grant_refuses_and_is_refused_by_a_delete_or_repair_of_its_workspace(db: Database) -> None:
     vm, agent = _seed(db, "a")
     grant = grant_request(db, vm, agent, ["a"], every=False)
+    _refuse_each_other(db, grant, workspace_delete_request(db, _workspace(db, "a"), "/srv/a"))
     _refuse_each_other(db, grant, workspace_request(_workspace(db, "a")))
 
 
@@ -83,21 +84,23 @@ def test_bulk_revoke_on_a_vm_with_no_workspace_still_holds_the_account(db: Datab
 def test_a_grant_all_agent_create_refuses_and_is_refused_by_a_workspace_delete(db: Database) -> None:
     vm, _agent = _seed(db, "a")
     agent_create = agent_create_request(db, vm, "grantee", grant_all=True)
-    _refuse_each_other(db, agent_create, workspace_request(_workspace(db, "a")))
+    _refuse_each_other(db, agent_create, workspace_delete_request(db, _workspace(db, "a"), "/srv/a"))
     _run_together(db, agent_create_request(db, vm, "plain", grant_all=False), workspace_request(_workspace(db, "a")))
 
 
 def test_a_workspace_create_and_a_grant_all_agent_create_run_together(db: Database) -> None:
     vm, _agent = _seed(db, "old")
-    _run_together(db, workspace_create_request("box", "new"), agent_create_request(db, vm, "grantee", grant_all=True))
+    _run_together(
+        db, workspace_create_request("box", "new", "/srv/new"), agent_create_request(db, vm, "grantee", grant_all=True)
+    )
 
 
 def test_an_agent_reinit_refuses_and_is_refused_by_a_delete_of_a_workspace_it_replays(db: Database) -> None:
     _vm, agent = _seed(db, "granted", "other")
     db.insert_agent_grant("bot", "granted", "explicit")
     reinit = agent_reinit_request(db, agent)
-    _refuse_each_other(db, reinit, workspace_request(_workspace(db, "granted")))
-    _run_together(db, reinit, workspace_request(_workspace(db, "other")))
+    _refuse_each_other(db, reinit, workspace_delete_request(db, _workspace(db, "granted"), "/srv/granted"))
+    _run_together(db, reinit, workspace_delete_request(db, _workspace(db, "other"), "/srv/other"))
 
 
 def test_grants_of_different_workspaces_run_together(db: Database) -> None:

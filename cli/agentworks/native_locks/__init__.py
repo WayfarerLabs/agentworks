@@ -4,10 +4,10 @@ Every native mutation locks what it changes. The rules:
 
 - **The tree.** Locks name entities within one VM: the ``vm``; below it each
   ``workspace``, ``account`` (an agent's or the admin's, by Linux user) and
-  ``path`` (a directory tree on the guest, whose parent is its parent
-  directory); below a workspace and an account together, each ``session``;
-  and below the vm and its member sessions, each console. :class:`Entity`
-  enforces each kind's parents.
+  ``path`` (a directory tree on the guest by its normalized path, whose
+  parent is its parent directory); below a workspace and an account
+  together, each ``session``; and below the vm and its member sessions,
+  each console. :class:`Entity` enforces each kind's parents.
 - **Memberships have no entity.** Adding an agent to a workspace's group can
   create the group, so whatever adds one holds that workspace at least
   shared; removing one tolerates a group, account or workspace already
@@ -44,8 +44,8 @@ Every command that changes native state, except the runtime families below,
 runs one sequence, whose steps code comments cite by number:
 
 1. **Read** the rows that build the whole request, target choosers included.
-2. **Probe** the request (:func:`probe_locks`), without its ``path``
-   entities, so a conflict fails before any prompt or boot.
+2. **Probe** the request (:func:`probe_locks`), so a conflict fails before
+   any prompt or boot.
 3. **Confirm early**: confirmations that need no guest observation.
 4. **Gate**, when the command needs the VM running and it is not confirmed
    active: resolve the gate secrets and observe the provider, boot a stopped

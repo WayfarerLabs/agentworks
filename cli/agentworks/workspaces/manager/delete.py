@@ -23,9 +23,8 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from agentworks.config import Config
-    from agentworks.db import Database, WorkspaceRow
+    from agentworks.db import Database
     from agentworks.execution.access import VMAccess
-    from agentworks.native_locks import LockRequest
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.vms.nodes import LiveVMNode
 
@@ -111,8 +110,9 @@ def delete_workspace(
         )
 
     from agentworks.native_locks import probe_locks
+    from agentworks.workspaces.locks import workspace_delete_request
 
-    request = _workspace_delete_request(db, ws)
+    request = workspace_delete_request(db, ws, stored_path)
     if vm_node is None:
         # A conflict refuses before the confirmation; a nested teardown's caller holds the set.
         probe_locks(db.path, request)
@@ -134,7 +134,6 @@ def delete_workspace(
 
     from agentworks.recheck import require_request_unchanged, require_unchanged, require_vm_unchanged, workspace_fields
     from agentworks.vms.nodes import lock_through
-    from agentworks.workspaces.locks import require_trees_unchanged, walk_trees, with_trees
 
     vm = db.get_vm(ws.vm_name)
     if vm is not None:
@@ -191,26 +190,17 @@ def delete_workspace(
                     )
                 _keepalive_stack.enter_context(vm_node.hold_active())
                 vm = vm_node.row
-        # Only the entry the stored path names is removed, so its walk resolves
-        # every component but the last and names that entry without following it.
-        trees = None
-        locked = request
-        if vm is not None and stored_path is not None:
-            trees = walk_trees(vm, config, [stored_path], unlink_only=True)
-            locked = with_trees(request, trees)
         # A workspace whose VM row is gone, outside a nested teardown, has no
         # node to lock through.
-        _keepalive_stack.enter_context(lock_through(node, db.path, locked))
+        _keepalive_stack.enter_context(lock_through(node, db.path, request))
         # What the confirmation showed: the workspace and the sessions it counted,
         # and the lock set as its sessions and consoles build it now.
         if vm is not None:
             require_vm_unchanged(db, vm)
         require_unchanged("workspace", name, workspace_fields(ws), workspace_fields(db.get_workspace(name)))
         require_unchanged("workspace", name, session_names, [s.name for s in db.list_sessions(workspace_name=name)])
-        require_request_unchanged("workspace", name, request, _workspace_delete_request(db, ws))
+        require_request_unchanged("workspace", name, request, workspace_delete_request(db, ws, stored_path))
         _require_offered_granters(db, name, only_with_granters)
-        if vm is not None and trees is not None:
-            require_trees_unchanged(vm, config, trees)
         log = _keepalive_stack.enter_context(operation_log(ws.vm_name, "workspace-delete"))
         output.info(f"Deleting workspace '{name}' on VM '{ws.vm_name}'...")
         # console_pairs is populated only when we reach the VM; the
@@ -324,20 +314,3 @@ def _require_offered_granters(db: Database, name: str, offered: Sequence[str] | 
             entity_kind="workspace",
             entity_name=name,
         )
-
-
-def _workspace_delete_request(db: Database, ws: WorkspaceRow) -> LockRequest:
-    """Workspace delete's lock set without its tree: the workspace, each of its sessions and the consoles holding them.
-
-    All exclusive.
-    """
-    from agentworks.native_locks import LockRequest
-    from agentworks.native_locks.rows import consoles_holding, session_entity_for, workspace_entity_for
-
-    sessions = db.list_sessions(workspace_name=ws.name)
-    exclusive = (
-        workspace_entity_for(ws),
-        *(session_entity_for(db, session) for session in sessions),
-        *consoles_holding(db, sessions),
-    )
-    return LockRequest(exclusive=exclusive)

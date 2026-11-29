@@ -1,4 +1,4 @@
-"""Lock entities built from database rows and from the guest's lookup walk.
+"""Lock entities built from database rows.
 
 Every builder takes rows a command read before locking (step 1) and names
 the entities its request holds. A row a builder needs but cannot find is a
@@ -10,14 +10,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from agentworks.errors import StateConflictError, StateError
+from agentworks.errors import StateConflictError
 
 from ._entities import (
     Entity,
     LockRequest,
     account_entity,
     console_entity,
-    path_entity,
     session_entity,
     vm_entity,
     workspace_entity,
@@ -27,8 +26,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from agentworks.db import AgentRow, ConsoleRow, Database, SessionRow, VMRow, WorkspaceRow
-
-    from .path_walk import PathWalk
 
 _CHANGED_HINT = "Run the command again."
 
@@ -110,22 +107,6 @@ def consoles_holding(db: Database, sessions: Iterable[SessionRow]) -> tuple[Enti
             if console.name not in consoles:
                 consoles[console.name] = console_entity_for(db, console)
     return tuple(consoles.values())
-
-
-def path_entities(vm: str, walk: PathWalk) -> tuple[Entity, tuple[Entity, ...]]:
-    """The walk's final path, held exclusive, and every directory and followed link it recorded, held shared.
-
-    A path that resolves to ``/`` is refused as a plain ``StateError``: it
-    names no tree any operation may hold, which is not a change since a read.
-    """
-    if walk.final == "/":
-        raise StateError(
-            f"workspace path {walk.path!r} on VM '{vm}' resolves to '/'",
-            entity_kind="vm",
-            entity_name=vm,
-            hint="Store the workspace at a directory below '/'.",
-        )
-    return path_entity(vm, walk.final), tuple(path_entity(vm, name) for name in (*walk.directories, *walk.links))
 
 
 def _vanished(kind: str, name: str) -> StateConflictError:

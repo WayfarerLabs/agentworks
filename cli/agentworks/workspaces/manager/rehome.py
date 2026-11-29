@@ -169,11 +169,10 @@ def _rehome_vm(
     only observes: the sessions check persists nothing and leaves a
     session whose PID evidence needs repair undecided, the source / target
     directory checks need SSH, and the confirm renders the stored and new
-    paths. The set holds the workspace and both trees exclusive, named by
-    the guest's lookup walk. Under it the workspace row is read again, the
-    walk runs again, PID evidence is repaired, and the sessions check and
-    the directory checks run again, since a session can start or a path
-    can change between the confirmation and the lock.
+    paths. The set holds the workspace and both trees exclusive. Under it
+    the workspace row is read again, PID evidence is repaired, and the
+    sessions check and the directory checks run again, since a session can
+    start or a path can change between the confirmation and the lock.
     """
     from agentworks.bootstrap import load_request_registry
     from agentworks.sessions.manager import _needs_repair, ensure_pids_batch
@@ -195,9 +194,9 @@ def _rehome_vm(
 
     _guard_vm_status(vm)
     from agentworks.native_locks import probe_locks
-    from agentworks.workspaces.locks import require_trees_unchanged, walk_trees, with_trees, workspace_request
+    from agentworks.workspaces.locks import workspace_rehome_request
 
-    request = workspace_request(ws)
+    request = workspace_rehome_request(ws, new_path)
     probe_locks(db.path, request)
     registry = load_request_registry(config, live_database=db)
     with gated_vm_boundary(
@@ -226,13 +225,9 @@ def _rehome_vm(
             if not output.confirm("Proceed?"):
                 raise UserAbort("rehome cancelled")
 
-        # The source is read whole and the target filled, so both trees are locked
-        # exclusive, as the guest resolves them; the log closes exactly once,
-        # however the move ends.
-        trees = walk_trees(vm, config, [stored_workspace_path(old_path), new_path])
-        with vm_node.locked(with_trees(request, trees)), operation_log(vm.name, "workspace-rehome") as log:
+        # The log closes exactly once, however the move ends.
+        with vm_node.locked(request), operation_log(vm.name, "workspace-rehome") as log:
             require_vm_unchanged(db, vm)
-            require_trees_unchanged(vm, config, trees)
             require_unchanged("workspace", ws_name, workspace_fields(ws), workspace_fields(db.get_workspace(ws_name)))
             sessions = ensure_pids_batch(db.list_sessions(workspace_name=ws_name), db=db, config=config)
             _refuse_unstopped_sessions(db, config, ws_name, sessions)

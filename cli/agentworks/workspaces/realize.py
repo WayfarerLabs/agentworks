@@ -80,13 +80,14 @@ def realize_workspace(
     ``setup_failures`` while the row and setup progress are committed.
 
     Runs under the caller's ``held`` set, which must cover
-    :func:`workspace_create_request` and also locks the target tree; it
+    :func:`workspace_create_request` at the default workspace path; it
     acquires nothing.
     """
     from agentworks.agents.grants import materialize_grant_all_agents, workspace_group
     from agentworks.vms.manager import operation_log
     from agentworks.workspaces.backends.vm import (
         create_vm_workspace,
+        default_workspace_path,
         delete_vm_workspace,
         generate_vscode_workspace,
     )
@@ -130,7 +131,7 @@ def realize_workspace(
     from agentworks.harness_setup.lifecycle import require_prepared_setup
     from agentworks.workspaces.locks import workspace_create_request
 
-    held.require(workspace_create_request(vm.name, name), database_path=db.path)
+    held.require(workspace_create_request(vm.name, name, default_workspace_path(config, name)), database_path=db.path)
     require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_inputs is None else (setup_inputs,))
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the

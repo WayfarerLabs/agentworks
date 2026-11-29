@@ -190,7 +190,7 @@ def test_agent_reinit_sets_the_agent_up_at_the_address_the_gate_admitted(
     assert reached == [NEW_ADDRESS]
 
 
-def test_workspace_create_walks_its_target_at_the_address_the_gate_admitted(
+def test_workspace_create_realizes_the_workspace_at_the_address_the_gate_admitted(
     db: Database,
     make_config,  # noqa: ANN001
     guest: Guest,
@@ -198,7 +198,7 @@ def test_workspace_create_walks_its_target_at_the_address_the_gate_admitted(
 ) -> None:
     seed(db)
     _readdressed_while_the_gate_probes(db, monkeypatch)
-    reached = _record_vm(monkeypatch, "agentworks.workspaces.locks.walk_trees")
+    reached = _record_vm(monkeypatch, "agentworks.workspaces.realize.realize_workspace")
 
     with pytest.raises(_Stop):
         workspace_manager.create_workspace(
@@ -208,7 +208,7 @@ def test_workspace_create_walks_its_target_at_the_address_the_gate_admitted(
     assert reached == [NEW_ADDRESS]
 
 
-def test_session_create_walks_its_new_workspace_at_the_address_the_gate_admitted(
+def test_session_create_realizes_its_new_workspace_at_the_address_the_gate_admitted(
     db: Database,
     make_config,  # noqa: ANN001
     guest: Guest,
@@ -218,7 +218,7 @@ def test_session_create_walks_its_new_workspace_at_the_address_the_gate_admitted
 
     seed(db)
     _readdressed_while_the_gate_probes(db, monkeypatch)
-    reached = _record_vm(monkeypatch, "agentworks.workspaces.locks.walk_trees")
+    reached = _record_vm(monkeypatch, "agentworks.workspaces.realize.realize_workspace")
 
     with pytest.raises(_Stop):
         session_manager.create_session(
