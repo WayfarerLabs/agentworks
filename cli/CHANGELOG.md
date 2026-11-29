@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.20.2](https://github.com/WayfarerLabs/agentworks/compare/v0.20.1...v0.20.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **agents:** grant only what grant-all passes are still due ([b167437](https://github.com/WayfarerLabs/agentworks/commit/b167437daa0fd546c464b410fae098d6f9ea19fd))
+* **agents:** keep the grant row when the grant-all pass's group add fails ([9e0a1fe](https://github.com/WayfarerLabs/agentworks/commit/9e0a1fe789e8a937a1a97589ec2ed1fde0aabc55))
+* **agents:** revert a grant row only while it still records that grant ([103006b](https://github.com/WayfarerLabs/agentworks/commit/103006b37bdc8ab4318c1178ef5ae1ac6dee5316))
+* **agents:** revert only the grant row the grant-all pass inserted ([650eff3](https://github.com/WayfarerLabs/agentworks/commit/650eff349eda3716a18c5e8722f7b8293a484410))
+* **agents:** roll back a grant-all pass's refused grant row ([734a240](https://github.com/WayfarerLabs/agentworks/commit/734a2405f800189969d83955cf18b98915818a08))
+* **agents:** skip a workspace deleted during a grant-all pass ([3420d1c](https://github.com/WayfarerLabs/agentworks/commit/3420d1cceb5b26efc6d617e8eea0c859b1cab2f9))
+* **agents:** tell a missing user from a gone group when joining one ([024f8a9](https://github.com/WayfarerLabs/agentworks/commit/024f8a9b2c6ae93f881c25a7cf9d74ef4780f9a4))
+* **db:** end what a failed standalone write leaves open before a block ([d891b0f](https://github.com/WayfarerLabs/agentworks/commit/d891b0f4afb6a41f2be2c08dc98df75403151928))
+* **db:** take the write lock when a write transaction begins ([716a3ec](https://github.com/WayfarerLabs/agentworks/commit/716a3ec9952857745a5dbafb6f2414dcc3429230))
+* **db:** take the write lock when a write transaction begins ([6928267](https://github.com/WayfarerLabs/agentworks/commit/69282674d07d94626670bab4e5f6a46450570853)), closes [#985](https://github.com/WayfarerLabs/agentworks/issues/985)
+* **native-locks:** bound holder process IDs and sweep exited holders' records ([1c6599a](https://github.com/WayfarerLabs/agentworks/commit/1c6599a43463cba6ac63c37988776b9813759022))
+* **native-locks:** hold the account exclusive for bulk grant and revoke ([419e7fa](https://github.com/WayfarerLabs/agentworks/commit/419e7fac3553a6049be26df6558a0ed8ad2792da))
+* **native-locks:** keep lock paths under Windows' 260-character limit ([58fab38](https://github.com/WayfarerLabs/agentworks/commit/58fab3862ec676ef59b26d5fec318796691e4ab7))
+* **native-locks:** keep lock paths under Windows' 260-character limit ([d37aaae](https://github.com/WayfarerLabs/agentworks/commit/d37aaaee7d23a18f29c0907044a3daf5ceceeb1c)), closes [#986](https://github.com/WayfarerLabs/agentworks/issues/986)
+* **native-locks:** report an unopenable lock file at the one place it fails ([b1c0d3a](https://github.com/WayfarerLabs/agentworks/commit/b1c0d3ae1705f196ea9ba4ab7b43d20c1418d35a)), closes [#986](https://github.com/WayfarerLabs/agentworks/issues/986)
+* **workspaces:** compare the archived directory with / by inode ([267dc0c](https://github.com/WayfarerLabs/agentworks/commit/267dc0c671917b38689df93146f5cf78a88df730))
+* **workspaces:** give the resolved-root refusals a recovery that works ([d30c9ff](https://github.com/WayfarerLabs/agentworks/commit/d30c9ff0ad35192f4c730238ad89d14b3d5d4e7e))
+* **workspaces:** hold the directories a legacy path's lookup climbs out of ([2e039f8](https://github.com/WayfarerLabs/agentworks/commit/2e039f8da0b740733c5dfc26a63efc2042061e8a))
+* **workspaces:** refuse a workspace path the guest resolves to the root ([7c2ba33](https://github.com/WayfarerLabs/agentworks/commit/7c2ba33c4aa4b72bf0c38395eb4dec7af198735a))
+
+
+### Documentation
+
+* **db:** say what a failed standalone write's leftover holds ([8917137](https://github.com/WayfarerLabs/agentworks/commit/891713752a30803babd07791be0d3b073ff49f13))
+* **locks:** describe the root refusal, row-id revert and removal errors ([06081da](https://github.com/WayfarerLabs/agentworks/commit/06081daf3960aead83c0e7c08f35e6e5768446d2))
+* **locks:** describe the simplified lock hierarchy ([2f549be](https://github.com/WayfarerLabs/agentworks/commit/2f549be37eba65830541576e399141392ee7f7a4))
+* **locks:** limit the 0.19 interlock to the changes 0.19 guards ([6914c80](https://github.com/WayfarerLabs/agentworks/commit/6914c80b7e80fb4d3e8c599c7aa12f394468b6f6))
+* **locks:** name 0.19 as the release that locks the whole VM ([d8fbd92](https://github.com/WayfarerLabs/agentworks/commit/d8fbd929a73c4ce06717091c06ae08731daa573a))
+* **locks:** note process_alive's catch and the bulk grant row's lock ([2014c6e](https://github.com/WayfarerLabs/agentworks/commit/2014c6ec67de548a10fd804dd48efa2e2988da02))
+* **locks:** qualify the older-agw exclusion for 0.20.0 and 0.20.1 ([b704a18](https://github.com/WayfarerLabs/agentworks/commit/b704a18c43f124dd04646680fe294f0b80764b33))
+* **locks:** record the round 1 fixes in the design and the reference ([b81497f](https://github.com/WayfarerLabs/agentworks/commit/b81497f4dc7c507116699d9e3baa5d94d83bef4e))
+* **native-locks:** state when the layout and lock-file errors hold ([ec8cd5f](https://github.com/WayfarerLabs/agentworks/commit/ec8cd5f994d69301ed632808bdf0454972a04ea8))
+* **native-locks:** tidy the layout and acquisition docstrings ([2cbbeb8](https://github.com/WayfarerLabs/agentworks/commit/2cbbeb83793f6cfee15999935023ded348f41816))
+* **sessions:** say which membership races a session's lock set admits ([ae4b39b](https://github.com/WayfarerLabs/agentworks/commit/ae4b39bbb0ec7e34bb0959d1facd49bb839968d0))
+
 ## [0.20.1](https://github.com/WayfarerLabs/agentworks/compare/v0.20.0...v0.20.1) (2026-11-28)
 
 This is the first published 0.20 release. 0.20.0 was tagged but never reached PyPI, so every change since 0.19.0 is listed under [0.20.0](https://github.com/WayfarerLabs/agentworks/releases/tag/v0.20.0), including its breaking changes.
