@@ -151,6 +151,7 @@ else:
         """Whether process ``pid`` exists: signal 0 checks without sending, and another user's process refuses it.
 
         A ``pid`` no process can have (one ``os.kill`` cannot take) is gone.
+        Records bound their process IDs already; the catch serves direct callers.
         """
         try:
             os.kill(pid, 0)
