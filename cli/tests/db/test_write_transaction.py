@@ -143,3 +143,39 @@ def test_snapshot_inside_a_transaction_is_read_only_until_it_ends(first: Databas
         first.insert_vm("after", site="local", hostname="after")
 
     assert _vm_names(first) == ["after", "before"]
+
+
+def _fail_standalone_write(database: Database) -> None:
+    """Leave the driver's implicit transaction open, as a refused standalone write does."""
+    with pytest.raises(sqlite3.OperationalError):
+        database.insert_vm("refused", site="local", hostname="refused")
+    assert database._conn.in_transaction
+
+
+def test_snapshot_after_a_failed_standalone_write_ends_its_view(first: Database, second: Database) -> None:
+    writer = first.transaction()
+    writer.__enter__()
+    first.insert_vm("committed", site="local", hostname="committed")
+    _fail_standalone_write(second)
+
+    with second.snapshot():
+        assert _vm_names(second) == []
+        writer.__exit__(None, None, None)
+        assert _vm_names(second) == []
+
+    assert not second._conn.in_transaction
+    assert _vm_names(second) == ["committed"]
+
+
+def test_transaction_after_a_failed_standalone_write_takes_the_write_lock(first: Database, second: Database) -> None:
+    with first.transaction():
+        first.insert_vm("committed", site="local", hostname="committed")
+        _fail_standalone_write(second)
+
+    first._conn.execute("PRAGMA busy_timeout = 0")
+    with second.transaction():
+        assert _vm_names(second) == ["committed"]
+        with pytest.raises(BusyStateError), first.transaction():
+            pass
+        second.insert_vm("second-vm", site="local", hostname="second-vm")
+    assert _vm_names(first) == ["committed", "second-vm"]

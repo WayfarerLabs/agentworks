@@ -907,18 +907,25 @@ def reinit_agent(
                                 f"'{ws_name}' (workspace no longer exists)"
                             )
 
+                    from agentworks.legacy_claude import checkpoint_conversion, legacy_component
+
+                    # Only a stored legacy overlay has a conversion to commit;
+                    # skip the write transaction, and its lock wait, otherwise.
+                    if (
+                        candidate_overlay is not None
+                        and not setup_failures
+                        and original_overlay is not None
+                        and legacy_component(original_overlay) is not None
+                    ):
+                        with db.transaction():
+                            checkpoint_conversion(db, original_overlay, candidate_overlay.payload)
+
                     # Confirm the repair to an operator recovering a truly-gone
                     # user. reconciled counts the grants whose group add ran;
                     # some may have been idempotent no-ops (add_to_workspace_group
                     # cannot report whether membership actually changed), hence
                     # "Reconciled", not "Repaired". Stay silent when there was
                     # nothing to reconcile.
-                    if candidate_overlay is not None and not setup_failures:
-                        from agentworks.legacy_claude import checkpoint_conversion
-
-                        with db.transaction():
-                            checkpoint_conversion(db, original_overlay, candidate_overlay.payload)
-
                     if reconciled:
                         output.info(f"Reconciled {output.count(reconciled, 'workspace grant')}")
                 except KeyboardInterrupt:

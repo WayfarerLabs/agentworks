@@ -215,19 +215,19 @@ class Database:
         from agentworks.db.backup import _is_busy
         from agentworks.errors import BusyStateError
 
+        self._discard_failed_write()
         self._tx_depth = 1
         try:
             with self._conn:
-                if not self._conn.in_transaction:
-                    # A connection context controls commit and rollback but does
-                    # not start a transaction. Only this statement waits for the
-                    # lock: in WAL mode the commit needs no further lock.
-                    try:
-                        self._conn.execute("BEGIN IMMEDIATE")
-                    except sqlite3.OperationalError as error:
-                        if _is_busy(error):
-                            raise BusyStateError() from error
-                        raise
+                # A connection context controls commit and rollback but does
+                # not start a transaction. Only this statement waits for the
+                # lock: in WAL mode the commit needs no further lock.
+                try:
+                    self._conn.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as error:
+                    if _is_busy(error):
+                        raise BusyStateError() from error
+                    raise
                 yield
         finally:
             self._tx_depth = 0
@@ -274,7 +274,9 @@ class Database:
         if self._snapshot_active:
             yield
             return
-        owns_transaction = not self._conn.in_transaction
+        owns_transaction = self._tx_depth == 0
+        if owns_transaction:
+            self._discard_failed_write()
         self._snapshot_active = True
         try:
             self._conn.execute("PRAGMA query_only = ON")
@@ -288,6 +290,18 @@ class Database:
         finally:
             self._snapshot_active = False
             self._conn.execute("PRAGMA query_only = OFF")
+
+    def _discard_failed_write(self) -> None:
+        """Roll back what a standalone write that raised left uncommitted.
+
+        Outside ``transaction()`` and ``snapshot()`` every write method commits
+        before it returns, so the driver's implicit transaction is open there
+        only when a write raised first. Its changes never committed, and the
+        transaction must neither be adopted by the next block nor keep that
+        write's stale read view.
+        """
+        if self._conn.in_transaction:
+            self._conn.rollback()
 
     def _commit_unless_in_tx(self) -> None:
         """Commit pending changes unless inside an explicit transaction()."""
