@@ -205,25 +205,30 @@ for people.
 ```text
 <db dir>/.<db name>.native-locks/              0700, as today
     <sha256(vm)>                               vm lock: unchanged path, one byte
-    <sha256(vm)>.d/                            0700
-        workspace-<sha256(name)>
-        account-<sha256(linux user)>
+    <h(vm)>.d/                                 0700
+        workspace-<h(name)>
+        account-<h(linux user)>
         grant-all
-        grant-<sha256(workspace + "\0" + account)>
-        session-<sha256(name)>
-        console-<sha256(name)>
-        path-<sha256(resolved path)>
+        grant-<h(workspace + "\0" + account)>
+        session-<h(name)>
+        console-<h(name)>
+        path-<h(resolved path)>
         holders/<16 hex>.json                  holder records
 ```
+
+`h(x)` is the first 16 hex characters of `sha256(x)`. That keeps lock paths well within Windows'
+default 260-character limit, and it is safe: a collision only makes two entities contend on one
+file, a spurious refusal, or two VMs share a holders directory, so a refusal may name the other VM's
+holder; never two holders of one entity.
 
 Every lock file is opened as today (`harness_setup/locking.py:55-60`: `a+b`, write one `\0` when
 empty, seek to 0), so each has a stable byte 0 on Windows. Files are created on first use and never
 unlinked, for the reason the current docstring gives (`locking.py:42-43`): unlinking could let two
 processes lock different inodes. So lock files accumulate, one one-byte file per entity name ever
-locked on a VM, and a `vm delete` leaves its `<sha256(vm)>.d/` behind, since another process may
-still hold one of its files open. That is acceptable: the count grows only with the names an
-operator creates, each file is one byte in the operator's own state directory, and correctness would
-cost more than the space saved.
+locked on a VM, and a `vm delete` leaves its `<h(vm)>.d/` behind, since another process may still
+hold one of its files open. That is acceptable: the count grows only with the names an operator
+creates, each file is one byte in the operator's own state directory, and correctness would cost
+more than the space saved.
 
 Names are hashed so any entity name is a safe file name. Two creates of one name on one VM lock the
 same file before the row exists, so the second is refused. Creates of one name on different VMs lock
@@ -291,6 +296,11 @@ because it is the ancestor of everything. So:
   the guards #956 added, also grant, workspace repair and copy's destination) take no lock, so an
   older process running one of them is not excluded from anything a new process does, as it is not
   excluded from anything today; PR 1's guards protect only processes running PR 1 or later.
+
+Releases after 0.20.1 renamed the files below the vm file (#986), so a 0.20.0 or 0.20.1 process and
+a later one meet only at the vm file. Both hold it shared for most commands, so the two can hold the
+same entity below it at once; the upgrade guide tells operators to let 0.20.0 and 0.20.1 commands
+finish before upgrading.
 
 On POSIX this is `flock` on the same inode: the path derivation (`database_path.resolve()`, the
 directory name, `sha256(vm name)`) is kept exactly. On Windows the old code calls
@@ -590,7 +600,7 @@ catches.
 
 ### Format and location
 
-One JSON file per held set, `<sha256(vm)>.d/holders/<16 hex>.json`, mode 0600, its name random:
+One JSON file per held set, `<h(vm)>.d/holders/<16 hex>.json`, mode 0600, its name random:
 
 ```json
 {

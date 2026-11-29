@@ -67,6 +67,8 @@ single guard.
 
 ## Fixes after release
 
+- [x] Lock files use short digests, so lock paths fit under Windows' default 260-character limit,
+      and a lock file that cannot be created reports its path (#986).
 - [x] Write transactions take the write lock up front, so concurrent commands queue on the busy
       timeout instead of failing on a stale snapshot (#985).
 
