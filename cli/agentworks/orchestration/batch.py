@@ -156,13 +156,22 @@ def dispatch[T, W, R](
 
     def interrupt() -> None:
         nonlocal interrupted
-        interrupted = True
-        event.set()
+        while True:
+            try:
+                # Cancellation publication is local and idempotent. A later
+                # interrupt cannot escape a caller's drain/shutdown handler.
+                with interrupts_deferred():
+                    interrupted = True
+                    event.set()
+                return
+            except KeyboardInterrupt:
+                continue
 
     def abort_gate(gate: _SubmissionGate) -> None:
         while True:
             try:
-                gate.abort()
+                with interrupts_deferred():
+                    gate.abort()
                 return
             except KeyboardInterrupt:
                 interrupt()
