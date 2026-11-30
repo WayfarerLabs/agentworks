@@ -266,6 +266,10 @@ installation with checksum validation), and
 **[dotfiles](https://www.datacamp.com/tutorial/dotfiles)** (consistent shell/editor setup for the
 admin user and agents).
 
+Native session harness integrations include **Claude Code**, **Codex**, **Grok Build**, and
+**[Antigravity CLI](docs/guides/antigravity-cli.md)**. Each ships as an explicitly enabled system
+plugin with its own launch, continuation and native setup behavior.
+
 ## Components
 
 The repository contains two operator-facing components:

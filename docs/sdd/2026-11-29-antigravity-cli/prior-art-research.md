@@ -61,10 +61,10 @@ one workspace. Conversation A used `b1b0696f-e5c1-49ec-9220-e1a6f854f478`; B use
 After SIGKILL during a later turn, an independent exact-ID TUI recovered A's remembered synthetic
 marker and completed a working-to-idle transition. The saved response also contained that marker.
 
-A real native child had a separate database and ID. All 30 nonempty callbacks in its parent TUI
-retained the parent ID while child status progressed from running to completed. No child ID appeared
-as the top-level callback ID. UI navigation into a child and native `/new` or `/resume` switching
-were not tested.
+A real native child had a separate database and ID. All 26 nonempty callbacks among 30 in its parent
+TUI retained the parent ID while child status progressed from running to completed. No child ID
+appeared as the top-level callback ID. UI navigation into a child and native `/new` or `/resume`
+switching were not tested.
 
 All four known test databases passed `PRAGMA quick_check`; each `trajectory_meta.cascade_id` matched
 its filename ID. Reads used SQLite URI `mode=ro` with WAL visibility. After process loss, A's

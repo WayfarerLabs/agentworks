@@ -12,9 +12,9 @@ transcript path. Do not install a shared native hook.
 
 The signed-in probe completed an initial prompt, then recovered its remembered synthetic fact after
 process loss using the same native ID. A second conversation in the same workspace had another ID.
-During a real native child run, all 30 nonempty parent title callbacks retained the parent ID; the
-child had a separate saved database. This supports the callback boundary without implementing a
-child classifier from native summary metadata.
+During a real native child run, all 26 nonempty parent title callbacks among 30 callbacks retained
+the parent ID; the child had a separate saved database. This supports the callback boundary without
+implementing a child classifier from native summary metadata.
 
 The callback's advertised transcript path did not match the CLI's actual transcript location.
 Conversation summaries also lagged the exact database after process loss. Neither source decides
@@ -40,6 +40,10 @@ precedence over the cached ID. Missing recording may use the cached ID retained 
 successful observation; malformed or unreadable recording raises rather than falling back. A cached
 ID preserves recovery if a planned resume fails before its first callback. A changed launch home
 requires an explicit fresh launch rather than adopting another account's state.
+
+The new launch initializes a valid versioned record with a null conversation ID before native exec.
+That explicit not-yet-observed state may use the cached ID. Missing fields, invalid UUIDs or
+unreadable content are errors; they are not equivalent to a valid null observation.
 
 After the decision, retain the observed ID for resume, or clear it for a fresh launch, and record
 the prospective run ID. The generated launch wrapper prunes obsolete, recognizable recording files

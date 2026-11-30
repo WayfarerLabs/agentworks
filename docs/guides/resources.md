@@ -373,9 +373,9 @@ spec:
   that integration's config model to merge with the parent: objects and mappings recursively merge
   by key, lists append unequal items and deduplicate equal items, and incoming scalars replace prior
   values. Individual model fields can declare replacement instead, such as the `extra_args` fields
-  on `claude-code`, `codex`, and `grok-build`; the field reference marks these exceptions. A child
-  naming a _different_ integration starts fresh. `env`, `inherits`, and the description merge as
-  usual.
+  on `claude-code`, `codex`, `grok-build`, and `antigravity`; the field reference marks these
+  exceptions. A child naming a _different_ integration starts fresh. `env`, `inherits`, and the
+  description merge as usual.
 - `agw graph show harness-integration/<name>` is the other half: the integration's declared and live
   relationships, rather than the fields it accepts.
 
@@ -638,12 +638,20 @@ overriding a modeled field. It also fails startup for an unknown sandbox profile
 falling back. That release exposes no startup title flag, so Agentworks does not assign a title in
 Grok's own session picker.
 
-`shell` is the built-in default integration; `claude-code`, `codex`, and `grok-build` ship as the
-opt-in `claude`, `codex`, and `grok` system plugins. None of them is the whole set the platform is
-built around. The `harness-integration` kind is extensible: another harness or shell runtime,
-whatever the provider, is added as its own integration with its own config vocabulary. `claude-code`
-above (and its Claude-specific `model` / `permission_mode` fields) is one worked example; the core
-assumes no particular runtime, and a session runs whatever integration its template selects.
+The `antigravity` integration runs Google's standalone `agy` CLI. Its optional configuration keeps
+native model, effort and mode strings open, includes explicit sandbox and permission-bypass
+controls, and provides interpolated `extra_args`. It records the native conversation ID through an
+invocation-only callback and resumes only that conversation. See the
+[Antigravity CLI guide](antigravity-cli.md) for installation, per-user sign-in, configuration,
+recovery and native setup boundaries.
+
+`shell` is the built-in default integration; `claude-code`, `codex`, `grok-build`, and `antigravity`
+ship as the opt-in `claude`, `codex`, `grok`, and `antigravity` system plugins. None of them is the
+whole set the platform is built around. The `harness-integration` kind is extensible: another
+harness or shell runtime, whatever the provider, is added as its own integration with its own config
+vocabulary. `claude-code` above (and its Claude-specific `model` / `permission_mode` fields) is one
+worked example; the core assumes no particular runtime, and a session runs whatever integration its
+template selects.
 
 ## Install-command reruns and optional checks
 
