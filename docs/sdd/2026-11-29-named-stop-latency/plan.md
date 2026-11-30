@@ -27,7 +27,8 @@ real-backend latency conclusion is available yet; the prototype remains unpromot
       failure restoration and unchanged forwarding semantics.
 - [ ] Record actual installed-command base timings and phase attribution on owned resources,
       separating workstation, platform, identity and conditions.
-- [ ] Rebaseline after #936 and #778/#992 land; do not optimize superseded source.
+- [ ] Rebaseline after the expanded #778/#992 work lands; #936's investigation-only disposition does
+      not block this effort. Do not optimize superseded source.
 - [ ] Produce HLA, an observation LLD and research before any capture-to-kill or verification
       change, using the measured dominant cost to select the work.
 - [ ] Independently review the design with project/complexity lanes and a focused correctness pass
@@ -43,6 +44,8 @@ real-backend latency conclusion is available yet; the prototype remains unpromot
       it has earned the maintained-harness contract.
 - [ ] Run required exact-head gates, private lanes, immutable package checks and independent live
       validation before a complete ready handoff.
+- [ ] Resolve the pre-existing accepted-FRD Markdownlint MD018 issue at its wrapped issue-reference
+      line before PR validation, preserving the accepted R1-R6 content.
 - [ ] Apply the operator's published feedback/fix budget only after the standard hour/report gate;
       resolve or escalate every material item honestly.
 - [ ] Audit R1-R6, record the outcome, add the final lockfile, and retire only owned temporary
