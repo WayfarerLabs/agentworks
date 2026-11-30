@@ -333,6 +333,15 @@ passes and one unchanged capability skip requiring npm 11.17.0. No fixture, test
 tool was changed. Full worker typing passed 1,254 files. The official child is now rebased onto
 parent `b1d7ba417`; these focused worker results are not final composed-head gates.
 
+Parent round-2 composition (2026-11-30): the local agent candidate is rebased onto `441215a2d`,
+including the stopped-parent session preflight and explicit spec/restart correction. The 34-commit
+range comparison preserves the agent production/test patches; only SDD hunk context changes around
+the inherited round-2 journal. The earlier `da8faf888` complete local suite recorded 16,545 passes,
+68 exact authorized baseline failures, 89 skips and four existing SDK warnings; its package and
+installed acceptance passed at that historical head. Those results do not substitute for fresh
+composed-head gates. Agent publication still awaits the separate authenticated destination grant; no
+denied push has been retried, and no live or hosted current-head pass is claimed.
+
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
 evidence identifies the actual artifact.
@@ -353,7 +362,7 @@ evidence identifies the actual artifact.
 
 ## Phase 4: handoff and closeout
 
-- [ ] Revalidate the dependent agent branch after adopting corrected parent `8642699a8` before its
+- [ ] Revalidate the dependent agent branch after adopting corrected parent `441215a2d` before its
       final merge-intent handoff. The historical parent report is received; current independent
       acceptance still needs a fresh ready event. Prior agent gates describe their original tested
       head, not this new stack.
