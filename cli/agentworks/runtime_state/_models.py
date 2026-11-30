@@ -27,6 +27,7 @@ if TYPE_CHECKING:
         VMRow,
         VMStatus,
     )
+    from agentworks.errors import NotFoundError
     from agentworks.resources import Registry
     from agentworks.resources.live import LiveResource
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -93,6 +94,7 @@ class RuntimeSelection:
     explicit_vms: frozenset[str] = frozenset()
     expand_consoles: bool = False
     session_routes: tuple[tuple[str, str], ...] = ()
+    unroutable_sessions: tuple[tuple[SessionRow, NotFoundError], ...] = ()
 
 
 @dataclass(kw_only=True)

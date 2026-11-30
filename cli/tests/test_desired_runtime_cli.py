@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import importlib
-import sys
-from types import ModuleType
 from typing import TYPE_CHECKING
 
 import pytest
 from typer.testing import CliRunner
 
+from agentworks import runtime_state
 from agentworks.cli import app
 from agentworks.completions.spec import build_spec
 from agentworks.db import DesiredRuntimeState, SessionMode
@@ -146,13 +145,11 @@ def test_reconcile_forwards_parsed_selection_and_policy_once(
     calls: list[tuple[object, object, dict[str, object]]] = []
     monkeypatch.setattr(command, "get_db", lambda: database)
     monkeypatch.setattr("agentworks.config.load_config", lambda: config)
-    service = ModuleType("agentworks.runtime_state")
 
     def reconcile(actual_db: object, actual_config: object, **kwargs: object) -> None:
         calls.append((actual_db, actual_config, kwargs))
 
-    setattr(service, f"reconcile_{kind}", reconcile)
-    monkeypatch.setitem(sys.modules, "agentworks.runtime_state", service)
+    monkeypatch.setattr(runtime_state, f"reconcile_{kind}", reconcile)
     argv = ["--non-interactive"] if non_interactive else []
     result = CliRunner().invoke(app, [*argv, kind, "reconcile", *arguments])
 

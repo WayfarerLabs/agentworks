@@ -417,21 +417,34 @@ def session_reconcile(
 ) -> None:
     """Apply the stored runtime target for one session or every match with --all."""
     from agentworks.config import load_config
-    from agentworks.runtime_state import reconcile_session
+    from agentworks.errors import ValidationError
+    from agentworks.runtime_state import (
+        SessionReconcileFilters,
+        reconcile_session,
+        validate_session_reconcile_selectors,
+    )
+
+    filters = SessionReconcileFilters(
+        vm_name=parse_csv_filter(vm),
+        workspace_name=parse_csv_filter(workspace),
+        agent_name=parse_csv_filter(agent),
+        harness_integration_name=parse_csv_filter(harness_integration),
+        console_name=parse_csv_filter(console),
+    )
+    try:
+        validate_session_reconcile_selectors(name, all_sessions=all_sessions, admin_only=admin, **filters)
+    except ValidationError as error:
+        raise typer.BadParameter(str(error)) from None
 
     reconcile_session(
         get_db(),
         load_config(),
         name=name,
         all_sessions=all_sessions,
-        vm_name=parse_csv_filter(vm),
-        workspace_name=parse_csv_filter(workspace),
-        agent_name=parse_csv_filter(agent),
-        harness_integration_name=parse_csv_filter(harness_integration),
-        console_name=parse_csv_filter(console),
         admin_only=admin,
         dry_run=dry_run,
         interaction=ordinary_tty_interaction_policy(),
+        **filters,
     )
 
 

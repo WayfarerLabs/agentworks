@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 from agentworks import output
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent
@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 def _reconcile(
     db: Database, config: Config, selection: RuntimeSelection, *, dry_run: bool, interaction: TtyInteractionPolicy
 ) -> None:
-    require_exact_tty_interaction_policy(interaction)
     if dry_run:
         from ._preview import preview_selected
 
@@ -44,7 +43,35 @@ def reconcile_vm(
     interaction: TtyInteractionPolicy,
 ) -> None:
     selection = select_vm_scope(db, name=name, all_vms=all_vms)
+    require_exact_tty_interaction_policy(interaction)
     _reconcile(db, config, selection, dry_run=dry_run, interaction=interaction)
+
+
+class SessionReconcileFilters(TypedDict, total=False):
+    vm_name: str | list[str] | None
+    workspace_name: str | list[str] | None
+    agent_name: str | list[str] | None
+    harness_integration_name: str | list[str] | None
+    console_name: str | list[str] | None
+
+
+def validate_session_reconcile_selectors(
+    name: str | None,
+    *,
+    all_sessions: bool,
+    admin_only: bool,
+    **filters: Unpack[SessionReconcileFilters],
+) -> None:
+    """Reject inconsistent selectors before opening state or loading config."""
+    if (name is not None) == all_sessions:
+        raise ValidationError("select one session name or --all", entity_kind="session")
+    if admin_only and filters.get("agent_name") is not None:
+        raise ValidationError("--admin and --agent are mutually exclusive", entity_kind="session")
+    if name is not None and (admin_only or any(value is not None for value in filters.values())):
+        raise ValidationError(
+            "--vm, --workspace, --agent, --harness-integration, --console, and --admin require --all",
+            entity_kind="session",
+        )
 
 
 def reconcile_session(
@@ -53,53 +80,33 @@ def reconcile_session(
     *,
     name: str | None = None,
     all_sessions: bool = False,
-    vm_name: str | list[str] | None = None,
-    workspace_name: str | list[str] | None = None,
-    agent_name: str | list[str] | None = None,
-    harness_integration_name: str | list[str] | None = None,
-    console_name: str | list[str] | None = None,
     admin_only: bool = False,
     dry_run: bool = False,
     interaction: TtyInteractionPolicy,
+    **filters: Unpack[SessionReconcileFilters],
 ) -> None:
     """Apply each selected session's stored target in one runtime invocation."""
-    if (name is not None) == all_sessions:
-        raise ValidationError("select one session name or --all", entity_kind="session")
-    if admin_only and agent_name is not None:
-        raise ValidationError("--admin and --agent are mutually exclusive", entity_kind="session")
+    validate_session_reconcile_selectors(name, all_sessions=all_sessions, admin_only=admin_only, **filters)
+    require_exact_tty_interaction_policy(interaction)
     if name is not None:
-        if admin_only or any(
-            value is not None for value in (vm_name, workspace_name, agent_name, harness_integration_name, console_name)
-        ):
-            raise ValidationError(
-                "--vm, --workspace, --agent, --harness-integration, --console, and --admin require --all",
-                entity_kind="session",
-            )
         selection = select_session_scope(db, name)
     else:
         from agentworks.sessions.manager import filter_sessions
 
-        sessions = filter_sessions(
-            db,
-            config=config,
-            vm_name=vm_name,
-            workspace_name=workspace_name,
-            agent_name=agent_name,
-            harness_integration_name=harness_integration_name,
-            console_name=console_name,
-            admin_only=admin_only,
-        )
+        sessions = filter_sessions(db, config=config, admin_only=admin_only, **filters)
         if not sessions:
             output.info("No matching sessions to reconcile.")
             return
-        selection = session_selection(db, sessions)
+        selection = session_selection(db, sessions, allow_missing_parents=True)
     _reconcile(db, config, selection, dry_run=dry_run, interaction=interaction)
 
 
 def reconcile_console(
     db: Database, config: Config, *, name: str, dry_run: bool = False, interaction: TtyInteractionPolicy
 ) -> None:
-    _reconcile(db, config, select_console_scope(db, name), dry_run=dry_run, interaction=interaction)
+    selection = select_console_scope(db, name)
+    require_exact_tty_interaction_policy(interaction)
+    _reconcile(db, config, selection, dry_run=dry_run, interaction=interaction)
 
 
 def run_session_batch(
