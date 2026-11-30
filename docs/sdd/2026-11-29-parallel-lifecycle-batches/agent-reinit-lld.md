@@ -45,13 +45,13 @@ Keep concrete agent-owned preparation and execution functions, not a plan interp
    objects belong to the preparing flow, not a transferable worker plan.
 4. **Execute prepared setup** consumes only resolved cached values and that flow's held native set.
    It constructs credential requests/scoped contexts, validates prepared setup, initializes the
-   existing user, applies native setup, replays recorded grants, performs legacy conversion,
-   rebuilds SSH config and preserves existing setup-failure reporting. It does not activate a VM,
-   resolve a source or accept a new declaration.
+   existing user, applies native setup, replays recorded grants, performs legacy conversion and
+   preserves existing setup-failure reporting. It does not activate a VM, resolve a source or accept
+   a new declaration.
 
-The ordinary wrapper owns its Resolver, activation gate and final set just as today, invoking the
-extracted stages. Keep its public signature and ordinary output/recovery behavior. `create_agent`
-and buffered creation are not rerouted through reinit.
+The ordinary wrapper owns its Resolver, activation gate, final set and existing final SSH-config
+refresh, invoking the extracted stages. Keep its public signature and ordinary output/recovery
+behavior. `create_agent` and buffered creation are not rerouted through reinit.
 
 The coordinator's transferable target contains value-free detached snapshots: original incarnation,
 VM route/identity, accepted declaration/layers, immutable native request and required secret names.
@@ -72,6 +72,13 @@ Do not claim duplicated provider gate probes are distinct workload secret reads;
 calls in tests. A prerequisite, secret or activation failure aborts all dispatch, reports all
 selected outcomes and any accepted declaration/provider effects accurately, then closes all
 consumers and values. It does not roll back already accepted intent or completed activation.
+
+After common route preparation and secret completion, refresh the workstation SSH config once before
+dispatch. This is a common prerequisite: failure prevents target dispatch. The rebuild already
+serializes its full-inventory read/write with the established local lock; reinit workers do not
+change alias inputs, so repeating that global operation in every worker adds serialized work without
+a per-target benefit. Keep it outside the cached-value setup executor, not behind a new per-target
+skip-refresh flag. Ordinary one-agent reinit retains its existing final refresh.
 
 An external busy target is a target result, not an unrelated common configuration failure. Retain
 its original selected identity and report it blocked without replacing the target or cancelling
@@ -102,11 +109,17 @@ Construct every setup/credential context from the target-scoped source-disabled 
 keeps its normal incremental checkpoints; recorded grant replay retains `join_workspace_group`'s
 covered/uncovered distinction and does not create a group outside the held snapshot.
 
-Keep the set through terminal identity/declaration/request validation and the worker's final
-persistence. A target succeeds only if setup, required grant replay, SSH-config refresh, log closure
-and terminal validation succeed. This is reinit setup success, not a claim that a harness process is
-running or that every guest artifact receives an independent observation. Freeze sanitized immutable
-outcome metadata before releasing authority; coordinator aggregation cannot reclassify it afterward.
+Keep the set through terminal identity/route/declaration validation and the worker's final
+persistence. Exact freshly rebuilt request equality is required at acquisition, not after grant
+replay: workspace creation may legitimately add a grant while this account is held. Preserve the
+original held request and the established join-only treatment of subsequently discovered uncovered
+grants; do not turn that supported drift into terminal failure.
+
+A target succeeds only if setup, required grant replay, log closure and terminal validation succeed.
+The common SSH-config prerequisite already succeeded before dispatch. This is reinit setup success,
+not a claim that a harness process is running or that every guest artifact receives an independent
+observation. Freeze sanitized immutable outcome metadata before releasing authority; coordinator
+aggregation cannot reclassify it afterward.
 
 ## Cancellation, values and outcomes
 
