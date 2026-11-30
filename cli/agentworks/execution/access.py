@@ -21,7 +21,7 @@ from agentworks import output
 from agentworks.deadline import Deadline
 from agentworks.errors import StateError, ValidationError
 from agentworks.execution import attach as attach_module
-from agentworks.execution import client, envelope, forwarding, pump, ssh_process
+from agentworks.execution import cancellation, client, envelope, forwarding, pump, ssh_process
 from agentworks.execution.agw_launch import DEFAULT_TERM, refusal_status
 from agentworks.execution.attach import Handover
 from agentworks.execution.detached import Detached
@@ -136,6 +136,8 @@ class VMAccess:
                 result = Result(result.completion, _kept(on_stdout), _kept(on_stderr), result.client_log_tail)
                 if self._log is not None:
                     self._log(request, result)
+                if isinstance(result.completion, Unknown):
+                    cancellation.checkpoint()
                 if check and result.require_completed(self.vm_name) != 0:
                     assert isinstance(result.completion, Completed)
                     raise CommandFailed(
@@ -176,6 +178,8 @@ class VMAccess:
         with self._passphrase_hint_on_connection_failure():
             result = self._execute(request, stdin=stdin, on_stdout=deliver(stdout), on_stderr=deliver(stderr))
             completion = result.completion
+            if isinstance(completion, Unknown):
+                cancellation.checkpoint()
             if completion == Unknown(UnknownReason.CONSUMER_LEFT):
                 return SIGPIPE_STATUS
             if isinstance(completion, NotDelivered) and completion.reason is NotDeliveredReason.REFUSED:
@@ -355,6 +359,7 @@ class VMAccess:
         # agent-bound access never yields administrative authority.
         if request.elevated and not isinstance(self.identity, Admin):
             raise PermissionDenied(self.vm_name, self._user)
+        cancellation.checkpoint()
         ssh = client.resolve_ssh()
         nonce = envelope.new_nonce()
         wire = envelope.message(request, nonce=nonce)
@@ -370,6 +375,7 @@ class VMAccess:
                 ssh_process.stage0_command(elevated=request.elevated),
                 client_log=log,
             )
+            cancellation.checkpoint()
             with pump.PipeSession(
                 argv,
                 request=wire,
@@ -380,7 +386,7 @@ class VMAccess:
                 on_stderr=on_stderr,
                 deadline=Deadline.after(request.deadline),
             ) as session:
-                stop = session.pump()
+                stop = session.pump(stop=cancellation.requested)
                 session.end()
             return ssh_process.outcome(session, stop, log)
 

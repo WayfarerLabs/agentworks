@@ -1,0 +1,257 @@
+"""Bounded admission of lifecycle targets using their native request closure.
+
+Admission ordering is not native authority. Domains acquire and recheck their
+own sets. Stop acquires on the coordinator and retains that set through its
+completion acknowledgement; launch and reinit acquire inside the worker.
+"""
+
+from __future__ import annotations
+
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextvars import Context
+from dataclasses import dataclass, field
+from threading import Event
+from time import sleep
+from typing import TYPE_CHECKING, Literal
+
+from agentworks import output
+from agentworks.errors import UserAbort, ValidationError
+from agentworks.execution import cancellation
+from agentworks.native_locks import LockMode, operation_label
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from agentworks.native_locks import LockRequest
+
+
+@dataclass(frozen=True)
+class WorkerOutcome[R]:
+    """Internal execution evidence, not a public or serialized domain result.
+
+    Errors remain data, including worker KeyboardInterrupt and UserAbort.
+    Domains freeze sanitized result metadata before disposing their resources.
+    """
+
+    value: R | None = field(default=None, repr=False)
+    error: BaseException | None = field(default=None, repr=False)
+    started: bool = False
+
+
+@dataclass(frozen=True)
+class CoordinatorError:
+    """A target's coordinator-side failure, separate from remote evidence."""
+
+    index: int
+    phase: Literal["admit", "submit", "complete", "release"]
+    error: BaseException = field(repr=False)
+
+
+@dataclass(frozen=True)
+class BatchResult[R]:
+    """Input-ordered execution evidence after every submitted consumer drained."""
+
+    outcomes: tuple[WorkerOutcome[R], ...]
+    interrupted: bool
+    coordinator_errors: tuple[CoordinatorError, ...]
+
+
+class _SubmissionGate:
+    """A submitted wrapper has no effects until its future has an owner."""
+
+    def __init__(self) -> None:
+        self.ready = Event()
+        self.permitted = False
+
+    def release(self) -> None:
+        self.permitted = True
+        self.ready.set()
+
+    def abort(self) -> None:
+        self.permitted = False
+        self.ready.set()
+
+
+def _conflict(first: LockRequest, second: LockRequest) -> bool:
+    return any(
+        entity in second.modes() and (mode is LockMode.EXCLUSIVE or second.modes()[entity] is LockMode.EXCLUSIVE)
+        for entity, mode in first.modes().items()
+    )
+
+
+def _run[W, R](
+    gate: _SubmissionGate,
+    work: W,
+    execute: Callable[[W], R],
+    event: Event,
+    label: str,
+    presentation: output.Presentation,
+    command: tuple[str, ...],
+) -> WorkerOutcome[R]:
+    def run() -> WorkerOutcome[R]:
+        operation_label.set(command)
+        with cancellation.bind(event), output.target(label, presentation=presentation):
+            cancellation.checkpoint()
+            try:
+                return WorkerOutcome(value=execute(work), started=True)
+            except BaseException as error:
+                return WorkerOutcome(error=error, started=True)
+
+    try:
+        gate.ready.wait()
+        if not gate.permitted:
+            return WorkerOutcome(error=UserAbort("Target was not dispatched."))
+        # Never copy the coordinator's native held sets, Resolver or other
+        # ambient authority. Each submitted flow starts independently.
+        return Context().run(run)
+    except BaseException as error:
+        return WorkerOutcome(error=error)
+
+
+def dispatch[T, W, R](
+    targets: Sequence[T],
+    *,
+    jobs: int,
+    request: Callable[[T], LockRequest],
+    label: Callable[[T], str],
+    on_admit: Callable[[T], W],
+    execute: Callable[[W], R],
+    on_complete: Callable[[T, WorkerOutcome[R]], None] | None = None,
+    on_release: Callable[[T], None] | None = None,
+    cancel: Event | None = None,
+) -> BatchResult[R]:
+    """Attempt every branch unless the coordinator is explicitly interrupted.
+
+    Hooks are fixed for the homogeneous command. ``on_admit`` acquires and
+    rechecks stop authority, returning immutable remote work; launch/reinit
+    return their worker input without acquiring coordinator-owned sets.
+    An admission failure cleans up its own partially acquired resources.
+
+    Completion runs on the coordinator while its slot and request remain
+    reserved. Actual coordinator Ctrl-C retries the same stored outcome, so
+    receipt/CAS and notification callbacks must be idempotent. Completion
+    errors are recorded separately and never replace remote evidence.
+    ``on_release`` follows acknowledgement or finalized completion failure;
+    it must tolerate retry after interrupted local release. Neither hook
+    starts new remote work. Worker exceptions never cancel their peers.
+    """
+    # A service caller can supply the job count directly, outside CLI typing.
+    if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
+        raise ValidationError("jobs must be a positive integer")
+    plans = tuple(targets)
+    requests = tuple(request(target) for target in plans)
+    labels = tuple(label(target) for target in plans)
+    presentation = output.capture_presentation()
+    command = operation_label.get()
+    event = cancel if cancel is not None else Event()
+    pending = list(range(len(plans)))
+    active: dict[Future[WorkerOutcome[R]], int] = {}
+    outcomes: dict[int, WorkerOutcome[R]] = {}
+    errors: list[CoordinatorError] = []
+    interrupted = False
+    wait_failed = False
+
+    def interrupt() -> None:
+        nonlocal interrupted
+        interrupted = True
+        event.set()
+
+    def finish(index: int, outcome: WorkerOutcome[R], *, admitted: bool) -> None:
+        with output.target(labels[index], presentation=presentation), cancellation.shield():
+            while True:
+                try:
+                    if on_complete is not None:
+                        on_complete(plans[index], outcome)
+                    break
+                except KeyboardInterrupt:
+                    interrupt()
+                except BaseException as error:
+                    errors.append(CoordinatorError(index, "complete", error))
+                    break
+            if admitted and on_release is not None:
+                while True:
+                    try:
+                        on_release(plans[index])
+                        break
+                    except KeyboardInterrupt:
+                        interrupt()
+                    except BaseException as error:
+                        errors.append(CoordinatorError(index, "release", error))
+                        break
+        outcomes[index] = outcome
+
+    executor = ThreadPoolExecutor(max_workers=jobs)
+    try:
+        while pending or active:
+            try:
+                if event.is_set():
+                    interrupted = True
+                    while pending:
+                        index = pending[0]
+                        finish(
+                            index, WorkerOutcome(error=UserAbort("Target skipped after cancellation.")), admitted=False
+                        )
+                        pending.remove(index)
+                else:
+                    for index in tuple(pending):
+                        if event.is_set() or len(active) >= jobs:
+                            break
+                        if any(_conflict(requests[index], requests[other]) for other in active.values()):
+                            continue
+                        admitted = False
+                        gate = _SubmissionGate()
+                        mapped = False
+                        phase: Literal["admit", "submit"] = "admit"
+                        try:
+                            pending.remove(index)
+                            work = on_admit(plans[index])
+                            admitted = True
+                            phase = "submit"
+                            future = executor.submit(
+                                _run, gate, work, execute, event, labels[index], presentation, command
+                            )
+                            active[future] = index
+                            mapped = True
+                            gate.release()
+                        except BaseException as error:
+                            # An interrupted submit may have created a future
+                            # without returning it. The denied wrapper cannot
+                            # mutate, and executor shutdown still drains it.
+                            gate.abort()
+                            if isinstance(error, KeyboardInterrupt):
+                                interrupt()
+                            else:
+                                errors.append(CoordinatorError(index, phase, error))
+                            if not mapped:
+                                finish(index, WorkerOutcome(error=error), admitted=admitted)
+                if not active:
+                    continue
+                if wait_failed:
+                    done = {future for future in active if future.done()}
+                    if not done:
+                        sleep(0.01)
+                else:
+                    done, _ = wait(active, timeout=0.1, return_when=FIRST_COMPLETED)
+                for future in sorted(done, key=active.__getitem__):
+                    index = active[future]
+                    # Stored BaseException is data. Never rethrow worker KI
+                    # from Future.result and mistake it for caller Ctrl-C.
+                    worker_error = future.exception()
+                    outcome = WorkerOutcome[R](error=worker_error) if worker_error is not None else future.result()
+                    finish(index, outcome, admitted=True)
+                    del active[future]
+            except KeyboardInterrupt:
+                interrupt()
+            except BaseException as error:
+                # Even a broken wait/report path must drain submitted work.
+                # Fall back to observing futures, without resubmitting effects.
+                errors.extend(CoordinatorError(index, "complete", error) for index in active.values())
+                wait_failed = True
+    finally:
+        while True:
+            try:
+                executor.shutdown(wait=True)
+                break
+            except KeyboardInterrupt:
+                interrupt()
+    return BatchResult(tuple(outcomes[index] for index in range(len(plans))), interrupted, tuple(errors))

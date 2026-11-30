@@ -60,7 +60,9 @@ import sys
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from enum import Enum, auto
+from threading import RLock
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
@@ -446,7 +448,48 @@ class _DefaultHandler:
 # handler. See output-model-lld.md sec 1 for the rationale.
 _level: ContextVar[int] = ContextVar("_output_level", default=0)
 _presentation_suppressed: ContextVar[bool] = ContextVar("_presentation_suppressed", default=False)
+_target: ContextVar[str | None] = ContextVar("_output_target", default=None)
+_emission_lock = RLock()
 _handler: OutputHandler = _DefaultHandler()
+
+
+@dataclass(frozen=True)
+class Presentation:
+    """Presentation state safe to carry into a fresh worker context."""
+
+    level: int
+    suppressed: bool
+
+
+def capture_presentation() -> Presentation:
+    """Capture presentation only, without copying native or secret authority."""
+    return Presentation(_current_level(), presentation_suppressed())
+
+
+@contextmanager
+def target(label: str, *, presentation: Presentation | None = None) -> Iterator[None]:
+    """Attribute this flow's lines without replacing the process-wide handler."""
+    state = presentation or capture_presentation()
+    target_token = _target.set(label)
+    level_token = _level.set(state.level)
+    suppressed_token = _presentation_suppressed.set(state.suppressed)
+    try:
+        yield
+    finally:
+        _presentation_suppressed.reset(suppressed_token)
+        _level.reset(level_token)
+        _target.reset(target_token)
+
+
+def _emit(role: Role, message: str, level: int) -> None:
+    """Serialize one semantic emission, attributing every target-owned line."""
+    label = _target.get()
+    with _emission_lock:
+        if label is None:
+            _handler.emit(role, message, level)
+        else:
+            for line in message.splitlines() or [""]:
+                _handler.emit(role, f"[{label}] {line}", level)
 
 
 def _current_level() -> int:
@@ -472,7 +515,7 @@ def presentation_suppressed() -> bool:
     """Return whether ordinary presentation is suppressed for this request.
 
     The per-flow context preserves nesting semantics. Callers that dispatch
-    work to a thread copy their request context into each worker explicitly.
+    work to a thread carry only its presentation state into a fresh context.
     """
     return _presentation_suppressed.get()
 
@@ -489,7 +532,7 @@ def section(title: str | None = None) -> Iterator[None]:
     """
     level = _current_level()
     if title is not None and not presentation_suppressed():
-        _handler.emit(Role.HEADER, title, level)
+        _emit(Role.HEADER, title, level)
     token = _level.set(level + 1)
     try:
         yield
@@ -565,7 +608,7 @@ def truncate(text: str, width: int) -> str:
 def info(message: str) -> None:
     """Emit a top-level status message."""
     if not presentation_suppressed():
-        _handler.emit(Role.BODY, message, _current_level())
+        _emit(Role.BODY, message, _current_level())
 
 
 def detail(message: str) -> None:
@@ -578,18 +621,18 @@ def detail(message: str) -> None:
     with no header line.
     """
     if not presentation_suppressed():
-        _handler.emit(Role.DETAIL, message, _current_level())
+        _emit(Role.DETAIL, message, _current_level())
 
 
 def warn(message: str) -> None:
     """Emit a non-fatal warning."""
     if not presentation_suppressed():
-        _handler.emit(Role.WARNING, message, _current_level())
+        _emit(Role.WARNING, message, _current_level())
 
 
 def notice(message: str) -> None:
     """Emit a mandatory stderr notice, including during presentation suppression."""
-    _handler.emit(Role.NOTICE, message, _current_level())
+    _emit(Role.NOTICE, message, _current_level())
 
 
 def result(message: str) -> None:
@@ -600,7 +643,7 @@ def result(message: str) -> None:
     sections.
     """
     if not presentation_suppressed():
-        _handler.emit(Role.RESULT, message, 0)
+        _emit(Role.RESULT, message, 0)
 
 
 def error(message: str) -> None:
@@ -612,7 +655,7 @@ def error(message: str) -> None:
     Emitted only from the CLI entry-point catch (``cli/_entry.py``),
     which is the sole ``ERROR``-role site.
     """
-    _handler.emit(Role.ERROR, message, 0)
+    _emit(Role.ERROR, message, 0)
 
 
 def _before_prompt() -> None:
@@ -666,7 +709,37 @@ def progress(label: str, total: int | None = None) -> Progress:
     """Start a tracked operation. Returns a Progress handle."""
     if presentation_suppressed():
         return _SilentProgress()
-    return _handler.progress(label, _current_level(), total)
+    target_label = _target.get()
+    with _emission_lock:
+        if target_label is None:
+            return _handler.progress(label, _current_level(), total)
+        attributed = "\n".join(f"[{target_label}] {line}" for line in label.splitlines() or [""])
+        handle = _handler.progress(attributed, _current_level(), total)
+    return _SynchronizedProgress(handle, target_label)
+
+
+class _SynchronizedProgress:
+    """Keep target progress emissions serialized, including continuation lines."""
+
+    def __init__(self, handle: Progress, label: str) -> None:
+        self._handle = handle
+        self._label = label
+
+    def _message(self, message: str | None) -> str | None:
+        if message is None:
+            return None
+        # The progress handle already owns an attributed label on the first
+        # line. Continuation lines need the same attribution of their own.
+        lines = message.splitlines() or [""]
+        return "\n".join((lines[0], *(f"[{self._label}] {line}" for line in lines[1:])))
+
+    def update(self, current: int | None = None, message: str | None = None) -> None:
+        with _emission_lock:
+            self._handle.update(current, self._message(message))
+
+    def done(self, message: str | None = None) -> None:
+        with _emission_lock:
+            self._handle.done(self._message(message))
 
 
 def set_handler(handler: OutputHandler) -> None:
