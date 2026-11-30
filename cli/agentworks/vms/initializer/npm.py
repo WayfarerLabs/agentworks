@@ -8,11 +8,14 @@ import shlex
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.ssh import SSHError
+from agentworks.execution.requests import Command
+
+from .steps import STEP_FAILURES, warn, warn_step
 
 if TYPE_CHECKING:
-    from agentworks.ssh import SSHLogger
-    from agentworks.transports import Transport
+    from agentworks.execution.access import VMAccess
+
+    from .steps import InitLog
 
 _MIN_NPM_VERSION = (11, 10, 0)
 _AGE_EXCLUDE_VERSION = (11, 17, 0)
@@ -20,12 +23,12 @@ _VERSION = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)")
 
 
 def run_npm_install(
-    target: Transport,
+    access: VMAccess,
     packages: list[str],
     shell: str,
     home: str,
     min_release_age_days: int,
-    logger: SSHLogger | None = None,
+    log: InitLog,
 ) -> None:
     """Install declared registry packages into ``~/.local`` without sudo.
 
@@ -38,32 +41,24 @@ def run_npm_install(
         return
 
     prefix = posixpath.join(home, ".local")
-    if logger is not None:
-        logger.step("Npm packages")
-
-    def warn(message: str) -> None:
-        if logger is not None:
-            logger.warning(message)
-        output.warn(message)
-
-    def login(command: list[str]) -> str:
-        return f"{shlex.quote(shell)} -lc {shlex.quote(shlex.join(command))}"
+    log.step("Npm packages")
 
     for index, package in enumerate(packages, 1):
         # Installing npm itself can replace the executable selected by the next
         # login shell. Verify each invocation before choosing its policy flags.
         try:
-            result = target.run(login(["npm", "--version"]), timeout=30)
-        except SSHError as exc:
-            warn(f"npm packages skipped: install Node.js and npm >= 11.10.0 for this user, then reinit ({exc})")
+            result = access.run(Command((shell, "-lc", shlex.join(["npm", "--version"])), deadline=30), check=True)
+        except STEP_FAILURES as error:
+            warn_step(log, "npm packages skipped: install Node.js and npm >= 11.10.0 for this user, then reinit", error)
             return
 
-        match = _VERSION.fullmatch(result.stdout.strip())
+        match = _VERSION.fullmatch(result.stdout.decode("utf-8", errors="replace").strip())
         version = tuple(int(part) for part in match.groups()) if match is not None else None
         if version is None or version < _MIN_NPM_VERSION:
             warn(
+                log,
                 "npm packages skipped: npm >= 11.10.0 is required to enforce "
-                "npm_min_release_age_days; install a supported Node.js/npm release, then reinit"
+                "npm_min_release_age_days; install a supported Node.js/npm release, then reinit",
             )
             return
 
@@ -83,6 +78,6 @@ def run_npm_install(
 
         output.info(f"Npm package {index}/{len(packages)}: {package}")
         try:
-            target.run(login([*args, "--", package]), timeout=300)
-        except SSHError as exc:
-            warn(f"npm package '{package}' failed: {exc}")
+            access.run(Command((shell, "-lc", shlex.join([*args, "--", package])), deadline=300), check=True)
+        except STEP_FAILURES as error:
+            warn_step(log, f"npm package '{package}' failed", error)
