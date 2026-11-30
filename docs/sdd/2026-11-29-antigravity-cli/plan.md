@@ -14,10 +14,10 @@ Requirements changes return to the operator. Do not equate a clean review with m
 
 ## 1. Acceptance and native proof
 
-- [ ] Publish the draft FRD, HLA, research and plan after the private project/complexity review.
-- [ ] Obtain authenticated acceptance of the FRD and designation of this governing SDD.
+- [x] Publish the draft FRD, HLA, research and plan after the private project/complexity review.
+- [x] Obtain authenticated acceptance of the FRD and designation of this governing SDD.
 - [x] Verify the latest stable upstream executable, installation behavior and flags on Linux.
-- [ ] Prepare isolated OAuth access and obtain operator sign-in without transporting credentials.
+- [x] Prepare isolated OAuth access and obtain operator sign-in without transporting credentials.
 - [ ] Prove native fresh launch, initial-prompt and goal dispatch, saved-state shape, exact resume,
       strict-resume absence/error distinctions, root/subagent identity and concurrent-session
       isolation. Record commands, observed values, version and gaps in a binding LLD.
@@ -53,7 +53,9 @@ with durable exact resume and explicit unsupported-artifact handling.
 - [ ] Record command-surface coverage, workstation/backend, tool versions, measured outcomes and
       gaps. Verify cleanup independently and retain only the explicitly requested operator setup.
 - [ ] Push the complete green head and publish the exact handoff with review/live evidence, then
-      mark ready. Obtain the independent PR-level review and monitor CI and published feedback.
+      mark ready. The operator's integration tester then supplies backend validation using its
+      configured test environment. Obtain the independent PR-level review and monitor CI and
+      published feedback.
 - [ ] Complete or escalate the authorized feedback/fix rounds, respecting the per-PR limit.
 
 ## 4. Live delivery and closeout
@@ -69,7 +71,9 @@ with durable exact resume and explicit unsupported-artifact handling.
 
 ## Published rounds
 
-No PR has been published and no feedback/fix round has started.
+Draft [PR #1005](https://github.com/WayfarerLabs/agentworks/pull/1005) published the reviewed
+`5a005c59d` checkpoint on 2026-11-30. No feedback/fix round has started. The checkpoint label was
+removed when implementation began; the PR remains draft.
 
 ## Evidence and decisions
 
@@ -94,3 +98,12 @@ No PR has been published and no feedback/fix round has started.
   literal MCP placeholders with direct stdio environment inheritance, user/workspace artifact
   discovery and precedence, and visibility despite exact local Git exclusions. These narrow the
   adapter design; they do not complete the account-backed or TUI proof obligations.
+- 2026-11-30: The operator completed Google OAuth directly in the isolated terminal (Agention thread
+  1, message 7). An independent native `agy models` check returned exit 0. No credential content was
+  inspected, copied or logged.
+- 2026-11-30: The operator authorized draft publication (Agention thread 3, message 5), then
+  accepted the unchanged FRD and designated this SDD (message 7). PR #1005 contains the reviewed
+  draft.
+- 2026-11-30: The operator directed the lead to complete available checks and mark the completed PR
+  ready for the integration tester, which owns the configured backend environment (Agention thread
+  2, message 2). Backend acceptance evidence remains required; this changes its handoff sequence.

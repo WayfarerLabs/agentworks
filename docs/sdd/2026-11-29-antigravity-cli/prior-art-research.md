@@ -2,6 +2,8 @@
 
 Owner: effort lead `wf-agw-neon`. Researched 2026-11-29.
 
+Signed-in follow-up: 2026-11-30. Earlier fixture limitations below describe those earlier runs.
+
 ## Findings
 
 The standalone executable is `agy`. Google supplies a user installer and native binaries for Linux,
@@ -50,6 +52,39 @@ Auto mode availability depends on sandbox support, OS, and account. It can fall 
 interactive default; permission bypass is a distinct explicit flag. The adapter should preserve this
 distinction and avoid frozen account/model/mode lists.
 [Execution modes](https://antigravity.google/docs/cli/modes/).
+
+## Signed-in interactive observations
+
+The operator completed Google OAuth directly in the isolated profile. Native `agy models` returned
+exit 0. A bounded CLI `1.5.20` TUI probe then completed initial prompts in two conversations sharing
+one workspace. Conversation A used `b1b0696f-e5c1-49ec-9220-e1a6f854f478`; B used a distinct ID.
+After SIGKILL during a later turn, an independent exact-ID TUI recovered A's remembered synthetic
+marker and completed a working-to-idle transition. The saved response also contained that marker.
+
+A real native child had a separate database and ID. All 30 nonempty callbacks in its parent TUI
+retained the parent ID while child status progressed from running to completed. No child ID appeared
+as the top-level callback ID. UI navigation into a child and native `/new` or `/resume` switching
+were not tested.
+
+All four known test databases passed `PRAGMA quick_check`; each `trajectory_meta.cascade_id` matched
+its filename ID. Reads used SQLite URI `mode=ro` with WAL visibility. After process loss, A's
+summary still reported two steps and idle while its exact database contained four steps. Summary
+status and counts therefore do not decide resumability. Actual CLI transcripts were under
+`~/.gemini/antigravity-cli/brain/`, while callback paths referred to the different
+`~/.gemini/antigravity/brain/` role.
+
+The empty recorder emitted no title events during completed turns or child activity. Startup-only
+synthetic forwarding preserved identical JSON input and native title output; a disabled-original
+case kept recording active with no title output. No actual custom title command was configured.
+Native `/goal` startup dispatch and hard missing-conversation rejection remain unproved. The
+[binding LLD](binding-lld.md) separates observed native behavior from implementation obligations.
+
+The probe stopped model work after observing eight completed generation records plus an interrupted
+attempt. Automatic native follow-ups mean compliance with an eight-backend-request cap cannot be
+claimed. Credit overages were disabled for these runs. No account credentials, codes or unrelated
+history were inspected or copied. All research native processes were reaped; the operator's
+signed-in profile and prepared terminal were retained. Backend Agentworks coverage remains with the
+operator's integration tester after the completed PR is ready.
 
 ## Native protocol fixture observations
 

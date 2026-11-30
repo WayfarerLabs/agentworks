@@ -1,6 +1,6 @@
 # Antigravity CLI integration
 
-Status: Draft for operator acceptance. Owner: operator. Effort lead: `wf-agw-neon`.
+Status: Accepted. Owner: operator. Effort lead: `wf-agw-neon`.
 
 ## Purpose
 
@@ -8,7 +8,8 @@ Run Google's standalone Antigravity CLI as an Agentworks session workload, with 
 setup, durable recovery, and artifact ownership expectations as the existing native harness
 integrations. The operator approved the research plan in Agention thread 1 and authorized shipping
 support through the standard development process with up to three feedback/fix cycles per PR. This
-draft makes the acceptance boundary concrete; implementation begins after acceptance.
+FRD makes the acceptance boundary concrete. The operator accepted it and designated this governing
+SDD in authenticated Agention thread 3, message 7, on 2026-11-30.
 
 ## Requirements
 
@@ -80,5 +81,6 @@ necessary.
 
 ## Operator rulings
 
-No acceptance of this draft has been recorded yet. The approved research plan and implementation
-goal authorize preparation and experiments, not a claim that this document is accepted.
+2026-11-30: The operator accepted this FRD and designated `docs/sdd/2026-11-29-antigravity-cli` as
+governing the implementation in authenticated Agention thread 3, message 7. Requirements R1-R10 and
+the acceptance evidence above are unchanged from the reviewed draft at `5a005c59d`.

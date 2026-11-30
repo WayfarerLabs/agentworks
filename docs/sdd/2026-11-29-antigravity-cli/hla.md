@@ -63,22 +63,22 @@ The integration owns a durable native conversation binding per Agentworks sessio
 actual launch account and native state. It never discovers identity by selecting the latest file or
 conversation. Exact identity and actual resumability are separate observations.
 
-Before implementation, the probe must select and document a binding mechanism in a small LLD.
-Documented native hook payloads report a conversation UUID; the latest CLI also supports
-session-only settings and native UI callbacks that report the active conversation. Prefer a
-supported session-local mechanism that leaves shared configuration intact. A shared hook, if
-necessary, belongs to an explicitly activated setup facet, with guarded ownership and root-versus-
-subagent isolation proven. Do not weaken identity guarantees to accommodate an unproven mechanism.
+The [binding LLD](binding-lld.md) selects invocation-only title callbacks and private per-run
+recording. Signed-in TUI observations proved exact content recovery after process loss and parent
+callback isolation during real child activity. The recorder preserves an existing native title
+command and never writes session overrides into shared preferences. No shared hook is needed.
 
 The API-provider protocol fixture observed exact IDs through a session-only title callback and
 native SQLite conversation files, while advertised transcript paths did not exist. A callback path
-is not itself resumability evidence. Account-backed storage and root-versus-child behavior still
-need observation before the binding LLD is final.
+is not itself resumability evidence. Signed-in observations confirmed exact SQLite state and found
+that the callback transcript path differed from the CLI's actual transcript path. Probe the exact
+database read-only, including WAL state, rather than relying on either transcript path or summaries.
 
 A headless subagent fixture found distinct root/child summary nesting fields, but identical general
 trajectory type/source values and empty parent-reference tables. Do not classify a conversation as
-primary using those general fields. Summary metadata is a candidate defensive check whose fork and
-freshness semantics remain unproven.
+primary using those general fields. The signed-in child had the same summary distinction, but a
+forced process loss also demonstrated stale summary status/counts. The selected mechanism needs no
+summary-based root classifier.
 
 The launch decision obeys all four existing intents. Fresh launches do not replay old startup
 content. Resume launches reapply process controls while preserving native conversation history.
