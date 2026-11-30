@@ -47,8 +47,9 @@ defer explicitly rather than being silently discarded.
 In the headless native fixture, MCP placeholder strings were literal, while stdio processes
 inherited parent environment values. Canonical stdio references forward the variable named by the
 environment key: omit those native assignments to inherit them and retain explicit literals. HTTP
-header references defer until a supported native mechanism is verified. Validation with a signed-in
-Google account remains required; do not replace this boundary with a secret-resolving wrapper.
+header references defer until a supported native mechanism is verified. A signed-in native turn
+using the actual production projection confirmed stdio inheritance and literal preservation. No
+secret-resolving wrapper is needed.
 
 VM artifacts defer to a supported scope. Session artifacts default to explicit terminal deferrals.
 Add a session carrier only when observation proves a supported mechanism and the need earns its

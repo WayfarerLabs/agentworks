@@ -21,7 +21,7 @@ Requirements changes return to the operator. Do not equate a clean review with m
 - [ ] Prove native fresh launch, initial-prompt and goal dispatch, saved-state shape, exact resume,
       strict-resume absence/error distinctions, root/subagent identity and concurrent-session
       isolation. Record commands, observed values, version and gaps in a binding LLD.
-- [ ] Resolve settings, rules/skills/agents/MCP discovery and reference semantics with real native
+- [x] Resolve settings, rules/skills/agents/MCP discovery and reference semantics with real native
       inventory or behavior observations. Separate authenticated and unauthenticated evidence.
 
 Done when the binding design is supported by observed primary-conversation identity and native
@@ -45,7 +45,7 @@ with durable exact resume and explicit unsupported-artifact handling.
 
 - [ ] Run ruff, format, mypy and the coherent affected pytest suites. Run required repository
       file-quality, rulesync-drift, locked-SDD and architecture checks.
-- [ ] Run independent project, complexity and generic correctness/security lanes at one pinned
+- [x] Run independent project, complexity and generic correctness/security lanes at one pinned
       implementation head in isolated worktrees; dispose every material finding.
 - [ ] Drive real Agentworks discovery, enablement, installation, setup, session create, attach,
       process-loss recovery, resume-only, force-new, and teardown on an authorized backend. Exercise
@@ -123,3 +123,13 @@ removed when implementation began; the PR remains draft.
   direction did not explicitly authorize that private-source payload to GitHub. No retry or
   alternate publication route was used. Finish the concrete integrated head and private review
   before requesting publication authorization for that payload.
+- 2026-11-30: All three private review lanes are clean at corrected implementation head `96081d670`.
+  The complete local suite was not clean; all 11 failed/error cases passed after correcting the
+  registry expectation and exercising valid host fixture conditions. The final website Python run
+  passed all 160 tests. See [validation](validation.md) for exact counts, failures, reruns and gaps.
+  Published-head CI remains required before ready handoff; no full-suite green claim is made.
+- 2026-11-30: One final production-validation prompt used the actual recorder and canonical MCP
+  projection at `b29c635ad`. It completed with one generation record, a nonempty production binding
+  and matching saved marker. The local stdio server initialized/listed tools, inherited its named
+  parent canary and retained the literal. This closes the signed-in native MCP/production-recording
+  gaps; actual Agentworks backend/session lifecycle and shipped-build evidence remain pending.

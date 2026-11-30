@@ -86,6 +86,16 @@ history were inspected or copied. All research native processes were reaped; the
 signed-in profile and prepared terminal were retained. Backend Agentworks coverage remains with the
 operator's integration tester after the completed PR is ready.
 
+### Production validation
+
+The later production validation used the actual generated recorder and canonical MCP renderer at
+`b29c635ad`. One fresh signed-in native prompt completed. The production record captured its exact
+native ID; the saved response marker and one generation record confirmed completion, with SQLite
+structural check `ok`. The projected local stdio server initialized/listed tools, inherited the
+named non-secret parent canary, and retained its literal assignment. No MCP tool was invoked. This
+closes the startup-only observation gap without claiming Agentworks VM/backend coverage. See
+[validation](validation.md) for the complete sequence and remaining delivery gates.
+
 ## Native protocol fixture observations
 
 A separate experiment drove the real Linux ARM64 CLI `1.5.20` against a local synthetic Gemini
