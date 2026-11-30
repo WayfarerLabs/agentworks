@@ -106,9 +106,16 @@ after the fixed batch belongs to the next batch.
   path. Native authenticated backend acceptance is an open validation gate, not waived by keyless
   test observations or the earlier signed-in workstation research.
 
-The lead owns design, integration and collateral. Isolated developers own D1 and F1 in separate
-branches. Fixes, private review, fresh full gates, thread closure and a new Ready handoff remain in
-progress. No round has been completed and no merge clearance is claimed.
+The lead owns design, integration and collateral. Isolated developers implemented D1 and F1 in
+separate branches; the integrated code head is `2b8086128`. The combined focused suite passed 186
+tests, full Ruff lint/format passed and full mypy passed 1,227 source files. Independent private
+review, fresh complete gates, thread closure and a new Ready handoff remain in progress. No round
+has been completed and no merge clearance is claimed.
+
+F1's developer-branch push was rejected before execution by automatic approval review for missing
+exact-payload/destination source-export authorization. The commit was integrated locally; D1 was
+handed back locally without a push attempt. The concrete combined publication must satisfy that gate
+as well as the review/check requirements.
 
 References:
 [source review](https://github.com/WayfarerLabs/agentworks/pull/1005#pullrequestreview-6108455115),

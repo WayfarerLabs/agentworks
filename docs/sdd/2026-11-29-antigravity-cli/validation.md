@@ -158,7 +158,36 @@ sign-in route can be used on a prepared retest target; the operator must perform
 
 Round 1 began after the hour boundary with a fixed batch of actual-user discovery, search-only
 ancestor traversal and optional stale-plan bookkeeping. The PR was verified draft before source
-changes. Both corrections and their new evidence are in progress; no corrected-head pass is claimed.
+changes. The local correction results below do not yet constitute complete corrected-head
+validation.
+
+## Round 1 local corrections
+
+F1's original commit `586a97899` integrated as `b51e9aaa4`. Lookup now uses search descriptors,
+retaining readable descriptors for private preparation and pruning. Before the fix, two regression
+cases failed despite direct file/SQLite controls succeeding. After the fix, ten permission cases and
+an 87-case affected selection passed. Those selections overlap and are not a summed total. The
+developer's independent fixture checks measured all twelve inspected ancestors restored to `0700`
+and the known owned fixture trees removed. These are local non-root Linux permission observations,
+not a repeated backend run.
+
+D1's original commit `c3b43a125` integrated as `2b8086128`. It uses confirmed ancestor native
+identities and selected-user access after strict binding validation, before recorder installation.
+Bounded personal policy/catalog observations produce redacted advisory diagnostics without changing
+files, native precedence or ownership. A shared Antigravity-local metadata reader avoids separate
+setup/launch parsers. The developer's focused selection passed 170 tests, including 45 new
+visibility cases, with scoped static checks passing.
+
+At combined code head `2b8086128`, the coherent permission, visibility, setup, binding, catalogue,
+real-manager refusal and guest-diagnostic selection passed 186 tests with exit 0. Full Ruff lint and
+format passed, with 1,265 formatted files; full mypy passed 1,227 source files. These results cover
+the combined code, not a complete non-integration suite or fresh hosted CI. The forthcoming
+bookkeeping changes do not alter Python code.
+
+Automatic approval review rejected the F1 developer-branch push before execution for missing exact
+source-payload/destination authorization. Its local commit remained intact and was integrated
+locally. D1 made no push attempt. No alternate export route was used; combined publication and all
+private/full-head gates remain required before Ready.
 
 ## Remaining delivery gates
 
