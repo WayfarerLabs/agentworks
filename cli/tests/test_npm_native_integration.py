@@ -12,16 +12,21 @@ import shutil
 import subprocess
 import tarfile
 import threading
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import MagicMock
 from urllib.parse import unquote, urlsplit
 
 import pytest
 
-from agentworks.ssh import SSHError, SSHResult
+from agentworks.execution.access import VMAccess
+from agentworks.execution.requests import Command, RunRequest
+from agentworks.execution.results import Completed, Result
 from agentworks.vms.initializer.npm import run_npm_install
+from tests.conftest import seed_vm_trust
+from tests.phase_b_support import StepLog
+from tests.vm_access_support import account_shell, local_vm_access
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "posix", reason="Linux guest npm flow")]
 
@@ -127,19 +132,44 @@ def registry():
         thread.join()
 
 
+@dataclass
+class NativeTarget:
+    """Real request access and observed results for an isolated npm installation."""
+
+    access: VMAccess
+    home: Path
+    npm_version: tuple[int, ...]
+    log: StepLog
+    results: list[tuple[RunRequest, Result]] = field(default_factory=list)
+
+    def install(self, packages: list[str], age: int = 7) -> None:
+        run_npm_install(self.access, packages, "sh", str(self.home), age, self.log)
+
+    def probe(self, argv: list[str]) -> bytes:
+        return self.access.run(Command(("sh", "-lc", shlex.join(argv)), deadline=30), check=True).stdout.strip()
+
+    def installs(self) -> list[Result]:
+        return [
+            result
+            for request, result in self.results
+            if isinstance(request, Command) and shlex.split(request.argv[2])[:2] == ["npm", "install"]
+        ]
+
+
 @pytest.fixture
-def native_target(tmp_path: Path, registry: str):
+def native_target(tmp_path: Path, registry: str, monkeypatch: pytest.MonkeyPatch):
     npm = shutil.which("npm")
     node = shutil.which("node")
     if npm is None or node is None:
         pytest.skip("native npm and Node.js are required")
     version = subprocess.run([npm, "--version"], capture_output=True, text=True, check=True).stdout.strip()
-    if tuple(int(part) for part in version.split(".")) < (11, 10, 0):
+    npm_version = tuple(int(part) for part in version.split("."))
+    if npm_version < (11, 10, 0):
         pytest.skip("minimum release age requires npm >= 11.10.0")
     provisioned = tmp_path / "runtime"
     provisioned.mkdir()
-    # Resolve through any host runtime-manager shim before isolating HOME.
-    # The actual probe then has no runtime-manager executable or configuration.
+    # Resolve host runtime-manager shims and shell wrappers before isolating HOME.
+    # The request then runs the actual CLI without host configuration or shims.
     node_binary = subprocess.run(
         [node, "-p", "process.execPath"], capture_output=True, text=True, check=True
     ).stdout.strip()
@@ -149,6 +179,7 @@ def native_target(tmp_path: Path, registry: str):
             [npm, "root", "--global"], capture_output=True, text=True, check=True
         ).stdout.strip()
         npm_script = Path(global_root) / "npm/bin/npm-cli.js"
+    assert npm_script.is_file(), f"cannot resolve the selected npm CLI: {npm_script}"
     (provisioned / "npm").symlink_to(npm_script)
     (provisioned / "node").symlink_to(node_binary)
     npmrc = tmp_path / ".npmrc"
@@ -157,96 +188,75 @@ def native_target(tmp_path: Path, registry: str):
         f'export PATH={shlex.quote(str(tmp_path / ".local/bin"))}:{shlex.quote(str(provisioned))}:"$PATH"\n'
         f"export NPM_CONFIG_USERCONFIG={shlex.quote(str(npmrc))}\n"
     )
-    child_env = {**os.environ, "HOME": str(tmp_path)}
-    selected_version = subprocess.run(
-        [str(provisioned / "npm"), "--version"],
-        env={**child_env, "PATH": f"{provisioned}:{child_env['PATH']}"},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-    assert selected_version == version
-    target = MagicMock()
-    target.npm_version = tuple(int(part) for part in version.split("."))
-
-    def run(command: str, *, check: bool = True, timeout: int = 60, **kwargs: object) -> SSHResult:
-        result = subprocess.run(
-            ["/bin/sh", "-c", command],
-            cwd=tmp_path,
-            env=child_env,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        if check and result.returncode:
-            raise SSHError(result.stderr)
-        return SSHResult(result.returncode, result.stdout, result.stderr)
-
-    target.run.side_effect = run
+    log = StepLog()
+    results: list[tuple[RunRequest, Result]] = []
+    seed_vm_trust("local")
+    access = local_vm_access(
+        monkeypatch,
+        home=tmp_path,
+        shell=account_shell(tmp_path),
+        log=lambda request, result: results.append((request, result)),
+    )
+    target = NativeTarget(access, tmp_path, npm_version, log, results)
+    # Fail on broken runtime prerequisites before any negative resolver assertion.
+    assert target.probe(["npm", "--version"]) == version.encode()
+    assert target.probe(["npm", "config", "get", "registry"]) == registry.encode()
+    assert target.probe(["node", "-p", "process.execPath"]) == node_binary.encode()
     return target
 
 
-def test_native_npm_filters_direct_and_transitive_releases_and_reinitializes(
-    native_target: MagicMock, tmp_path: Path
-) -> None:
+def test_native_npm_filters_direct_and_transitive_releases_and_reinitializes(native_target: NativeTarget) -> None:
     for _ in range(2):
-        run_npm_install(native_target, ["agw-npm-tool@latest"], "sh", str(tmp_path), 7)
-        installed = native_target.run(f"sh -lc {shlex.quote(str(tmp_path / '.local/bin/agw-npm-probe'))}")
-        assert installed.stdout.strip() == "1.0.0:1.0.0"
+        native_target.install(["agw-npm-tool@latest"])
+        assert native_target.probe([str(native_target.home / ".local/bin/agw-npm-probe")]) == b"1.0.0:1.0.0"
+    assert not native_target.log.has_warnings
 
 
-def test_native_npm_refuses_new_explicit_pin(native_target: MagicMock, tmp_path: Path) -> None:
-    logger = MagicMock()
-    run_npm_install(native_target, ["agw-npm-tool@2.0.0"], "sh", str(tmp_path), 7, logger)
-    logger.warning.assert_called()
-    assert "ETARGET" in logger.warning.call_args.args[0]
-    assert not (tmp_path / ".local/bin/agw-npm-probe").exists()
+def test_native_npm_refuses_new_explicit_pin(native_target: NativeTarget) -> None:
+    native_target.install(["agw-npm-tool@2.0.0"])
+    assert len(native_target.log.warned) == 1
+    [result] = native_target.installs()
+    assert isinstance(result.completion, Completed) and result.completion.status != 0
+    assert b"ETARGET" in result.stderr
+    assert not (native_target.home / ".local/bin/agw-npm-probe").exists()
 
 
-def test_native_npm_zero_age_allows_current_release(native_target: MagicMock, tmp_path: Path) -> None:
-    run_npm_install(native_target, ["agw-npm-tool@2.0.0"], "sh", str(tmp_path), 0)
-    installed = native_target.run(f"sh -lc {shlex.quote(str(tmp_path / '.local/bin/agw-npm-probe'))}")
-    assert installed.stdout.strip() == "2.0.0:2.0.0"
+def test_native_npm_zero_age_allows_current_release(native_target: NativeTarget) -> None:
+    native_target.install(["agw-npm-tool@2.0.0"], age=0)
+    assert native_target.probe([str(native_target.home / ".local/bin/agw-npm-probe")]) == b"2.0.0:2.0.0"
+    assert not native_target.log.has_warnings
 
 
-def test_native_npm_reinit_with_stricter_age_reconciles_existing_install(
-    native_target: MagicMock, tmp_path: Path
-) -> None:
-    run_npm_install(native_target, ["agw-npm-tool@latest"], "sh", str(tmp_path), 0)
-    run_npm_install(native_target, ["agw-npm-tool@latest"], "sh", str(tmp_path), 7)
-    installed = native_target.run(f"sh -lc {shlex.quote(str(tmp_path / '.local/bin/agw-npm-probe'))}")
-    assert installed.stdout.strip() == "1.0.0:1.0.0"
+def test_native_npm_reinit_with_stricter_age_reconciles_existing_install(native_target: NativeTarget) -> None:
+    native_target.install(["agw-npm-tool@latest"], age=0)
+    native_target.install(["agw-npm-tool@latest"])
+    assert native_target.probe([str(native_target.home / ".local/bin/agw-npm-probe")]) == b"1.0.0:1.0.0"
+    assert not native_target.log.has_warnings
 
 
-def test_native_npm_age_limit_overrides_inherited_exclusions(native_target: MagicMock, tmp_path: Path) -> None:
+def test_native_npm_age_limit_overrides_inherited_exclusions(native_target: NativeTarget) -> None:
     if native_target.npm_version < (11, 17, 0):
         pytest.skip("this npm does not support age exclusions")
-    with (tmp_path / ".npmrc").open("a") as stream:
+    with (native_target.home / ".npmrc").open("a") as stream:
         stream.write("min-release-age-exclude[]=*\nbefore=2999-01-01\n")
-    run_npm_install(native_target, ["agw-npm-tool@latest"], "sh", str(tmp_path), 7)
-    installed = native_target.run(f"sh -lc {shlex.quote(str(tmp_path / '.local/bin/agw-npm-probe'))}")
-    assert installed.stdout.strip() == "1.0.0:1.0.0"
+    native_target.install(["agw-npm-tool@latest"])
+    assert native_target.probe([str(native_target.home / ".local/bin/agw-npm-probe")]) == b"1.0.0:1.0.0"
+    assert not native_target.log.has_warnings
 
 
-def test_native_npm_replacement_without_age_support_stops_remaining_installs(
-    native_target: MagicMock, tmp_path: Path
-) -> None:
-    logger = MagicMock()
-    run_npm_install(native_target, ["npm@1.0.0", "agw-npm-tool@latest"], "sh", str(tmp_path), 7, logger)
-    assert native_target.run("sh -lc 'npm --version'").stdout.strip() == "1.0.0"
-    assert not (tmp_path / ".local/bin/agw-npm-probe").exists()
-    logger.warning.assert_called_once()
-    installs = [call for call in native_target.run.call_args_list if " install " in call.args[0]]
-    assert len(installs) == 1
+def test_native_npm_replacement_without_age_support_stops_remaining_installs(native_target: NativeTarget) -> None:
+    native_target.install(["npm@1.0.0", "agw-npm-tool@latest"])
+    assert native_target.probe(["npm", "--version"]) == b"1.0.0"
+    assert not (native_target.home / ".local/bin/agw-npm-probe").exists()
+    assert len(native_target.log.warned) == 1
+    assert len(native_target.installs()) == 1
 
 
-def test_native_npm_rejects_incompatible_node_even_with_user_force_enabled(
-    native_target: MagicMock, tmp_path: Path
-) -> None:
-    with (tmp_path / ".npmrc").open("a") as stream:
+def test_native_npm_rejects_incompatible_node_even_with_user_force_enabled(native_target: NativeTarget) -> None:
+    with (native_target.home / ".npmrc").open("a") as stream:
         stream.write("force=true\nengine-strict=false\n")
-    logger = MagicMock()
-    run_npm_install(native_target, ["agw-npm-incompatible@1.0.0"], "sh", str(tmp_path), 7, logger)
-    logger.warning.assert_called_once()
-    assert "EBADENGINE" in logger.warning.call_args.args[0]
-    assert not (tmp_path / ".local/lib/node_modules/agw-npm-incompatible").exists()
+    native_target.install(["agw-npm-incompatible@1.0.0"])
+    assert len(native_target.log.warned) == 1
+    [result] = native_target.installs()
+    assert b"EBADENGINE" in result.stderr
+    assert not (native_target.home / ".local/lib/node_modules/agw-npm-incompatible").exists()
