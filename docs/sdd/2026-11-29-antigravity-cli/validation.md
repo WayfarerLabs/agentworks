@@ -79,8 +79,9 @@ and projection. The helper recorded `0907cbad-8093-4e17-822e-05fbbc403b4e`; an i
 observer saw working-to-idle, the saved response contained the synthetic marker, its exact database
 had one generation record, and its structural check passed. The stdio child initialized/listed
 tools, inherited the named parent canary and retained the configured literal. No MCP tool was
-invoked. These two native implementation gaps are closed; real Agentworks backend coverage remains
-pending. Native `/goal` startup and UI navigation into other conversations remain unverified.
+invoked. These two native implementation gaps are closed. These observations alone do not establish
+Agentworks backend coverage; the later independent report is recorded below. Native `/goal` startup
+and UI navigation into other conversations remain unverified.
 
 No credentials, OAuth codes or unrelated account history were inspected or copied. The model
 research recorded eight completed generations plus an interrupted attempt; it does not establish
@@ -101,9 +102,8 @@ resolve the prior full-suite gate without changing the record of the failed cons
 
 The final freshness check found `main` had advanced to `0d9aa2fe8`, including native npm
 initialization and batch session reconciliation. Merge `3600beef7` integrated it without conflicts.
-The Antigravity production files are unchanged, but the refreshed head still requires supplemental
-private review and its own complete green CI before Ready. No implementation feedback/fix round has
-started.
+The Antigravity production files were unchanged. The refreshed head required supplemental private
+review and its own complete green CI before Ready; that later result is recorded below.
 
 At the refreshed head, the affected Antigravity, native npm/profile initialization and batch session
 reconciliation suites reported 212 passed and one skipped locally. CI run `46373030777` then
@@ -111,10 +111,60 @@ reported a file-quality failure: Prettier required line wrapping in this record 
 plan. Markdownlint and cspell passed. The lead corrected that documentation formatting before
 another published-head run; the failed CI result is retained rather than claimed green.
 
+## First Ready handoff and independent validation
+
+At `b0c0a17833a5e463d01cc63da742771c3308840a`, all three private lanes were clean and
+[CI `46373498630`](https://github.com/WayfarerLabs/agentworks/actions/runs/46373498630) passed all
+ten jobs. Linux Python 3.12/3.13/3.14 each reported 16,469 passed and 273 skipped; Windows Python
+3.13 reported 685 passed and 23 skipped. Full mypy checked 1,223 source files. The PR became Ready
+at 2026-11-30 07:36:25 UTC. The remote head and `main` were verified unchanged before handoff.
+
+The
+[fresh independent source review](https://github.com/WayfarerLabs/agentworks/pull/1005#pullrequestreview-6108455115)
+found a missing actual-user discovery check. The production probe in an entirely in-memory
+filesystem rejected a personal CLI-priority skill collision for user setup but not for workspace
+setup. Follow-up cases similarly omitted personal manifest exclusions for workspace skills, rules
+and agents, with rejecting local-policy and user-scope controls. Native selection consequences
+follow documented precedence/exclusion semantics; these were source/fixture observations, not new
+native execution.
+
+The
+[terminal integration-test report](https://github.com/WayfarerLabs/agentworks/pull/1005#issuecomment-7272821273)
+tested this exact candidate and server merge `a29df1216d4c7650c143624f43c962d68ddd564e`. Its wheel
+SHA-256 was `b8356f4c091b7cb6d666dc05bf3fd8cc4a7c3e58182f9889cf78d9f637332e76`. Linux workstation
+coverage used a real remote Lima Debian 13 guest for bundled admin/agent installation, setup,
+settings/artifact/MCP inspection, native TUI identities, refusal paths and targeted
+restart/force-new behavior. macOS 27.2 arm64 and Windows Server 2025 covered installed-client
+discovery/schema/argv behavior and labelled synthetic native-state cases; they did not establish
+guest lifecycle coverage.
+
+The tester found an Important permission regression. The installed helper passed with `/home` mode
+`0755`, failed with valid search-only `0711`, then passed after restoration. Unelevated native
+version/history and absolute SQLite controls passed at `0711`. Real session creation failed in 19.16
+seconds, its row rolled back and three existing session PIDs stayed unchanged. Source inspection
+confirmed that the recorder and strict probe share the directory-read requirement.
+
+The tester's local focused run initially reported 2,030 passed, 21 failed and five skipped. A
+75-case rerun under a readable short fixture path passed; that rerun did not clear the permission
+regression. Full gate evidence remained the exact-tree hosted CI. The report preserves those exits,
+workstation/backend limits, package comparisons and independent cleanup checks. All tester lanes
+were closed; the guest, disposable runtime, processes and temporary client files were independently
+checked removed, and pre-existing resources were preserved.
+
+Authenticated backend conversation/resume acceptance was not established: no Gemini key was supplied
+and the test project's Vertex path was unavailable. No cloud service or IAM changes were made. The
+earlier signed-in native-workstation observations remain separate. The accepted per-user Google
+sign-in route can be used on a prepared retest target; the operator must perform sign-in directly.
+
+Round 1 began after the hour boundary with a fixed batch of actual-user discovery, search-only
+ancestor traversal and optional stale-plan bookkeeping. The PR was verified draft before source
+changes. Both corrections and their new evidence are in progress; no corrected-head pass is claimed.
+
 ## Remaining delivery gates
 
-Obtain complete green CI at the refreshed head before ready handoff, then the operator's integration
-tester supplies real backend setup/session, process-loss recovery, isolation, force-new, MCP and
-cleanup evidence. Complete the independent PR-level review and authorized feedback rounds. After
-merge, verify the intended shipped build in the selected operator environment before closing and
-locking this SDD.
+Complete round 1, the required private lanes and complete green corrected-head CI before a new Ready
+handoff. Retest the corrections and obtain authenticated backend conversation/resume acceptance.
+Finish the authorized feedback rounds and obtain the final merge/release disposition. A feature
+merge alone does not publish the PyPI CLI: verify the actual containing release and installed
+artifact, then drive a new native launch in the selected environment before closing and locking this
+SDD.

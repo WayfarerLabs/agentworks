@@ -44,6 +44,16 @@ use a small documented native metadata projection. MCP translation uses the nati
 shape and only supported transports and reference semantics. Unsupported metadata or transports
 defer explicitly rather than being silently discarded.
 
+Round 1 corrects the actual-user discovery boundary. Workspace setup runs as admin and cannot
+establish every future launch user's personal policy. Before installing recorder support or
+replacing runtime, a new native launch checks confirmed ancestor registrations through its selected
+user access. Existing native identities and package roots identify the registrations even when
+handled ancestor inputs are absent from the session inputs. Bounded metadata inspection diagnoses
+CLI-priority skill shadowing, personal manifest exclusions and policy it cannot verify. Diagnostics
+use the existing redaction path, preserve native precedence and unrelated files, and do not create
+new ownership, artifact carriers or shared context fields. Strict binding validation still precedes
+this advisory check.
+
 In the headless native fixture, MCP placeholder strings were literal, while stdio processes
 inherited parent environment values. Canonical stdio references forward the variable named by the
 environment key: omit those native assignments to inherit them and retain explicit literals. HTTP
@@ -68,6 +78,11 @@ The [binding LLD](binding-lld.md) selects invocation-only title callbacks and pr
 recording. Signed-in TUI observations proved exact content recovery after process loss and parent
 callback isolation during real child activity. The recorder preserves an existing native title
 command and never writes session overrides into shared preferences. No shared hook is needed.
+
+The shared recorder/probe walker must support search-only ancestors without following symbolic
+links. Traversal access and readable owned-directory access are separate needs: preparation and
+pruning retain descriptors suitable for permission changes and enumeration. Round 1 corrects the
+overly broad directory-read requirement without changing binding format or refusal semantics.
 
 The API-provider protocol fixture observed exact IDs through a session-only title callback and
 native SQLite conversation files, while advertised transcript paths did not exist. A callback path

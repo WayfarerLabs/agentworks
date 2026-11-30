@@ -144,7 +144,11 @@ use native Markdown definitions and accept `native_options.antigravity` fields `
 `mainAgent`, `subagent`, and `commandExecutionPolicy`. Native string choices remain open.
 Unsupported metadata, discovery policy or placements defer explicitly. Native manifest exclusions
 and higher-priority catalogs can prevent registration; writing a file alone does not prove effective
-discovery. Inspect reported deferrals before assuming an artifact is available. Complex external or
+discovery. Inspect reported deferrals before assuming an artifact is available. Workspace setup
+cannot establish every future account's personal discovery policy. When Agentworks starts a new
+native process, it also checks confirmed ancestor registrations against that launch user's
+CLI-priority skill roots and personal discovery manifests. It reports shadowing, exclusions or
+visibility it cannot verify, preserving native precedence and existing files. Complex external or
 inherited discovery manifests are not resolved by this adapter.
 
 Stdio MCP environment references forward only their namesake parent variable by native inheritance;

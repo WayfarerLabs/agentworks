@@ -43,7 +43,7 @@ with durable exact resume and explicit unsupported-artifact handling.
 
 ## 3. Validation and handoff
 
-- [ ] Run ruff, format, mypy and the coherent affected pytest suites. Run required repository
+- [x] Run ruff, format, mypy and the coherent affected pytest suites. Run required repository
       file-quality, rulesync-drift, locked-SDD and architecture checks.
 - [x] Run independent project, complexity and generic correctness/security lanes at one pinned
       implementation head in isolated worktrees; dispose every material finding.
@@ -52,11 +52,15 @@ with durable exact resume and explicit unsupported-artifact handling.
       existing integrations as far as credentials permit and inspect native outputs.
 - [ ] Record command-surface coverage, workstation/backend, tool versions, measured outcomes and
       gaps. Verify cleanup independently and retain only the explicitly requested operator setup.
-- [ ] Push the complete green head and publish the exact handoff with review/live evidence, then
+- [x] Push the complete green head and publish the exact handoff with review/live evidence, then
       mark ready. The operator's integration tester then supplies backend validation using its
       configured test environment. Obtain the independent PR-level review and monitor CI and
       published feedback.
 - [ ] Complete or escalate the authorized feedback/fix rounds, respecting the per-PR limit.
+
+Completed gate/review/handoff milestones above describe the first implementation handoff at
+`b0c0a1783`. Every corrected head still needs its own required private lanes, complete green gates
+and exact Ready handoff. Backend authenticated acceptance remains open.
 
 ## 4. Live delivery and closeout
 
@@ -72,14 +76,46 @@ with durable exact resume and explicit unsupported-artifact handling.
 ## Published rounds
 
 Draft [PR #1005](https://github.com/WayfarerLabs/agentworks/pull/1005) published the reviewed
-`5a005c59d` checkpoint on 2026-11-30. No feedback/fix round has started. The checkpoint label was
-removed when implementation began; the PR remains draft.
+`5a005c59d` checkpoint on 2026-11-30. Its checkpoint label was removed when implementation began.
 
 The complete implementation at `59c7f8f66` was published after authenticated terminal authorization
 on 2026-11-30. CI run `46371321060` passed all ten jobs. Before Ready, the freshness check found
-`main` had advanced to `0d9aa2fe8`; merge `3600beef7` integrated it without conflicts. Supplemental
-private review and complete CI at the refreshed head remain required. This is still preparation for
-the first implementation handoff, not a published feedback/fix round.
+`main` had advanced to `0d9aa2fe8`; merge `3600beef7` integrated it without conflicts. The refreshed
+head's first file-quality run failed on two SDD files; their formatting was corrected.
+
+The first implementation handoff was `b0c0a17833a5e463d01cc63da742771c3308840a`, Ready at 2026-11-30
+07:36:25 UTC. All three exact-head private lanes were clean and CI `46373498630` passed all ten
+jobs. The independent PR-level source review and terminal integration-test report then identified
+the corrections below. Copilot's quota failure is not a completed code review.
+
+### Round 1 of 3: active
+
+The hour interval ended at 2026-11-30 08:36:25 UTC. The full current batch was captured after that
+boundary, and the PR was verified draft at unchanged `b0c0a1783` before source changes. The
+operator's authenticated standing allowance authorizes the in-scope corrections. Feedback arriving
+after the fixed batch belongs to the next batch.
+
+- **D1, accepted:** diagnose actual-user visibility of confirmed ancestor artifacts, including
+  CLI-priority skill roots and personal manifest exclusions for skills, rules and agents. Preserve
+  native precedence, unrelated files and existing core context contracts.
+- **F1, accepted:** support search-only ancestors in the shared recorder/probe walker while
+  retaining no-follow protection and readable descriptors for owned-directory operations.
+- **M1, accepted optional:** refresh the stale draft/review/CI narrative in this plan during the
+  same artifact update.
+- **Not a correction:** the custom-home hypothesis did not establish a supported failing account
+  path. Native authenticated backend acceptance is an open validation gate, not waived by keyless
+  test observations or the earlier signed-in workstation research.
+
+The lead owns design, integration and collateral. Isolated developers own D1 and F1 in separate
+branches. Fixes, private review, fresh full gates, thread closure and a new Ready handoff remain in
+progress. No round has been completed and no merge clearance is claimed.
+
+References:
+[source review](https://github.com/WayfarerLabs/agentworks/pull/1005#pullrequestreview-6108455115),
+[discovery addendum](https://github.com/WayfarerLabs/agentworks/pull/1005#discussion_r4736463147),
+[tester report](https://github.com/WayfarerLabs/agentworks/pull/1005#issuecomment-7272821273),
+[critical reading](https://github.com/WayfarerLabs/agentworks/pull/1005#issuecomment-7272886600),
+[fixed batch](https://github.com/WayfarerLabs/agentworks/pull/1005#issuecomment-7273160030).
 
 ## Evidence and decisions
 
