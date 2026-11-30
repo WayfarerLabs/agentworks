@@ -104,9 +104,9 @@ concrete architecture that delivers the full operator surface.
       and `8311c73b8`, 2026-11-30).
 - [x] Update completions, CLI/service names, guides and permanent architecture alongside their
       implementation (`88f5426aa`, `299f77542` and `cfff93cdb`, 2026-11-30).
-- [ ] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
+- [x] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
       checks and separate Linux/Windows real-backend validation.
-- [ ] Through the normal independent handoff, compare the preserved base and candidate with basic
+- [x] Through the normal independent handoff, compare the preserved base and candidate with basic
       matched serial/parallel samples; record state, sample counts and any dominant shared wait. Use
       that evidence to confirm the conservative default, not to build a tuning framework.
 
@@ -157,9 +157,9 @@ corrected-head coverage.
       provider/guest work and terminal success.
 - [x] Preserve frozen statuses/reasons/logs across worker/native/DB/coordinator cleanup and late
       reporter exit, without allowing late success-coded control to hide known failures.
-- [ ] Re-run three pinned private review lanes, complete exact-head gates, artifact provenance and
+- [x] Re-run three pinned private review lanes, complete exact-head gates, artifact provenance and
       installed-command checks before a new ready handoff.
-- [ ] Receive the new normal independent final assessment; carry the historical observations and
+- [x] Receive the new normal independent final assessment; carry the historical observations and
       coverage gaps into its validation focus without claiming a cause or erasing failed evidence.
 
 Private round-1 source checkpoint (2026-11-30): all three pinned review lanes clear `b4bd01b93`. The
@@ -294,7 +294,7 @@ as fresh executions.
       reference and permanent execution/secret documentation.
 - [x] Run required exact-head gates, private lanes, package provenance checks and installed-CLI
       acceptance before marking the PR ready with its complete signed handoff.
-- [ ] Receive and critically read the normal ready-triggered separate live/Windows report and basic
+- [x] Receive and critically read the normal ready-triggered separate live/Windows report and basic
       matched timing before final acceptance; preserve actual gaps and apply authorized feedback
       rounds rather than treating the ready transition as a live pass.
 
@@ -381,11 +381,26 @@ draft after both the hour and terminal-report gates, updates this owned evidence
 changing product code, then re-hands off for the remaining normal Windows lane. No surrogate tester
 or inventory request.
 
-- [ ] Complete the required Windows-workstation installed/native-lock agent validation, retaining
+- [x] Complete the required Windows-workstation installed/native-lock agent validation, retaining
       existing Linux evidence at its actual head and every fixture/platform qualification.
-- [ ] Re-run bound private review and applicable exact-head gates for this evidence-only update,
+- [x] Re-run bound private review and applicable exact-head gates for this evidence-only update,
       then publish the complete followup with a new ready event.
-- [ ] Receive the followup assessment and finish the shared-SDD evidence audit before locking.
+- [x] Receive the followup assessment and finish the shared-SDD evidence audit before locking.
+
+The evidence-only `e97bc255a` followup passed all ten fresh hosted jobs and its bound private
+project/complexity lanes, then returned ready at 17:38:26 UTC. Its independently built wheel is
+byte-identical to `72a6504be`. The terminal report at 19:04:29 UTC recommends MERGE_AS_IS, with a
+fresh full unit invocation exiting 0 (16,948 passed/147 skipped) and actual Windows Server/NTFS,
+PowerShell 5.1/7.7 and Python 3.12.16 execution against Proxmox 8.4.21. Real native account
+contention, independent peer progress and 7.993 seconds of two-agent setup overlap close the R8
+Windows gap. The Windows fixture's initial missing PATHEXT failure and corrected unchanged-code run
+remain explicit; other platform/workstation cells are not implied passes.
+
+The [final evidence audit](acceptance-audit.md) records the operative R1-R8 and dated rulings,
+observed timings, exact source/artifact/gate provenance, preserved failures and cancellation limits,
+cleanup and permanent homes. The lead accepts this measured coverage without requiring another
+product-code fix. The hour and terminal-report gates both elapsed before documentation closeout
+cycle 2/3 began. No accepted requirement or product payload changes in that closeout.
 
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
@@ -407,19 +422,26 @@ evidence identifies the actual artifact.
 
 ## Phase 4: handoff and closeout
 
-- [ ] Revalidate the dependent agent branch after adopting corrected parent `441215a2d` before its
+- [x] Revalidate the dependent agent branch after adopting corrected parent `441215a2d` before its
       final merge-intent handoff. The historical parent report is received; current independent
       acceptance still needs a fresh ready event. Prior agent gates describe their original tested
       head, not this new stack.
-- [ ] Critically read each published review and independent integration report; batch authorized
+- [x] Critically read each published review and independent integration report; batch authorized
       fixes only after the wait/report gate, preserving scope.
-- [ ] Re-run the bound private lanes and exact-head validation after each changed handoff, and
+- [x] Re-run the bound private lanes and exact-head validation after each changed handoff, and
       resolve only threads with nothing still owed.
-- [ ] Audit every R1-R8 requirement against actual current evidence and track any unresolved issue
+- [x] Audit every R1-R8 requirement against actual current evidence and track any unresolved issue
       rather than calling partial implementation complete.
-- [ ] Promote surviving contracts into permanent homes and add an honest lockfile in the final
+- [x] Promote surviving contracts into permanent homes and add an honest lockfile in the final
       implementation PR with no premature completion boxes.
-- [ ] Confirm every PR is pushed, CI-green, conflict-free, complete and ready to merge in the agreed
-      order; preserve the operator's merge authority.
-- [ ] Retire only this session's temporary runtimes/worktrees, retain scoped receipts and artifact,
-      and settle Agention matters that are actually over.
+- [x] Confirm the completed implementation handoffs at session `441215a2d` and agent `e97bc255a` are
+      pushed, CI-green, conflict-free and independently MERGE_AS_IS against their stated bases;
+      preserve bottom-up landing and the operator's merge authority.
+- [x] Retire completed disposable local fixtures after independent process/socket checks; retain
+      receipts, wheels and active source/review worktrees while this session's remaining goal runs.
+      Keep Agention matters actionable for the pending merges, #936 investigation and #777 followup.
+
+The checkboxes record completed implementation/acceptance milestones at their stated heads, not
+future validation results. Final documentation closeout still follows the normal bound private
+review, exact-state gates and signed ready handoff before it is offered to merge. That delivery does
+not require another product feature or alter the accepted evidence audit. No self-merge.
