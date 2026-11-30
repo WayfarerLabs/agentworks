@@ -164,22 +164,51 @@ def _ensure_agentworks_files_sourced(files: Files, log: InitLog, *, home: str, s
         _ensure_fragment_sourced(files, log, home=home, shell=shell, fragment=fragment)
 
 
-def profile_fragment(path_additions: list[str], identity_env: Mapping[str, str] | None = None) -> str:
-    """The content of ``~/.agentworks-profile.sh``: the umask, identity exports, then one PATH export per entry.
+_PATH_PREPEND_FUNCTION = """\
+_agentworks_prepend_path() {
+    _agw_path_dir=$1
+    _agw_path_remaining=$PATH
+    _agw_path_kept=
+    _agw_path_separator=
+    while :; do
+        case "$_agw_path_remaining" in
+            *:*)
+                _agw_path_field=${_agw_path_remaining%%:*}
+                _agw_path_remaining=${_agw_path_remaining#*:}
+                _agw_path_more=1
+                ;;
+            *)
+                _agw_path_field=$_agw_path_remaining
+                _agw_path_more=
+                ;;
+        esac
+        if [ "$_agw_path_field" != "$_agw_path_dir" ]; then
+            _agw_path_kept=$_agw_path_kept$_agw_path_separator$_agw_path_field
+            _agw_path_separator=:
+        fi
+        [ -n "$_agw_path_more" ] || break
+    done
+    if [ -n "$_agw_path_separator" ]; then
+        PATH=$_agw_path_dir:$_agw_path_kept
+    else
+        PATH=$_agw_path_dir
+    fi
+    export PATH
+}
+"""
 
-    A leading ``~`` in an entry becomes ``$HOME``. Each export prepends, so
+
+def profile_fragment(path_additions: list[str], identity_env: Mapping[str, str] | None = None) -> str:
+    """The content of ``~/.agentworks-profile.sh``: the umask, identity exports, then PATH additions.
+
+    A leading ``~`` in an entry becomes ``$HOME``. Each addition prepends, so
     of an entry listed twice only the last is kept, which keeps its lookup
     precedence when commands contribute interleaved entries such as A, B, A.
-    An unexported PID guard applies it once through chained startup files,
-    while a child shell still reads its own current profile.
+    Each directory is removed from PATH before being prepended, so repeated
+    sources restore precedence after other startup files change PATH. All
+    unrelated fields, including empty fields and duplicates, stay intact.
     """
-    # Startup files can source each other and retain older source statements.
-    # Keep the guard local to this shell so children load their own profile.
-    lines = [
-        "# Managed by agentworks -- do not edit",
-        'if [ "${_AGENTWORKS_PROFILE_PID:-}" = "$$" ]; then return; fi',
-        "_AGENTWORKS_PROFILE_PID=$$",
-    ]
+    lines = ["# Managed by agentworks -- do not edit"]
     # Cross-account isolation of a home is enforced by its 0750 mode and its
     # private primary group (the "Admin home permissions" step and agent
     # create): once other accounts cannot search the home, files inside it
@@ -201,7 +230,13 @@ def profile_fragment(path_additions: list[str], identity_env: Mapping[str, str] 
     expanded = [p.replace("~", "$HOME", 1) if p.startswith("~") else p for p in path_additions]
     unique = list(dict.fromkeys(reversed(expanded)))
     unique.reverse()
-    lines.extend(f'export PATH="{p}:$PATH"' for p in unique)
+    if unique:
+        lines.append(_PATH_PREPEND_FUNCTION.rstrip("\n"))
+        lines.extend(f'_agentworks_prepend_path "{p}"' for p in unique)
+        lines.append("unset -f _agentworks_prepend_path")
+        lines.append(
+            "unset _agw_path_dir _agw_path_remaining _agw_path_kept _agw_path_separator _agw_path_field _agw_path_more"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -219,8 +254,8 @@ def _write_agentworks_profile(
     Writes ``~/.agentworks-profile.sh`` (:func:`profile_fragment`), 0644, as
     the account ``files`` acts as: per-user static identity exports (e.g.
     ``AGENTWORKS_AGENT`` for agent users) followed by PATH exports. Sourced
-    from the files :func:`source_files` names, so it runs once per login
-    shell and is inherited by child processes.
+    from the files :func:`source_files` names; repeated sourcing restores
+    declared PATH precedence without duplicating its directories.
 
     System-wide identity vars (VM / VM_HOST / PLATFORM) live in
     ``/etc/profile.d/agentworks-identity.sh``, written by

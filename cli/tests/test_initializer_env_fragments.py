@@ -289,3 +289,60 @@ def test_a_linked_bash_login_file_with_only_a_profile_comment_is_not_written_thr
     assert target.read_text() == content
     assert str(rc) not in guest.writes()
     assert len(guest.log.warned) == 1
+
+
+@pytest.mark.parametrize("shell", ["sh", "dash", "bash", "zsh"])
+@pytest.mark.parametrize(
+    "directory,path,expected",
+    [
+        (
+            "/managed",
+            ":/managed:/keep::/keep:/managed-suffix:/managed:",
+            "/managed::/keep::/keep:/managed-suffix:",
+        ),
+        (
+            "/space dir/[x]*",
+            "/space dir/[x]*:/keep space/*:/keep space/*:/space dir/[x]*/child:",
+            "/space dir/[x]*:/keep space/*:/keep space/*:/space dir/[x]*/child:",
+        ),
+        ("/managed", "/managed:/managed", "/managed"),
+        ("/managed", "", "/managed:"),
+        ("/managed", "::", "/managed:::"),
+        (None, "/keep::/keep:", "/keep::/keep:"),
+        ("/ends\n\n", ":/ends\n\n:/tail\n:", "/ends\n\n::/tail\n:"),
+    ],
+)
+def test_repeated_path_application_preserves_unrelated_fields_and_shell_state(
+    home: Path, shell: str, directory: str | None, path: str, expected: str
+) -> None:
+    executable = shutil.which(shell)
+    if executable is None:
+        pytest.skip(f"{shell} is unavailable")
+    guest = StepGuest()
+    _write_agentworks_profile(
+        guest.files,
+        [] if directory is None else [directory],
+        guest.log,
+        home=str(home),
+        shell="bash",
+        identity_env={"AGENTWORKS_AGENT": "dev"},
+    )
+    script = """\
+PATH=$INITIAL_PATH
+IFS='|*'
+set -fu
+before_ifs=$IFS
+before_flags=$-
+. "$HOME/.agentworks-profile.sh"
+AGENTWORKS_AGENT=changed
+. "$HOME/.agentworks-profile.sh"
+[ "$IFS" = "$before_ifs" ] && [ "$-" = "$before_flags" ] && [ "$AGENTWORKS_AGENT" = dev ] || exit 1
+printf '%s' "$PATH"
+"""
+    result = subprocess.run(
+        [executable, "-c", script],
+        env={"HOME": str(home), "INITIAL_PATH": path, "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+    )
+    assert result.stdout == expected.encode()

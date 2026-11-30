@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from agentworks.capabilities.vm_platform.skel import BASHRC
 from agentworks.vms.initializer.shell_env import _ensure_agentworks_files_sourced, _write_agentworks_profile
 from tests.phase_b_support import StepGuest, requires_file_program
 
@@ -111,3 +112,65 @@ def test_child_login_and_new_process_load_current_profile(tmp_path: Path, local_
             check=True,
         )
         assert result.stdout.split(":").count(path) == 1
+
+
+# Debian's stock /etc/skel/.profile, including its post-bashrc PATH changes.
+DEBIAN_PROFILE = """\
+# ~/.profile: executed by the command interpreter for login shells.
+# This file is not read by bash(1), if ~/.bash_profile or ~/.bash_login
+# exists.
+# see /usr/share/doc/bash/examples/startup-files for examples.
+# the files are located in the bash-doc package.
+
+# the default umask is set in /etc/profile; for setting the umask
+# for ssh logins, install and configure the libpam-umask package.
+#umask 022
+
+# if running bash
+if [ -n "$BASH_VERSION" ]; then
+    # include .bashrc if it exists
+    if [ -f "$HOME/.bashrc" ]; then
+	. "$HOME/.bashrc"
+    fi
+fi
+
+# set PATH so it includes user's private bin if it exists
+if [ -d "$HOME/bin" ] ; then
+    PATH="$HOME/bin:$PATH"
+fi
+
+# set PATH so it includes user's private bin if it exists
+if [ -d "$HOME/.local/bin" ] ; then
+    PATH="$HOME/.local/bin:$PATH"
+fi
+"""
+
+
+@pytest.mark.parametrize("flags", ["-lc", "-lic"])
+@pytest.mark.parametrize("repeat", [False, True])
+def test_stock_debian_login_preserves_custom_tool_precedence(
+    tmp_path: Path, local_target: StepGuest, flags: str, repeat: bool
+) -> None:
+    for relative, winner in ((".local/bin", "npm"), ("custom/bin", "custom")):
+        directory = tmp_path / relative
+        directory.mkdir(parents=True)
+        tool = directory / "agw-precedence-probe"
+        tool.write_text(f"#!/bin/sh\nprintf '%s\\n' {winner}\n")
+        tool.chmod(0o755)
+    (tmp_path / ".profile").write_text(DEBIAN_PROFILE)
+    (tmp_path / ".bashrc").write_text(BASHRC)
+    (tmp_path / ".agentworks-rc.sh").write_text(":\n")
+    _write_profile(local_target, tmp_path, ["~/.local/bin", "~/custom/bin"])
+    command = '. "$HOME/.profile"; . "$HOME/.profile"; ' if repeat else ""
+    command += 'agw-precedence-probe; printf "%s" "$PATH"'
+    result = subprocess.run(
+        ["bash", flags, command],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "TERM": "dumb"},
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    winner, path = result.stdout.split("\n", 1)
+    assert winner == "custom"
+    assert path.split(":").count(str(tmp_path / ".local/bin")) == 1
+    assert path.split(":").count(str(tmp_path / "custom/bin")) == 1
