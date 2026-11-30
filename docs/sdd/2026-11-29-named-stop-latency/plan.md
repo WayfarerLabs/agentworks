@@ -54,3 +54,31 @@ One PR on `perf/named-session-stop`, initially a draft checkpoint only when its 
 Do not publish an empty performance claim or a lockfile with measurement-only work still
 outstanding. If evidence supports no optimization, obtain an operator ruling on that measured
 outcome instead of redefining done.
+
+## Parallel measurement preparation: 2026-11-30
+
+A read-only source refresh at batch candidate `165ff1b22`, compared with preserved main `782cdd79d`,
+confirms that ordinary `session stop NAME` still takes its existing single-name service path. The
+new explicit `--jobs 1 NAME` path is a batch operation, not an ordinary-command timing control: its
+preparation, request deadlines and receipt reconciliation differ. Do not use the batch's serial
+sample to stand in for an ordinary named stop measurement.
+
+For the narrow complete, healthy dedicated-runtime case (running parent, matching incarnation, no
+repair/fallback, first post-kill probe finds the stored PID absent), the source prediction remains
+14 admin or 15 agent guest dispatches, plus two provider-status invocations. The extra agent call is
+direct-user verification. Stable fingerprint capture still performs five ordered reads. Ordinary
+teardown requests remain unbounded individually; the polling grace does not bound a blocking call.
+The ordinary service path also lacks the batch's immediate phase/heartbeat reporting. These are
+source facts, not measured requests, latency, Windows behavior or an accepted optimization.
+
+The private instrumented run needs fixed-label coverage for provider preparation/status, the secret
+barrier/native acquisition, initial observation/direct-user verification, socket/fingerprint/kill/
+absence/cleanup, receipt CAS and final observations. Distinguish attempted `VMAccess.run` from
+actually reaching the pipe transport. Existing operation-log request/result objects must not be used
+as the measurement carrier: never record source, stdin, environment, values or arbitrary
+diagnostics. Unmodified installed-command controls stay separate.
+
+Analysis and preparation are permitted in parallel under the accepted FRD. This refresh does not
+complete the unchecked final-stack rebaseline or live measurement tasks, move implementation ahead
+of evidence, or change a native safety contract. No performance PR or improvement claim follows from
+these source counts alone.
