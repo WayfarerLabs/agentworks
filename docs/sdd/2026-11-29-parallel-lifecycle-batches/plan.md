@@ -11,6 +11,7 @@ Source/design work proceeds in parallel. No existing effort's locked or owned ar
 - [Architecture](hla.md).
 - [Execution and ownership LLD](execution-lld.md).
 - [GCP power-wait LLD](provider-power-wait-lld.md).
+- [Selected declaration freshness response](declaration-freshness-lld.md).
 - [Research](prior-art-research.md).
 - [Transition](migration-strategy.md).
 
@@ -122,13 +123,41 @@ The `deb9834d0` non-editable wheel passed all 555 source/wheel/installation payl
 operation log. These results establish that artifact's local behavior, not a later head, healthy
 runtime execution, Windows coverage or latency. Its first scratch acceptance attempt omitted config
 initialization and correctly refused; the corrected harness explicitly initializes an isolated
-config and disposable key pair. Both raw observations are retained. Implementation disposition of
-the #996 baseline remains an explicit operator question; the earlier exception covered only the
-design checkpoint.
+config and disposable key pair. Both raw observations are retained. At that checkpoint, disposition
+of the #996 implementation baseline remained an operator question, answered by the later ruling
+recorded below.
 
 Definition of done: all three session commands deliver the same explicit batch contract, without
 regressions to resume, force-new, intent, identity, teardown or single-name behavior. No hidden
 nested concurrency exceeds the requested cap.
+
+### Historical handoff and first fix round
+
+Session head `994799401` completed all hosted CI and three private source reviews. Its full local
+selection recorded 16,059 passed, 68 failed and 88 skipped; exact failed IDs matched issue #996. The
+operator accepted that narrow implementation exception in Agention thread 3, message 43, not an
+unqualified local-green claim. The non-editable wheel passed 555 payload comparisons and 27 local
+installed cases. The ready handoff was 2026-11-30 at 02:34:35 UTC.
+
+Four later source findings returned #1001 to draft unchanged: selected declaration freshness and
+three frozen-result cleanup/reporting boundaries. They are not observed live leaks. The operator
+required waiting for the independent report (thread 3, message 63). That terminal report was posted
+at 04:48:35 UTC, ending on return to draft. The lead's subsequent pending-report updates were wrong.
+On reading the report, both it and the hour gate are satisfied; authorized fix round 1/3 is active.
+
+The historical Linux/remote-Lima and Windows-Server/WSL observations remain useful at their own
+head, not final clearance. Preserve the unreproduced session-disappearance observation, cancelled
+admin/mixed replay and base timing, GCP bootstrap-before-power gap, initial website focus failure
+and missing operation-log bodies. None establishes a new product fix or corrected-head coverage.
+
+- [ ] Adopt the selected declaration response with coherent inputs and structural held checks before
+      provider/guest work and terminal success.
+- [ ] Preserve frozen statuses/reasons/logs across worker/native/DB/coordinator cleanup and late
+      reporter exit, without allowing late success-coded control to hide known failures.
+- [ ] Re-run three pinned private review lanes, complete exact-head gates, artifact provenance and
+      installed-command checks before a new ready handoff.
+- [ ] Receive the new normal independent final assessment; carry the historical observations and
+      coverage gaps into its validation focus without claiming a cause or erasing failed evidence.
 
 ## Phase 3: complete batch agent reinit
 
