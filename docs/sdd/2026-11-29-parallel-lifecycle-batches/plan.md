@@ -400,7 +400,10 @@ The [final evidence audit](acceptance-audit.md) records the operative R1-R8 and 
 observed timings, exact source/artifact/gate provenance, preserved failures and cancellation limits,
 cleanup and permanent homes. The lead accepts this measured coverage without requiring another
 product-code fix. The hour and terminal-report gates both elapsed before documentation closeout
-cycle 2/3 began. No accepted requirement or product payload changes in that closeout.
+cycle 2/3 began. No accepted requirement or executable code changes in that closeout. A stale
+permanent stop-orchestration paragraph was corrected during private review; because its README is
+packaged, final artifact proof must measure the documentation delta rather than assume whole-wheel
+identity with e97.
 
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
