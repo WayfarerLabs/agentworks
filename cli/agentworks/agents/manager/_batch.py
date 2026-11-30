@@ -125,13 +125,14 @@ def reinit_agents(
         return
     from ._reinit_batch import run_agent_batch
 
-    run_agent_batch(
-        db,
-        config,
-        selected,
-        jobs=jobs or 4,
-        yes=yes,
-        update_template=update_template,
-        spec=spec,
-        interaction=interaction,
-    )
+    with output.batch_selection(f"agent:{row.name}" for row in selected):
+        run_agent_batch(
+            db,
+            config,
+            selected,
+            jobs=jobs or 4,
+            yes=yes,
+            update_template=update_template,
+            spec=spec,
+            interaction=interaction,
+        )

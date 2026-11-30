@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks import instance_specs, output
 from agentworks.agents import initializer, manager
 from agentworks.agents.locks import agent_reinit_request
 from agentworks.agents.manager import _reinit_batch
@@ -18,7 +19,7 @@ from agentworks.agents.manager._reinit_worker import execute_agent
 from agentworks.db import Database
 from agentworks.errors import StateError, UserAbort
 from agentworks.native_locks import native_locks, probe_locks
-from agentworks.orchestration import progress
+from agentworks.orchestration import progress, readiness
 from agentworks.orchestration.batch import CoordinatorError
 from agentworks.orchestration.batch import dispatch as real_dispatch
 from agentworks.secrets.resolver import Resolver
@@ -129,7 +130,7 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
             result = replace(
                 result,
                 coordinator_errors=(
-                    CoordinatorError(0, coordinator_phase, OSError("coordinator git-canary provider-canary")),
+                    CoordinatorError(0, coordinator_phase, OSError("callback-sentinel git-canary provider-canary")),
                 ),
             )
         returned.append(result)
@@ -210,6 +211,12 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     assert all(
         "git-canary" not in message and "provider-canary" not in message for _, _, message in captured_output.lines
     )
+    diagnostics = [line for line in captured_output.emissions if "callback-sentinel" in line.message]
+    if coordinator_phase is not None:
+        [diagnostic] = diagnostics
+        assert diagnostic.target == output.Target(1, 2, "agent:first") and diagnostic.batch
+    else:
+        assert not diagnostics
     assert caught.value.__context__ is None and caught.value.__cause__ is None
     if case.startswith("exit-"):
         assert isinstance(caught.value, SystemExit)
@@ -239,3 +246,43 @@ def test_unreturned_dispatch_failure_is_not_replaced_with_invented_results(db, c
         manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert caught.value is fault and len(returned) == 1
     assert sorted(attempted) == ["first", "second"] and not outcomes
+
+
+def test_agent_preflight_result_and_deferred_overlay_use_the_selected_target(
+    db, config, fleet, monkeypatch, captured_output
+):
+    preflight, render = readiness.preflight_all, instance_specs.render_overlay_outcome
+    paths = []
+
+    def checked(*args, **kwargs):
+        output.info("check-sentinel")
+        return preflight(*args, **kwargs)
+
+    def overlay(outcome):
+        output.info("overlay-sentinel")
+        render(outcome)
+
+    def apply(*args, **kwargs):
+        log = kwargs["logger"]
+        paths.append(log.path)
+        log.step("oplog-sentinel")
+        output.info("worker-sentinel")
+
+    monkeypatch.setattr(readiness, "preflight_all", checked)
+    monkeypatch.setattr(instance_specs, "render_overlay_outcome", overlay)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, spec='{"shell":"zsh"}', interaction=REFUSE)
+
+    emissions = captured_output.emissions
+    [check] = [line for line in emissions if line.message == "check-sentinel"]
+    [worker] = [line for line in emissions if line.message == "worker-sentinel"]
+    results = [line for line in emissions if line.role is output.Role.RESULT]
+    [deferred] = [line for line in emissions if line.message == "overlay-sentinel"]
+    assert results
+    ordered = [check, worker, *results, deferred]
+    assert all(line.target == output.Target(1, 1, "agent:first") and line.batch for line in ordered)
+    positions = [emissions.index(line) for line in ordered]
+    assert positions == sorted(positions)
+    [path] = paths
+    raw_log = path.read_text()
+    assert "oplog-sentinel" in raw_log and "[1/1 agent:first]" not in raw_log and "\x1b" not in raw_log

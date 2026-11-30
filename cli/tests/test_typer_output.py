@@ -26,7 +26,7 @@ import typer
 
 from agentworks import output
 from agentworks.cli._typer_output import TyperHandler
-from agentworks.output import Role, StatusStyle
+from agentworks.output import Role, StatusStyle, Target
 
 # Strip SGR color escapes so a rendered line can be compared against its
 # byte-plain form (mirrors tests/test_session_agent_filter.py:_plain).
@@ -110,6 +110,119 @@ def test_body_role_is_never_colored_on_a_tty(
     out = capsys.readouterr().out
     assert out == "Creating workspace\n"
     assert _ANSI_RE.search(out) is None
+
+
+@pytest.mark.parametrize("total", [10, 100])
+@pytest.mark.parametrize("handler", [output._DefaultHandler, TyperHandler])
+def test_only_the_selected_ordinal_is_padded_and_every_text_line_leads_with_its_prefix(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], total: int, handler: type
+) -> None:
+    monkeypatch.setattr(output, "_handler", handler())
+    labels = ["agent:short", "agent:considerably-longer", *(f"agent:item-{i}" for i in range(3, total + 1))]
+    with output.batch_selection(labels):
+        with output.target_output(labels[0]), output.section("section-sentinel"):
+            output.info("first-line\n\nsecond-line")
+        with output.target_output(labels[1]):
+            output.info("third-line")
+        with output.target_output(labels[-1]):
+            output.result("last-line")
+
+    prefix = f"[{(' ' if total == 10 else '  ')}1/{total} agent:short]"
+    second = f"[{(' ' if total == 10 else '  ')}2/{total} agent:considerably-longer]"
+    assert capsys.readouterr().out.splitlines() == [
+        "",
+        f"{prefix} === section-sentinel ===",
+        f"{prefix}   first-line",
+        "",
+        f"{prefix}   second-line",
+        f"{second} third-line",
+        f"[{total}/{total} {labels[-1]}] last-line",
+    ]
+
+
+@pytest.mark.parametrize("stdout_tty, stderr_tty", [(True, True), (True, False), (False, True)])
+@pytest.mark.parametrize("no_color", [False, True])
+def test_target_foreground_resets_before_independent_role_styling_on_its_destination(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stdout_tty: bool,
+    stderr_tty: bool,
+    no_color: bool,
+) -> None:
+    if no_color:
+        monkeypatch.setenv("NO_COLOR", "")
+    else:
+        monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: stdout_tty)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: stderr_tty)
+    monkeypatch.setattr(sys.modules[typer.echo.__module__], "resolve_color_default", lambda color=None: True)
+    handler = TyperHandler()
+    target = Target(2, 10, "agent:sentinel")
+    peer = Target(1, 10, "agent:peer")
+    handler.emit(Role.BODY, "body-sentinel", 0, target=target, batch=True)
+    handler.emit(Role.BODY, "peer-sentinel", 0, target=peer, batch=True)
+    handler.emit(Role.WARNING, "same-body", 1, target=target, batch=True)
+    handler.emit(Role.ERROR, "control-sentinel", 0, batch=True)
+    handler.emit(Role.WARNING, "same-body", 1)
+    stdout, stderr = capsys.readouterr()
+    body, other = stdout.splitlines()
+    warning, control, ordinary = stderr.splitlines()
+    assert _plain(body) == f"{target.prefix} body-sentinel"
+    assert _plain(other) == f"{peer.prefix} peer-sentinel"
+    assert _plain(warning) == f"{target.prefix} {_plain(ordinary)}"
+    assert control.endswith("control-sentinel") and not _ANSI_RE.search(control)
+
+    color_prefix = rf"(\x1b\[3[0-7]m){re.escape(target.prefix)}\x1b\[0m "
+    first = re.fullmatch(color_prefix + "body-sentinel", body)
+    if stdout_tty and not no_color:
+        assert first is not None
+        assert not other.startswith(first[1])
+    else:
+        assert not _ANSI_RE.search(stdout)
+    if stderr_tty and not no_color:
+        match = re.fullmatch(color_prefix + re.escape(ordinary), warning)
+        assert match is not None and _ANSI_RE.search(ordinary)
+        if stdout_tty:
+            assert first is not None and match[1] == first[1]
+    else:
+        assert not _ANSI_RE.search(stderr)
+
+
+def test_entrypoint_renders_batch_failure_without_color_then_resets_for_the_next_command(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentworks import cli
+    from agentworks.cli._entry import main
+    from agentworks.errors import StateError
+
+    _tty(monkeypatch)
+    monkeypatch.setattr(output, "_handler", output.get_handler())
+
+    def batch_app(**kwargs: bool) -> None:
+        with output.batch_selection(["session:sentinel"]), output.target_output("session:sentinel"):
+            output.result("receipt-sentinel")
+            raise StateError("batch-error-sentinel")
+
+    monkeypatch.setattr(cli, "app", batch_app)
+    with pytest.raises(SystemExit) as batch_exit:
+        main()
+    assert batch_exit.value.code == 1
+    first = capsys.readouterr()
+    assert _plain(first.out) == "[1/1 session:sentinel] receipt-sentinel\n"
+    assert first.err.endswith("batch-error-sentinel\n") and not _ANSI_RE.search(first.err)
+    assert "session:sentinel" not in first.err
+
+    def ordinary_app(**kwargs: bool) -> None:
+        output.result("ordinary-result-sentinel")
+        raise StateError("ordinary-error-sentinel")
+
+    monkeypatch.setattr(cli, "app", ordinary_app)
+    with pytest.raises(SystemExit) as ordinary_exit:
+        main()
+    assert ordinary_exit.value.code == 1
+    second = capsys.readouterr()
+    assert _plain(second.out) == "ordinary-result-sentinel\n" and _ANSI_RE.search(second.out)
+    assert _plain(second.err).endswith("ordinary-error-sentinel\n") and _ANSI_RE.search(second.err)
 
 
 # --- style_status: token styling (the STATUS role's realized form) -------

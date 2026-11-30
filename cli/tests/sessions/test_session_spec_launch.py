@@ -8,6 +8,7 @@ from dataclasses import replace
 
 import pytest
 
+from agentworks import instance_specs, output
 from agentworks.db import Database, DesiredRuntimeState, SessionStatus, VersionedPayload, VMStatus
 from agentworks.db.instance_state import JsonObject
 from agentworks.errors import AgentworksError, StateError, UserAbort
@@ -70,6 +71,38 @@ def test_omitted_spec_retains_stored_layer(db, make_config, runtime):
     prior = db.instance_state.get_desired_overlay("session", "work")
     manager.start_session(db, make_config(), name="work", interaction=REFUSE)
     assert db.instance_state.get_desired_overlay("session", "work") == prior
+
+
+def test_explicit_job_spec_attributes_pre_batch_observation_and_deferred_overlay(
+    db, make_config, runtime, monkeypatch, captured_output
+):
+    _seed(db)
+    observe, render = manager.observe_session_statuses, instance_specs.render_overlay_outcome
+
+    def observed(rows, **kwargs):
+        output.warn("observe-sentinel")
+        return observe(rows, **kwargs)
+
+    def overlay(outcome):
+        output.info("overlay-sentinel")
+        render(outcome)
+
+    monkeypatch.setattr(manager, "observe_session_statuses", observed)
+    monkeypatch.setattr(instance_specs, "render_overlay_outcome", overlay)
+    manager.restart_sessions(
+        db, make_config(), names=["work"], jobs=1, spec='{"env":{"NEW":"after"}}', yes=True, interaction=REFUSE
+    )
+    assert _value(db) == {"env": {"NEW": {"value": "after"}}}
+    emissions = captured_output.emissions
+    [overlay_line] = [line for line in emissions if line.message == "overlay-sentinel"]
+    results = [line for line in emissions if line.role is output.Role.RESULT]
+    observations = [line for line in emissions if line.message == "observe-sentinel"]
+    assert len(observations) >= 2 and results
+    assert all(
+        line.target == output.Target(1, 1, "session:work") and line.batch
+        for line in (observations[0], overlay_line, *results)
+    )
+    assert emissions.index(overlay_line) > max(map(emissions.index, results))
 
 
 @pytest.mark.parametrize(

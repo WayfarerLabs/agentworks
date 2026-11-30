@@ -545,12 +545,13 @@ def observe_session_statuses(
         except NotFoundError:
             # Guard-free readers can race a normal workspace or VM deletion.
             continue
-        try:
-            server = resolve_session_tmux_server(db, s)
-        except StateError as exc:
-            # Never probed: a row the owner rule refuses stays UNKNOWN.
-            output.warn(f"Session status is unavailable: {exc}.")
-            continue
+        with output.target_output(f"session:{s.name}"):
+            try:
+                server = resolve_session_tmux_server(db, s)
+            except StateError as exc:
+                # Never probed: a row the owner rule refuses stays UNKNOWN.
+                output.warn(f"Session status is unavailable: {exc}.")
+                continue
         if ws.vm_name in unavailable_vms:
             continue
         if ws.vm_name not in vm_admins:
@@ -568,17 +569,18 @@ def observe_session_statuses(
                 )
                 unavailable_vms.add(ws.vm_name)
                 continue
-            try:
-                from agentworks.vms.manager import require_vm_ssh_boundary
+            with output.target(None):
+                try:
+                    from agentworks.vms.manager import require_vm_ssh_boundary
 
-                require_vm_ssh_boundary(db, config, vm)
-            except UserAbort:
-                raise
-            except (TrustMissing, ConfigError, ConnectivityError, VMSSHIdentityPolicyError) as exc:
-                _warn_unavailable(ws.vm_name, exc)
-                unavailable_vms.add(ws.vm_name)
-                continue
-            vm_admins[ws.vm_name] = _mgr._identity_access(vm, config, None, logger=None)
+                    require_vm_ssh_boundary(db, config, vm)
+                except UserAbort:
+                    raise
+                except (TrustMissing, ConfigError, ConnectivityError, VMSSHIdentityPolicyError) as exc:
+                    _warn_unavailable(ws.vm_name, exc)
+                    unavailable_vms.add(ws.vm_name)
+                    continue
+                vm_admins[ws.vm_name] = _mgr._identity_access(vm, config, None, logger=None)
         if server is not None:
             servers[s.name] = server
         by_vm.setdefault(ws.vm_name, []).append(s)
@@ -637,4 +639,5 @@ def observe_session_statuses(
 def _warn_unavailable(vm_name: str, error: AgentworksError) -> None:
     """Say once why a VM's session statuses, or some of them, read as unknown in a listing."""
     hint = f" {error.hint}" if error.hint else ""
-    output.warn(f"Session status on VM '{vm_name}' is unavailable: {error}.{hint}")
+    with output.target(None):
+        output.warn(f"Session status on VM '{vm_name}' is unavailable: {error}.{hint}")

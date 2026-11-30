@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import agentworks.sessions.manager as _mgr
+from agentworks import output
 from agentworks.db import DesiredRuntimeState, SessionRuntimeSnapshot, SessionStatus
 from agentworks.errors import StateError
 from agentworks.instance_specs import OverlayDisposition, OverlayOutcome
@@ -138,23 +139,27 @@ def launch_with_spec(
     from ._lifecycle import _confirm_running_restart, probe_restart_target
 
     require_exact_tty_interaction_policy(interaction)
-    overlay = parse_instance_spec("session", spec)
-    selected = _mgr._require_session(db, name)
-    workspace = _mgr._require_workspace(db, selected.workspace_name)
-    vm = _mgr._require_vm_for_workspace(db, workspace)
+    label = f"session:{name}"
+    with output.target_output(label):
+        overlay = parse_instance_spec("session", spec)
+        selected = _mgr._require_session(db, name)
+        workspace = _mgr._require_workspace(db, selected.workspace_name)
+        vm = _mgr._require_vm_for_workspace(db, workspace)
 
     def observed_running(session: SessionRow) -> bool:
         status = _mgr.observe_session_statuses([session], db=db, config=config, include_legacy=True)
         return status.get(name, SessionStatus.UNKNOWN) is SessionStatus.RUNNING
 
-    session = _current_session(db, selected, vm)
-    manifests = load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
-    pending = _validate_candidate(db, config, session, overlay, intent=intent, manifests=manifests)
+    with output.target_output(label):
+        session = _current_session(db, selected, vm)
+        manifests = load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
+        pending = _validate_candidate(db, config, session, overlay, intent=intent, manifests=manifests)
     authorized = False
     if operation == "restart":
-        probe_restart_target(db, session)
-        if batch_jobs is None or vm.desired_runtime_state is not DesiredRuntimeState.STOPPED:
-            authorized = observed_running(session)
+        with output.target_output(label):
+            probe_restart_target(db, session)
+            if batch_jobs is None or vm.desired_runtime_state is not DesiredRuntimeState.STOPPED:
+                authorized = observed_running(session)
         if batch_jobs is None:
             _confirm_running_restart([name] if authorized else [], yes=yes, interaction=interaction)
     outcome: OverlayOutcome | None = None
@@ -203,4 +208,5 @@ def launch_with_spec(
         )
     finally:
         if outcome is not None:
-            render_overlay_outcome(outcome)
+            with output.target_output(label):
+                render_overlay_outcome(outcome)

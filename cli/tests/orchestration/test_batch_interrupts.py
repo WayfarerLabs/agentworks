@@ -166,11 +166,11 @@ def test_raising_mandatory_notice_sink_cannot_bypass_owned_client_drain(
     handler = output.get_handler()
     emit, wait = handler.emit, futures_wait
 
-    def failing_sink(role, message, level):
+    def failing_sink(role, message, level, *, target=None, batch=False):
         if role is output.Role.NOTICE:
-            notices.append((role, get_ident()))
+            notices.append((role, get_ident(), target, batch))
             raise sink_failure("sink unavailable")
-        emit(role, message, level)
+        emit(role, message, level, target=target, batch=batch)
 
     def interrupt_wait(*args, **kwargs):
         assert ready.wait(10)
@@ -200,7 +200,7 @@ def test_raising_mandatory_notice_sink_cannot_bypass_owned_client_drain(
     monkeypatch.setattr(handler, "emit", failing_sink)
     monkeypatch.setattr(batch, "wait", interrupt_wait)
     monkeypatch.setattr("agentworks.execution.pump._REAP_SECONDS", 10)
-    with output.suppress_presentation():
+    with output.batch_selection(("a", "b")), output.suppress_presentation():
         result = dispatch(
             ("a", "b"),
             jobs=1,
@@ -212,7 +212,7 @@ def test_raising_mandatory_notice_sink_cannot_bypass_owned_client_drain(
         )
 
     assert result.interrupted and not result.coordinator_errors
-    assert notices == [(output.Role.NOTICE, owner)]
+    assert notices == [(output.Role.NOTICE, owner, None, True)]
     assert drained.is_set() and released == ["a"] and len(sessions) == 1
     process = sessions[0]._proc
     assert process is not None and process.returncode is not None

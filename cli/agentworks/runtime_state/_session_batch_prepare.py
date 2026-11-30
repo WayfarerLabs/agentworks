@@ -80,17 +80,20 @@ def prepare(
         if target.vm.name not in nodes:
             nodes[target.vm.name] = live_vm_node(db, config, registry, target.vm)
         if launching and target.name not in declarations:
-            definitions[target.name] = sessions.prepare_session_definition(
-                db,
-                config,
-                registry,
-                target.session,
-                vm_node=nodes[target.vm.name],
-                replace_running=operation == "restart",
-                force=force,
-                intent=intent,
-            )
-            compute_needed_secrets((definitions[target.name].env_target,), registry, allow_transient_auto_declare=True)
+            with output.target_output(f"session:{target.name}"):
+                definitions[target.name] = sessions.prepare_session_definition(
+                    db,
+                    config,
+                    registry,
+                    target.session,
+                    vm_node=nodes[target.vm.name],
+                    replace_running=operation == "restart",
+                    force=force,
+                    intent=intent,
+                )
+                compute_needed_secrets(
+                    (definitions[target.name].env_target,), registry, allow_transient_auto_declare=True
+                )
     observations = {}
     observable = (
         [
@@ -107,21 +110,22 @@ def prepare(
         authorized = operation == "restart" and observations.get(target.name) is SessionStatus.RUNNING
         targets[index] = replace(target, running_authorized=authorized)
         if launching and target.blocked is None:
-            sessions.validate_session_observed_policy(
-                target.session,
-                observations.get(target.name, SessionStatus.UNKNOWN),
-                replace_running=operation == "restart",
-                force=force,
-                intent=intent,
-                running_restart_authorized=authorized,
-            )
+            with output.target_output(f"session:{target.name}"):
+                sessions.validate_session_observed_policy(
+                    target.session,
+                    observations.get(target.name, SessionStatus.UNKNOWN),
+                    replace_running=operation == "restart",
+                    force=force,
+                    intent=intent,
+                    running_restart_authorized=authorized,
+                )
     confirm()
     desired = DesiredRuntimeState.RUNNING if launching else DesiredRuntimeState.STOPPED
     for index, target in enumerate(targets):
         if target.blocked is not None:
             continue
         try:
-            with native_locks(db.path, target.request) as held:
+            with output.target_output(f"session:{target.name}"), native_locks(db.path, target.request) as held:
                 current = recheck(db, target)
                 declaration = declarations.get(target.name)
                 if declaration is not None:
@@ -222,7 +226,7 @@ def prepare(
         workload_names: tuple[str, ...] = ()
         if launching:
             try:
-                with native_locks(db.path, target.request):
+                with output.target_output(f"session:{target.name}"), native_locks(db.path, target.request):
                     recheck(db, target)
                     prepared = sessions.prepare_session_launch(definitions[target.name])
                     prepared_launches[target.name] = prepared
@@ -256,7 +260,8 @@ def prepare(
         if target.name in prepared_launches:
             values = {name: resolver.get(name) for name in target.secret_names}
             try:
-                sessions.validate_session_values(prepared_launches[target.name], values)
+                with output.target_output(f"session:{target.name}"):
+                    sessions.validate_session_values(prepared_launches[target.name], values)
             finally:
                 values.clear()
     return tuple(targets), contexts

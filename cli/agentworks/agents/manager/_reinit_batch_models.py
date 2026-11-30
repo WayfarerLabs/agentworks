@@ -112,11 +112,12 @@ def failed(
 
 def render(results: tuple[AgentBatchResult, ...]) -> None:
     for result in results:
-        reason = f": {result.reason}" if result.reason else ""
-        log = f"log {result.log_path}" if result.log_path else "no log: target did not reach logged execution"
-        output.result(f"agent '{result.name}': {result.status}{reason}; {log}")
-        for diagnostic in result.cleanup_errors:
-            output.warn(f"agent '{result.name}' cleanup: {diagnostic}")
+        with output.target_output(f"agent:{result.name}"):
+            reason = f": {result.reason}" if result.reason else ""
+            log = f"log {result.log_path}" if result.log_path else "no log: target did not reach logged execution"
+            output.result(f"agent '{result.name}': {result.status}{reason}; {log}")
+            for diagnostic in result.cleanup_errors:
+                output.warn(f"agent '{result.name}' cleanup: {diagnostic}")
 
 
 def require_success(results: tuple[AgentBatchResult, ...]) -> None:

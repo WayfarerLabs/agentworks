@@ -148,35 +148,36 @@ def _operate(
                 interaction=interaction,
             )
         return
-    if spec is not None:
-        from ._spec import launch_with_spec
+    with output.batch_selection(f"session:{row.name}" for row in selected):
+        if spec is not None:
+            from ._spec import launch_with_spec
 
-        launch_with_spec(
+            launch_with_spec(
+                db,
+                config,
+                name=selected[0].name,
+                spec=spec,
+                operation=operation,
+                force=force,
+                intent=intent,
+                yes=yes,
+                interaction=interaction,
+                batch_jobs=jobs,
+            )
+            return
+        from agentworks.runtime_state._session_batch import run_parallel_session_batch
+
+        run_parallel_session_batch(
             db,
             config,
-            name=selected[0].name,
-            spec=spec,
-            operation=operation,
+            selected,
+            operation="stop-all" if operation == "stop" and all_sessions else operation,
             force=force,
             intent=intent,
-            yes=yes,
             interaction=interaction,
-            batch_jobs=jobs,
+            jobs=jobs or 4,
+            confirm=lambda: _confirm(tuple(row.name for row in selected), operation, yes=yes, interaction=interaction),
         )
-        return
-    from agentworks.runtime_state._session_batch import run_parallel_session_batch
-
-    run_parallel_session_batch(
-        db,
-        config,
-        selected,
-        operation="stop-all" if operation == "stop" and all_sessions else operation,
-        force=force,
-        intent=intent,
-        interaction=interaction,
-        jobs=jobs or 4,
-        confirm=lambda: _confirm(tuple(row.name for row in selected), operation, yes=yes, interaction=interaction),
-    )
 
 
 def start_sessions(
