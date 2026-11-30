@@ -225,27 +225,27 @@ def prepare(
         name = target.vm.name
         if target.blocked is not None or name in contexts:
             continue
-        with preparing(f"Preparing VM '{name}' for session {operation}"):
-            context = vms.prepare_vm_runtime(
-                db,
-                config,
-                registry,
-                target.vm,
-                resolve_secret=resolver.resolve_gate,
-                vm_node=nodes[name],
-            )
-            contexts[name] = context
-            stack.callback(context.clear_values)
-            if context.observed_status is VMStatus.UNKNOWN:
-                raise StateError("provider power observation is unknown", entity_kind="vm", entity_name=name)
-            if launching:
-                if target.vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
-                    raise StateError("parent VM has stopped desired state", entity_kind="vm", entity_name=name)
-                vms.activate_vm_runtime(context)
-                stack.enter_context(context.node.hold_active())
-                context.observed_status = vms.observe_vm_runtime(context)
-                if context.observed_status is not VMStatus.RUNNING:
-                    raise StateError("VM is not running after activation", entity_kind="vm", entity_name=name)
+        output.info(f"Preparing VM '{name}' for session {operation}")
+        context = vms.prepare_vm_runtime(
+            db,
+            config,
+            registry,
+            target.vm,
+            resolve_secret=resolver.resolve_gate,
+            vm_node=nodes[name],
+        )
+        contexts[name] = context
+        stack.callback(context.clear_values)
+        if context.observed_status is VMStatus.UNKNOWN:
+            raise StateError("provider power observation is unknown", entity_kind="vm", entity_name=name)
+        if launching:
+            if target.vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
+                raise StateError("parent VM has stopped desired state", entity_kind="vm", entity_name=name)
+            vms.activate_vm_runtime(context)
+            stack.enter_context(context.node.hold_active())
+            context.observed_status = vms.observe_vm_runtime(context)
+            if context.observed_status is not VMStatus.RUNNING:
+                raise StateError("VM is not running after activation", entity_kind="vm", entity_name=name)
     prepared_launches = {}
     for index, target in enumerate(targets):
         if target.blocked is not None:
@@ -283,8 +283,8 @@ def prepare(
             secret_names=tuple(dict.fromkeys((*provider_names, *workload_names))),
             definition=definitions[target.name].template if launching else None,
         )
-    with preparing("Collecting the session batch secret union"):
-        resolver.resolve()
+    output.info("Collecting the session batch secret union")
+    resolver.resolve()
     for target in targets:
         if target.name in prepared_launches:
             values = {name: resolver.get(name) for name in target.secret_names}

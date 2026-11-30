@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from contextlib import closing
 from uuid import uuid4
 
@@ -296,3 +297,39 @@ def test_live_stopped_noop_revalidates_exact_guest_state_before_success(
     with pytest.raises(StateError):
         manager.stop_sessions(db, make_config(), all_sessions=True, jobs=1, yes=True, interaction=REFUSE)
     assert SessionRuntimeSnapshot.from_session(db.get_session("one")) == before
+
+
+def test_common_phases_share_one_owned_reporter(db, make_config, runtime, monkeypatch):
+    from agentworks.runtime_state import _session_batch_prepare as preparation
+    from agentworks.secrets.resolver import Resolver
+    from agentworks.vms.manager import prepare_vm_runtime
+
+    for name in ["first", "second"]:
+        seed_vm(db, name)
+        seed_session(db, name, name)
+    reporters: list[threading.Thread] = []
+    common_counts = []
+    caller = threading.get_ident()
+
+    def create_thread(*, target: Callable[[], None], name: str) -> threading.Thread:
+        thread = threading.Thread(target=target, name=name)
+        reporters.append(thread)
+        return thread
+
+    def provider(*args, **kwargs):
+        if threading.get_ident() == caller:
+            common_counts.append(sum(thread.is_alive() for thread in reporters))
+        return prepare_vm_runtime(*args, **kwargs)
+
+    original_resolve = Resolver.resolve
+
+    def resolve(resolver):
+        common_counts.append(sum(thread.is_alive() for thread in reporters))
+        return original_resolve(resolver)
+
+    monkeypatch.setattr(preparation, "Thread", create_thread)
+    monkeypatch.setattr("agentworks.vms.manager.prepare_vm_runtime", provider)
+    monkeypatch.setattr(Resolver, "resolve", resolve)
+    manager.start_sessions(db, make_config(), names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
+    assert common_counts == [1, 1, 1]
+    assert len(reporters) == 2 and all(not thread.is_alive() for thread in reporters)

@@ -6,9 +6,9 @@ from contextlib import ExitStack, suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from agentworks.db import DatabaseDriverError
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.orchestration.batch import dispatch
-from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 from ._service import _publisher
 from ._session_batch_models import failed, render, require_success, restore_advice, with_log
@@ -46,7 +46,6 @@ def run_parallel_session_batch(
     from . import _session_batch_stop as stop
     from ._session_batch_start import StartWork, execute_start
 
-    require_exact_tty_interaction_policy(interaction)
     declarations = declarations or {}
     registry = load_request_registry(
         config,
@@ -87,9 +86,10 @@ def run_parallel_session_batch(
                         states=states,
                     )
         except BaseException as error:
-            from agentworks.harness_setup.outcomes import sanitize_setup_error
+            from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
 
-            redactions = []
+            redactions: list[str] = []
+            resources.callback(redactions.clear)
             for target in planning:
                 for name in target.secret_names:
                     with suppress(StateError):
@@ -116,6 +116,12 @@ def run_parallel_session_batch(
                     for target in planning
                 )
             )
+            if isinstance(error, Exception) and not isinstance(error, (AgentworksError, DatabaseDriverError)):
+                diagnostic = sanitize_setup_diagnostic(
+                    f"{type(error).__name__}: {error}",
+                    redactions=tuple(redactions),
+                )
+                raise StateError(diagnostic, entity_kind="session") from None
             raise
         if operation in {"stop", "stop-all"}:
             with preparing(f"Executing session {operation}; waiting for owned target work"):

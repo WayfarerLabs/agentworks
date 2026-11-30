@@ -69,15 +69,7 @@ def _confirm_running_restart(
             hint="Pass --yes to skip confirmation.",
         )
 
-    if len(names) == 1:
-        confirmed = output.confirm(f"Session '{names[0]}' is running. Restart it?")
-    else:
-        preview = ", ".join(names[:5])
-        if len(names) > 5:
-            preview = f"{preview} (and {len(names) - 5} more)"
-        output.warn(f"{len(names)} running sessions will be restarted: {preview}.")
-        confirmed = output.confirm("Restart these sessions?")
-    if not confirmed:
+    if not output.confirm(f"Session '{names[0]}' is running. Restart it?"):
         raise UserAbort("restart cancelled")
 
 

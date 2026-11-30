@@ -100,15 +100,16 @@ def test_failed_common_secret_aborts_every_target_and_closes_resolver(
     )
 
 
-def test_early_gate_failure_diagnostic_is_redacted_before_workload_boundary(db, make_config, runtime, monkeypatch):
+@pytest.mark.parametrize("error_type", [StateError, RuntimeError])
+def test_early_gate_failure_diagnostic_is_redacted_before_workload_boundary(
+    db, make_config, runtime, monkeypatch, error_type
+):
     seed_vm(db, "box")
     seed_session(db, "one", "box")
     config = make_config()
     monkeypatch.setenv("AW_SECRET_PROXMOX_TOKEN", "gate-canary-private")
-    monkeypatch.setattr(
-        "agentworks.vms.manager.activate_vm_runtime",
-        lambda *a: (_ for _ in ()).throw(StateError("gate-canary-private")),
-    )
+    failure = error_type("gate-canary-private")
+    monkeypatch.setattr("agentworks.vms.manager.activate_vm_runtime", lambda *a: (_ for _ in ()).throw(failure))
     import agentworks.runtime_state._session_batch as batch
 
     rendered = []
@@ -117,6 +118,17 @@ def test_early_gate_failure_diagnostic_is_redacted_before_workload_boundary(db, 
         manager.start_sessions(db, config, names=["one"], jobs=1, yes=True, interaction=REFUSE)
     assert "gate-canary-private" not in str(caught.value)
     assert rendered and "gate-canary-private" not in repr(rendered)
+    if error_type is StateError:
+        assert caught.value is failure
+    else:
+        assert caught.value.__cause__ is None and caught.value.__suppress_context__
+    traceback = caught.value.__traceback__
+    owned_redactions = []
+    while traceback is not None:
+        if traceback.tb_frame.f_code is batch.run_parallel_session_batch.__code__:
+            owned_redactions.append(traceback.tb_frame.f_locals["redactions"])
+        traceback = traceback.tb_next
+    assert owned_redactions and not any(owned_redactions)
 
 
 def test_replacement_after_common_boundary_is_refused_without_launch(db, make_config, runtime, monkeypatch):
