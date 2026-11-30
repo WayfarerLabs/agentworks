@@ -127,11 +127,16 @@ reverse order, best-effort.
 
 ## Prepared runtime operations
 
-Desired runtime reconciliation and session lifecycle batches compose infrastructure preparation with
+Desired runtime reconciliation and ordinary single-name session lifecycle compose infrastructure preparation with
 one shared workload boundary. The VM, session, and console managers retain their concrete domain
 operations; `runtime_state` coordinates them without a runnable base class or lifecycle registry.
 The operator-facing contract is in the
 [desired runtime guide](../../../docs/guides/desired-runtime-state.md).
+
+Explicit SESSION batches have independent target ownership and one common interaction/secret
+boundary. Their concrete preparation, launch/restart and caller-reconciled stop contracts live in
+the [runtime-state module guide](../runtime_state/README.md). Family reconciliation below retains
+its own lock-union and failure scope; it is not the explicit batch scheduler.
 
 Infrastructure preparation first checks local definitions and source-free node readiness, resolves
 declared provider credentials, and observes each affected VM. Required activation and conditional

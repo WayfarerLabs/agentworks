@@ -1,0 +1,177 @@
+"""Independent launch/restart workers, with validation before native release."""
+
+from __future__ import annotations
+
+from contextlib import ExitStack
+from typing import TYPE_CHECKING
+
+import agentworks.sessions.manager as sessions
+from agentworks.db import Database, SessionStatus, VMStatus
+from agentworks.errors import StateError, UserAbort
+from agentworks.execution import cancellation
+from agentworks.native_locks import NativeLockBusyError
+from agentworks.orchestration.secrets import ScopedSecrets, secret_union
+from agentworks.recheck import require_unchanged, session_fields
+
+from ._session_batch_models import SessionBatchResult, SessionTarget, failed, recheck, with_log
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
+
+    from agentworks.capabilities.harness_integration import HarnessLaunchIntent
+    from agentworks.config import Config
+    from agentworks.resources import Registry
+    from agentworks.vms.nodes import LiveVMNode
+
+    from ._models import SessionOperation
+
+
+def _failure(
+    target: SessionTarget, error: BaseException, values: Mapping[str, str], db: Database | None
+) -> SessionBatchResult:
+    return failed(
+        target,
+        error,
+        status="blocked"
+        if isinstance(error, NativeLockBusyError)
+        else "canceled"
+        if isinstance(error, (KeyboardInterrupt, UserAbort))
+        else "failed",
+        redactions=tuple(values.values()),
+        db=db,
+    )
+
+
+def execute_start(
+    target: SessionTarget,
+    *,
+    database_path: Path,
+    config: Config,
+    values: Mapping[str, str],
+    operation: SessionOperation,
+    force: bool,
+    intent: HarnessLaunchIntent,
+) -> SessionBatchResult:
+    """Use only an owned value projection, DB facade, graph, set and log."""
+    from agentworks.bootstrap import load_request_registry
+    from agentworks.vms.nodes import live_vm_node
+
+    if target.blocked is not None:
+        return failed(target, target.blocked, status="blocked")
+    owned_values = dict(values)
+    result = SessionBatchResult(target.name, "failed")
+    try:
+        with ExitStack() as resources:
+            db = Database(database_path)
+            resources.callback(db.close)
+            cancellation.checkpoint()
+            registry = load_request_registry(config, live_database=db)
+            node = live_vm_node(db, config, registry, target.vm)
+            with node.locked(target.request):
+                result = _execute_locked(
+                    target,
+                    db=db,
+                    config=config,
+                    registry=registry,
+                    node=node,
+                    values=owned_values,
+                    operation=operation,
+                    force=force,
+                    intent=intent,
+                )
+        return result
+    except BaseException as error:
+        # Acquisition and local cleanup failures are also terminal data, never
+        # an exception retaining the worker's graph and supplied secret values.
+        return with_log(_failure(target, error, owned_values, None), result.log_path)
+    finally:
+        owned_values.clear()
+
+
+def _execute_locked(
+    target: SessionTarget,
+    *,
+    db: Database,
+    config: Config,
+    registry: Registry,
+    node: LiveVMNode,
+    values: Mapping[str, str],
+    operation: SessionOperation,
+    force: bool,
+    intent: HarnessLaunchIntent,
+) -> SessionBatchResult:
+    """Freeze all remote and validation outcomes while target authority is held."""
+    from agentworks.secrets.orchestration import compute_needed_secrets
+    from agentworks.vms import manager as vms
+
+    context = None
+    log_path = None
+    try:
+        current = recheck(db, target)
+        context = vms.prepare_vm_runtime(
+            db,
+            config,
+            registry,
+            target.vm,
+            vm_node=node,
+            resolve_secret=ScopedSecrets(values, target.secret_names).get,
+        )
+        if context.observed_status is not VMStatus.RUNNING:
+            raise StateError("prepared parent VM is no longer running", entity_kind="session", entity_name=target.name)
+        definition = sessions.prepare_session_definition(
+            db,
+            config,
+            registry,
+            current,
+            vm_node=node,
+            replace_running=operation == "restart",
+            running_restart_authorized=target.running_authorized,
+            force=force,
+            intent=intent,
+        )
+        require_unchanged("session", target.name, target.definition, definition.template)
+        prepared = sessions.prepare_session_launch(definition)
+        names = frozenset(
+            (
+                *node.gate_secret_refs(),
+                *secret_union(prepared.secret_nodes),
+                *(
+                    decl.name
+                    for decl in compute_needed_secrets(
+                        prepared.secret_targets,
+                        registry,
+                        allow_transient_auto_declare=True,
+                    )
+                ),
+            )
+        )
+        require_unchanged("session", target.name, frozenset(target.secret_names), names)
+        sessions.validate_session_values(prepared, values)
+        cancellation.checkpoint()
+        with vms.operation_log(target.vm.name, f"session-{operation}", redactions=tuple(values.values())) as log:
+            log_path = log.display_path
+            try:
+                sessions.execute_session_start(prepared, secret_values=values, graph_secret_values=values, logger=log)
+                final = db.get_session(target.name)
+                require_unchanged("session", target.name, session_fields(target.session), session_fields(final))
+                if final is None or final.desired_runtime_state != target.session.desired_runtime_state:
+                    raise StateError("session target changed before final validation")
+                if vms.observe_vm_runtime(context) is not VMStatus.RUNNING:
+                    raise StateError("parent VM stopped before final validation")
+                status = sessions.observe_session_runtime(
+                    final,
+                    admin=prepared.admin_access,
+                    server=sessions.resolve_session_tmux_server(db, final),
+                )
+                if status is not SessionStatus.RUNNING:
+                    raise StateError("final session observation does not satisfy running intent")
+                result = SessionBatchResult(target.name, "success")
+            except BaseException as error:
+                result = _failure(target, error, values, db)
+        return with_log(result, log_path)
+    except BaseException as error:
+        return with_log(_failure(target, error, values, db), log_path)
+    finally:
+        if context is not None:
+            context.clear_values()

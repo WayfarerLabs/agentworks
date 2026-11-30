@@ -1,0 +1,113 @@
+"""Value-free SESSION plans and terminal, pre-release results."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Literal
+
+from agentworks import output
+from agentworks.errors import AgentworksError, StateError
+from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+from agentworks.recheck import require_request_unchanged, require_unchanged, session_fields, vm_fields
+
+if TYPE_CHECKING:
+    from agentworks.db import Database, DesiredOverlayRecord, DesiredRuntimeState, SessionRow, VMRow
+    from agentworks.native_locks import LockRequest
+
+type Status = Literal["success", "failed", "blocked", "skipped", "canceled"]
+
+
+@dataclass(frozen=True)
+class SessionTarget:
+    session: SessionRow
+    vm: VMRow
+    request: LockRequest
+    inputs: tuple[object, ...]
+    overlay: DesiredOverlayRecord | None
+    secret_names: tuple[str, ...] = ()
+    running_authorized: bool = False
+    previous_intent: DesiredRuntimeState | None = None
+    intent_changed: bool = False
+    blocked: Exception | None = None
+    definition: object = None
+
+    @property
+    def name(self) -> str:
+        return self.session.name
+
+
+@dataclass(frozen=True)
+class SessionBatchResult:
+    name: str
+    status: Status
+    reason: str | None = None
+    log_path: str | None = None
+    missing_log: str | None = "target did not reach logged execution"
+    parent_off: bool = False
+    restore_intent: tuple[str, ...] | None = None
+
+
+def failed(
+    target: SessionTarget,
+    error: BaseException,
+    *,
+    status: Status = "failed",
+    redactions: tuple[str, ...] = (),
+    db: Database | None = None,
+) -> SessionBatchResult:
+    detail = f"{error} {error.hint}" if isinstance(error, AgentworksError) and error.hint else str(error)
+    reason = sanitize_setup_diagnostic(detail, redactions=redactions)[:500]
+    restore = None
+    if target.intent_changed and db is not None:
+        from agentworks.intent_restore import restore_command, while_recorded
+
+        restore = while_recorded(
+            restore_command("session", target.name, target.previous_intent),
+            recorded=target.session,
+            stored=db.get_session(target.name),
+        )
+    return SessionBatchResult(target.name, status, reason=reason, restore_intent=restore)
+
+
+def recheck(db: Database, target: SessionTarget) -> SessionRow:
+    """Compare persisted identity, route, request and declarations under target authority."""
+    import agentworks.sessions.manager as sessions
+    from agentworks.sessions.manager._intent import session_request
+    from agentworks.sessions.manager._runtime import launch_inputs
+
+    current = sessions._require_session(db, target.name)
+    workspace = sessions._require_workspace(db, current.workspace_name)
+    vm = sessions._require_vm_for_workspace(db, workspace)
+    require_unchanged("session", target.name, session_fields(target.session), session_fields(current))
+    require_unchanged("vm", vm.name, (target.vm.name, vm_fields(target.vm)), (vm.name, vm_fields(vm)))
+    require_unchanged("session", target.name, target.session.desired_runtime_state, current.desired_runtime_state)
+    require_unchanged(
+        "session", target.name, target.overlay, db.instance_state.get_desired_overlay("session", target.name)
+    )
+    agent = db.get_agent(current.agent_name) if current.agent_name is not None else None
+    require_unchanged("session", target.name, target.inputs, launch_inputs(db, current, vm, workspace, agent))
+    require_request_unchanged("session", target.name, target.request, session_request(db, current))
+    return current
+
+
+def with_log(result: SessionBatchResult, log_path: str | None) -> SessionBatchResult:
+    return replace(result, log_path=log_path, missing_log=None if log_path else result.missing_log)
+
+
+def render(results: tuple[SessionBatchResult, ...]) -> None:
+    from agentworks.intent_restore import restore_wording
+
+    for result in results:
+        detail = f": {result.reason}" if result.reason else ""
+        if result.parent_off:
+            detail += "; parent VM inactive, guest uninspected; recorded runtime evidence retained"
+        if result.restore_intent is not None:
+            detail += f"; {restore_wording(result.restore_intent)}"
+        log = f"log {result.log_path}" if result.log_path else f"no log: {result.missing_log}"
+        output.result(f"session '{result.name}': {result.status}{detail}; {log}")
+
+
+def require_success(results: tuple[SessionBatchResult, ...]) -> None:
+    failures = sum(result.status != "success" for result in results)
+    if failures:
+        raise StateError(f"{failures} session(s) could not complete the requested operation", entity_kind="session")

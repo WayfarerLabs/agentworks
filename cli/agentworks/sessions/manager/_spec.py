@@ -114,6 +114,7 @@ def launch_with_spec(
     intent: HarnessLaunchIntent,
     yes: bool,
     interaction: TtyInteractionPolicy,
+    batch_jobs: int | None = None,
 ) -> None:
     """Own validation and restart consent, then hand the layer to the batch, which accepts it with the intent.
 
@@ -148,7 +149,8 @@ def launch_with_spec(
     if operation == "restart":
         probe_restart_target(db, session)
         authorized = observed_running(session)
-        _confirm_running_restart([name] if authorized else [], yes=yes, interaction=interaction)
+        if batch_jobs is None:
+            _confirm_running_restart([name] if authorized else [], yes=yes, interaction=interaction)
     outcome: OverlayOutcome | None = None
 
     def accept(status: SessionStatus) -> None:
@@ -160,6 +162,26 @@ def launch_with_spec(
             outcome = _persist_spec(db, _current_session(db, session, vm), overlay)
 
     try:
+        if batch_jobs is not None:
+            from agentworks.runtime_state._session_batch import run_parallel_session_batch
+
+            from ._batch import _confirm
+
+            run_parallel_session_batch(
+                db,
+                config,
+                [session],
+                operation=operation,
+                force=force,
+                intent=intent,
+                interaction=interaction,
+                jobs=batch_jobs,
+                confirm=lambda: _confirm(
+                    (name,), "restart" if operation == "restart" else "start", yes=yes, interaction=interaction
+                ),
+                declarations={name: SessionDeclaration(pending, accept)},
+            )
+            return
         run_session_batch(
             db,
             config,
