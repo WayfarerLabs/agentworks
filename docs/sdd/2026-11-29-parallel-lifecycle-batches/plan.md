@@ -109,7 +109,7 @@ concrete architecture that delivers the full operator surface.
 
 Private validation checkpoint (2026-11-30): the frozen `deb9834d0` full CLI run returned 16,043
 passed, 79 failed and 88 skipped. The 68 Claude native-plugin failures have exactly the established
-#996 baseline node IDs. Nine change-related failures and two noncanonical-environment launcher
+issue #996 baseline node IDs. Nine change-related failures and two separate-environment launcher
 failures were investigated separately, not hidden by a baseline exception. Corrections at
 `8874bb175` and `a33cba081` preserve planned-set consent and fresh absence proof, update the actual
 public CLI seams, and route worker database opens through current-schema inspection and canonical
@@ -122,7 +122,7 @@ The `deb9834d0` non-editable wheel passed all 555 source/wheel/installation payl
 operation log. These results establish that artifact's local behavior, not a later head, healthy
 runtime execution, Windows coverage or latency. Its first scratch acceptance attempt omitted config
 initialization and correctly refused; the corrected harness explicitly initializes an isolated
-config and disposable keypair. Both raw observations are retained. Implementation disposition of
+config and disposable key pair. Both raw observations are retained. Implementation disposition of
 the #996 baseline remains an explicit operator question; the earlier exception covered only the
 design checkpoint.
 
