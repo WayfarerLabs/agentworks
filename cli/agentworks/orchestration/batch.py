@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Literal
 from agentworks import output
 from agentworks.errors import UserAbort, ValidationError
 from agentworks.execution import cancellation
+from agentworks.interrupts import interrupts_deferred
 from agentworks.native_locks import LockMode, operation_label
 
 if TYPE_CHECKING:
@@ -125,6 +126,8 @@ def dispatch[T, W, R](
     Hooks are fixed for the homogeneous command. ``on_admit`` acquires and
     rechecks stop authority, returning immutable remote work; launch/reinit
     return their worker input without acquiring coordinator-owned sets.
+    Admission is strictly local, never guest or provider I/O. Its short
+    ownership-publication span defers signals until successful return is owned.
     An admission failure cleans up its own partially acquired resources.
 
     Completion runs on the coordinator while its slot and request remain
@@ -156,7 +159,17 @@ def dispatch[T, W, R](
         interrupted = True
         event.set()
 
+    def abort_gate(gate: _SubmissionGate) -> None:
+        while True:
+            try:
+                gate.abort()
+                return
+            except KeyboardInterrupt:
+                interrupt()
+
     def finish(index: int, outcome: WorkerOutcome[R], *, admitted: bool) -> None:
+        if index in outcomes:
+            return
         with output.target(labels[index], presentation=presentation), cancellation.shield():
             while True:
                 try:
@@ -168,17 +181,22 @@ def dispatch[T, W, R](
                 except BaseException as error:
                     errors.append(CoordinatorError(index, "complete", error))
                     break
-            if admitted and on_release is not None:
-                while True:
-                    try:
-                        on_release(plans[index])
-                        break
-                    except KeyboardInterrupt:
-                        interrupt()
-                    except BaseException as error:
-                        errors.append(CoordinatorError(index, "release", error))
-                        break
-        outcomes[index] = outcome
+            while index not in outcomes:
+                try:
+                    # Release is local cleanup, never remote work. Publish
+                    # retirement before delivering a pending signal, so an
+                    # interrupt before active-map removal cannot repeat it.
+                    with interrupts_deferred():
+                        try:
+                            if admitted and on_release is not None:
+                                on_release(plans[index])
+                        except KeyboardInterrupt:
+                            raise
+                        except BaseException as error:
+                            errors.append(CoordinatorError(index, "release", error))
+                        outcomes[index] = outcome
+                except KeyboardInterrupt:
+                    interrupt()
 
     executor = ThreadPoolExecutor(max_workers=jobs)
     try:
@@ -200,29 +218,32 @@ def dispatch[T, W, R](
                             continue
                         admitted = False
                         gate = _SubmissionGate()
-                        mapped = False
+                        submitted: Future[WorkerOutcome[R]] | None = None
                         phase: Literal["admit", "submit"] = "admit"
                         try:
                             pending.remove(index)
-                            work = on_admit(plans[index])
-                            admitted = True
+                            with (
+                                output.target(labels[index], presentation=presentation),
+                                interrupts_deferred(),
+                            ):
+                                work = on_admit(plans[index])
+                                admitted = True
                             phase = "submit"
-                            future = executor.submit(
+                            submitted = executor.submit(
                                 _run, gate, work, execute, event, labels[index], presentation, command
                             )
-                            active[future] = index
-                            mapped = True
+                            active[submitted] = index
                             gate.release()
                         except BaseException as error:
                             # An interrupted submit may have created a future
                             # without returning it. The denied wrapper cannot
                             # mutate, and executor shutdown still drains it.
-                            gate.abort()
+                            abort_gate(gate)
                             if isinstance(error, KeyboardInterrupt):
                                 interrupt()
                             else:
                                 errors.append(CoordinatorError(index, phase, error))
-                            if not mapped:
+                            if submitted is None or submitted not in active:
                                 finish(index, WorkerOutcome(error=error), admitted=admitted)
                 if not active:
                     continue
