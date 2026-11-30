@@ -113,8 +113,9 @@ mise flag onto those APIs.
       behavioral tests without restoring the retired transport interface.
 - [x] Clarify new-login behavior and current installation ordering in the guide, and record the
       newly received independent live report with its actual tested head and limitations.
-- [ ] Validate the combined head and complete independent project, complexity, correctness, and
-      PR-level review before a new ready handoff.
+- [x] Complete independent project, complexity, and correctness reviews of the combined runtime.
+- [ ] Finish current-head validation and publish the round-2 handoff. The separate PR-level review
+      and final-head CI are tracked on PR #902.
 
 The independent tester's report published on 2026-11-14 recommends merging `77bc66b43` as-is. It
 reports all twelve local gate families passing, 13,424 non-integration passes with 61 skips,
@@ -139,3 +140,18 @@ exceeded Unix socket limits under the workspace's long temporary path, and two t
 collaboration ACL/setgid state before exercising their subject. The unchanged head passed all 26
 related cases using the private short root `/tmp/npm902-r2-kiuoipmx`. The new full run uses that
 short root; reports remain in session scratch and the short root will be removed after validation.
+
+All three private lanes are clean at `cdfc32370`. The project lane passed 273 scoped cases and 96
+additional PATH probes. The correctness lane checked stock Bash startup and thirteen PATH cases
+under four shells. The complexity lane passed 217 focused cases. A proposed shorter helper was
+withdrawn after actual Bash DEBUG hooks observed four unavailable-command intervals with incremental
+PATH assignment and none with the complete replacement. A permanent behavior test covers that
+boundary. The remaining explanatory correction describes the actual double-quoted evaluation and
+repeat-safe PATH behavior. These final test and documentation additions do not change runtime logic.
+
+CI run `46357248867` and all CodeQL checks passed at `cdfc32370`; the local full suite is still
+running at that fixed head. Its final result and the fresh final-head CI will be recorded before
+handoff. Current-head local registry coverage passed all seven cases with native npm 12.2.3; the npm
+11.16.0 path passed six with the version-dependent exclusion case skipped. Six isolated-HOME CLI
+guide, explanation, and sample commands returned zero. No combined-head remote VM coverage is
+claimed.

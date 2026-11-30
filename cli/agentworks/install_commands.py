@@ -77,9 +77,11 @@ class _InstallCommandEntry(DeclaredResource):
     inherit them. Interpolation uses the consuming user's VM/user identity (plus
     agent identity for agents), without workspace/session context, and is
     rendered before checks or installation. A leading ``~`` becomes ``$HOME``;
-    each entry is written as ``export PATH="<entry>:$PATH"`` without additional
-    escaping. Shell variables and other shell syntax are interpreted when the
-    profile is sourced. See ``agw guide show concept-templating``."""
+    each entry is evaluated inside double quotes when the profile is sourced,
+    without additional escaping. Exact existing occurrences are removed before
+    prepending it, preserving declared lookup precedence on repeated sourcing.
+    Shell variables and other shell syntax are interpreted at that time.
+    See ``agw guide show concept-templating``."""
 
     test_exec: Annotated[str | None, Interpolated()] = Field(default=None, examples=["my-tool"])
     """Optional completion check for whether this command is already on

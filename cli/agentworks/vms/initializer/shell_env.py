@@ -164,6 +164,8 @@ def _ensure_agentworks_files_sourced(files: Files, log: InitLog, *, home: str, s
         _ensure_fragment_sourced(files, log, home=home, shell=shell, fragment=fragment)
 
 
+# Build the complete replacement before assigning PATH so shell debug hooks
+# can still find commands while the function runs.
 _PATH_PREPEND_FUNCTION = """\
 _agentworks_prepend_path() {
     _agw_path_dir="$1"
