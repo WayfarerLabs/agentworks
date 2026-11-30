@@ -54,10 +54,64 @@ real-backend latency conclusion is available yet; the prototype remains unpromot
 
 ## Delivery choice
 
-One PR on `perf/named-session-stop`, initially a draft checkpoint only when its design is coherent.
-Do not publish an empty performance claim or a lockfile with measurement-only work still
-outstanding. If evidence supports no optimization, obtain an operator ruling on that measured
-outcome instead of redefining done.
+Start with an accepted-requirements and measurement checkpoint on `perf/named-session-stop`. This is
+a complete artifact-seeding increment intended to merge as-is, not a claim that latency work is
+finished. Its normal independent handoff requests the real baseline before an optimization is
+designed. Keep the private observer unpromoted until actual use establishes that it earns the
+maintained-harness contract; a measurement request does not silently publish it as shipped tooling.
+
+If the artifact checkpoint merges first, resume implementation against the landed SDD in a later
+complete PR. If it remains open when the measured response is available, return it to draft before
+extending it. Either way, publish and review the measurement-informed HLA/LLD before changing native
+observation or verification composition. Do not publish an empty performance claim or a lockfile
+while measurement or a required operator disposition is outstanding. If evidence supports no
+optimization, obtain that ruling rather than redefining done.
+
+## Post-batching baseline, 2026-11-30
+
+Session PR1001 and agent PR1002 are merged. Main `d33989171` has exactly the final accepted
+`02e3bc4f0` tree. This branch's three prepared SDD artifacts are rebased onto that main; the prior
+`8fc8a5f0e` tip is preserved locally. No stop implementation or accepted requirement changes with
+that rebase.
+
+The preserved non-editable CLI now has direct provenance at merged main: all 567 source, wheel and
+installed package payloads match, with isolated imports and launcher verification. Wheel SHA256:
+`4c869c3d39f42f5cbe8c2a8837768578325c3f3bbb9d2efbfe49d6d19afe2780`. These are artifact facts, not
+healthy timing or a completed performance rebaseline.
+
+The private observer's final preservation response at source hash `ed8f95cc` passed its 70-case
+stdlib fault matrix and three independent lanes before batching landed. Its actual missing-target
+direct/control/instrumented refusals at the historical heads retain their original scope. Refresh
+the fixed phase and actual-client accounting boundaries against merged main before using that
+observer for phase attribution; valid hook names alone do not prove every ordinary call edge is
+observed. Inclusive nested durations are not additive costs, and a request attempt is not proof that
+a client started or a guest received a command.
+
+### Initial independent measurement packet
+
+- Use the exact installed merged-main build on owned disposable resources. Record actual
+  workstation, backend/platform/version, identity, runtime precondition and installation proof. Keep
+  ordinary `session stop NAME` separate from explicit `--jobs 1 NAME` throughout.
+- Measure direct unmodified console-launcher controls before comparing an observational wrapper.
+  Instrumented invocations supply phase attribution, not substitute end-to-end controls. Retain
+  actual exit status, native identity/absence witnesses and original failed/interrupted attempts.
+- On Linux and Windows beds where available, separate healthy admin/agent, already-stopped and
+  off-parent cases. Aim initially for a first-after-setup healthy sample and five repeated healthy
+  controls per identity, with at least three repeated stopped/off-parent controls. Report actual
+  sample counts, individual values, median and range; do not claim a broad percentile from this
+  small sample or flush shared host caches to manufacture a cold run.
+- Start an owned persistent Shell workload normally before each healthy stop. Verify the target
+  runtime and a running neighbor before and after; keep restart/setup time outside the stop
+  interval. Do not edit database/native evidence to manufacture health or use paid model calls.
+- Attribute provider preparation/status, consent/secret/native-lock boundaries, runtime/direct-user
+  observations, fingerprint/socket/kill/absence/cleanup, persistence and final observation with
+  fixed labels. Keep raw request source, stdin, environment, secret values and arbitrary diagnostics
+  out of metrics. Preserve independently redacted operation-log bodies before cleanup.
+- State unsupported, unselected, blocked or unmeasured cells explicitly. A missing bed is not a
+  pass; a refusal or source count is not healthy latency. Preserve generous synchronous operation
+  supervision and explicit uncertainty rather than terminating remote work to fit a benchmark.
+- Use actual observed costs to choose the smallest useful response. Native authority, absence proof,
+  CAS, legacy/off-parent and interruption contracts remain unchanged during measurement.
 
 ## Parallel measurement preparation: 2026-11-30
 
