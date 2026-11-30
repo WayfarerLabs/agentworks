@@ -281,6 +281,7 @@ def execute_setup(
     from agentworks.git_credentials import credential_requests
     from agentworks.harness_setup.lifecycle import apply_agent_setup, require_prepared_setup
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
+    from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
     candidate = setup.candidate
     agent, vm, registry = candidate.agent, setup.vm_node.row, candidate.registry
@@ -315,6 +316,7 @@ def execute_setup(
             admin_git_force_safe_directory=resolve_admin_template(
                 db, registry, vm.name, vm.admin_template
             ).git_force_safe_directory,
+            mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
         )
         if setup.inputs is not None:
             native = apply_agent_setup(
