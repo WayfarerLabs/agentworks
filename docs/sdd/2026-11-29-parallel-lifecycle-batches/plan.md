@@ -224,8 +224,8 @@ Windows-Server/WSL2 and Linux/GCP operations, including cancellation uncertainty
 admin/mixed/legacy selections and retained operation-log bodies. Matched single-sample comparisons
 showed candidate default-four stop/start/restart at 11.236/25.823/27.032 seconds against ordinary
 base sequential 34.313/62.640/78.154 seconds. This supports the conservative default but is not a
-statistical performance claim. Windows independent-parent batching remained blocked by a shared
-WSL network failure, and GCP exceptional waits were not live-driven.
+statistical performance claim. Windows independent-parent batching remained blocked by a shared WSL
+network failure, and GCP exceptional waits were not live-driven.
 
 One changed-scope defect requires correction: stopped-parent batch launch observes the guest and
 prepares gate/provider access before its known refusal. Authorized round 2/3 starts after the
@@ -248,9 +248,9 @@ The initial private round-2 review at `1b043e1f1` found an entry-path bypass: ex
 with a replacement spec observed the guest before common preparation. The followup skips that
 observation only for batches under stopped-desired parents, preserving ordinary restart consent.
 Expanded spec tests reproduce both apparent-stopped and apparent-running bypasses before the fix;
-the corrected selection passes 107 cases, including existing spec and ordinary restart consent.
-The superseded complete test attempt was deliberately interrupted with exit 2 after 863 passes and
-four skips, not reported as a full pass. Fresh corrected-head review and gates remain required.
+the corrected selection passes 107 cases, including existing spec and ordinary restart consent. The
+superseded complete test attempt was deliberately interrupted with exit 2 after 863 passes and four
+skips, not reported as a full pass. Fresh corrected-head review and gates remain required.
 
 ## Phase 3: complete batch agent reinit
 
