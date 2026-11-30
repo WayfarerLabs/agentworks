@@ -59,6 +59,12 @@ universal cross-thread transfer of lock ownership.
 
 ### Agent reinit
 
+Add the operator-required durable agent incarnation ID while preserving the name primary key and
+existing native account keys. The [identity and migration response](agent-incarnation-lld.md)
+defines legacy backfill, existing creation/restore behavior and UUID-bearing prepared snapshots; it
+does not turn identity metadata into a new lock namespace or a universal interactive-access
+atomicity claim.
+
 Extract the existing reinit into an authored preparation stage and a cached-value execution stage.
 Preparation captures the agent identity, route, template/layers, required secret names and native
 request. Worker execution opens its own database/graph/log, acquires its own set, rechecks the

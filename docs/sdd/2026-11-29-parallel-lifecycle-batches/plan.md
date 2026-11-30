@@ -10,6 +10,7 @@ Source/design work proceeds in parallel. No existing effort's locked or owned ar
 - [Requirements](frd.md), accepted with the dated attempt-all error-policy ruling.
 - [Architecture](hla.md).
 - [Execution and ownership LLD](execution-lld.md).
+- [Agent incarnation LLD](agent-incarnation-lld.md).
 - [GCP power-wait LLD](provider-power-wait-lld.md).
 - [Selected declaration freshness response](declaration-freshness-lld.md).
 - [Research](prior-art-research.md).
@@ -199,6 +200,12 @@ results.
 
 ## Phase 3: complete batch agent reinit
 
+- [ ] Complete and independently review the agent incarnation response to the operator's dated
+      ruling, including safe schema migration, lifecycle/restore identity semantics and prepared
+      operation fencing while preserving the name primary key.
+- [ ] Implement and test the persisted incarnation identity through every applicable row, creation,
+      rename, restore, serialization and recheck path; retain canonical database safety and cover
+      same-name replacement with unchanged route/declarations.
 - [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
       intent-retention/retry tests green.
 - [ ] Implement explicit names and bulk VM/template/inheritance selection; validate the complete
