@@ -4,8 +4,8 @@ Owner: agw-ns-onboard-disco. New independent PR from main d33989171, branch `fea
 operator's numbered 2026-11-30 output requirements govern scope; the draft FRD records them for
 acceptance. No scheduling/performance feature is smuggled into this presentation change. The
 separate named-stop effort remains open with its own baseline-measurement handoff. Design checkpoint
-and implementation use one PR, returned to draft before each substantive edit and intended to merge
-only when the complete output behavior is ready.
+and implementation use one PR, intended to merge only when the complete output behavior is ready.
+Return a handed-off ready head to draft before changing it.
 
 ## Design
 
@@ -13,8 +13,10 @@ only when the complete output behavior is ready.
       read-only source scouts; assess preflight concurrency constraints.
 - [ ] Obtain acceptance of [requirements](frd.md) and the explicit interrupted-dot response in
       [architecture](hla.md); obtain the new PR's feedback/fix allowance.
-- [ ] Review HLA, [rendering LLD](rendering-lld.md), [migration](migration-strategy.md) and
-      [research](prior-art-research.md) privately with project and complexity lanes.
+- [x] Review HLA, [rendering LLD](rendering-lld.md), [migration](migration-strategy.md) and
+      [research](prior-art-research.md) privately with project and complexity lanes (72a813c14;
+      material findings resolved, 2026-11-30). This does not accept requirements or implement
+      output.
 - [ ] Publish a coherent green draft design checkpoint; use only the operator's authorized published
       feedback rounds and normal wait/report gate.
 
