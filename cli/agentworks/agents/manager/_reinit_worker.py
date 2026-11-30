@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agentworks.db import DatabaseOpenPlan, SchemaState, VMStatus, inspect_schema, open_database_safely
 from agentworks.errors import StateError
 from agentworks.execution import cancellation
-from agentworks.harness_setup.outcomes import raise_setup_failures
+from agentworks.harness_setup.outcomes import raise_setup_failures, sanitize_setup_diagnostic
 from agentworks.orchestration.secrets import ScopedSecrets
 from agentworks.recheck import require_request_unchanged, require_unchanged
 
@@ -29,7 +30,9 @@ def execute_agent(work: AgentWork, *, database_path: Path, config: Config) -> Ag
     """Never migrate, activate, prompt, resolve a source or share the caller's facade."""
     target = work.target
     values = work.values
-    path = None
+    db: Database | None = None
+    result: AgentBatchResult | None = None
+    cleanup_errors: list[str] = []
     try:
         if target.blocked is not None:
             return failed(target.name, target.blocked, values=values, status="blocked")
@@ -38,20 +41,31 @@ def execute_agent(work: AgentWork, *, database_path: Path, config: Config) -> Ag
         if inspection.state is not SchemaState.CURRENT:
             raise StateError("agent worker requires an existing current state database", entity_kind="database")
         db = open_database_safely(database_path, DatabaseOpenPlan(inspection), create_backup=False).database
-        try:
-            recheck_target(db, target)
-            candidate = prepare_candidate(db, config, name=target.name)
-            setup = prepare_setup(db, config, candidate)
-            with setup.vm_node.locked(target.request) as held:
-                result = _execute_locked(work, db=db, config=config, setup=setup, held=held)
-                path = result.log_path
-            return result
-        finally:
-            db.close()
+        recheck_target(db, target)
+        candidate = prepare_candidate(db, config, name=target.name)
+        setup = prepare_setup(db, config, candidate)
+        with setup.vm_node.locked(target.request) as held:
+            result = _execute_locked(work, db=db, config=config, setup=setup, held=held)
     except BaseException as error:
-        return failed(target.name, error, values=values, log_path=path)
+        if result is None:
+            result = failed(target.name, error, values=values)
+        else:
+            cleanup_errors.append(
+                sanitize_setup_diagnostic(f"native authority cleanup: {error}", redactions=values.values())
+            )
     finally:
-        values.clear()
+        try:
+            if db is not None:
+                try:
+                    db.close()
+                except BaseException as error:
+                    cleanup_errors.append(
+                        sanitize_setup_diagnostic(f"database facade cleanup: {error}", redactions=values.values())
+                    )
+        finally:
+            values.clear()
+    assert result is not None
+    return replace(result, cleanup_errors=(*result.cleanup_errors, *cleanup_errors)) if cleanup_errors else result
 
 
 def _execute_locked(

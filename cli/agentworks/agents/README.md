@@ -63,3 +63,10 @@ failures; they do not rewrite a target outcome already frozen under its native a
 progress uses the shared, joined preparation reporter; execution uses the existing
 cancellation/pump/drain lifecycle. All admitted workers drain before projections, common resolver
 values and active holds are released.
+
+Native-set release and database-close errors are separate sanitized cleanup
+diagnostics. They preserve the held target status, primary reason and log path,
+do not stop eligible peers, and make the invocation fail even if every target's
+setup succeeded. Every owned close is attempted and target values are discarded
+after cleanup. A cleanup error can leave cleanup uncertain; its warning is not
+a claim that an unlock or facade close completed.
