@@ -101,11 +101,11 @@ def with_log(result: SessionBatchResult, log_path: str | None) -> SessionBatchRe
 
 def recheck_declarations(db: Database, config: Config, target: SessionTarget) -> None:
     """Compare only selected authored inputs, without probing or resolving sources."""
-    from agentworks.bootstrap import build_registry
+    from agentworks.bootstrap import load_request_registry
     from agentworks.resources.declaration_inputs import declaration_inputs
 
     with db.snapshot():
-        registry = build_registry(config, live_database=db, probe_host_readiness=False)
+        registry = load_request_registry(config, live_database=db, warn=False, probe_host_readiness=False)
         current = declaration_inputs(registry, (("session", target.name),))
     require_unchanged("session", target.name, target.declarations, current)
 
