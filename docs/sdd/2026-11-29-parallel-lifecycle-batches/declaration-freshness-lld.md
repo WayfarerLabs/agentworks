@@ -49,6 +49,12 @@ Read one `ManifestSet` for common preparation. Build its Resolver and target reg
 set, preserving prospective publishers. Each independent worker reads fresh manifests and owns its
 DB facade, graph and native set. Do not transfer coordinator registries or use frozen global config.
 
+This includes `session start/restart --spec --jobs`: its prospective publisher is constructed in
+`sessions.manager._spec` before the common batch call. Both candidate registry builds and common
+preparation must use one manifest input, or rebuild and revalidate that publisher under the chosen
+common input before consent. Passing a previously projected publisher through fresh registries is
+not coherence. Cover edits between candidate builds and between candidate/common preparation.
+
 Every evidence capture uses a separate structural registry with `probe_host_readiness=False` and the
 same manifest input, DB and prospective publishers as its associated runtime registry. Runtime
 readiness and preflight remain normally probed. Only detached evidence survives the extra build.
@@ -84,6 +90,8 @@ rollback or continuous monitoring.
   unrelated, description, key-order or source-position edits.
 - Prove coherent common inputs and fresh worker input. Vary normal host readiness with unchanged
   YAML; disabled referrers and absent auto-declarations must not cause false conflicts.
+- Spec replacement covers its earlier candidate/publisher seam without stale effective references,
+  wrong-reference authorization, false conflicts or extra accepted intent before refusal.
 - Capture performs no secret-source reads, prompts, activation or provider/guest operations. Keep
   distinct-secret union, target canaries and ordinary compatibility checks intact.
 - Actual joined reporter exit, native release, facade close and coordinator faults preserve frozen
