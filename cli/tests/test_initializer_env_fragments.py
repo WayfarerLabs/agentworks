@@ -373,3 +373,26 @@ setopt
     before, path, after = result.stdout.split(b"\0")
     assert path == f"{directory}:/usr/bin:/bin".encode()
     assert after == before
+
+
+def test_bash_debug_traps_keep_system_commands_available_during_path_application(home: Path) -> None:
+    executable = shutil.which("bash")
+    if executable is None:
+        pytest.skip("bash is unavailable")
+    guest = StepGuest()
+    _write_agentworks_profile(guest.files, [str(home / "not-installed")], guest.log, home=str(home), shell="bash")
+    script = """\
+missing_sh=0
+set -T
+trap 'if ! command -v sh >/dev/null; then missing_sh=$((missing_sh + 1)); fi' DEBUG
+. "$HOME/.agentworks-profile.sh"
+trap - DEBUG
+printf '%s' "$missing_sh"
+"""
+    result = subprocess.run(
+        [executable, "-c", script],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+    )
+    assert result.stdout == b"0"
