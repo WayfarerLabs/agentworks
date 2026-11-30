@@ -86,8 +86,10 @@ def _validate_extra_args(tokens: Sequence[str]) -> None:
                 hint="For a literal option value that matches a subcommand, use --flag=value.",
             )
         flag = token.split("=", 1)[0]
+        # Go also accepts a single dash before long option names.
+        long_flag = "--" + flag[1:] if flag.startswith("-") and not flag.startswith("--") else flag
         short = token.startswith(("-r", "-c", "-p", "-i")) and not token.startswith("--")
-        if token == "--" or flag in _MANAGED_FLAGS or short:
+        if token == "--" or flag in _MANAGED_FLAGS or long_flag in _MANAGED_FLAGS or short:
             raise ConfigError("Antigravity extra_args overrides managed conversation or interactive launch controls.")
         if "\x00" in token:
             raise ConfigError("Antigravity extra_args must not contain NUL characters.")
@@ -201,7 +203,7 @@ class AntigravityIntegration(HarnessIntegration):
             raise StateError("Antigravity launch requires session and run UUIDs.")
         extra_args = self.render_context_args("extra_args", self.config.extra_args)
         _validate_extra_args(extra_args)
-        artifacts = session_artifacts(context, extra_args=extra_args)
+        artifacts = session_artifacts(context)
 
         previous_run = None
         cached = None

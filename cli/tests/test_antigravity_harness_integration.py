@@ -19,6 +19,7 @@ from agentworks.artifacts.model import ArtifactInputs
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent
 from agentworks.errors import ConfigError, StateError
+from agentworks.execution.requests import Bytes
 from agentworks.execution.results import Completed, Result
 from agentworks.plugins.antigravity.conversation_probe import INSPECTION, resumable_conversation
 from agentworks.plugins.antigravity.harness_integration import AntigravityConfig, AntigravityIntegration
@@ -51,9 +52,14 @@ def _database(home: Path, cid: str = _CID) -> Path:
     return path
 
 
-def _inspect(native: SimpleNamespace, home: Path, *, run: str | None = _OLD_RUN, cached: str | None = None) -> dict:
-    return native.inspect_conversation(
-        {"home": str(home), "session_uuid": _SESSION, "run_id": run, "conversation_id": cached}, str(home)
+def _inspect(
+    native: SimpleNamespace, home: Path, *, run: str | None = _OLD_RUN, cached: str | None = None
+) -> dict[str, object]:
+    return cast(
+        "dict[str, object]",
+        native.inspect_conversation(
+            {"home": str(home), "session_uuid": _SESSION, "run_id": run, "conversation_id": cached}, str(home)
+        ),
     )
 
 
@@ -321,7 +327,9 @@ def test_fresh_launch_discards_corrupt_prior_binding(intent: HarnessLaunchIntent
     target = _target("absent", identity=None)
     _integration(state=state).start(RunContext(admin_access=target), intent=intent)
     assert len(target.requests()) == 1
-    assert json.loads(target.requests()[0].stdin.data)["run_id"] is None
+    request = target.requests()[0]
+    assert isinstance(request.stdin, Bytes)
+    assert json.loads(request.stdin.data)["run_id"] is None
     assert state == {"home": "/home/test", "recording_run_id": _NEW_RUN, "conversation_id": None}
 
 
@@ -367,6 +375,22 @@ def test_escape_hatch_cannot_replace_identity_or_launch_contract(flag: str) -> N
         _integration(config={"extra_args": [flag]})
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["-settings={}"],
+        ["-settings", "{}"],
+        ["-help"],
+        ["-version"],
+        ["-new-project"],
+        ["-remote-agent=other"],
+    ],
+)
+def test_escape_hatch_reserves_native_single_dash_long_controls(arguments: list[str]) -> None:
+    with pytest.raises(ConfigError):
+        _integration(config={"extra_args": arguments})
+
+
 @pytest.mark.parametrize("command", ["acp", "models", "plugins", "help"])
 def test_escape_hatch_cannot_select_a_native_subcommand(command: str) -> None:
     with pytest.raises(ConfigError):
@@ -380,12 +404,15 @@ def test_escape_hatch_cannot_replace_the_workload_with_diagnostics(flag: str) ->
 
 
 def test_subcommand_named_values_remain_available_via_equals(installations: list[str]) -> None:
-    integration = _integration(config={"extra_args": ["--future=models", "--future-option", "future-value"]})
+    integration = _integration(
+        config={"extra_args": ["--future=models", "--future-option", "future-value", "-future-option=literal"]}
+    )
     command = integration.start(
         RunContext(admin_access=_target("absent", identity=None)), intent=HarnessLaunchIntent.CREATE
     )
     argv = _argv(command.command)
     assert "--future=models" in argv
+    assert "-future-option=literal" in argv
     assert argv[argv.index("--future-option") + 1] == "future-value"
 
 

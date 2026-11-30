@@ -80,7 +80,7 @@ def test_unrepresentable_skill_activation_and_truncated_rule_defer_independently
 
 def test_session_inputs_remain_terminal_deferrals_without_files_or_argv():
     items = tuple(artifact(kind) for kind in ArtifactType)
-    result = session_artifacts(context(*items), extra_args=["--add-dir", "/other"])
+    result = session_artifacts(context(*items))
     assert not result.application.files and not result.argv
     assert {entry.input_id for entry in result.application.deferred} == {item.identity for item in items}
     assert {entry.destination for entry in result.application.deferred} == {"session"}

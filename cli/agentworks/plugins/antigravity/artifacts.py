@@ -20,8 +20,6 @@ from agentworks.artifacts.native.guidance import guidance_entries
 from agentworks.errors import ConfigError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
     from agentworks.artifacts.application import SessionArtifactContext
     from agentworks.artifacts.model import ArtifactInputs
 
@@ -101,9 +99,7 @@ def outer_artifacts(inputs: ArtifactInputs, root: str) -> ArtifactApplication:
     return ArtifactApplication(tuple(files), tuple(deferred))
 
 
-def session_artifacts(
-    context: SessionArtifactContext | None, *, extra_args: Sequence[str] = ()
-) -> NativeSessionArtifacts:
+def session_artifacts(context: SessionArtifactContext | None) -> NativeSessionArtifacts:
     """Session-scoped inputs stay unhandled until an explicit native carrier is supported."""
     if context is None:
         return NativeSessionArtifacts()
