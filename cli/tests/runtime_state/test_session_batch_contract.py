@@ -107,15 +107,17 @@ def test_spec_rejects_multi_or_bulk_before_confirmation(db, make_config, monkeyp
         verb(db, make_config(), jobs=1, spec="{}", interaction=REFUSE, **selection)
 
 
-@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("late,change", [(False, None), (True, None), (True, "row"), (True, "intent")])
 @pytest.mark.parametrize("stop", [False, True])
-def test_external_busy_target_is_blocked_without_stopping_a_peer(db, make_config, runtime, monkeypatch, stop, late):
+def test_external_busy_target_is_blocked_without_stopping_a_peer(
+    db, make_config, runtime, monkeypatch, stop, late, change
+):
     seed_vm(db, "box")
     for name in ["held", "free"]:
         if stop:
             running_session(db, runtime[1], name, "box")
         else:
-            seed_session(db, name, "box")
+            seed_session(db, name, "box", target=DesiredRuntimeState.STOPPED)
     ready = threading.Event()
     release = threading.Event()
     holder_errors = []
@@ -138,7 +140,23 @@ def test_external_busy_target_is_blocked_without_stopping_a_peer(db, make_config
         def dispatch(*args, **kwargs):
             thread.start()
             assert ready.wait(timeout=30)
-            return original(*args, **kwargs)
+            result = original(*args, **kwargs)
+            if change is not None:
+                release.set()
+                thread.join(timeout=30)
+                assert not thread.is_alive()
+                if change == "row":
+                    db.delete_session("held")
+                    seed_session(
+                        db, "held", "box", target=DesiredRuntimeState.STOPPED if stop else DesiredRuntimeState.RUNNING
+                    )
+                else:
+                    manager.set_session_desired_runtime_state(
+                        db,
+                        name="held",
+                        state=DesiredRuntimeState.RUNNING if stop else DesiredRuntimeState.STOPPED,
+                    )
+            return result
 
         monkeypatch.setattr(
             "agentworks.runtime_state._session_batch_stop.dispatch"
@@ -167,6 +185,9 @@ def test_external_busy_target_is_blocked_without_stopping_a_peer(db, make_config
         thread.join(timeout=30)
     assert not thread.is_alive() and not holder_errors
     assert {result.name: result.status for result in rendered} == {"held": "blocked", "free": "success"}
+    held = next(result for result in rendered if result.name == "held")
+    expected = ("agw", "session", "set-desired-state", "held", "running" if stop else "stopped")
+    assert held.restore_intent == (expected if late and change is None else None)
 
 
 def test_missing_ticks_are_completed_by_fenced_repair_before_dispatch(db, make_config, runtime, monkeypatch):
@@ -217,3 +238,61 @@ def test_spec_restart_reobserves_status_after_consent_before_acceptance(db, make
     assert confirmed == [True]
     assert db.instance_state.get_desired_overlay("session", "one") is None
     assert db.get_session("one") == before
+
+
+@pytest.mark.parametrize("terminal_power", ["running", "unknown", "stopped"])
+def test_off_parent_premise_is_reobserved_under_target_authority(db, make_config, runtime, monkeypatch, terminal_power):
+    from agentworks.db import VMStatus
+    from agentworks.runtime_state import _session_batch_stop as stop
+
+    powers, statuses, events = runtime
+    seed_vm(db, "box", target=DesiredRuntimeState.ON_DEMAND)
+    running_session(db, statuses, "one", "box")
+    powers["box"] = VMStatus.STOPPED
+    before = SessionRuntimeSnapshot.from_session(db.get_session("one"))
+    original_admit = stop.admit
+
+    def admit(database, state):
+        # A different target may activate the on-demand VM between common
+        # preparation and acquisition without changing this target's row.
+        powers["box"] = VMStatus(terminal_power)
+        return original_admit(database, state)
+
+    monkeypatch.setattr(stop, "admit", admit)
+    monkeypatch.setattr(manager, "_identity_access", lambda *a, **k: pytest.fail("off premise opened guest transport"))
+    rendered = []
+    monkeypatch.setattr("agentworks.runtime_state._session_batch.render", lambda rows: rendered.extend(rows))
+    if terminal_power == "stopped":
+        manager.stop_sessions(db, make_config(), names=["one"], jobs=1, yes=True, interaction=REFUSE)
+        assert rendered[0].status == "success" and rendered[0].parent_off
+    else:
+        with pytest.raises(StateError):
+            manager.stop_sessions(db, make_config(), names=["one"], jobs=1, yes=True, interaction=REFUSE)
+        assert rendered[0].status == "failed"
+    assert SessionRuntimeSnapshot.from_session(db.get_session("one")) == before
+    assert db.get_session("one").desired_runtime_state is DesiredRuntimeState.STOPPED
+    assert not events
+
+
+@pytest.mark.parametrize("terminal_status", [SessionStatus.RUNNING, SessionStatus.UNKNOWN])
+def test_live_stopped_noop_revalidates_exact_guest_state_before_success(
+    db, make_config, runtime, monkeypatch, terminal_status
+):
+    from agentworks.runtime_state import _session_batch_stop as stop
+
+    seed_vm(db, "box")
+    seed_session(db, "one", "box")
+    before = SessionRuntimeSnapshot.from_session(db.get_session("one"))
+    original_admit = stop.admit
+
+    def admit(database, state):
+        runtime[1]["one"] = terminal_status
+        return original_admit(database, state)
+
+    monkeypatch.setattr(stop, "admit", admit)
+    monkeypatch.setattr(
+        _teardown, "execute_dedicated_teardown", lambda *a: pytest.fail("stopped target dispatched teardown")
+    )
+    with pytest.raises(StateError):
+        manager.stop_sessions(db, make_config(), all_sessions=True, jobs=1, yes=True, interaction=REFUSE)
+    assert SessionRuntimeSnapshot.from_session(db.get_session("one")) == before

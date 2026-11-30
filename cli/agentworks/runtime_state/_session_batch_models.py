@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
+from agentworks.db import DatabaseDriverError
 from agentworks.errors import AgentworksError, StateError
 from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.recheck import require_request_unchanged, require_unchanged, session_fields, vm_fields
@@ -93,6 +94,26 @@ def recheck(db: Database, target: SessionTarget) -> SessionRow:
 
 def with_log(result: SessionBatchResult, log_path: str | None) -> SessionBatchResult:
     return replace(result, log_path=log_path, missing_log=None if log_path else result.missing_log)
+
+
+def restore_advice(db: Database, target: SessionTarget, result: SessionBatchResult) -> SessionBatchResult:
+    """Refresh advisory intent restoration only, never a released target's runtime outcome."""
+    if result.status not in {"failed", "blocked"} or not target.intent_changed:
+        return result
+    from agentworks.intent_restore import restore_command, while_recorded
+
+    try:
+        stored = db.get_session(target.name)
+    except DatabaseDriverError:
+        # Advisory text cannot claim an identity that could not be read, or
+        # replace the authoritative runtime outcome with a diagnostic-read error.
+        return replace(result, restore_intent=None)
+    restore = while_recorded(
+        restore_command("session", target.name, target.previous_intent),
+        recorded=target.session,
+        stored=stored,
+    )
+    return replace(result, restore_intent=restore)
 
 
 def render(results: tuple[SessionBatchResult, ...]) -> None:

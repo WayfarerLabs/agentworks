@@ -52,6 +52,7 @@ class StopState:
     log_path: str | None = None
     held: ExitStack | None = field(default=None, repr=False)
     receipt: SessionBatchResult | None = None
+    admin: VMAccess | None = field(default=None, repr=False)
 
 
 def prepare_stops(
@@ -99,6 +100,7 @@ def prepare_stops(
                         state.log_path = log.display_path
                         vms.require_vm_ssh_boundary(db, config, target.vm)
                         admin = sessions._identity_access(target.vm, config, None, logger=log)
+                        state.admin = admin
                         if sessions._needs_repair(current):
                             current = sessions._ensure_pid(current, admin=admin, db=db)
                         elif (
@@ -209,7 +211,13 @@ def execute(work: StopWork) -> SessionBatchResult:
         )
 
 
-def complete(db: Database, state: StopState, outcome: WorkerOutcome[SessionBatchResult]) -> None:
+def complete(
+    db: Database,
+    state: StopState,
+    outcome: WorkerOutcome[SessionBatchResult],
+    *,
+    context: VMRuntimeContext | None = None,
+) -> None:
     """Acknowledge the same receipt on retry, never repeating native work or a failed CAS."""
     if state.receipt is None:
         target = state.work.target
@@ -241,6 +249,41 @@ def complete(db: Database, state: StopState, outcome: WorkerOutcome[SessionBatch
                 raise
             except BaseException as error:
                 result = failed(target, error, redactions=state.work.redactions, db=db)
+        elif result.status == "success":
+            from agentworks.vms.manager import observe_vm_runtime
+
+            try:
+                current = recheck(db, target)
+                require_unchanged(
+                    "session",
+                    target.name,
+                    SessionRuntimeSnapshot.from_session(target.session),
+                    SessionRuntimeSnapshot.from_session(current),
+                )
+                if context is None:
+                    raise StateError("stopped validation requires its prepared provider context")
+                power = observe_vm_runtime(context)
+                if state.work.parent_off:
+                    if power not in OFF:
+                        raise StateError("parent inactivity changed before stopped validation")
+                elif power in OFF:
+                    result = replace(result, parent_off=True)
+                else:
+                    from agentworks.db import VMStatus
+
+                    if power is not VMStatus.RUNNING or state.admin is None:
+                        raise StateError("parent power is unavailable for stopped validation")
+                    status = sessions.observe_session_runtime(
+                        current,
+                        admin=state.admin,
+                        server=sessions.resolve_session_tmux_server(db, current),
+                    )
+                    if status is not SessionStatus.STOPPED:
+                        raise StateError("session stopped observation changed before completion")
+            except KeyboardInterrupt:
+                raise
+            except BaseException as error:
+                result = failed(target, error, redactions=state.work.redactions, db=db)
         state.receipt = with_log(result, state.log_path)
     notify(state)
 
@@ -261,7 +304,13 @@ def release(state: StopState) -> None:
             state.held = None
 
 
-def dispatch_stops(db: Database, states: tuple[StopState, ...], *, jobs: int) -> BatchResult[SessionBatchResult]:
+def dispatch_stops(
+    db: Database,
+    states: tuple[StopState, ...],
+    *,
+    jobs: int,
+    contexts: Mapping[str, VMRuntimeContext],
+) -> BatchResult[SessionBatchResult]:
     """Share one cancellation owner across parallel dedicated and serial exact-legacy lanes."""
     cancel = Event()
     indices = {state.work.target.name: index for index, state in enumerate(states)}
@@ -280,7 +329,9 @@ def dispatch_stops(db: Database, states: tuple[StopState, ...], *, jobs: int) ->
             label=lambda state: f"session:{state.work.target.name}",
             on_admit=lambda state: admit(db, state),
             execute=execute,
-            on_complete=lambda state, outcome: complete(db, state, outcome),
+            on_complete=lambda state, outcome: complete(
+                db, state, outcome, context=contexts.get(state.work.target.vm.name)
+            ),
             on_release=release,
             cancel=cancel,
         )

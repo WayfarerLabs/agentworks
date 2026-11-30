@@ -11,7 +11,7 @@ from agentworks.orchestration.batch import dispatch
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 from ._service import _publisher
-from ._session_batch_models import failed, render, require_success, with_log
+from ._session_batch_models import failed, render, require_success, restore_advice, with_log
 from ._session_batch_prepare import prepare, preparing, snapshot
 
 if TYPE_CHECKING:
@@ -119,7 +119,7 @@ def run_parallel_session_batch(
             raise
         if operation in {"stop", "stop-all"}:
             with preparing(f"Executing session {operation}; waiting for owned target work"):
-                batch = stop.dispatch_stops(db, tuple(states), jobs=jobs)
+                batch = stop.dispatch_stops(db, tuple(states), jobs=jobs, contexts=contexts)
             results = tuple(
                 state.receipt or failed(state.work.target, StateError("target completion was not acknowledged"))
                 for state in states
@@ -193,6 +193,7 @@ def run_parallel_session_batch(
                 )
             finally:
                 projection.clear()
+        results = tuple(restore_advice(db, target, result) for target, result in zip(targets, results, strict=True))
         render(results)
         if batch.interrupted:
             raise KeyboardInterrupt

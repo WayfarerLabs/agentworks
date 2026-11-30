@@ -54,5 +54,16 @@ receipt, not native teardown. CAS is identity-bound and idempotent after an alre
 replacement or changed-runtime evidence remains intact. Failed acknowledgement or log close is a
 non-success outcome, while submitted peers still drain.
 
+An inactive-parent or already-stopped success needs a final validation read under its target set.
+The caller observes the parent again through its prepared credentials. An inactive-parent premise
+that changed or became unknown refuses without guest access or evidence clearing. A live stopped
+premise also observes the exact guest session again. Interrupted completion may repeat these
+read-only checks before freezing its receipt, never native mutation. Dedicated and legacy absence
+receipts need no extra provider read.
+
+Failed or blocked targets retain advisory intent-restoration commands only while the selected UUID
+and accepted intent still match the stored row. The caller may refresh that advice after drain; this
+local identity read cannot change frozen runtime outcomes or completed successes.
+
 VM/console family reconciliation and ordinary single-name calls retain their existing separate
 composition. They do not inherit explicit SESSION batch selection, consent or ownership by accident.
