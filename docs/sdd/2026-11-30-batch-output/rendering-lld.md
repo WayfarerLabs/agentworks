@@ -10,17 +10,24 @@ use background colors.
 
 Semantic emissions retain role, level and target metadata until presentation. Handle multiline
 messages as one serialized group. Empty separator lines must not carry unrelated target text or
-leave a partial prefix. Progress handles that outlive their lexical target scope retain immutable
-presentation, never domain authority. Do not alter the separate WSL2 download progress behavior
-merely to change batch heartbeat formatting.
+leave a partial prefix. Preserve existing captured-presentation behavior of generic progress
+handles; do not extend that protocol for hypothetical batch consumers. Its current production
+consumer is WSL2 rootfs download during VM creation, not this joined batch heartbeat.
 
 ## Coordinator line ownership
 
-The shared emission lock protects partial-line state as well as complete writes. An open heartbeat
-line has one owner and stream. Close it before any normal emit, stream switch or prompt; prompts
-never race the reporter while reading. Suspend ticks during interactive input, then resume the same
-phase without a repeated label. Every incremental write flushes and uses the existing dead-sink
-guard.
+The shared emission lock protects one current stdout dot run as well as complete writes. Close that
+run before normal output to either stream. Around a real prompt, suspend ticks under the lock,
+release the lock before the handler reads input, then resume in `finally`. Do not hold the emission
+lock through user input or maintain a per-stream owner map. Every incremental write flushes and uses
+the existing dead-sink guard.
+
+Retire partial-line state even if its forced newline or flush fails. A real failure while another
+writer closes it belongs to the progress owner, not that writer's target or stream. Record it for
+the owner's joined disposal path and still attempt the unrelated message or prompt, especially a
+healthy stderr diagnostic after stdout fails. The unrelated write retains its own existing failure
+semantics. Do not turn a coordinator presentation failure into a target outcome or lose an already
+returned receipt because a warning happened to arrive next.
 
 Retain the reporter's fresh context, five-second cadence, exit acknowledgement and joined disposal.
 Closing a line is part of disposal. Preserve the current rule that a reporter failure does not
@@ -39,6 +46,11 @@ manager is needed.
   Preserve full-selection identities across stop lanes.
 - Results: target rows and cleanup warnings in `_session_batch_models.py` and
   `_reinit_batch_models.py`, plus per-target teardown receipts.
+- Deferred dispatch diagnostics: preserve the existing selected target index through sanitization
+  and rendering of admission, submission, completion and release failures. These are target-owned
+  even when the coordinator emits them after dispatch; do not flatten away their identity. The later
+  loops in `_session_batch.py` and `_reinit_batch.py` already have those indices. Reporter and
+  invocation aggregate failures remain coordinator-owned.
 - Control: shared VM preparation, consent, union resolution, SSH synchronization, aggregate
   summaries and invocation-wide cancellation. Keep these unprefixed and uncolored, including errors
   rendered at the CLI boundary.
@@ -52,4 +64,6 @@ Use sentinel payloads rather than authored prose. Check actual physical prefix p
 index/total across mixed lanes, color resets, severity roles, destination streams, nested/fresh
 contexts and restoration. Synchronize concurrent tests with events, not timing guesses. Exercise
 interleaved dots/messages/prompts, NO_COLOR, redirects, dead pipes, real sink failures and joined
-cancellation. Keep existing outcome, redaction, native-lock and receipt regressions intact.
+cancellation. Include a failed forced stdout newline followed by healthy stderr output, charged only
+to the progress owner at disposal, with returned receipts preserved. Keep existing outcome,
+redaction, native-lock and receipt regressions intact.

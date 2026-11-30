@@ -3,7 +3,9 @@
 Owner: agw-ns-onboard-disco. New independent PR from main d33989171, branch `feat/batch-output`. The
 operator's numbered 2026-11-30 output requirements govern scope; the draft FRD records them for
 acceptance. No scheduling/performance feature is smuggled into this presentation change. The
-separate named-stop effort remains open with its own CI permission action.
+separate named-stop effort remains open with its own baseline-measurement handoff. Design checkpoint
+and implementation use one PR, returned to draft before each substantive edit and intended to merge
+only when the complete output behavior is ready.
 
 ## Design
 

@@ -28,6 +28,11 @@ manager scopes unwind; the command's presentation state ends with the CLI invoca
 leak into later invocations or ordinary API calls. Do not encode presentation in domain exceptions
 or reclassify failures to obtain a rendering choice.
 
+Give that mode one command-scoped lifetime spanning invocation and CLI error rendering. The
+coordinator marks it as a batch; target identity remains a separate, nested per-flow value. Dispose
+the command mode after error handling, rather than keeping a sticky process-global batch flag. An
+ordinary API call outside that command lifetime restores its local presentation on exit.
+
 Retain structured handler capture of roles and metadata, per-stream color gates, multiline write
 atomicity and dead-sink guards. If the handler boundary changes, adapt every implementation and test
 capture together. Raw protocol and operation logs are not presentation sinks and never receive
@@ -45,6 +50,10 @@ This interruption rule needs explicit operator acceptance: a single physical lin
 append position after an interleaved worker line without moving the cursor or repainting. The
 proposal preserves the quiet intent without inventing a terminal UI. No output failure may strand
 the reporter or obscure an operation's existing failure/receipt recovery semantics.
+
+Remove the old reporter's fake `agent-batch`/`session-batch` target argument. The joined reporter
+receives its coordinator phase handle, not a target identity or domain state. There is one current
+stdout dot run, not a per-stream display registry or screen manager.
 
 ## Preflight disposition
 
