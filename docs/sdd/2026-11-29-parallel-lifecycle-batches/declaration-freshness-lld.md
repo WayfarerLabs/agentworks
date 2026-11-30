@@ -1,8 +1,8 @@
 # Target declaration freshness
 
 Response to R4's existing declaration-fencing requirement, not a new configuration or plugin
-contract. Session fix round 1 adopts this response on draft PR #1001. Dependent agent reinit on
-#1002 uses the same projection and must adopt the corrected parent before its final handoff. The
+contract. Session fix round 1 adopts this response on draft PR #1001. The dependent agent-reinit PR
+uses the same projection and must adopt the corrected parent before its final handoff. The
 operator's report-wait condition is satisfied by the terminal report posted at 04:48:35 UTC on
 2026-11-30, which ended on return to draft and does not establish corrected-head merge clearance.
 

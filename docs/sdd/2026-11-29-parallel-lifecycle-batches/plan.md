@@ -146,9 +146,10 @@ at 04:48:35 UTC, ending on return to draft. The lead's subsequent pending-report
 On reading the report, both it and the hour gate are satisfied; authorized fix round 1/3 is active.
 
 The historical Linux/remote-Lima and Windows-Server/WSL observations remain useful at their own
-head, not final clearance. Preserve the unreproduced session-disappearance observation, cancelled
-admin/mixed replay and base timing, GCP bootstrap-before-power gap, initial website focus failure
-and missing operation-log bodies. None establishes a new product fix or corrected-head coverage.
+head, not final clearance. Preserve the session-disappearance observation that has not been
+reproduced, cancelled admin/mixed replay and base timing, GCP bootstrap-before-power gap, initial
+website focus failure and missing operation-log bodies. None establishes a new product fix or
+corrected-head coverage.
 
 - [ ] Adopt the selected declaration response with coherent inputs and structural held checks before
       provider/guest work and terminal success.
