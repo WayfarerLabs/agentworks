@@ -74,14 +74,14 @@ def test_public_bulk_stops_overlap_with_private_admin_targets_and_main_thread_pe
         cas(snapshot)
 
     monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
-    manager.stop_all_sessions(db, make_config(), interaction=REFUSE)
+    manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True, jobs=8)
 
     assert maximum == 8
     assert worker_threads and main_thread not in worker_threads
     assert set(persisted) == {main_thread}
-    # One admin access per VM, with its own stop-all log, serves every teardown on that VM.
-    assert sorted(access.vm for access in created) == ["a", "b"]
-    assert len({id(access.log) for access in created}) == 2
+    # Each target owns its admin access and independent operation log.
+    assert Counter(access.vm for access in created) == {"a": 6, "b": 6}
+    assert len({id(access.log) for access in created}) == 12
     assert {id(access) for access in worker_targets} == {id(access) for access in created}
     assert all(
         row.pid == PID_STOPPED and row.desired_runtime_state is DesiredRuntimeState.STOPPED
@@ -112,7 +112,7 @@ def test_filtered_one_bulk_uses_worker_while_named_stop_is_synchronous(db, make_
     monkeypatch.setattr(manager, "_teardown_session", teardown)
     monkeypatch.setattr(manager, "_verified_session_access", lambda *a, **k: k["admin"])
     if bulk:
-        manager.stop_all_sessions(db, make_config(), workspace_name="ws-box", interaction=REFUSE)
+        manager.stop_all_sessions(db, make_config(), workspace_name="ws-box", interaction=REFUSE, yes=True)
         assert len(workers) == 1 and workers[0] != main_thread
         assert not synchronous
     else:
@@ -133,7 +133,7 @@ def test_unknown_runtime_refuses_every_bulk_teardown_after_accepting_intent(db, 
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", lambda *a: pytest.fail("bulk mutated"))
     monkeypatch.setattr(manager, "_teardown_session", lambda *a, **k: pytest.fail("serial mutated"))
     with pytest.raises(StateError):
-        manager.stop_all_sessions(db, make_config(), interaction=REFUSE)
+        manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True)
     assert {row.name: (row.pid, row.boot_id, row.tmux_server_start_ticks) for row in db.list_sessions()} == before
     assert all(row.desired_runtime_state is DesiredRuntimeState.STOPPED for row in db.list_sessions())
     assert not events
@@ -155,28 +155,32 @@ def test_bulk_completed_siblings_remain_completed_after_observer_cancellation(
         statuses[plan.session_name] = SessionStatus.STOPPED
 
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", execute)
-    import agentworks.runtime_state._session_stop as stop
+    import agentworks.runtime_state._session_batch_stop as stop
 
-    original = stop._completed
+    original = stop.notify
     calls: Counter[str] = Counter()
     errors = [signal(f"cancelled after persistence {index}") for index in range(interruptions)]
 
-    def completed(invocation, name, *, changed):
+    def completed(state):
+        name = state.work.target.name
         calls[name] += 1
         index = sum(calls.values()) - 1
         if index < len(errors):
             raise errors[index]
-        original(invocation, name, changed=changed)
+        original(state)
 
-    monkeypatch.setattr(stop, "_completed", completed)
+    monkeypatch.setattr(stop, "notify", completed)
     rendered = []
-    monkeypatch.setattr("agentworks.runtime_state._service.render_results", lambda rows: rendered.extend(rows))
-    with pytest.raises(signal) as caught:
-        manager.stop_all_sessions(db, make_config(), interaction=REFUSE)
-    assert caught.value is errors[0]
+    monkeypatch.setattr("agentworks.runtime_state._session_batch.render", lambda rows: rendered.extend(rows))
+    with pytest.raises(KeyboardInterrupt if signal is KeyboardInterrupt else StateError):
+        manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True)
     assert all(row.pid == PID_STOPPED for row in db.list_sessions())
-    assert {row.name for row in rendered if row.kind == "session" and row.outcome.value == "changed"} == {"one", "two"}
-    assert sum(calls.values()) == 2 + interruptions
+    if signal is KeyboardInterrupt:
+        assert {row.name for row in rendered if row.status == "success"} == {"one", "two"}
+        assert sum(calls.values()) == 2 + interruptions
+    else:
+        assert sum(row.status == "failed" for row in rendered) == interruptions
+        assert sum(calls.values()) == 2
 
 
 @pytest.mark.parametrize("bulk", [False, True])
@@ -191,7 +195,7 @@ def test_off_parent_explicit_stop_never_opens_transport_repairs_observes_guest_o
     for method in ["_identity_access", "ensure_pids_batch", "observe_session_statuses", "_verified_session_access"]:
         monkeypatch.setattr(manager, method, lambda *a, **k: pytest.fail("off parent reached guest work"))
     if bulk:
-        manager.stop_all_sessions(db, make_config(), interaction=REFUSE)
+        manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True)
     else:
         manager.stop_session(db, make_config(), name="work", interaction=REFUSE)
     assert SessionRuntimeSnapshot.from_session(db.get_session("work")) == before
@@ -228,7 +232,7 @@ def test_real_public_acceptance_survives_failed_repair_before_status_or_teardown
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", lambda *a: pytest.fail("failed repair dispatched"))
     with pytest.raises(error_type) as caught:
         if bulk:
-            manager.stop_all_sessions(db, make_config(), interaction=REFUSE)
+            manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True)
         else:
             manager.stop_session(db, make_config(), name="work", interaction=REFUSE)
     assert caught.value is error
@@ -256,7 +260,7 @@ def test_live_public_stop_without_host_trust_keeps_intent_and_refuses_guest_work
     monkeypatch.setattr(manager, "_teardown_session", lambda *a, **k: pytest.fail("teardown without trust"))
     with pytest.raises(StateError):
         if bulk:
-            manager.stop_all_sessions(db, make_config(), interaction=REFUSE)
+            manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True)
         else:
             manager.stop_session(db, make_config(), name="work", interaction=REFUSE)
     assert db.get_session("work").desired_runtime_state is DesiredRuntimeState.STOPPED

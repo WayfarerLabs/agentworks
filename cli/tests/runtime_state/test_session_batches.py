@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import closing
 
 import pytest
 
@@ -60,7 +61,7 @@ def test_independent_launches_overlap_with_own_facades_and_release_before_peer(d
         entered.wait(timeout=30)
         if prepared.definition.session.name == "two":
             assert first_released.wait(timeout=30)
-            with DatabaseHolder(db.path) as independent:
+            with closing(Database(db.path)) as independent:
                 probe_locks(independent.path, session_request(independent, independent.get_session("one")))
                 with pytest.raises(NativeLockBusyError):
                     probe_locks(independent.path, session_request(independent, independent.get_session("two")))
@@ -82,17 +83,6 @@ def test_independent_launches_overlap_with_own_facades_and_release_before_peer(d
     assert len({identifier for identifier, _ in facades}) == 2
     assert all(thread != main_thread for _, thread in facades)
     assert statuses == {"one": SessionStatus.RUNNING, "two": SessionStatus.RUNNING}
-
-
-class DatabaseHolder:
-    def __init__(self, path):
-        self.db = Database(path)
-
-    def __enter__(self):
-        return self.db
-
-    def __exit__(self, *args):
-        self.db.close()
 
 
 def test_jobs_one_attempts_after_peer_failure(db, make_config, runtime, monkeypatch):

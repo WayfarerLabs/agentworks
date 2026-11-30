@@ -22,7 +22,8 @@ if TYPE_CHECKING:
     from agentworks.db import Database, SessionRow
     from agentworks.secrets.policy import TtyInteractionPolicy
 
-    from ._models import SessionDeclaration, SessionOperation
+    from ._models import SessionDeclaration
+    from ._session_batch_models import SessionBatchOperation, SessionBatchResult, SessionTarget
 
 
 def run_parallel_session_batch(
@@ -30,7 +31,7 @@ def run_parallel_session_batch(
     config: Config,
     selected: Sequence[SessionRow],
     *,
-    operation: SessionOperation,
+    operation: SessionBatchOperation,
     force: bool,
     intent: HarnessLaunchIntent,
     interaction: TtyInteractionPolicy,
@@ -43,7 +44,7 @@ def run_parallel_session_batch(
     from agentworks.secrets.resolver import Resolver
 
     from . import _session_batch_stop as stop
-    from ._session_batch_start import execute_start
+    from ._session_batch_start import StartWork, execute_start
 
     require_exact_tty_interaction_policy(interaction)
     declarations = declarations or {}
@@ -118,39 +119,54 @@ def run_parallel_session_batch(
                 for state in states
             )
         else:
-            # Construct the owned projection on the coordinator. Worker input
-            # carries no Resolver or mutable coordinator graph/database.
-            values = {target.name: {name: resolver.get(name) for name in target.secret_names} for target in targets}
             database_path = db.path
-            for projection in values.values():
+
+            def admit(target: SessionTarget) -> StartWork:
+                projection = {name: resolver.get(name) for name in target.secret_names}
                 resources.callback(projection.clear)
+                return StartWork(target, projection)
+
+            def execute(work: StartWork) -> SessionBatchResult:
+                try:
+                    return execute_start(
+                        work.target,
+                        database_path=database_path,
+                        config=config,
+                        values=work.values,
+                        operation=operation,
+                        force=force,
+                        intent=intent,
+                    )
+                finally:
+                    work.values.clear()
+
             with preparing(f"Executing session {operation}; waiting for owned target work"):
                 batch = dispatch(
                     targets,
                     jobs=jobs,
                     request=lambda target: target.request,
                     label=lambda target: f"session:{target.name}",
-                    on_admit=lambda target: target,
-                    execute=lambda target: execute_start(
-                        target,
-                        database_path=database_path,
-                        config=config,
-                        values=values[target.name],
-                        operation=operation,
-                        force=force,
-                        intent=intent,
-                    ),
+                    on_admit=admit,
+                    execute=execute,
                 )
             results = tuple(
                 outcome.value
                 or failed(
                     target,
                     outcome.error or StateError("target was not dispatched"),
-                    status="canceled" if batch.interrupted else "failed",
+                    status="skipped"
+                    if batch.interrupted and not outcome.started
+                    else "canceled"
+                    if batch.interrupted
+                    else "failed",
                 )
                 for target, outcome in zip(targets, batch.outcomes, strict=True)
             )
         for coordinator_error in batch.coordinator_errors:
+            if coordinator_error.phase in {"admit", "submit"}:
+                # Completion already classified this same pre-execution error,
+                # including external native refusal as blocked rather than failed.
+                continue
             current = results[coordinator_error.index]
             # Raw coordinator exceptions may retain logs. Only sanitized
             # value-free metadata leaves this invocation's consumer lifetime.
@@ -159,7 +175,12 @@ def run_parallel_session_batch(
             try:
                 failure = failed(target, coordinator_error.error, redactions=tuple(projection.values()), db=db)
                 results = tuple(
-                    replace(failure, log_path=current.log_path, missing_log=current.missing_log)
+                    replace(
+                        failure,
+                        log_path=current.log_path,
+                        missing_log=current.missing_log,
+                        reason=f"{current.reason}; completion: {failure.reason}" if current.reason else failure.reason,
+                    )
                     if index == coordinator_error.index
                     else result
                     for index, result in enumerate(results)

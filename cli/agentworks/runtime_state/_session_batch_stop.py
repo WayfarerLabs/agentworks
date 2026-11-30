@@ -100,6 +100,13 @@ def prepare_stops(
                         admin = sessions._identity_access(target.vm, config, None, logger=log)
                         if sessions._needs_repair(current):
                             current = sessions._ensure_pid(current, admin=admin, db=db)
+                        elif (
+                            current.socket_path is not None
+                            and current.pid != PID_STOPPED
+                            and current.tmux_server_start_ticks is None
+                        ):
+                            sessions._repair_session_pid(current, admin=admin, db=db)
+                            current = sessions._require_session(db, target.name)
                         # Bulk stop uses only admin transport. Named targets retain
                         # direct owner verification, including force/checkpoint rules.
                         if bulk:
@@ -150,7 +157,7 @@ def prepare_stops(
                                 )
                         target = replace(target, session=current)
             except NativeLockBusyError as error:
-                target = replace(target, blocked=error)
+                target = replace(target, blocked=str(error))
                 resources.close()
         states.append(StopState(StopWork(target, remote, redactions, parent_off), resources, log_path))
     _teardown.validate_concurrent_dedicated_teardown_plans(
@@ -216,6 +223,8 @@ def complete(db: Database, state: StopState, outcome: WorkerOutcome[SessionBatch
                 error,
                 status="blocked"
                 if isinstance(error, NativeLockBusyError)
+                else "skipped"
+                if isinstance(error, UserAbort) and not outcome.started
                 else "canceled"
                 if isinstance(error, (KeyboardInterrupt, UserAbort))
                 else "failed",
@@ -233,6 +242,12 @@ def complete(db: Database, state: StopState, outcome: WorkerOutcome[SessionBatch
             except BaseException as error:
                 result = failed(target, error, redactions=state.work.redactions, db=db)
         state.receipt = with_log(result, state.log_path)
+    notify(state)
+
+
+def notify(state: StopState) -> None:
+    """Acknowledge a frozen receipt; interruption retries this without repeating CAS."""
+    assert state.receipt is not None
     output.info(f"Session '{state.work.target.name}': {state.receipt.status}")
 
 

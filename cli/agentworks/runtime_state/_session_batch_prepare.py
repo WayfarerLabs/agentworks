@@ -34,7 +34,8 @@ if TYPE_CHECKING:
     from agentworks.vms.manager.runtime import VMRuntimeContext
     from agentworks.vms.nodes import LiveVMNode
 
-    from ._models import SessionDeclaration, SessionOperation
+    from ._models import SessionDeclaration
+    from ._session_batch_models import SessionBatchOperation
 
 
 @contextmanager
@@ -42,6 +43,7 @@ def preparing(label: str) -> Iterator[None]:
     """Report a slow common phase without giving the reporter authority or values."""
     output.info(label)
     finished = Event()
+    drained = Event()
     presentation = output.capture_presentation()
     reporting_errors: list[BaseException] = []
 
@@ -54,7 +56,13 @@ def preparing(label: str) -> Iterator[None]:
                     reporting_errors.append(error)
                     return
 
-    reporter = Thread(target=lambda: Context().run(heartbeat), name="session-preparation-progress")
+    def report() -> None:
+        try:
+            Context().run(heartbeat)
+        finally:
+            drained.set()
+
+    reporter = Thread(target=report, name="session-preparation-progress")
     try:
         with interrupts_deferred():
             reporter.start()
@@ -66,6 +74,11 @@ def preparing(label: str) -> Iterator[None]:
             try:
                 finished.set()
                 if reporter.ident is not None:
+                    # A CPython join interrupted by SIGINT can report a stopped
+                    # thread prematurely. Its own acknowledgement proves exit
+                    # from presentation before resource disposal, then we join.
+                    while not drained.wait(0.1):
+                        pass
                     reporter.join()
                 break
             except KeyboardInterrupt as error:
@@ -97,7 +110,7 @@ def prepare(
     *,
     registry: Registry,
     resolver: Resolver,
-    operation: SessionOperation,
+    operation: SessionBatchOperation,
     intent: HarnessLaunchIntent,
     force: bool,
     confirm: Callable[[], None],
@@ -119,7 +132,7 @@ def prepare(
         try:
             probe_locks(db.path, target.request)
         except NativeLockBusyError as error:
-            targets[index] = target = replace(target, blocked=error)
+            targets[index] = target = replace(target, blocked=str(error))
         if target.vm.name not in nodes:
             nodes[target.vm.name] = live_vm_node(db, config, registry, target.vm)
         if launching and target.name not in declarations:
@@ -181,7 +194,7 @@ def prepare(
                         running_restart_authorized=target.running_authorized,
                     )
         except NativeLockBusyError as error:
-            targets[index] = replace(target, blocked=error)
+            targets[index] = replace(target, blocked=str(error))
     # Gates retain the existing memo, including failures. After guest
     # classification, only actual launch workloads join the completed union.
     for index, target in enumerate(targets):
@@ -229,7 +242,7 @@ def prepare(
                     prepared = sessions.prepare_session_launch(definitions[target.name])
                     prepared_launches[target.name] = prepared
             except NativeLockBusyError as error:
-                targets[index] = replace(target, blocked=error)
+                targets[index] = replace(target, blocked=str(error))
                 continue
             workload_names = tuple(
                 dict.fromkeys(

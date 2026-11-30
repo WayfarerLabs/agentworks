@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from agentworks.native_locks import LockRequest
 
 type Status = Literal["success", "failed", "blocked", "skipped", "canceled"]
+type SessionBatchOperation = Literal["start", "restart", "stop", "stop-all"]
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,7 @@ class SessionTarget:
     running_authorized: bool = False
     previous_intent: DesiredRuntimeState | None = None
     intent_changed: bool = False
-    blocked: Exception | None = None
+    blocked: str | None = None
     definition: object = None
 
     @property
@@ -49,7 +50,7 @@ class SessionBatchResult:
 
 def failed(
     target: SessionTarget,
-    error: BaseException,
+    error: BaseException | str,
     *,
     status: Status = "failed",
     redactions: tuple[str, ...] = (),

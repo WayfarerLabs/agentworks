@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
+from concurrent.futures import wait
 
 import pytest
 
@@ -17,7 +18,7 @@ from tests.runtime_state.runtime_support import REFUSE, running_session, seed_se
 from tests.runtime_state.runtime_support import runtime as runtime
 
 
-def _templates():
+def _templates() -> list[ManifestDoc]:
     return [
         ManifestDoc(
             "session-template",
@@ -123,8 +124,7 @@ def test_replacement_after_common_boundary_is_refused_without_launch(db, make_co
     seed_session(db, "one", "box")
     selected = db.get_session("one").session_uuid
     import agentworks.runtime_state._session_batch as batch
-
-    original = batch.dispatch
+    from agentworks.orchestration.batch import dispatch as original
 
     def dispatch(*args, **kwargs):
         db.delete_session("one")
@@ -270,8 +270,6 @@ def test_mixed_stop_keeps_exact_legacy_lane_serial_after_parallel_drain(db, make
         if name == "legacy-a":
             legacy_started.set()
             assert release_first.wait(timeout=30)
-
-    wait = core.wait
 
     def waiting(*args, **kwargs):
         if legacy_started.is_set():

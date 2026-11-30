@@ -226,9 +226,37 @@ def stop_session(
     )
 
 
-def stop_all_sessions(db: Database, config: Config, **kwargs: object) -> None:
+def stop_all_sessions(
+    db: Database,
+    config: Config,
+    *,
+    vm_name: str | list[str] | None = None,
+    workspace_name: str | list[str] | None = None,
+    agent_name: str | list[str] | None = None,
+    harness_integration_name: str | list[str] | None = None,
+    console_name: str | list[str] | None = None,
+    admin_only: bool = False,
+    force: bool = False,
+    yes: bool = False,
+    jobs: int | None = None,
+    interaction: TtyInteractionPolicy,
+) -> None:
     """Stop filtered inventory through the public batch service."""
-    _mgr.stop_sessions(db, config, all_sessions=True, **kwargs)  # type: ignore[arg-type]
+    _mgr.stop_sessions(
+        db,
+        config,
+        all_sessions=True,
+        vm_name=vm_name,
+        workspace_name=workspace_name,
+        agent_name=agent_name,
+        harness_integration_name=harness_integration_name,
+        console_name=console_name,
+        admin_only=admin_only,
+        force=force,
+        yes=yes,
+        jobs=jobs,
+        interaction=interaction,
+    )
 
 
 def start_session(
@@ -332,14 +360,72 @@ def restart_session(
 def start_all_sessions(
     db: Database,
     config: Config,
-    **kwargs: object,
+    *,
+    vm_name: str | list[str] | None = None,
+    workspace_name: str | list[str] | None = None,
+    agent_name: str | list[str] | None = None,
+    harness_integration_name: str | list[str] | None = None,
+    console_name: str | list[str] | None = None,
+    admin_only: bool = False,
+    force: bool = False,
+    force_new: bool = False,
+    resume_only: bool = False,
+    yes: bool = False,
+    jobs: int | None = None,
+    interaction: TtyInteractionPolicy,
 ) -> None:
-    _mgr.start_sessions(db, config, all_sessions=True, **kwargs)  # type: ignore[arg-type]
+    """Start filtered inventory through the public batch service."""
+    _mgr.start_sessions(
+        db,
+        config,
+        all_sessions=True,
+        vm_name=vm_name,
+        workspace_name=workspace_name,
+        agent_name=agent_name,
+        harness_integration_name=harness_integration_name,
+        console_name=console_name,
+        admin_only=admin_only,
+        force=force,
+        force_new=force_new,
+        resume_only=resume_only,
+        yes=yes,
+        jobs=jobs,
+        interaction=interaction,
+    )
 
 
 def restart_all_sessions(
     db: Database,
     config: Config,
-    **kwargs: object,
+    *,
+    vm_name: str | list[str] | None = None,
+    workspace_name: str | list[str] | None = None,
+    agent_name: str | list[str] | None = None,
+    harness_integration_name: str | list[str] | None = None,
+    console_name: str | list[str] | None = None,
+    admin_only: bool = False,
+    force: bool = False,
+    force_new: bool = False,
+    resume_only: bool = False,
+    yes: bool = False,
+    jobs: int | None = None,
+    interaction: TtyInteractionPolicy,
 ) -> None:
-    _mgr.restart_sessions(db, config, all_sessions=True, **kwargs)  # type: ignore[arg-type]
+    """Restart filtered inventory through the public batch service."""
+    _mgr.restart_sessions(
+        db,
+        config,
+        all_sessions=True,
+        vm_name=vm_name,
+        workspace_name=workspace_name,
+        agent_name=agent_name,
+        harness_integration_name=harness_integration_name,
+        console_name=console_name,
+        admin_only=admin_only,
+        force=force,
+        force_new=force_new,
+        resume_only=resume_only,
+        yes=yes,
+        jobs=jobs,
+        interaction=interaction,
+    )

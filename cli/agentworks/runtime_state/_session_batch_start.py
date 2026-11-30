@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as sessions
@@ -24,7 +25,15 @@ if TYPE_CHECKING:
     from agentworks.resources import Registry
     from agentworks.vms.nodes import LiveVMNode
 
-    from ._models import SessionOperation
+    from ._session_batch_models import SessionBatchOperation
+
+
+@dataclass(frozen=True)
+class StartWork:
+    """One admitted launch's owned projection, never an all-target value lookup."""
+
+    target: SessionTarget
+    values: dict[str, str] = field(repr=False)
 
 
 def _failure(
@@ -49,7 +58,7 @@ def execute_start(
     database_path: Path,
     config: Config,
     values: Mapping[str, str],
-    operation: SessionOperation,
+    operation: SessionBatchOperation,
     force: bool,
     intent: HarnessLaunchIntent,
 ) -> SessionBatchResult:
@@ -97,7 +106,7 @@ def _execute_locked(
     registry: Registry,
     node: LiveVMNode,
     values: Mapping[str, str],
-    operation: SessionOperation,
+    operation: SessionBatchOperation,
     force: bool,
     intent: HarnessLaunchIntent,
 ) -> SessionBatchResult:
