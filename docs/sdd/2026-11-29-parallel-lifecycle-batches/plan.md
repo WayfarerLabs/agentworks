@@ -169,6 +169,20 @@ files and the full source/file/rulesync/SDD gates pass at this pin. The complete
 selection, new installed artifact, exact final CI and new independent assessment remain pending. The
 next commit records only these milestones; it is not a runtime correction or final acceptance.
 
+The complete `6414364b0` local gate subsequently returned 16,100 passed, 77 failed, 89 skipped, four
+warnings and three errors. Exact comparison found the 68 issue #996 nodes plus 12 additional nodes;
+no exception covers those additional failures. Hosted Python jobs independently found five
+integration boundaries: four fixture configs lacked the source path required by coherent manifest
+loading, and the new held verification caller bypassed the request-loader convention. The bounded
+correction at `2348d4760` keeps assertions and the guard allowlist unchanged, supplies explicit
+fixture paths, and uses the existing quiet request loader. Its surrounding selection passed 161
+cases, a separate focused selection passed 14, and full typing passed 1,227 files.
+
+Seven other local nodes encountered sandbox filesystem/group restrictions. On unchanged source, the
+normal-permission diagnostic selection passed all 180 cases, including all seven. Original full-gate
+failures remain retained; this is not a whole-gate pass or a broadened exception. A new three-lane
+source review and complete normal-permission gate remain required before handoff.
+
 ## Phase 3: complete batch agent reinit
 
 - [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
