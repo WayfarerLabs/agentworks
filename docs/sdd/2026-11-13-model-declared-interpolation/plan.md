@@ -57,7 +57,7 @@ examples.
 - [x] Add behavioral regression cases for hidden nested interpolation, root-model placement and
       registration after forward-reference resolution.
 - [x] Record the qualified PR-level integration evidence and permanent documentation homes.
-- [ ] Validate and independently review the closeout PR, including proving each new case detects
+- [x] Validate and independently review the closeout PR, including proving each new case detects
       removal of its guard.
 
 Definition of done: the closeout PR retains production behavior, covers the three material review
@@ -194,3 +194,10 @@ implementation and behavioral evidence. Issue #878 stays open with its stale ali
 corrected and shipped 0.20.0/0.20.1/0.20.2 recorded. These patch releases form one warning minor
 line; compatibility remains supported through 0.21.x, with removal planned for 0.22.0 after both
 warning releases actually ship.
+
+Independent project and complexity reviews of closeout head `8fae676f3` found no blocking or
+important findings. Both confirmed that the three tests exercise distinct real validation
+boundaries, preserve production behavior and avoid prose assertions; the complexity review read the
+guard-removal evidence. The final follow-up records those reviews and corrects a spelling-only lint
+finding in the evidence summary. Hosted CI and the PR-level handoff provide the final delivery
+checks.

@@ -16,8 +16,8 @@ actual read-only CLI guide/reference/sample/schema operations passed under an is
 The
 [integration report](https://github.com/WayfarerLabs/agentworks/pull/903#issuecomment-6906609338)
 recommends merge as-is for the exercised changes and identifies no new product fix. It used the
-actual noneditable candidate wheel and verified its package payloads. Linux arm64 drove remote Lima
-Debian 13 guests with actual admin and agent identities.
+actual candidate wheel installed as a package and verified its payloads. Linux arm64 drove remote
+Lima Debian 13 guests with actual admin and agent identities.
 
 Measured coverage includes installer command/check/PATH fields, admin and agent dotfiles, completion
 predicates, nine deliberate predicate removals and repairs, unchanged-reinit installer counts,
