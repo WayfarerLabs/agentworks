@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from contextvars import ContextVar
+from dataclasses import replace
 from threading import Barrier, Thread
 from typing import TYPE_CHECKING
 
@@ -13,9 +15,11 @@ from agentworks.agents.locks import agent_reinit_request
 from agentworks.agents.manager import _reinit_batch
 from agentworks.agents.manager._reinit_batch_models import AgentBatchResult
 from agentworks.agents.manager._reinit_worker import execute_agent
+from agentworks.db import Database
 from agentworks.errors import StateError, UserAbort
 from agentworks.native_locks import native_locks, probe_locks
 from agentworks.orchestration import progress
+from agentworks.orchestration.batch import CoordinatorError
 from agentworks.orchestration.batch import dispatch as real_dispatch
 from agentworks.secrets.resolver import Resolver
 from tests.agents.test_reinit_batch import REFUSE
@@ -27,6 +31,7 @@ pytestmark = pytest.mark.windows
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import Literal
 
     from agentworks.orchestration.batch import BatchResult
 
@@ -41,10 +46,12 @@ def _fault(case: str) -> BaseException:
         return KeyboardInterrupt("join git-canary provider-canary")
     if case == "abort":
         return UserAbort("join git-canary provider-canary")
-    if case == "exit-int":
+    if case.startswith("exit-int"):
         return SystemExit(17)
-    if case == "exit-none":
+    if case.startswith("exit-none"):
         return SystemExit(None)
+    if case.startswith("exit-zero"):
+        return SystemExit(0)
     if case == "exit-text":
         return SystemExit("text git-canary provider-canary")
     if case == "exit-object":
@@ -54,7 +61,24 @@ def _fault(case: str) -> BaseException:
 
 @pytest.mark.parametrize(
     "case",
-    ["error", "primary-failure", "blocked", "interrupt", "abort", "exit-int", "exit-none", "exit-text", "exit-object"],
+    [
+        "error",
+        "primary-failure",
+        "blocked",
+        "interrupt",
+        "abort",
+        "exit-int",
+        "exit-none",
+        "exit-text",
+        "exit-object",
+        "exit-zero",
+        "exit-none-failed",
+        "exit-zero-blocked",
+        "exit-none-cleanup",
+        "exit-zero-complete",
+        "exit-none-release",
+        "exit-int-failed",
+    ],
 )
 def test_late_reporter_exit_preserves_real_drained_results_before_invocation_failure(
     db, config, fleet, outcomes, monkeypatch, captured_output, case
@@ -67,10 +91,18 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     paths: dict[str, tuple[Path, str]] = {}
     attempted: list[str] = []
     requested: list[str] = []
-    both = Barrier(1 if case == "blocked" else 2)
+    blocked = case == "blocked" or case.endswith("-blocked")
+    primary_failure = case == "primary-failure" or case.endswith("-failed")
+    cleanup = case.endswith("-cleanup")
+    coordinator_phase: Literal["complete", "release"] | None = (
+        "complete" if case.endswith("-complete") else "release" if case.endswith("-release") else None
+    )
+    both = Barrier(1 if blocked else 2)
     close = Resolver.close
+    close_database = Database.close
     get = Resolver.get
-    if case == "blocked":
+    owner: ContextVar[str | None] = ContextVar("reporting-test-target", default=None)
+    if blocked:
         db.update_agent_template("first", "scoped-first")
 
     class Reporter(Thread):
@@ -93,21 +125,39 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
 
     def dispatch(*args, **kwargs):
         result = real_dispatch(*args, **kwargs)
+        if coordinator_phase is not None:
+            result = replace(
+                result,
+                coordinator_errors=(
+                    CoordinatorError(0, coordinator_phase, OSError("coordinator git-canary provider-canary")),
+                ),
+            )
         returned.append(result)
         return result
 
     def execute(work, **kwargs):
         projections.append(work.values)
-        result = execute_agent(work, **kwargs)
+        token = owner.set(work.target.name)
+        try:
+            result = execute_agent(work, **kwargs)
+        finally:
+            owner.reset(token)
         frozen.append(result)
         return result
+
+    def dispose_database(database):
+        close_database(database)
+        if cleanup and owner.get() == "first":
+            # The real held outcome and database close have completed; only
+            # the separately reported owned-cleanup diagnostic is injected.
+            raise OSError("cleanup git-canary provider-canary")
 
     def apply(*args, **kwargs):
         name, log = kwargs["agent_name"], kwargs["logger"]
         attempted.append(name)
         paths[name] = (log.path, log.display_path)
         both.wait(timeout=10)
-        if case == "primary-failure" and name == "first":
+        if primary_failure and name == "first":
             raise StateError("primary target failure")
 
     def dispose(resolver):
@@ -126,6 +176,7 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
     monkeypatch.setattr(Resolver, "close", dispose)
     monkeypatch.setattr(Resolver, "get", cached)
+    monkeypatch.setattr(Database, "close", dispose_database)
     expected = (
         KeyboardInterrupt
         if case == "interrupt"
@@ -135,16 +186,14 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
         if case.startswith("exit-")
         else StateError
     )
-    hold = (
-        native_locks(db.path, agent_reinit_request(db, db.get_agent("first"))) if case == "blocked" else nullcontext()
-    )
+    hold = native_locks(db.path, agent_reinit_request(db, db.get_agent("first"))) if blocked else nullcontext()
     with hold, pytest.raises(expected) as caught:
         manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
-    assert len(returned) == 1 and sorted(attempted) == (["second"] if case == "blocked" else ["first", "second"])
+    assert len(returned) == 1 and sorted(attempted) == (["second"] if blocked else ["first", "second"])
     assert len(outcomes) == 2 and all(
         rendered is original.value for rendered, original in zip(outcomes, returned[0].outcomes, strict=True)
     )
-    first_status = "failed" if case == "primary-failure" else "blocked" if case == "blocked" else "success"
+    first_status = "failed" if primary_failure else "blocked" if blocked else "success"
     assert [item.status for item in outcomes] == [first_status, "success"]
     for result in outcomes:
         if result.status == "blocked":
@@ -152,8 +201,10 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
         else:
             assert result.log_path == paths[result.name][1] and paths[result.name][0].is_file()
         probe_locks(db.path, agent_reinit_request(db, db.get_agent(result.name)))
-    if case == "blocked":
+    if blocked:
         assert not {"git-token-private-first", "setup-first"}.intersection(requested)
+    assert bool(outcomes[0].cleanup_errors) is cleanup
+    assert bool(returned[0].coordinator_errors) is (coordinator_phase is not None)
     assert closed == [True] and all(not values for values in projections)
     assert "git-canary" not in str(caught.value) and "provider-canary" not in str(caught.value)
     assert all(
@@ -162,10 +213,14 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     assert caught.value.__context__ is None and caught.value.__cause__ is None
     if case.startswith("exit-"):
         assert isinstance(caught.value, SystemExit)
-        if case == "exit-int":
+        if case.startswith("exit-int"):
             assert caught.value.code == 17
+        elif primary_failure or blocked or cleanup or coordinator_phase is not None:
+            assert caught.value.code not in (None, 0)
         elif case == "exit-none":
             assert caught.value.code is None
+        elif case == "exit-zero":
+            assert caught.value.code == 0
         else:
             assert isinstance(caught.value.code, str)
 
