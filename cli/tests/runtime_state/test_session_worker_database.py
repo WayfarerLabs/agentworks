@@ -6,14 +6,17 @@ import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from agentworks.bootstrap import build_registry
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent
 from agentworks.db import LATEST_VERSION, MIGRATION_LOCK_NAME, Database, SchemaState, backup_directory
 from agentworks.db import backup as database_open
 from agentworks.native_locks import native_locks
+from agentworks.resources.declaration_inputs import declaration_inputs
 from agentworks.runtime_state import _session_batch_start as start
 from agentworks.runtime_state._session_batch_models import SessionBatchResult
 from agentworks.runtime_state._session_batch_prepare import snapshot
@@ -25,7 +28,11 @@ from tests.runtime_state.runtime_support import seed_session, seed_vm
 def test_worker_safe_open_owns_writable_facade_on_its_execution_thread(db, make_config, monkeypatch):
     seed_vm(db, "box")
     seed_session(db, "work", "box")
-    selected = snapshot(db, db.get_session("work"))
+    config = make_config()
+    registry = build_registry(config, live_database=db, probe_host_readiness=False)
+    selected = replace(
+        snapshot(db, db.get_session("work")), declarations=declaration_inputs(registry, (("session", "work"),))
+    )
     database_path = db.path
     caller = threading.get_ident()
     opened: list[Database] = []
@@ -38,7 +45,7 @@ def test_worker_safe_open_owns_writable_facade_on_its_execution_thread(db, make_
         return facade
 
     monkeypatch.setattr(database_open, "_construct_writable_database", construct)
-    monkeypatch.setattr("agentworks.bootstrap.load_request_registry", lambda *a, **k: object())
+    monkeypatch.setattr("agentworks.bootstrap.load_request_registry", lambda *a, **k: registry)
 
     class Node:
         def locked(self, request):
@@ -56,7 +63,7 @@ def test_worker_safe_open_owns_writable_facade_on_its_execution_thread(db, make_
             start.execute_start,
             selected,
             database_path=db.path,
-            config=make_config(),
+            config=config,
             values={},
             operation="start",
             force=False,

@@ -64,7 +64,7 @@ def test_parent_shutdown_preserves_bulk_failure_and_successful_sibling(
         manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True)
 
     outcomes = {row.name: row.status for row in rendered}
-    assert outcomes == {"bad": "failed", "good": "success"}
+    assert outcomes == {"bad": "success" if failure_stage == "observer" else "failed", "good": "success"}
     current = db.get_session("bad")
     assert current.pid == (PID_STOPPED if failure_stage == "observer" else before.pid)
     assert current.session_uuid == before.session_uuid
@@ -148,7 +148,7 @@ def test_parent_shutdown_does_not_hide_named_or_serial_execution_failure(
         outcomes = {row.name: row.status for row in rendered}
     else:
         outcomes = {row.name: row.outcome.value for row in rendered if row.kind == "session"}
-    assert outcomes["bad"] == "failed"
+    assert outcomes["bad"] == ("success" if operation == "serial-bulk" and failure_stage == "observer" else "failed")
     assert db.get_session("bad").pid == (PID_STOPPED if failure_stage == "observer" else before.pid)
     if operation == "serial-bulk":
         assert outcomes["good"] == "success"

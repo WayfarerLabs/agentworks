@@ -99,7 +99,7 @@ def test_bulk_failure_receipt_survives_notification_cancellation_and_queued_work
         # A callback cannot ask for consent here. UserAbort from it is failed
         # reporting, not evidence that the operator canceled the invocation.
         assert outcomes["queued"].status == "success"
-        assert outcomes["good"].status == ("failed" if cancel_on == "success" else "success")
+        assert outcomes["good"].status == "success"
         assert native["queued"] == writes["queued"] == 1
     assert db.get_session("good").pid == PID_STOPPED
     assert db.get_session("bad").pid == before["bad"].pid

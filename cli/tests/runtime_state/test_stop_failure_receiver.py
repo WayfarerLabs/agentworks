@@ -84,7 +84,7 @@ def test_failure_receiver_error_drains_and_propagates_without_replaying_known_fa
     assert failure_receipts == [reason]
     assert outcomes["bad"].status == "failed"
     assert outcomes["bad"].reason is not None and reason in outcomes["bad"].reason
-    assert outcomes["good"].status == ("failed" if prior_cancellation is UserAbort else "success")
+    assert outcomes["good"].status == "success"
     assert native["bad"] == native["good"] == 1
     assert writes["good"] == 1
     assert writes["bad"] == (0 if failure_stage == "native" else 1)

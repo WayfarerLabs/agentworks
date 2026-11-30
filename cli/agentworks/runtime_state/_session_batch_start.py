@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as sessions
@@ -14,7 +13,7 @@ from agentworks.native_locks import NativeLockBusyError
 from agentworks.orchestration.secrets import ScopedSecrets, secret_union
 from agentworks.recheck import require_unchanged, session_fields
 
-from ._session_batch_models import SessionBatchResult, SessionTarget, failed, recheck, with_log
+from ._session_batch_models import SessionBatchResult, SessionTarget, failed, recheck, recheck_declarations, with_log
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -65,47 +64,63 @@ def execute_start(
 ) -> SessionBatchResult:
     """Use only an owned value projection, DB facade, graph, set and log."""
     from agentworks.bootstrap import load_request_registry
+    from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+    from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
+    from agentworks.resources.declaration_inputs import declaration_inputs
     from agentworks.vms.nodes import live_vm_node
 
     if target.blocked is not None:
         return failed(target, target.blocked, status="blocked")
     owned_values = dict(values)
-    result = SessionBatchResult(target.name, "failed")
+    result: SessionBatchResult | None = None
+    db: Database | None = None
+    cleanup_errors: list[str] = []
     try:
-        with ExitStack() as resources:
-            # The caller retains its database-use lease through dispatch.
-            # Workers join current state only; migration and bootstrap policy
-            # belong to the command's earlier safe-open boundary.
-            inspection = inspect_schema(database_path)
-            if inspection.state is not SchemaState.CURRENT:
-                raise StateError(
-                    "session worker requires an existing current state database",
-                    entity_kind="database",
-                )
-            db = open_database_safely(database_path, DatabaseOpenPlan(inspection), create_backup=False).database
-            resources.callback(db.close)
-            cancellation.checkpoint()
-            registry = load_request_registry(config, live_database=db)
-            node = live_vm_node(db, config, registry, target.vm)
-            with node.locked(target.request):
-                result = _execute_locked(
-                    target,
-                    db=db,
-                    config=config,
-                    registry=registry,
-                    node=node,
-                    values=owned_values,
-                    operation=operation,
-                    force=force,
-                    intent=intent,
-                )
-        return result
+        # The caller retains its database-use lease through dispatch. Workers
+        # join current state only; they never migrate or bootstrap it.
+        inspection = inspect_schema(database_path)
+        if inspection.state is not SchemaState.CURRENT:
+            raise StateError("session worker requires an existing current state database", entity_kind="database")
+        db = open_database_safely(database_path, DatabaseOpenPlan(inspection), create_backup=False).database
+        cancellation.checkpoint()
+        manifests = load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
+        registry = load_request_registry(config, manifests, live_database=db)
+        with db.snapshot():
+            structural = load_request_registry(config, manifests, live_database=db, probe_host_readiness=False)
+            require_unchanged(
+                "session", target.name, target.declarations, declaration_inputs(structural, (("session", target.name),))
+            )
+        node = live_vm_node(db, config, registry, target.vm)
+        with node.locked(target.request):
+            result = _execute_locked(
+                target,
+                db=db,
+                config=config,
+                registry=registry,
+                node=node,
+                values=owned_values,
+                operation=operation,
+                force=force,
+                intent=intent,
+            )
     except BaseException as error:
-        # Acquisition and local cleanup failures are also terminal data, never
-        # an exception retaining the worker's graph and supplied secret values.
-        return with_log(_failure(target, error, owned_values, None), result.log_path)
+        if result is None:
+            result = _failure(target, error, owned_values, None)
+        else:
+            cleanup_errors.append(
+                sanitize_setup_diagnostic(f"native authority cleanup: {error}", redactions=owned_values.values())
+            )
     finally:
+        if db is not None:
+            try:
+                db.close()
+            except BaseException as error:
+                cleanup_errors.append(
+                    sanitize_setup_diagnostic(f"database facade cleanup: {error}", redactions=owned_values.values())
+                )
         owned_values.clear()
+    assert result is not None
+    return replace(result, cleanup_errors=result.cleanup_errors + tuple(cleanup_errors)) if cleanup_errors else result
 
 
 def _execute_locked(
@@ -128,6 +143,7 @@ def _execute_locked(
     log_path = None
     try:
         current = recheck(db, target)
+        recheck_declarations(db, config, target)
         context = vms.prepare_vm_runtime(
             db,
             config,
@@ -149,7 +165,6 @@ def _execute_locked(
             force=force,
             intent=intent,
         )
-        require_unchanged("session", target.name, target.definition, definition.template)
         prepared = sessions.prepare_session_launch(definition)
         names = frozenset(
             (
@@ -185,6 +200,7 @@ def _execute_locked(
                 )
                 if status is not SessionStatus.RUNNING:
                     raise StateError("final session observation does not satisfy running intent")
+                recheck_declarations(db, config, target)
                 result = SessionBatchResult(target.name, "success")
             except BaseException as error:
                 result = _failure(target, error, values, db)
