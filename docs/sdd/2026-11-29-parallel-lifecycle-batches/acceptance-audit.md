@@ -5,9 +5,9 @@ agent `72a6504be` and its product-identical `e97bc255a` documentation followup; 
 `0d9aa2fe8`. This audit closes implementation acceptance, not the operator's merge authority or
 every possible workstation/platform combination.
 
-Parent PR1001 subsequently merged as `e234c6334`, retaining the exact `441215a2d` tree. The
-operator then requested leaving this SDD unlocked for followup tweaks. Its lockfile is removed
-before merge; this process deferral does not retract the measured implementation acceptance below.
+Parent PR1001 subsequently merged as `e234c6334`, retaining the exact `441215a2d` tree. The operator
+then requested leaving this SDD unlocked for followup tweaks. Its lockfile is removed before merge;
+this process deferral does not retract the measured implementation acceptance below.
 
 The operative requirements are R1-R8 plus their dated rulings. In particular, common preparation
 aborts before dispatch, while admitted branches attempt all: R3's earlier partial-secret proposal

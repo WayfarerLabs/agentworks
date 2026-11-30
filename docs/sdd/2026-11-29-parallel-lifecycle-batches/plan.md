@@ -455,5 +455,5 @@ not require another product feature or alter the accepted evidence audit. No sel
 After the c65 handoff, the operator directed this session to hold off locking the SDD so that issues
 can receive followup tweaks. Accordingly, `locked.md` is removed before merge and the SDD stays
 open; completed implementation acceptance is unchanged. The checked lock-creation milestone above
-records work that happened before this direction and is superseded only as to shipping the lock.
-Do not recreate it automatically during this handoff or on merge.
+records work that happened before this direction and is superseded only as to shipping the lock. Do
+not recreate it automatically during this handoff or on merge.
