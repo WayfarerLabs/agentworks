@@ -39,6 +39,23 @@ target set before setup. Terminal validation retains the identity, route and dec
 under that original set; it deliberately does not reject a newly recorded grant that the existing
 replay can join without creating an uncovered workspace group.
 
+Common preparation uses one loaded manifest set for its Resolver and every
+candidate registry. Each worker loads its own fresh manifests. Authored input
+evidence follows the selected agent's outbound runtime dependencies and each
+member's composition ancestry, without walking the standalone dependencies of
+additional parents or inbound VM children. Normal runtime host readiness remains
+enabled; evidence alone comes from separate structural registries with host
+readiness probes disabled. Evidence contains detached normalized specs, excludes
+description/source metadata, and never broadens the actual secret union.
+
+Under the original target set, compare the coordinator and worker evidence and
+fresh structural declarations before provider/guest work, then compare fresh
+declarations again before success. Ordinary reinit uses the same held and
+terminal checks. A changed selected declaration refuses; an unrelated valid
+resource edit does not. This is checkpoint comparison, not atomic exclusion of
+operator file edits. Completed setup or activation is not rolled back by a
+later declaration refusal.
+
 Each target owns its operation log, installs redactions before setup can write bytes and reports the
 actual opened path even on a partial failure. Immutable outcomes retain sanitized diagnostics, not
 raw exceptions or secret values. Later coordinator/reporting errors are separate invocation

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database
+    from agentworks.manifests import ManifestSet
     from agentworks.secrets.resolver import Resolver
 
     from ._reinit import ReinitSetup
@@ -53,6 +54,7 @@ def _prepare(
     resolver: Resolver,
     interaction: TtyInteractionPolicy,
     planning: list[AgentTarget],
+    manifests: ManifestSet,
 ) -> tuple[AgentTarget, ...]:
     """No worker starts until declarations, common routes and all required values are ready."""
     from agentworks.capabilities.base import RunContext
@@ -66,7 +68,9 @@ def _prepare(
     setups: list[ReinitSetup] = []
     blocked: dict[str, str] = {}
     for row in selected:
-        candidate = prepare_candidate(db, config, name=row.name, update_template=update_template, spec=spec)
+        candidate = prepare_candidate(
+            db, config, name=row.name, update_template=update_template, spec=spec, manifests=manifests
+        )
         require_unchanged("agent", row.name, agent_fields(row), agent_fields(candidate.agent))
         try:
             probe_locks(db.path, candidate.request)
@@ -166,6 +170,7 @@ def run_agent_batch(
 ) -> None:
     """Complete common preparation, then attempt each target under independent ownership."""
     from agentworks.bootstrap import load_request_registry
+    from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
     from agentworks.secrets.resolver import Resolver
 
     resolver: Resolver | None = None
@@ -174,7 +179,8 @@ def run_agent_batch(
     with ExitStack() as resources:
         try:
             with preparing(f"Planning agent reinit for {len(selected)} target(s)", target="agent-batch"):
-                registry = load_request_registry(config, include_live_resources=False)
+                manifests = load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
+                registry = load_request_registry(config, manifests, include_live_resources=False)
                 resolver = Resolver(config, registry, interaction=interaction)
                 resources.callback(resolver.close)
                 targets = _prepare(
@@ -188,6 +194,7 @@ def run_agent_batch(
                     spec=spec,
                     interaction=interaction,
                     planning=planning,
+                    manifests=manifests,
                 )
         except BaseException as error:
             redactions: list[str] = []

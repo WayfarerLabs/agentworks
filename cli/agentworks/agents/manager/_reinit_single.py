@@ -14,7 +14,14 @@ from agentworks.native_locks import probe_locks
 from agentworks.recheck import require_vm_unchanged
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
-from ._reinit import accept_candidate, execute_setup, prepare_candidate, prepare_setup, validate_setup
+from ._reinit import (
+    accept_candidate,
+    execute_setup,
+    prepare_candidate,
+    prepare_setup,
+    validate_completion,
+    validate_setup,
+)
 
 if TYPE_CHECKING:
     from agentworks.config import Config
@@ -73,7 +80,7 @@ def reinit_one(
         values = resolver.values
         resources.callback(values.clear)
         with setup.vm_node.locked(candidate.request) as held:
-            validate_setup(db, setup)
+            validate_setup(db, config, setup)
             with output.section("Agent Initialization"):
                 redactions = tuple(
                     dict.fromkeys(
@@ -90,4 +97,5 @@ def reinit_one(
                     log.close()
                 sync_ssh_config(config, db)
             raise_setup_failures(list(result.failures))
+            validate_completion(db, config, setup, result)
             output.result(f"Agent '{name}' reinitialized{setup_completion_suffix(result.native_setup)}")
