@@ -22,7 +22,11 @@ def test_setup_registration_uses_the_same_validated_source_free_footprint(tmp_pa
     )
     registry = load_request_registry(config, include_live_resources=False)
     inputs = SetupInputs(
-        "agent", "dev", "agent", {}, SecretTarget(vm={}, agent={"TOKEN": EnvEntry(secret="setup-token")})
+        "agent",
+        "dev",
+        "agent",
+        {},
+        SecretTarget(vm={}, agent={"TOKEN": EnvEntry.model_validate({"secret": "setup-token"})}),
     )
     monkeypatch.setattr(Resolver, "_resolve_declarations", lambda *a: pytest.fail("footprint resolved a source"))
     names = inputs.secret_names(registry)
@@ -48,7 +52,11 @@ def test_setup_footprint_does_not_auto_declare_a_missing_environment_secret(tmp_
     config = write_operator_config(tmp_path)
     registry = load_request_registry(config, include_live_resources=False)
     inputs = SetupInputs(
-        "agent", "dev", "agent", {}, SecretTarget(vm={}, agent={"TOKEN": EnvEntry(secret="undeclared")})
+        "agent",
+        "dev",
+        "agent",
+        {},
+        SecretTarget(vm={}, agent={"TOKEN": EnvEntry.model_validate({"secret": "undeclared"})}),
     )
     with pytest.raises(StateError):
         inputs.secret_names(registry)
