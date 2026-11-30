@@ -151,14 +151,23 @@ reproduced, cancelled admin/mixed replay and base timing, GCP bootstrap-before-p
 website focus failure and missing operation-log bodies. None establishes a new product fix or
 corrected-head coverage.
 
-- [ ] Adopt the selected declaration response with coherent inputs and structural held checks before
+- [x] Adopt the selected declaration response with coherent inputs and structural held checks before
       provider/guest work and terminal success.
-- [ ] Preserve frozen statuses/reasons/logs across worker/native/DB/coordinator cleanup and late
+- [x] Preserve frozen statuses/reasons/logs across worker/native/DB/coordinator cleanup and late
       reporter exit, without allowing late success-coded control to hide known failures.
 - [ ] Re-run three pinned private review lanes, complete exact-head gates, artifact provenance and
       installed-command checks before a new ready handoff.
 - [ ] Receive the new normal independent final assessment; carry the historical observations and
       coverage gaps into its validation focus without claiming a cause or erasing failed evidence.
+
+Private round-1 source checkpoint (2026-11-30): all three pinned review lanes clear `b4bd01b93`. The
+first correction passed 332 focused tests in 44.48 seconds; the stop-preparation followup passed 89
+focused cases and two final oracle cases separately. Both before-fix and temporary bypass runs
+caught the missed preparation fence through external I/O, repair-write and log counters. Their
+original failures are retained; temporary plugins and bytecode are removed. Full typing passes 1,227
+files and the full source/file/rulesync/SDD gates pass at this pin. The complete local test
+selection, new installed artifact, exact final CI and new independent assessment remain pending. The
+next commit records only these milestones; it is not a runtime correction or final acceptance.
 
 ## Phase 3: complete batch agent reinit
 
