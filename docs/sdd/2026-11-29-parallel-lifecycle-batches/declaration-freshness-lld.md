@@ -104,8 +104,8 @@ rollback or continuous monitoring.
 ## Agent reinit application
 
 Common agent-batch preparation constructs its Resolver and every candidate from one manifest set.
-Within `prepare_candidate`, template resolution and the prospective live registry use that same
-set. Ordinary reinit reads one set for its candidate too. The operation root is prospective live
+Within `prepare_candidate`, template resolution and the prospective live registry use that same set.
+Ordinary reinit reads one set for its candidate too. The operation root is prospective live
 `agent/name`, with its owning VM and effective declaration dependencies.
 
 Transfer detached evidence in `AgentTarget`. Under the worker's original native set, compare its
