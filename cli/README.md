@@ -202,9 +202,11 @@ agw vm reconcile my-vm
 
 A VM name selects its stored workload family; `agw vm reconcile --all` explicitly selects the fleet.
 Focused `session reconcile NAME` or `console reconcile NAME` retries only that workload's existing
-target. Console recovery does not start its member sessions. `vm start` selects running and restores
-the VM connection, then a separate reconcile can restore its children. Stopped parent intent blocks
-running children without clearing their targets. There is no background controller.
+target. `session reconcile --all` applies each matching session's target and accepts the same batch
+filters as `session start`. Console recovery does not start its member sessions. `vm start` selects
+running and restores the VM connection, then a separate reconcile can restore its children. Stopped
+parent intent blocks running children without clearing their targets. There is no background
+controller.
 
 For several sessions, pass space-separated names to `session start`, `session stop`, or
 `session restart`, or use `--all` with the existing filters. Batch selection is shown for one

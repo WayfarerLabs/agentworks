@@ -22,10 +22,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, ForwardRef, Literal
 
 import pytest
-from pydantic import Discriminator, Field
+from pydantic import Discriminator, Field, create_model
 
 from agentworks.capabilities.conformance import conformance_error
 from agentworks.capabilities.descriptor import descriptor_for
@@ -33,6 +33,7 @@ from agentworks.manifests.spec_model import metadata_model, spec_model
 from agentworks.schema import (
     AgwModel,
     AgwRootModel,
+    Interpolated,
     RefOwner,
     ScalarShorthand,
     SecretRef,
@@ -64,6 +65,22 @@ def _impl(config_model: type[AgwModel], *, name: str = "fixture-platform") -> ty
         (ConformingVMPlatform,),
         {"name": name, "description": "a platform under conformance test", "config_model": config_model},
     )
+
+
+def test_registration_rejects_invalid_interpolation_after_forward_reference_resolution() -> None:
+    class NamedConfig(AgwModel):
+        name: Literal["fixture-platform"] = "fixture-platform"
+
+    config = create_model(
+        "DeferredInterpolation",
+        __base__=NamedConfig,
+        value=(ForwardRef("InterpolationValue"), ...),
+    )
+    assert not config.__pydantic_complete__
+    config.model_rebuild(_types_namespace={"InterpolationValue": Annotated[int, Interpolated()]})
+    assert config.__pydantic_complete__
+
+    assert conformance_error(VM_PLATFORM, _impl(config)) is not None
 
 
 class _MisplacedMarker(AgwModel):

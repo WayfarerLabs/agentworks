@@ -85,6 +85,19 @@ panes, and optional admin shell. It does not start member sessions. Membership d
 targets: stopping a console leaves sessions alone, and a console may show a waiting view for an
 absent member. VM-scoped recovery processes sessions before console builds.
 
+To apply the stored targets for a group of sessions, preview and apply the same selection:
+
+```console
+agw session reconcile --all --workspace project-a,project-b --dry-run
+agw session reconcile --all --workspace project-a,project-b
+```
+
+Use either one session name or `--all`. The batch form accepts `--vm`, `--workspace`, `--agent`,
+`--harness-integration`, `--console`, and `--admin`. Comma-separated names within a flag match any
+of those names, and flags narrow the selection together. Use either `--agent` or `--admin` to filter
+by mode. Each match keeps its own target, so a batch can restore absent sessions and stop running
+sessions. `--console` selects member sessions and leaves the console view alone.
+
 ## Lifecycle acceptance and safe recovery
 
 Creation with an initial runtime, start, and restart record running intent. Explicit stop records
