@@ -119,14 +119,23 @@ def test_filters_keep_stored_binding_distinct_from_inheritance(db, config, fleet
 
 def test_noninteractive_batch_without_yes_never_mutates_or_resolves(db, config, fleet, monkeypatch):
     from agentworks.secrets.resolver import Resolver
+    from agentworks.vms import manager as vms
 
-    monkeypatch.setattr(Resolver, "resolve_gate", lambda *a: pytest.fail("unapproved batch resolved gate"))
-    monkeypatch.setattr(Resolver, "resolve", lambda *a: pytest.fail("unapproved batch resolved values"))
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **k: pytest.fail("unapproved batch mutated"))
+    attempted: list[str] = []
+
+    def forbidden(phase: str) -> None:
+        attempted.append(phase)
+        raise StateError("unapproved operation")
+
+    monkeypatch.setattr(Resolver, "resolve_gate", lambda *a: forbidden("gate"))
+    monkeypatch.setattr(Resolver, "resolve", lambda *a: forbidden("boundary"))
+    monkeypatch.setattr(vms, "prepare_vm_runtime", lambda *a, **kw: forbidden("provider"))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: forbidden("guest"))
     before = db._conn.total_changes
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first", "second"], interaction=REFUSE)
     assert db._conn.total_changes == before
+    assert not attempted
 
 
 def test_independent_targets_overlap_and_use_owned_worker_threads(db, config, fleet, monkeypatch):
@@ -753,7 +762,8 @@ def test_setup_input_refusal_precedes_batch_consent_but_preserves_ordinary_accep
     from agentworks.errors import AgentworksError
 
     spec = '{"harness_integrations":{"shell":{}},"env":{"BAD":"${agw:session_name}"}}'
-    monkeypatch.setattr("agentworks.output.confirm", lambda *a: pytest.fail("invalid setup input prompted"))
+    confirmations: list[bool] = []
+    monkeypatch.setattr("agentworks.output.confirm", lambda *a: confirmations.append(True) or False)
     monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("invalid setup input executed"))
     with pytest.raises(AgentworksError):
         if ordinary:
@@ -763,6 +773,7 @@ def test_setup_input_refusal_precedes_batch_consent_but_preserves_ordinary_accep
                 db, config, names=["first"], jobs=1, spec=spec, interaction=TtyInteractionPolicy.ALLOW
             )
     assert (db.instance_state.get_desired_overlay("agent", "first") is not None) is ordinary
+    assert not confirmations
 
 
 @pytest.mark.windows
