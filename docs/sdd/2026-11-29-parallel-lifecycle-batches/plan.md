@@ -183,6 +183,20 @@ normal-permission diagnostic selection passed all 180 cases, including all seven
 failures remain retained; this is not a whole-gate pass or a broadened exception. A new three-lane
 source review and complete normal-permission gate remain required before handoff.
 
+Main then advanced to `6b6104713` with batch session reconciliation (#1003) and interpolation
+closeout (#1004). Merge `ab081660b` preserves both command surfaces: reconcile retains its singular
+name or filtered `--all`, stored-target family workflow and independent failure policy; lifecycle
+commands retain variadic names, jobs, consent and target-owned dispatch. Completion mappings and the
+reference distinguish them. The optional coherent-manifest path and strict default session selection
+remain intact. The other effort's locked interpolation artifacts are unchanged from main.
+
+The fresh main base is preserved separately: its non-editable wheel SHA-256 is
+`3a090dacfc729bfd209c1e93e3ef3725e870a3ad98fc4362e5758c8eee12d986`, with all 546
+source/wheel/install payloads matching. The earlier base artifacts remain historical measurements,
+not the primary base for a new comparison. The composed head still requires fresh reviews, full
+gates and installed/live acceptance; neither the merge nor the base-artifact proof supplies those
+results.
+
 ## Phase 3: complete batch agent reinit
 
 - [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
