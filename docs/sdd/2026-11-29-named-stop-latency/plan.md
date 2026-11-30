@@ -46,8 +46,9 @@ real-backend latency conclusion is available yet; the prototype remains unpromot
 - [ ] Run required exact-head gates, private lanes, immutable package and installed-command checks
       before a complete ready handoff; receive the normal ready-triggered independent live report
       before final acceptance. The earlier measurement prerequisite remains separate and required.
-- [ ] Resolve the pre-existing accepted-FRD Markdownlint MD018 issue at its wrapped issue-reference
-      line before PR validation, preserving the accepted R1-R6 content.
+- [x] Resolve the pre-existing accepted-FRD Markdownlint MD018 issue at its wrapped issue-reference
+      line before PR validation, preserving the accepted R1-R6 content (formatting-only approval:
+      2026-11-30, Agention thread 2, message 16; full file gate passes).
 - [ ] Apply the operator's published feedback/fix budget only after the standard hour/report gate;
       resolve or escalate every material item honestly.
 - [ ] Audit R1-R6, record the outcome, add the final lockfile, and retire only owned temporary
