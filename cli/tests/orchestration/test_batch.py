@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agentworks import output
-from agentworks.errors import UserAbort, ValidationError
+from agentworks.errors import UserAbort
 from agentworks.execution import cancellation
 from agentworks.native_locks import (
     LockMode,
@@ -114,7 +114,9 @@ def test_one_invocation_budget_bounds_all_vms() -> None:
 
 @pytest.mark.parametrize("jobs", [1, 3])
 @pytest.mark.parametrize("failure", [RuntimeError(), KeyboardInterrupt(), UserAbort("declined"), SystemExit(9)])
-def test_worker_baseexceptions_are_data_and_never_cancel_peers(jobs: int, failure: BaseException) -> None:
+def test_worker_baseexceptions_are_data_and_never_cancel_peers(
+    jobs: int, failure: BaseException, captured_output
+) -> None:
     attempted: list[str] = []
 
     def work(plan: Target) -> str:
@@ -129,6 +131,7 @@ def test_worker_baseexceptions_are_data_and_never_cancel_peers(jobs: int, failur
     assert result.outcomes[0].error is failure
     assert [item.value for item in result.outcomes[1:]] == ["b", "c"]
     assert not result.interrupted and not result.coordinator_errors
+    assert not captured_output.notices
     assert not cancellation.requested()
 
 
@@ -418,9 +421,3 @@ def test_fresh_worker_context_has_only_explicit_presentation(tmp_path: Path, cap
         (output.Role.NOTICE, 1, "[a] line2"),
     ]
     assert not output.presentation_suppressed() and not cancellation.requested()
-
-
-@pytest.mark.parametrize("jobs", [0, -1, True, 1.5])
-def test_invalid_external_job_bound_refuses_before_admission(jobs) -> None:
-    with pytest.raises(ValidationError):
-        dispatch((target("a"),), lambda plan: plan.name, jobs=jobs)

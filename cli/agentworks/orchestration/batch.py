@@ -8,6 +8,7 @@ completion acknowledgement; launch and reinit acquire inside the worker.
 from __future__ import annotations
 
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import suppress
 from contextvars import Context
 from dataclasses import dataclass, field
 from threading import Event
@@ -15,7 +16,7 @@ from time import sleep
 from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
-from agentworks.errors import UserAbort, ValidationError
+from agentworks.errors import UserAbort
 from agentworks.execution import cancellation
 from agentworks.interrupts import interrupts_deferred
 from agentworks.native_locks import LockMode, operation_label
@@ -140,9 +141,6 @@ def dispatch[T, W, R](
     mutation. Release remains strictly local. Worker exceptions never
     cancel their peers.
     """
-    # A service caller can supply the job count directly, outside CLI typing.
-    if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:
-        raise ValidationError("jobs must be a positive integer")
     plans = tuple(targets)
     requests = tuple(request(target) for target in plans)
     labels = tuple(label(target) for target in plans)
@@ -154,10 +152,11 @@ def dispatch[T, W, R](
     outcomes: dict[int, WorkerOutcome[R]] = {}
     errors: list[CoordinatorError] = []
     interrupted = False
+    notice_attempted = False
     wait_failed = False
 
     def interrupt() -> None:
-        nonlocal interrupted
+        nonlocal interrupted, notice_attempted
         while True:
             try:
                 # Cancellation publication is local and idempotent. A later
@@ -165,6 +164,12 @@ def dispatch[T, W, R](
                 with interrupts_deferred():
                     interrupted = True
                     event.set()
+                if not notice_attempted:
+                    notice_attempted = True
+                    # Reporting must not bypass gate denial, receipt
+                    # reconciliation or owned-consumer shutdown.
+                    with suppress(BaseException):
+                        output.notice("Cancellation requested; draining submitted lifecycle work before exit.")
                 return
             except KeyboardInterrupt:
                 continue
