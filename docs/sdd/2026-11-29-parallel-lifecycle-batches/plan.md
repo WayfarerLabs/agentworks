@@ -201,9 +201,13 @@ results.
 
 ## Phase 3: complete batch agent reinit
 
-- [ ] Complete and independently review the agent incarnation response to the operator's dated
+- [x] Complete and independently review the agent incarnation response to the operator's dated
       ruling, including safe schema migration, lifecycle/restore identity semantics and prepared
-      operation fencing while preserving the name primary key.
+      operation fencing while preserving the name primary key (`45bfa1164`, 2026-11-30). Project
+      and complexity reviews converged after removing unused supplied-ID/model-generation APIs.
+- [x] Converge the concrete shared-path reinit execution response (`a3eb332de`, 2026-11-30),
+      resolving the terminal-request/late-grant compatibility conflict and moving batch SSH-config
+      refresh to one common prerequisite. These are design results, not implemented behavior.
 - [ ] Implement and test the persisted incarnation identity through every applicable row, creation,
       rename, restore, serialization and recheck path; retain canonical database safety and cover
       same-name replacement with unchanged route/declarations.
