@@ -40,8 +40,9 @@ so this effort needs no temporary compatibility alias or removal-release deadlin
 3. Add the complete agent batch surface using the shared contracts, with matching docs/completions.
 4. Remove replaced serial batch branches and unused transitional adapters once the session surface
    uses the new path. Do not keep two competing batch APIs.
-5. Promote the surviving execution/secret/output contracts into permanent docs, run final acceptance
-   and lock this SDD with the final implementation PR.
+5. Promote the surviving execution/secret/output contracts into permanent docs and run final
+   acceptance. Leave this SDD unlocked under the operator's 2026-11-30 direction so followup issues
+   can receive tweaks; do not add a lock automatically with the implementation PR or its merge.
 
 ## Data and state
 

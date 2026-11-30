@@ -28,13 +28,14 @@ added lines, including the SDDs, before agent reinit. Use the planned second por
 complete batch agent reinit so each implementation review has one complete command surface to hold.
 It bases on the first branch and does not introduce a second design stream. These are independently
 useful command surfaces, not an unused-framework PR followed by its first consumer. The final agent
-slice carries closeout for the shared SDD; the session slice leaves that work visibly pending.
+slice carries the shared implementation acceptance audit. The SDD remains open for followup tweaks
+under the operator's later lock-deferral direction below.
 
 The first slice must receive clean material-feedback disposition before work is stacked above it.
 Both slices must preserve the operator's conditional #936 ruling and keep #777 after batching. Every
 SDD PR carries `sdd:parallel-lifecycle-batches`; a label/checkpoint is applied only with a pushed
-coherent head and signed handoff. The final slice carries `locked.md`, never the initial design
-checkpoint.
+coherent head and signed handoff. No `locked.md` ships in this effort while the operator's later
+lock-deferral direction remains in effect.
 
 The operator authorized up to three published PR feedback/fix iterations per PR, confirmed in
 Agention thread 3, message 10. Wait at least an hour after each published handoff and for its
@@ -448,3 +449,11 @@ The checkboxes record completed implementation/acceptance milestones at their st
 future validation results. Final documentation closeout still follows the normal bound private
 review, exact-state gates and signed ready handoff before it is offered to merge. That delivery does
 not require another product feature or alter the accepted evidence audit. No self-merge.
+
+### Operator lock deferral, 2026-11-30
+
+After the c65 handoff, the operator directed this session to hold off locking the SDD so that issues
+can receive followup tweaks. Accordingly, `locked.md` is removed before merge and the SDD stays
+open; completed implementation acceptance is unchanged. The checked lock-creation milestone above
+records work that happened before this direction and is superseded only as to shipping the lock.
+Do not recreate it automatically during this handoff or on merge.
