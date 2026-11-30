@@ -57,8 +57,11 @@ cycles do not consume published-round budget. Do not self-merge.
 - [x] Add a generic correctness/security lane for ownership and secret lifetime at `d82ae3121`,
       including adversarial verification of the final-observation race and native-set ownership;
       review the new GCP implementation separately at `6737384b3` (2026-11-29).
-- [ ] Publish the complete draft artifacts with a signed checkpoint handoff and apply
-      `review-requested`; absorb authorized design feedback before execution.
+- [x] Publish the complete draft artifacts at `8aa543b0e` as draft PR #1001, with a signed
+      checkpoint handoff and `review-requested` (2026-11-30, 00:08:35 UTC). Hosted checks, including
+      Windows, passed. This checkpoint does not claim complete batch implementation or live
+      validation.
+- [ ] Absorb authorized published design feedback through the checkpoint review process.
 - [x] Revalidate against merged native-lock simplification at `782cdd79d`, preserving public
       builders, full-mode rechecks, owner-thread release, spelled paths and covered-workspace
       membership behavior without restoring removed grant entities or guest walks (2026-11-29).
