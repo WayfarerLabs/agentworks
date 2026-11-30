@@ -9,6 +9,7 @@ covered by ``test_applied_state_checkpoint.py``.
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -372,8 +373,14 @@ def test_on_a_first_create_the_user_install_commands_profile_holds_mise_s_shims_
     requests = guest.access.requests()
     install = requests.index(install_run("bash", "install-user-tool"))
     (profile,) = [_written(request) for request in requests[:install] if _is_write_of(PROFILE)(request)]
-    exports = [line for line in profile.splitlines() if line.startswith("export PATH=")]
-    assert exports == [f'export PATH="{HOME}/.local/share/mise/shims:$PATH"', 'export PATH="/opt/user-tool/bin:$PATH"']
+    result = subprocess.run(
+        ["/bin/sh", "-c", profile + '\nprintf "%s" "$PATH"'],
+        env={"HOME": HOME, "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout == f"/opt/user-tool/bin:{HOME}/.local/share/mise/shims:/usr/bin:/bin"
     # Written once, so a steady reinit does not rewrite it after the install commands.
     assert not any(_is_write_of(PROFILE)(request) for request in requests[install:])
 

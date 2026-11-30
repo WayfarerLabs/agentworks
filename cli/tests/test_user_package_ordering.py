@@ -11,6 +11,7 @@ import pytest
 
 from agentworks.execution.requests import Bytes, Command, PythonProgram
 from agentworks.vms.admin import AdminConfig
+from agentworks.vms.initializer.npm import run_npm_install as native_npm_install
 from tests.agents.test_agent_home_permissions import HOME as AGENT_HOME
 from tests.agents.test_agent_home_permissions import _run_create_on_vm
 from tests.orchestrated_fixtures import proxmox_site, write_operator_config
@@ -60,6 +61,13 @@ def test_first_init_custom_commands_see_enabled_package_tools(
     def npm(*args: Any, **kwargs: Any) -> None:
         assert len(args) == 6
         assert args[1:5] == (packages, "bash", home, 7)
+        if not packages:
+            access = args[0]
+            before = access.requests()
+            native_npm_install(*args)
+            assert access.requests() == before
+            events.append("npm-empty")
+            return
         events.append("npm")
         tool(".local/bin", "npm-probe")
 
@@ -148,4 +156,5 @@ def test_first_init_custom_commands_see_enabled_package_tools(
             mise_enabled=mise_enabled,
         )
 
-    assert events == (["mise"] if mise_enabled else []) + (["npm"] if npm_enabled and packages else []) + ["custom"]
+    expected_npm = [("npm" if packages else "npm-empty")] if npm_enabled else []
+    assert events == (["mise"] if mise_enabled else []) + expected_npm + ["custom"]

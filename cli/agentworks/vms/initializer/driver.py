@@ -685,7 +685,7 @@ def _phase_b_setup(
         # lines are ensured again before the install commands' login shells.
         _ensure_agentworks_files_sourced(files, logger, home=home, shell=admin_shell)
 
-        if admin.npm_enabled and admin.npm_packages:
+        if admin.npm_enabled:
             run_npm_install(
                 files.access,
                 admin.npm_packages,

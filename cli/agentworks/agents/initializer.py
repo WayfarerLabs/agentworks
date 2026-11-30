@@ -444,7 +444,7 @@ def create_agent_on_vm(
     # lines are ensured again before the install commands' login shells.
     _ensure_agentworks_files_sourced(agent_files, logger, home=home, shell=agent_shell)
 
-    if agent_tmpl.npm_enabled and agent_tmpl.npm_packages:
+    if agent_tmpl.npm_enabled:
         run_npm_install(
             agent_access,
             agent_tmpl.npm_packages,
