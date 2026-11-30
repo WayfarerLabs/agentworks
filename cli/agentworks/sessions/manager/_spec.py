@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import agentworks.sessions.manager as _mgr
-from agentworks.db import SessionRuntimeSnapshot, SessionStatus
+from agentworks.db import DesiredRuntimeState, SessionRuntimeSnapshot, SessionStatus
 from agentworks.errors import StateError
 from agentworks.instance_specs import OverlayDisposition, OverlayOutcome
 
@@ -153,7 +153,8 @@ def launch_with_spec(
     authorized = False
     if operation == "restart":
         probe_restart_target(db, session)
-        authorized = observed_running(session)
+        if batch_jobs is None or vm.desired_runtime_state is not DesiredRuntimeState.STOPPED:
+            authorized = observed_running(session)
         if batch_jobs is None:
             _confirm_running_restart([name] if authorized else [], yes=yes, interaction=interaction)
     outcome: OverlayOutcome | None = None

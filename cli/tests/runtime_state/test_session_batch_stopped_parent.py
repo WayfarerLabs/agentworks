@@ -104,11 +104,14 @@ def test_stopped_parent_does_not_probe_or_resolve_its_workload_and_eligible_peer
     assert db.get_vm("off").desired_runtime_state is DesiredRuntimeState.STOPPED
 
 
-def test_stopped_parent_spec_start_accepts_declaration_without_guest_reobservation(
-    db, make_config, runtime, monkeypatch, resolve_counter
+@pytest.mark.parametrize("verb", [manager.start_sessions, manager.restart_sessions])
+@pytest.mark.parametrize("observed_status", [SessionStatus.STOPPED, SessionStatus.RUNNING])
+def test_stopped_parent_spec_launch_accepts_declaration_without_guest_reobservation(
+    db, make_config, runtime, monkeypatch, resolve_counter, verb, observed_status
 ):
     seed_vm(db, "off", target=DesiredRuntimeState.STOPPED)
     seed_session(db, "one", "off", target=DesiredRuntimeState.STOPPED)
+    runtime[1]["one"] = observed_status
     observed: list[str] = []
     original = manager.observe_session_statuses
 
@@ -118,7 +121,7 @@ def test_stopped_parent_spec_start_accepts_declaration_without_guest_reobservati
 
     monkeypatch.setattr(manager, "observe_session_statuses", observe)
     with pytest.raises(StateError):
-        manager.start_sessions(
+        verb(
             db,
             make_config(),
             names=["one"],

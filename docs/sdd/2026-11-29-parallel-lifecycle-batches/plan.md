@@ -244,6 +244,14 @@ unresolved; neither finding expands this round's implementation scope.
       and hosted CI, then publish the whole round with a new ready handoff.
 - [ ] Receive the new independent assessment at the corrected head before final session acceptance.
 
+The initial private round-2 review at `1b043e1f1` found an entry-path bypass: explicit batch restart
+with a replacement spec observed the guest before common preparation. The followup skips that
+observation only for batches under stopped-desired parents, preserving ordinary restart consent.
+Expanded spec tests reproduce both apparent-stopped and apparent-running bypasses before the fix;
+the corrected selection passes 107 cases, including existing spec and ordinary restart consent.
+The superseded complete test attempt was deliberately interrupted with exit 2 after 863 passes and
+four skips, not reported as a full pass. Fresh corrected-head review and gates remain required.
+
 ## Phase 3: complete batch agent reinit
 
 - [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
