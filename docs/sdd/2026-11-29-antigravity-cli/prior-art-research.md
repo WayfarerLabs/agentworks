@@ -51,6 +51,46 @@ interactive default; permission bypass is a distinct explicit flag. The adapter 
 distinction and avoid frozen account/model/mode lists.
 [Execution modes](https://antigravity.google/docs/cli/modes/).
 
+## Native protocol fixture observations
+
+A separate experiment drove the real Linux ARM64 CLI `1.5.20` against a local synthetic Gemini
+response server. A user/mount/network namespace exposed a fresh owner-only home at the unchanged
+HOME path. Only loopback was enabled; the route table was empty and an external connection was
+refused. A synthetic key and the documented `GOOGLE_GEMINI_BASE_URL` routed requests only to the
+fixture. No Google account, actual credential, paid request, or terms acceptance was involved.
+
+Session-only title callbacks first reported an empty ID, then a native ID during TUI initialization.
+Two fresh TUI processes in the same workspace produced distinct IDs. An independent TUI process
+launched with `--conversation <first-id>` reported the exact first ID. No completed model response
+was observed in those TUIs: onboarding stopped at the terms screen. Startup prompts appeared to be
+queued and were later recovered by headless processes, so lack of visible TUI output does not mean
+those prompts were never processed.
+
+Independent headless A/B/A processes completed successfully against the fixture and retained their
+explicit conversation IDs. A's cumulative turn count increased from four to five while B remained at
+two. Native SQLite inspection found matching `cascade_id` values and corresponding completed
+user/agent step counts. Persistence was at
+`~/.gemini/antigravity-cli/conversations/<conversation-id>.db`. Neither advertised callback
+`transcript_path` existed, including after completed headless turns. A transcript-existence resume
+probe would therefore be incorrect for this supported provider mode. The session-only settings
+override created no persistent `settings.json`.
+
+This is native protocol-fixture evidence, not Google-account or Google-backend coverage. It proves a
+candidate callback and storage boundary without proving root identity during child activity,
+completed interactive turns, startup slash/goal dispatch, or real-account persistence. Those remain
+acceptance obligations. Model URL experiments alone did not route to localhost; the documented
+base-URL environment variable was the successful mechanism, and permissive fixture responses do not
+establish which model URLs Google accepts.
+[Custom endpoint authentication](https://antigravity.google/docs/install),
+[title callbacks](https://antigravity.google/docs/cli/title/),
+[callback schema](https://antigravity.google/docs/cli/statusline/).
+
+The official Unix installer was also executed with no interactive input in the isolated profile. It
+detected Linux ARM64, verified the release checksum, installed `agy` at `~/.local/bin/agy`, ran
+native shell setup, and exited successfully without a login prompt. A second invocation took its
+documented already-installed path and exited successfully without downloading again. This is
+installer evidence on the local namespace fixture, not end-to-end Agentworks provisioning evidence.
+
 ## Existing Agentworks patterns
 
 - `cli/agentworks/plugins/grok/harness_integration.py:74` provides a focused open-string schema,

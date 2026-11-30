@@ -64,6 +64,11 @@ supported session-local mechanism that leaves shared configuration intact. A sha
 necessary, belongs to an explicitly activated setup facet, with guarded ownership and root-versus-
 subagent isolation proven. Do not weaken identity guarantees to accommodate an unproven mechanism.
 
+The API-provider protocol fixture observed exact IDs through a session-only title callback and
+native SQLite conversation files, while advertised transcript paths did not exist. A callback path
+is not itself resumability evidence. Account-backed storage and root-versus-child behavior still
+need observation before the binding LLD is final.
+
 The launch decision obeys all four existing intents. Fresh launches do not replay old startup
 content. Resume launches reapply process controls while preserving native conversation history.
 Strict resume fails before core replaces a running workload when identity or resumability cannot be

@@ -16,7 +16,7 @@ Requirements changes return to the operator. Do not equate a clean review with m
 
 - [ ] Publish the draft FRD, HLA, research and plan after the private project/complexity review.
 - [ ] Obtain authenticated acceptance of the FRD and designation of this governing SDD.
-- [ ] Verify the latest stable upstream executable, installation behavior and flags on Linux.
+- [x] Verify the latest stable upstream executable, installation behavior and flags on Linux.
 - [ ] Prepare isolated OAuth access and obtain operator sign-in without transporting credentials.
 - [ ] Prove native fresh launch, initial-prompt and goal dispatch, saved-state shape, exact resume,
       strict-resume absence/error distinctions, root/subagent identity and concurrent-session
@@ -82,3 +82,11 @@ No PR has been published and no feedback/fix round has started.
 - 2026-11-29: Factual scouting found the existing high-level native settings/plugin reconciler is
   Claude/Codex-specific. Reuse the settings/publication primitives and add a bounded Antigravity
   adapter; do not remodel separate native roots as one directory.
+- 2026-11-29: The official installer completed non-interactively in the isolated native profile,
+  including checksum verification and shell setup. Repeating it took the successful installed
+  branch. This does not yet prove the bundled Agentworks install-command path.
+- 2026-11-29: A separate network-isolated synthetic API fixture observed exact TUI callback IDs,
+  distinct same-workspace conversations, independent A/B/A headless resume and SQLite persistence.
+  Callback transcript paths did not exist. No completed TUI response, child identity, actual
+  Google-account behavior or startup-goal dispatch was proved. See
+  [the research findings](prior-art-research.md#native-protocol-fixture-observations).
