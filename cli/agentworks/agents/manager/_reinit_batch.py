@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database
     from agentworks.manifests import ManifestSet
+    from agentworks.orchestration.batch import BatchResult
     from agentworks.secrets.resolver import Resolver
 
     from ._reinit import ReinitSetup
@@ -243,15 +244,42 @@ def run_agent_batch(
         def execute(work: AgentWork) -> AgentBatchResult:
             return execute_agent(work, database_path=path, config=config)
 
-        with preparing("Executing agent reinit; waiting for owned target work", target="agent-batch"):
-            batch = dispatch(
-                targets,
-                jobs=jobs,
-                request=lambda target: target.request,
-                label=lambda target: f"agent:{target.name}",
-                on_admit=admit,
-                execute=execute,
-            )
+        batch: BatchResult[AgentBatchResult] | None = None
+        reporter_diagnostic: str | None = None
+        reporter_control: BaseException | None = None
+        try:
+            with preparing("Executing agent reinit; waiting for owned target work", target="agent-batch"):
+                batch = dispatch(
+                    targets,
+                    jobs=jobs,
+                    request=lambda target: target.request,
+                    label=lambda target: f"agent:{target.name}",
+                    on_admit=admit,
+                    execute=execute,
+                )
+        except BaseException as error:
+            if batch is None:
+                # No published outcome exists to aggregate. Do not infer
+                # target effects from an incomplete dispatch/reporting span.
+                raise
+            values = resolver.values
+            try:
+                reason = sanitize_setup_diagnostic(str(error), redactions=values.values())
+                if isinstance(error, KeyboardInterrupt):
+                    reporter_control = KeyboardInterrupt(reason)
+                elif isinstance(error, UserAbort):
+                    reporter_control = UserAbort(reason)
+                elif isinstance(error, SystemExit):
+                    reporter_control = SystemExit(
+                        error.code
+                        if error.code is None or isinstance(error.code, int)
+                        else sanitize_setup_diagnostic(str(error.code), redactions=values.values())
+                    )
+                else:
+                    reporter_diagnostic = f"Agent batch progress reporting: {reason}"
+            finally:
+                values.clear()
+        assert batch is not None
         completed = []
         for target, outcome in zip(targets, batch.outcomes, strict=True):
             if outcome.value is not None:
@@ -283,11 +311,17 @@ def run_agent_batch(
                 diagnostics.append(f"Agent '{target.name}' coordinator {completion_error.phase}: {reason}")
             finally:
                 projection.clear()
+        if reporter_diagnostic is not None:
+            diagnostics.append(reporter_diagnostic)
         render(results)
         for diagnostic in diagnostics:
             output.warn(diagnostic)
         if batch.interrupted:
             raise KeyboardInterrupt
+        if reporter_control is not None:
+            # Constructed from safe metadata and raised outside the handler;
+            # no original reporter traceback/context travels past aggregation.
+            raise reporter_control
         if diagnostics:
             raise StateError("agent reinit coordinator did not complete cleanly", entity_kind="agent")
         require_success(results)
