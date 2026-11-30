@@ -79,9 +79,11 @@ footprint and rebuilt full request. A replacement is refused even when every oth
 guard may silently refresh the snapshot to authorize a new incarnation.
 
 Each existing-agent worker owns its current-schema-only DB facade, graph, native set and log. It
-finishes identity/declaration/request validation and persistence under its retained set, then
-freezes the result before release. Setup checkpoints remain incremental under the existing
-authority; aggregate reporting after release does not replay setup or reclassify a completed target.
+validates the complete request at acquisition and finishes identity/route/declaration validation and
+persistence under its retained set, then freezes the result before release. A legitimate late grant
+does not require terminal full-request equality; its uncovered workspace retains the existing
+join-only contract. Setup checkpoints remain incremental under the existing authority; aggregate
+reporting after release does not replay setup or reclassify a completed target.
 
 This does not add a universal UUID assertion to name-keyed instance-state codecs, buffered creation
 or native destination fingerprints. They represent different facts. The manager's held prepared
