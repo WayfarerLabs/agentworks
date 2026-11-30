@@ -1,17 +1,22 @@
-"""Bounded, state-safe parallel teardown for ``session stop --all``."""
+"""Native teardown proofs and target-owned lifecycle stop dispatch."""
 
 from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor as PythonThreadPoolExecutor
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pytest
 
-from agentworks import output as output_mod
 from agentworks.db import PID_STOPPED, ProvisioningStatus, SessionMode, SessionRuntimeSnapshot, SessionStatus
 from agentworks.errors import ExternalError, StateError
+from agentworks.execution import oplog
+from agentworks.orchestration import batch as batch_core
+from agentworks.path_rendering import format_host_path
+from agentworks.runtime_state import _session_batch as batch_mod
+from agentworks.runtime_state import _session_batch_stop as stop_mod
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager as session_manager
 from agentworks.sessions.manager import _lifecycle as lifecycle_mod
@@ -21,6 +26,8 @@ from agentworks.sessions.manager._teardown import (
     DedicatedTeardownPlan,
 )
 from agentworks.sessions.tmux import ProbeStatus
+from tests.runtime_state.runtime_support import HANG_GUARD_SECONDS
+from tests.sessions.teardown_support import seeded_stop_states
 from tests.vm_access_support import Admin, Call, RecordingVMAccess, install_access_recorder
 
 if TYPE_CHECKING:
@@ -30,7 +37,6 @@ if TYPE_CHECKING:
     from agentworks.db import Database, SessionRow
     from agentworks.execution.access import VMAccess
     from agentworks.execution.results import Result
-    from tests.conftest import CapturedOutput
 
 
 BOOT_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
@@ -46,14 +52,6 @@ def _access(label: str) -> RecordingVMAccess:
 
     access.answer = unexpected
     return access
-
-
-class _RecordingDB:
-    def __init__(self) -> None:
-        self.calls: list[tuple[int, str]] = []
-
-    def compare_and_set_session_stopped(self, expected: SessionRuntimeSnapshot) -> None:
-        self.calls.append((threading.get_ident(), expected.name))
 
 
 def _plan(
@@ -119,73 +117,6 @@ def _prepared_stop_config(db: Database, make_config: Callable[[], Config], monke
     stub_vm_ssh_identity(monkeypatch)
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda *args: VMStatus.RUNNING)
     return make_config()
-
-
-def test_concurrent_teardowns_overlap_under_fixed_bound_and_reconcile_on_main_thread(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    plans = [_plan(f"session-{index}", vm_name="same-vm") for index in range(12)]
-    active = 0
-    maximum_active = 0
-    active_lock = threading.Lock()
-    first_wave_ready = threading.Event()
-    worker_threads: set[int] = set()
-    output_threads: list[int] = []
-
-    def execute(plan: DedicatedTeardownPlan) -> None:
-        nonlocal active, maximum_active
-        with active_lock:
-            active += 1
-            maximum_active = max(maximum_active, active)
-            worker_threads.add(threading.get_ident())
-            if active == teardown_mod.DEDICATED_TEARDOWN_MAX_WORKERS:
-                first_wave_ready.set()
-        assert first_wave_ready.wait(timeout=2)
-        with active_lock:
-            active -= 1
-
-    monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
-    monkeypatch.setattr(output_mod, "info", lambda message: output_threads.append(threading.get_ident()))
-    db = _RecordingDB()
-    main_thread = threading.get_ident()
-
-    failures = teardown_mod.execute_concurrent_dedicated_teardowns(plans, db=db)  # type: ignore[arg-type]
-
-    assert failures == []
-    assert maximum_active == teardown_mod.DEDICATED_TEARDOWN_MAX_WORKERS
-    assert worker_threads and main_thread not in worker_threads
-    assert {thread_id for thread_id, _name in db.calls} == {main_thread}
-    assert set(output_threads) == {main_thread}
-    assert {name for _thread_id, name in db.calls} == {plan.session_name for plan in plans}
-
-
-@pytest.mark.parametrize("collision", ["socket", "process"])
-def test_collision_refuses_before_executor_or_remote_mutation(
-    monkeypatch: pytest.MonkeyPatch,
-    collision: str,
-) -> None:
-    first = _plan("first", socket_path="/run/agentworks/admin-tmux-sockets/agentworks/first.sock")
-    if collision == "socket":
-        second = _plan("second", socket_path=first.socket_path, pid=9002)
-    else:
-        second = _plan(
-            "second",
-            socket_path="/run/agentworks/admin-tmux-sockets/agentworks/second.sock",
-            pid=first.stored_pid,
-            start_ticks=first.stored_start_ticks + 1,
-        )
-
-    monkeypatch.setattr(
-        teardown_mod,
-        "ThreadPoolExecutor",
-        lambda **kwargs: pytest.fail("executor created before collision refusal"),
-    )
-
-    with pytest.raises(StateError):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [first, second],
-            db=_RecordingDB(),  # type: ignore[arg-type]
-        )
 
 
 def test_database_compare_and_set_is_atomic_conflict_safe_and_retry_safe(db: Database) -> None:
@@ -399,99 +330,173 @@ def test_incomplete_synchronous_teardown_persists_fingerprint_before_kill(
     assert (stopped.pid, stopped.boot_id, stopped.tmux_server_start_ticks) == (PID_STOPPED, None, None)
 
 
-def test_batch_partitions_complete_work_before_serial_compatibility_on_the_vms_logged_admin_access(
+@pytest.mark.windows
+def test_stop_dispatch_overlaps_under_one_job_budget_and_reconciles_on_caller(
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
+) -> None:
+    states = seeded_stop_states(db, [f"session-{index}" for index in range(12)])
+    jobs = 3
+    active = maximum_active = 0
+    active_lock = threading.Lock()
+    first_wave_ready = threading.Event()
+    worker_threads: set[int] = set()
+    persisted: list[tuple[int, str]] = []
+    pools: list[int] = []
+    original_cas = db.compare_and_set_session_stopped
+    caller = threading.get_ident()
+
+    class Pool(PythonThreadPoolExecutor):
+        def __init__(self, *, max_workers: int) -> None:
+            pools.append(max_workers)
+            super().__init__(max_workers=max_workers)
+
+    def execute(plan: DedicatedTeardownPlan) -> None:
+        nonlocal active, maximum_active
+        with active_lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+            worker_threads.add(threading.get_ident())
+            if active == jobs:
+                first_wave_ready.set()
+        try:
+            assert first_wave_ready.wait(HANG_GUARD_SECONDS)
+        finally:
+            with active_lock:
+                active -= 1
+
+    def persist(snapshot: SessionRuntimeSnapshot) -> None:
+        persisted.append((threading.get_ident(), snapshot.name))
+        original_cas(snapshot)
+
+    monkeypatch.setattr(batch_core, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
+    monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
+
+    result = stop_mod.dispatch_stops(db, states, jobs=jobs)
+
+    assert not result.interrupted and not result.coordinator_errors
+    assert maximum_active == jobs
+    assert pools == [jobs]
+    assert worker_threads and caller not in worker_threads
+    assert {thread for thread, _ in persisted} == {caller}
+    assert {name for _, name in persisted} == {state.work.target.name for state in states}
+    assert all(row.pid == PID_STOPPED for row in db.list_sessions())
+    assert all(state.receipt is not None and state.receipt.status == "success" for state in states)
+    assert all(state.held is None for state in states)
+
+
+@pytest.mark.parametrize("collision", ["socket", "process"])
+def test_duplicate_native_authority_is_refused_by_complete_set_validation(collision: str) -> None:
+    first = _plan("first")
+    if collision == "socket":
+        second = _plan("second", socket_path=first.socket_path, pid=9002)
+    else:
+        second = _plan("second", pid=first.stored_pid, start_ticks=first.stored_start_ticks + 1)
+
+    with pytest.raises(StateError):
+        teardown_mod.validate_concurrent_dedicated_teardown_plans([first, second])
+
+
+@pytest.mark.windows
+def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_work(
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
     make_config,
 ) -> None:
-    complete_a = _seed_session(
-        db,
-        "complete-a",
-        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/complete-a.sock",
-        pid=101,
-        start_ticks=201,
-    )
-    complete_b = _seed_session(
-        db,
-        "complete-b",
-        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/complete-b.sock",
-        pid=102,
-        start_ticks=202,
-    )
-    incomplete = _seed_session(
-        db,
-        "incomplete",
-        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/incomplete.sock",
-        pid=103,
-        start_ticks=None,
-    )
-    legacy = _seed_session(db, "legacy", socket_path=None, pid=104, start_ticks=None)
-    selected = [complete_a, complete_b, incomplete, legacy]
-    statuses = {session.name: SessionStatus.RUNNING for session in selected}
-
+    for name, pid, ticks in (("complete-a", 101, 201), ("complete-b", 102, 202), ("incomplete", 103, None)):
+        _seed_session(
+            db,
+            name,
+            socket_path=f"/run/agentworks/admin-tmux-sockets/agentworks/{name}.sock",
+            pid=pid,
+            start_ticks=ticks,
+        )
+    _seed_session(db, "legacy", socket_path=None, pid=104, start_ticks=None)
     config = _prepared_stop_config(db, make_config, monkeypatch)
-    monkeypatch.setattr(session_manager, "ensure_pids_batch", lambda sessions, **kwargs: sessions)
-    monkeypatch.setattr(session_manager, "observe_session_statuses", lambda sessions, **kwargs: statuses)
-
-    recorder = install_access_recorder(monkeypatch)
-    events: list[str] = []
-    concurrent_plans: list[DedicatedTeardownPlan] = []
-
-    def concurrent(plans: list[DedicatedTeardownPlan], *, db: Database, on_outcome) -> list[tuple[str, str]]:
-        events.append("concurrent")
-        concurrent_plans.extend(plans)
-        assert [plan.session_name for plan in plans] == ["complete-a", "complete-b"]
-        for plan in plans:
-            teardown_mod.reconcile_dedicated_teardown(db, plan)
-            on_outcome(plan, None)
-            statuses[plan.session_name] = SessionStatus.STOPPED
-        return []
-
-    serial_accesses: list[tuple[SessionRow, VMAccess, bool]] = []
-
-    def serial(session, *, access, target_owns_session, db, force, legacy_running_authorized):
-        if not serial_accesses:
-            events.append("serial")
-        serial_accesses.append((session, access, target_owns_session))
-        db.compare_and_set_session_stopped(SessionRuntimeSnapshot.from_session(session))
-        statuses[session.name] = SessionStatus.STOPPED
-
-    monkeypatch.setattr("agentworks.runtime_state._session_stop.execute_concurrent_dedicated_teardowns", concurrent)
-    monkeypatch.setattr(session_manager, "_teardown_session", serial)
-    monkeypatch.setattr(session_manager, "check_session_status", lambda session, **kwargs: statuses[session.name])
-    monkeypatch.setattr(session_manager, "observe_session_runtime", lambda session, **kwargs: statuses[session.name])
-
-    lifecycle_mod.stop_all_sessions(
-        db,
-        config,
-        interaction=TtyInteractionPolicy.REFUSE,
+    monkeypatch.setattr(
+        session_manager,
+        "observe_session_statuses",
+        lambda sessions, **kwargs: {session.name: SessionStatus.RUNNING for session in sessions},
     )
+    monkeypatch.setattr(
+        session_manager, "_verified_session_access", lambda *args, **kwargs: pytest.fail("bulk used direct owner route")
+    )
+    created = []
+    repaired = []
+    persisted: list[str] = []
+    dedicated = []
+    legacy = []
+    caller = threading.get_ident()
+    original_cas = db.compare_and_set_session_stopped
+    ready = threading.Barrier(2)
 
-    assert events == ["concurrent", "serial"]
-    assert [session.name for session, _access, _owns in serial_accesses] == ["incomplete", "legacy"]
-    admin = recorder.access(Admin())
-    # One admin access per VM, logging to its stop-all log, serves every teardown on it.
-    assert all(access is admin for _session, access, _owns in serial_accesses)
-    assert [(plan.access, plan.deadline) for plan in concurrent_plans] == [
-        (admin, DEDICATED_TEARDOWN_TIMEOUT_SECONDS),
-        (admin, DEDICATED_TEARDOWN_TIMEOUT_SECONDS),
-    ]
-    assert recorder.built == [("box", Admin())]
-    assert recorder.logs[0] is not None
-    assert not captured_output.warnings
+    def admin_access(vm, config, agent, *, logger):
+        assert agent is None and logger is not None
+        access = SimpleNamespace(identity=Admin(), log=logger)
+        created.append(access)
+        return access
+
+    def repair(session, *, db, **kwargs):
+        assert threading.get_ident() == caller
+        if session.name == "incomplete":
+            db.update_session_runtime(
+                session.name,
+                socket_path=session.socket_path,
+                pid=session.pid,
+                boot_id=session.boot_id,
+                tmux_server_start_ticks=203,
+            )
+            repaired.append(session.name)
+        return db.get_session(session.name)
+
+    def execute(plan: DedicatedTeardownPlan) -> None:
+        assert threading.get_ident() != caller
+        assert repaired == ["incomplete"]
+        assert plan.access.identity == Admin()
+        assert plan.deadline == DEDICATED_TEARDOWN_TIMEOUT_SECONDS
+        if plan.session_name.startswith("complete"):
+            ready.wait(HANG_GUARD_SECONDS)
+        dedicated.append(plan)
+
+    def execute_legacy(name, *, access, running_authorized):
+        assert threading.get_ident() != caller
+        assert set(persisted) == {"complete-a", "complete-b", "incomplete"}
+        assert running_authorized
+        assert access.identity == Admin()
+        legacy.append((name, access))
+
+    def persist(snapshot: SessionRuntimeSnapshot) -> None:
+        assert threading.get_ident() == caller
+        original_cas(snapshot)
+        persisted.append(snapshot.name)
+
+    monkeypatch.setattr(session_manager, "_identity_access", admin_access)
+    monkeypatch.setattr(session_manager, "_repair_session_pid", repair)
+    monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
+    monkeypatch.setattr(lifecycle_mod, "execute_legacy_teardown", execute_legacy)
+    monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
+
+    session_manager.stop_all_sessions(db, config, jobs=2, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert {plan.session_name for plan in dedicated} == {"complete-a", "complete-b", "incomplete"}
+    assert [name for name, _ in legacy] == ["legacy"]
+    assert {id(plan.access) for plan in dedicated} | {id(access) for _, access in legacy} == {
+        id(access) for access in created
+    }
+    assert len(created) == len({id(access.log) for access in created}) == 4
+    assert all(row.pid == PID_STOPPED for row in db.list_sessions())
 
 
+@pytest.mark.windows
 def test_live_observation_for_stopped_sentinel_is_a_labeled_typed_failure(
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
     make_config,
 ) -> None:
     session = _seed_session(db, "inconsistent", socket_path=None, pid=PID_STOPPED, start_ticks=None)
-
+    before = SessionRuntimeSnapshot.from_session(session)
     config = _prepared_stop_config(db, make_config, monkeypatch)
-    monkeypatch.setattr(session_manager, "ensure_pids_batch", lambda sessions, **kwargs: sessions)
     monkeypatch.setattr(
         session_manager,
         "observe_session_statuses",
@@ -501,352 +506,44 @@ def test_live_observation_for_stopped_sentinel_is_a_labeled_typed_failure(
     monkeypatch.setattr(
         teardown_mod, "execute_dedicated_teardown", lambda *args: pytest.fail("inconsistent runtime stopped")
     )
+    rendered = []
+    monkeypatch.setattr(batch_mod, "render", lambda results: rendered.extend(results))
+    existing_logs = set(oplog.LOG_DIR.iterdir())
 
     with pytest.raises(StateError):
-        lifecycle_mod.stop_all_sessions(
-            db,
-            config,
-            interaction=TtyInteractionPolicy.REFUSE,
-        )
+        session_manager.stop_all_sessions(db, config, yes=True, interaction=TtyInteractionPolicy.REFUSE)
 
-    assert any(session.name in warning for warning in captured_output.warnings)
+    assert [(result.name, result.status) for result in rendered] == [(session.name, "skipped")]
+    created_logs = set(oplog.LOG_DIR.iterdir()) - existing_logs
+    assert len(created_logs) == 1
+    [log_path] = created_logs
+    assert log_path.is_file()
+    assert rendered[0].log_path == format_host_path(log_path)
+    assert rendered[0].missing_log is None
+    current = db.get_session(session.name)
+    assert current is not None and SessionRuntimeSnapshot.from_session(current) == before
 
 
-def test_worker_failure_does_not_suppress_sibling_persistence_or_labeled_warning(
+@pytest.mark.windows
+def test_failed_stop_receipt_does_not_suppress_peer_persistence(
+    db: Database,
     monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
 ) -> None:
-    plans = [_plan("good-1"), _plan("bad-2"), _plan("good-3")]
+    states = seeded_stop_states(db, ["good-1", "bad-2", "good-3"])
+    attempted = []
 
     def execute(plan: DedicatedTeardownPlan) -> None:
+        attempted.append(plan.session_name)
         if plan.session_name == "bad-2":
             raise ExternalError("remote failure")
 
     monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
-    db = _RecordingDB()
-
-    failures = teardown_mod.execute_concurrent_dedicated_teardowns(plans, db=db)  # type: ignore[arg-type]
-
-    assert [name for name, _error in failures] == ["bad-2"]
-    assert {name for _thread_id, name in db.calls} == {"good-1", "good-3"}
-    assert len(captured_output.warnings) == 1
-    assert "bad-2" in captured_output.warnings[0]
-
-
-def test_quiet_wait_invokes_heartbeat_before_completion(monkeypatch: pytest.MonkeyPatch) -> None:
-    started = threading.Event()
-    release = threading.Event()
-
-    def execute(plan: DedicatedTeardownPlan) -> None:
-        started.set()
-        assert release.wait(timeout=2)
-
-    monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
-    real_wait = teardown_mod._wait_for_futures  # type: ignore[attr-defined]
-    wait_calls = 0
-
-    def controlled_wait(*args: object, **kwargs: object) -> Any:
-        nonlocal wait_calls
-        wait_calls += 1
-        if wait_calls == 1:
-            assert started.wait(timeout=1)
-            release.set()
-            return set(), args[0]
-        return real_wait(*args, **kwargs)
-
-    heartbeats: list[int] = []
-    monkeypatch.setattr(teardown_mod, "_wait_for_futures", controlled_wait)
-    monkeypatch.setattr(teardown_mod, "_heartbeat", lambda futures: heartbeats.append(len(futures)))
-
-    failures = teardown_mod.execute_concurrent_dedicated_teardowns(
-        [_plan("session-1")],
-        db=_RecordingDB(),  # type: ignore[arg-type]
-    )
-
-    assert failures == []
-    assert heartbeats == [1]
-
-
-def test_repeated_interrupts_cancel_queued_work_drain_running_work_and_reconcile(
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
-) -> None:
-    started = threading.Event()
-    release = threading.Event()
-    executed: list[str] = []
-
-    def execute(plan: DedicatedTeardownPlan) -> None:
-        executed.append(plan.session_name)
-        started.set()
-        assert release.wait(timeout=2)
-
-    monkeypatch.setattr(teardown_mod, "DEDICATED_TEARDOWN_MAX_WORKERS", 1)
-    monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
-    real_wait = teardown_mod._wait_for_futures  # type: ignore[attr-defined]
-    wait_calls = 0
-
-    def interrupting_wait(*args: object, **kwargs: object) -> Any:
-        nonlocal wait_calls
-        wait_calls += 1
-        if wait_calls == 1:
-            assert started.wait(timeout=1)
-            raise KeyboardInterrupt
-        if wait_calls == 2:
-            release.set()
-            raise KeyboardInterrupt
-        return real_wait(*args, **kwargs)
-
-    monkeypatch.setattr(teardown_mod, "_wait_for_futures", interrupting_wait)
-    db = _RecordingDB()
-
-    with pytest.raises(KeyboardInterrupt):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("running-1"), _plan("queued-2"), _plan("queued-3")],
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert executed == ["running-1"]
-    assert [name for _thread_id, name in db.calls] == ["running-1"]
-    assert len(captured_output.notices) >= 2
-
-
-def test_reconciliation_transition_retries_interrupts_during_cancel_and_notice(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    cancel_calls = 0
-    notice_calls = 0
-
-    def interrupt_cancel(futures: object) -> None:
-        nonlocal cancel_calls
-        cancel_calls += 1
-        if cancel_calls == 1:
-            raise KeyboardInterrupt
-
-    def interrupt_notice(error: BaseException) -> None:
-        nonlocal notice_calls
-        notice_calls += 1
-        if notice_calls == 1:
-            raise KeyboardInterrupt
-
-    monkeypatch.setattr(teardown_mod, "_cancel_queued", interrupt_cancel)
-    monkeypatch.setattr(teardown_mod, "_announce_reconciliation", interrupt_notice)
-
-    teardown_mod._enter_reconciliation((), KeyboardInterrupt())
-
-    assert cancel_calls == 3
-    assert notice_calls == 2
-
-
-def test_interrupt_after_persistence_attempt_retries_reconciliation_idempotently(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        teardown_mod,
-        "execute_dedicated_teardown",
-        lambda plan: None,
-    )
-
-    class _InterruptedDB(_RecordingDB):
-        def compare_and_set_session_stopped(self, expected: SessionRuntimeSnapshot) -> None:
-            super().compare_and_set_session_stopped(expected)
-            if len(self.calls) == 1:
-                raise KeyboardInterrupt
-
-    db = _InterruptedDB()
-    with pytest.raises(KeyboardInterrupt):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("session-1")],
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert [name for _thread_id, name in db.calls] == ["session-1", "session-1"]
-
-
-def test_persistent_base_exception_during_reconciliation_drains_siblings_once(
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
-) -> None:
-    monkeypatch.setattr(
-        teardown_mod,
-        "execute_dedicated_teardown",
-        lambda plan: None,
-    )
-
-    class _ExitingDB(_RecordingDB):
-        def compare_and_set_session_stopped(self, expected: SessionRuntimeSnapshot) -> None:
-            super().compare_and_set_session_stopped(expected)
-            if expected.name == "exit-1":
-                raise SystemExit(7)
-
-    db = _ExitingDB()
-    with pytest.raises(SystemExit, match="7"):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("exit-1"), _plan("good-2")],
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert sorted(name for _thread_id, name in db.calls) == ["exit-1", "good-2"]
-    assert any("exit-1" in warning for warning in captured_output.warnings)
-
-
-def test_interrupt_at_complete_map_release_drains_and_reconciles(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        teardown_mod,
-        "execute_dedicated_teardown",
-        lambda plan: None,
-    )
-    real_release = teardown_mod._SubmissionGate.release
-    releases = 0
-
-    def interrupting_release(gate: object) -> None:
-        nonlocal releases
-        releases += 1
-        real_release(gate)  # type: ignore[arg-type]
-        if releases == 1:
-            raise KeyboardInterrupt
-
-    monkeypatch.setattr(teardown_mod._SubmissionGate, "release", interrupting_release)
-    db = _RecordingDB()
-
-    with pytest.raises(KeyboardInterrupt):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("session-1")],
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert [name for _thread_id, name in db.calls] == ["session-1"]
-
-
-def test_worker_base_exception_drains_and_persists_successful_sibling(
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
-) -> None:
-    ready = threading.Barrier(2)
-
-    def execute(plan: DedicatedTeardownPlan) -> None:
-        ready.wait(timeout=2)
-        if plan.session_name == "escape-1":
-            raise SystemExit(7)
-
-    monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
-    db = _RecordingDB()
-
-    with pytest.raises(SystemExit):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("escape-1"), _plan("good-2")],
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert [name for _thread_id, name in db.calls] == ["good-2"]
-    assert any("escape-1" in warning for warning in captured_output.warnings)
-
-
-@pytest.mark.parametrize("worker_fails", [False, True])
-def test_completed_future_is_not_reconsumed_when_outcome_rendering_fails(
-    monkeypatch: pytest.MonkeyPatch,
-    worker_fails: bool,
-) -> None:
-    executions = 0
-
-    def execute(plan: DedicatedTeardownPlan) -> None:
-        nonlocal executions
-        executions += 1
-        if worker_fails:
-            raise ExternalError("remote failure")
-
-    def fail_output(_message: str) -> None:
-        raise BrokenPipeError
-
-    monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
-    monkeypatch.setattr(output_mod, "info", fail_output)
-    monkeypatch.setattr(output_mod, "warn", fail_output)
-    monkeypatch.setattr(output_mod, "notice", lambda message: None)
-    db = _RecordingDB()
-
-    with pytest.raises(BrokenPipeError):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("session-1")],
-            db=db,  # type: ignore[arg-type]
-        )
-
-    assert executions == 1
-    assert [name for _thread_id, name in db.calls] == ([] if worker_fails else ["session-1"])
-
-
-def test_submission_interrupt_after_enqueue_never_reaches_remote_mutation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[str] = []
-
-    class _InterruptAfterEnqueue(PythonThreadPoolExecutor):
-        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
-            super().submit(fn, *args, **kwargs)
-            raise KeyboardInterrupt
-
-    monkeypatch.setattr(teardown_mod, "ThreadPoolExecutor", _InterruptAfterEnqueue)
-    monkeypatch.setattr(
-        teardown_mod,
-        "execute_dedicated_teardown",
-        lambda plan: calls.append(plan.session_name),
-    )
-    real_abort = teardown_mod._SubmissionGate.abort
-    abort_calls = 0
-
-    def interrupt_during_abort(gate: teardown_mod._SubmissionGate) -> None:
-        nonlocal abort_calls
-        abort_calls += 1
-        if abort_calls == 1:
-            gate._aborted.set()
-            raise KeyboardInterrupt
-        real_abort(gate)
-
-    monkeypatch.setattr(teardown_mod._SubmissionGate, "abort", interrupt_during_abort)
-
-    with pytest.raises(KeyboardInterrupt):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("session-1")],
-            db=_RecordingDB(),  # type: ignore[arg-type]
-        )
-
-    assert calls == []
-    assert abort_calls == 2
-
-
-def test_submission_interrupt_after_unregistered_thread_start_never_reaches_remote_mutation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[str] = []
-    threads: list[threading.Thread] = []
-
-    class _InterruptAfterUnregisteredStart:
-        def __init__(self, *, max_workers: int) -> None:
-            assert max_workers == 1
-
-        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
-            thread = threading.Thread(target=fn, args=args, kwargs=kwargs)
-            threads.append(thread)
-            thread.start()
-            raise KeyboardInterrupt
-
-        def shutdown(self, *, wait: bool, cancel_futures: bool) -> None:
-            return None
-
-    monkeypatch.setattr(teardown_mod, "ThreadPoolExecutor", _InterruptAfterUnregisteredStart)
-    monkeypatch.setattr(
-        teardown_mod,
-        "execute_dedicated_teardown",
-        lambda plan: calls.append(plan.session_name),
-    )
-
-    with pytest.raises(KeyboardInterrupt):
-        teardown_mod.execute_concurrent_dedicated_teardowns(
-            [_plan("session-1")],
-            db=_RecordingDB(),  # type: ignore[arg-type]
-        )
-
-    for thread in threads:
-        thread.join(timeout=1)
-        assert not thread.is_alive()
-    assert calls == []
+    result = stop_mod.dispatch_stops(db, states, jobs=1)
+
+    assert not result.interrupted and not result.coordinator_errors
+    assert attempted == ["good-1", "bad-2", "good-3"]
+    assert [state.receipt.status if state.receipt else None for state in states] == ["success", "failed", "success"]
+    rows = {row.name: row for row in db.list_sessions()}
+    assert rows["good-1"].pid == rows["good-3"].pid == PID_STOPPED
+    assert rows["bad-2"].pid != PID_STOPPED
+    assert all(state.held is None for state in states)
