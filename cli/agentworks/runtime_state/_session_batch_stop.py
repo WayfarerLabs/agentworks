@@ -64,12 +64,12 @@ def prepare_stops(
     contexts: Mapping[str, VMRuntimeContext],
     resolver: Resolver,
     cleanup: ExitStack,
-) -> tuple[StopState, ...]:
+    states: list[StopState],
+) -> None:
     """Repair and validate the complete authority set before wave one, under brief target sets."""
     from agentworks.sessions.manager._runtime_observation import checkpoint_session_identity
     from agentworks.vms import manager as vms
 
-    states = []
     for target in targets:
         resources = ExitStack()
         cleanup.callback(resources.close)
@@ -78,7 +78,8 @@ def prepare_stops(
         values.clear()
         remote: _teardown.DedicatedTeardownPlan | LegacyTeardown | None = None
         parent_off = target.blocked is None and contexts[target.vm.name].observed_status in OFF
-        log_path = None
+        state = StopState(StopWork(target, remote, redactions, parent_off), resources)
+        states.append(state)
         if target.blocked is None:
             try:
                 with native_locks(db.path, target.request):
@@ -95,7 +96,7 @@ def prepare_stops(
                                 target.vm.name, "session-stop-all" if bulk else "session-stop", redactions=redactions
                             )
                         )
-                        log_path = log.display_path
+                        state.log_path = log.display_path
                         vms.require_vm_ssh_boundary(db, config, target.vm)
                         admin = sessions._identity_access(target.vm, config, None, logger=log)
                         if sessions._needs_repair(current):
@@ -159,11 +160,10 @@ def prepare_stops(
             except NativeLockBusyError as error:
                 target = replace(target, blocked=str(error))
                 resources.close()
-        states.append(StopState(StopWork(target, remote, redactions, parent_off), resources, log_path))
+        state.work = StopWork(target, remote, redactions, parent_off)
     _teardown.validate_concurrent_dedicated_teardown_plans(
         [state.work.remote for state in states if isinstance(state.work.remote, _teardown.DedicatedTeardownPlan)]
     )
-    return tuple(states)
 
 
 def admit(db: Database, state: StopState) -> StopWork:

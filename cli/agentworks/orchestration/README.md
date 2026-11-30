@@ -127,10 +127,10 @@ reverse order, best-effort.
 
 ## Prepared runtime operations
 
-Desired runtime reconciliation and ordinary single-name session lifecycle compose infrastructure preparation with
-one shared workload boundary. The VM, session, and console managers retain their concrete domain
-operations; `runtime_state` coordinates them without a runnable base class or lifecycle registry.
-The operator-facing contract is in the
+Desired runtime reconciliation and ordinary single-name session lifecycle compose infrastructure
+preparation with one shared workload boundary. The VM, session, and console managers retain their
+concrete domain operations; `runtime_state` coordinates them without a runnable base class or
+lifecycle registry. The operator-facing contract is in the
 [desired runtime guide](../../../docs/guides/desired-runtime-state.md).
 
 Explicit SESSION batches have independent target ownership and one common interaction/secret

@@ -29,12 +29,16 @@ def test_bulk_failure_receipt_survives_notification_cancellation_and_queued_work
     before = {row.name: row for row in db.list_sessions()}
     caller = threading.get_ident()
     ready = threading.Barrier(2)
+    acknowledgement = threading.Event()
     native: Counter[str] = Counter()
 
     def execute(plan):
         native[plan.session_name] += 1
         if plan.session_name != "queued":
             ready.wait(timeout=HANG_GUARD_SECONDS)
+            cancel_target = "good" if cancel_on == "success" else "bad"
+            if plan.session_name != cancel_target:
+                assert acknowledgement.wait(timeout=HANG_GUARD_SECONDS)
         if plan.session_name == "bad" and failure_stage == "native":
             raise ExternalError("native stop failed")
 
@@ -63,6 +67,8 @@ def test_bulk_failure_receipt_survives_notification_cancellation_and_queued_work
         if receipt.name == "bad":
             failed_receipts.append(receipt.reason)
         cancel_target = receipt.name == ("good" if cancel_on == "success" else "bad")
+        if cancel_target:
+            acknowledgement.set()
         if cancel_target and injected < len(errors):
             error = errors[injected]
             injected += 1

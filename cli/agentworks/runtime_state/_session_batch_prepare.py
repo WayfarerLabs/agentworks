@@ -173,7 +173,24 @@ def prepare(
                 current = recheck(db, target)
                 declaration = declarations.get(target.name)
                 if declaration is not None:
-                    declaration.accept(observations.get(target.name, SessionStatus.UNKNOWN))
+                    # A runtime can exit or start while consent is open without
+                    # changing its persisted row. Reobserve under this brief set
+                    # before accepting either the declaration or its intent.
+                    status = sessions.observe_session_statuses(
+                        [current],
+                        db=db,
+                        config=config,
+                        include_legacy=True,
+                    ).get(target.name, SessionStatus.UNKNOWN)
+                    sessions.validate_session_observed_policy(
+                        current,
+                        status,
+                        replace_running=operation == "restart",
+                        force=force,
+                        intent=intent,
+                        running_restart_authorized=target.running_authorized,
+                    )
+                    declaration.accept(status)
                 accepted = sessions.accept_session_runtime_state(db, current, state=desired, held=held)
                 targets[index] = target = replace(
                     snapshot(db, accepted),

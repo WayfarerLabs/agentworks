@@ -21,9 +21,9 @@ strings are not securely erased.
 targets. This is scheduling, not authority: every target takes and rechecks its actual native set.
 An external refusal is blocked and is not retried. Failure of one target never cancels a peer,
 including with one job. Only coordinator interruption stops admission and requests active I/O
-cancellation. Common and dispatch phases announce their wait and emit bounded periodic progress.
-The progress reporter has presentation state only, no DB, graph, native authority or credentials,
-and is joined on every exit.
+cancellation. Common and dispatch phases announce their wait and emit bounded periodic progress. The
+progress reporter has presentation state only, no DB, graph, native authority or credentials, and is
+joined on every exit.
 
 ## Start and restart
 
@@ -34,16 +34,16 @@ never activates a VM. Existing launch, continuation, artifact and harness-persis
 the work; restart's internal teardown stays synchronous and adds no nested pool.
 
 Terminal validation and persistence finish while the target set is held. The worker freezes a
-sanitized value-free result before release, including the actual independent operation-log path
-when one was created. Log-close failures are failures. The coordinator aggregates those receipts;
-it does not observe a released target again to reclassify it after another command could change it.
+sanitized value-free result before release, including the actual independent operation-log path when
+one was created. Log-close failures are failures. The coordinator aggregates those receipts; it does
+not observe a released target again to reclassify it after another command could change it.
 
 ## Stop
 
-`_session_batch_stop` owns its SQLite facade and each independent target set on the caller.
-Common PID repair and checkpointing use brief per-target sets after complete secret success.
-Duplicate dedicated socket/process authority is checked over the complete prepared set before
-wave one. Public bulk stop retains the admin route; explicit names retain verified owner access.
+`_session_batch_stop` owns its SQLite facade and each independent target set on the caller. Common
+PID repair and identity checkpoints use brief per-target sets after complete secret success.
+Duplicate dedicated socket/process authority is checked over the complete prepared set before wave
+one. Public bulk stop retains the admin route; explicit names retain verified owner access.
 Dedicated workers consume the existing immutable teardown plans. Legacy workers destroy and prove
 absence of only the exact shared-server session, never the whole shared server or a numeric PID.
 

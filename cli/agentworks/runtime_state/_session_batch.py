@@ -11,7 +11,7 @@ from agentworks.orchestration.batch import dispatch
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 from ._service import _publisher
-from ._session_batch_models import failed, render, require_success
+from ._session_batch_models import failed, render, require_success, with_log
 from ._session_batch_prepare import prepare, preparing, snapshot
 
 if TYPE_CHECKING:
@@ -57,6 +57,7 @@ def run_parallel_session_batch(
     with ExitStack() as resources:
         resources.callback(resolver.close)
         planning = [snapshot(db, session) for session in selected]
+        states: list[stop.StopState] = []
         try:
             with preparing(f"Planning session {operation} for {len(selected)} target(s)"):
                 targets, contexts = prepare(
@@ -74,7 +75,7 @@ def run_parallel_session_batch(
                 )
             if operation in {"stop", "stop-all"}:
                 with preparing("Validating session teardown authority"):
-                    states = stop.prepare_stops(
+                    stop.prepare_stops(
                         db,
                         config,
                         targets,
@@ -83,6 +84,7 @@ def run_parallel_session_batch(
                         contexts=contexts,
                         resolver=resolver,
                         cleanup=resources,
+                        states=states,
                     )
         except BaseException as error:
             from agentworks.harness_setup.outcomes import sanitize_setup_error
@@ -94,18 +96,22 @@ def run_parallel_session_batch(
                         redactions.append(resolver.get(name))
             if isinstance(error, AgentworksError):
                 sanitize_setup_error(error, redactions=tuple(redactions))
+            logs = {state.work.target.name: state.log_path for state in states}
             render(
                 tuple(
-                    failed(
-                        target,
-                        target.blocked or error,
-                        db=db,
-                        redactions=tuple(redactions),
-                        status="blocked"
-                        if target.blocked is not None
-                        else "canceled"
-                        if isinstance(error, (KeyboardInterrupt, UserAbort))
-                        else "skipped",
+                    with_log(
+                        failed(
+                            target,
+                            target.blocked or error,
+                            db=db,
+                            redactions=tuple(redactions),
+                            status="blocked"
+                            if target.blocked is not None
+                            else "canceled"
+                            if isinstance(error, (KeyboardInterrupt, UserAbort))
+                            else "skipped",
+                        ),
+                        logs.get(target.name),
                     )
                     for target in planning
                 )
@@ -113,7 +119,7 @@ def run_parallel_session_batch(
             raise
         if operation in {"stop", "stop-all"}:
             with preparing(f"Executing session {operation}; waiting for owned target work"):
-                batch = stop.dispatch_stops(db, states, jobs=jobs)
+                batch = stop.dispatch_stops(db, tuple(states), jobs=jobs)
             results = tuple(
                 state.receipt or failed(state.work.target, StateError("target completion was not acknowledged"))
                 for state in states

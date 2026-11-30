@@ -1,0 +1,219 @@
+"""Single-target batching, declaration retention and native refusal contracts."""
+
+from __future__ import annotations
+
+import threading
+from contextlib import closing
+from uuid import uuid4
+
+import pytest
+
+from agentworks.db import PID_STOPPED, Database, DesiredRuntimeState, SessionRuntimeSnapshot, SessionStatus
+from agentworks.errors import AgentworksError, StateError, ValidationError
+from agentworks.native_locks import native_locks
+from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.sessions import manager
+from agentworks.sessions.manager import _teardown
+from agentworks.sessions.manager._intent import session_request
+from tests.runtime_state.runtime_support import REFUSE, running_session, seed_session, seed_vm
+from tests.runtime_state.runtime_support import runtime as runtime
+
+
+@pytest.mark.parametrize("verb", [manager.start_sessions, manager.restart_sessions])
+def test_one_target_jobs_spec_has_one_consent_and_accepts_declaration(db, make_config, runtime, monkeypatch, verb):
+    _, statuses, _ = runtime
+    seed_vm(db, "box")
+    if verb is manager.restart_sessions:
+        running_session(db, statuses, "one", "box")
+    else:
+        seed_session(db, "one", "box", target=DesiredRuntimeState.STOPPED)
+    confirmed = []
+    monkeypatch.setattr("agentworks.output.confirm", lambda *a, **k: confirmed.append(True) or True)
+
+    def teardown(session, *, db, **kwargs):
+        db.compare_and_set_session_stopped(SessionRuntimeSnapshot.from_session(session))
+        statuses[session.name] = SessionStatus.STOPPED
+
+    monkeypatch.setattr(manager, "_teardown_session", teardown)
+    selected = db.get_session("one").session_uuid
+    verb(
+        db,
+        make_config(),
+        names=["one"],
+        jobs=1,
+        spec='{"env":{"BATCH_VALUE":"set"}}',
+        interaction=TtyInteractionPolicy.ALLOW,
+    )
+    assert confirmed == [True]
+    overlay = db.instance_state.get_desired_overlay("session", "one")
+    assert overlay is not None and overlay.payload.value["env"] == {"BATCH_VALUE": {"value": "set"}}
+    assert db.get_session("one").session_uuid == selected
+    assert db.get_session("one").desired_runtime_state is DesiredRuntimeState.RUNNING
+    assert statuses["one"] is SessionStatus.RUNNING
+
+
+@pytest.mark.parametrize("scenario", ["decline", "refuse", "invalid"])
+def test_one_target_jobs_spec_refusal_does_not_accept_state(db, make_config, runtime, monkeypatch, scenario):
+    seed_vm(db, "box")
+    seed_session(db, "one", "box", target=DesiredRuntimeState.STOPPED)
+    confirmed = []
+    monkeypatch.setattr("agentworks.output.confirm", lambda *a, **k: confirmed.append(False) or False)
+    spec = '{"not_a_field":true}' if scenario == "invalid" else '{"env":{"BATCH_VALUE":"set"}}'
+    with pytest.raises(AgentworksError):
+        manager.start_sessions(
+            db,
+            make_config(),
+            names=["one"],
+            jobs=1,
+            spec=spec,
+            interaction=REFUSE if scenario == "refuse" else TtyInteractionPolicy.ALLOW,
+        )
+    assert confirmed == ([False] if scenario == "decline" else [])
+    assert db.instance_state.get_desired_overlay("session", "one") is None
+    assert db.get_session("one").desired_runtime_state is DesiredRuntimeState.STOPPED
+    assert not runtime[2]
+
+
+def test_one_target_jobs_spec_acceptance_survives_later_common_failure(db, make_config, runtime, monkeypatch):
+    seed_vm(db, "box")
+    seed_session(db, "one", "box", target=DesiredRuntimeState.STOPPED)
+    confirmed = []
+    monkeypatch.setattr("agentworks.output.confirm", lambda *a, **k: confirmed.append(True) or True)
+    monkeypatch.setattr(
+        "agentworks.vms.manager.activate_vm_runtime", lambda *a: (_ for _ in ()).throw(StateError("later failure"))
+    )
+    with pytest.raises(StateError):
+        manager.start_sessions(
+            db,
+            make_config(),
+            names=["one"],
+            jobs=1,
+            spec='{"env":{"BATCH_VALUE":"set"}}',
+            interaction=TtyInteractionPolicy.ALLOW,
+        )
+    assert confirmed == [True]
+    overlay = db.instance_state.get_desired_overlay("session", "one")
+    assert overlay is not None and overlay.payload.value["env"] == {"BATCH_VALUE": {"value": "set"}}
+    assert db.get_session("one").desired_runtime_state is DesiredRuntimeState.RUNNING
+    assert db.get_session("one").pid == PID_STOPPED
+    assert not runtime[2]
+
+
+@pytest.mark.parametrize("verb", [manager.start_sessions, manager.restart_sessions])
+@pytest.mark.parametrize("selection", [{"names": ["one", "two"]}, {"all_sessions": True}])
+def test_spec_rejects_multi_or_bulk_before_confirmation(db, make_config, monkeypatch, verb, selection):
+    monkeypatch.setattr("agentworks.output.confirm", lambda *a, **k: pytest.fail("invalid selection prompted"))
+    with pytest.raises(ValidationError):
+        verb(db, make_config(), jobs=1, spec="{}", interaction=REFUSE, **selection)
+
+
+@pytest.mark.parametrize("late", [False, True])
+@pytest.mark.parametrize("stop", [False, True])
+def test_external_busy_target_is_blocked_without_stopping_a_peer(db, make_config, runtime, monkeypatch, stop, late):
+    seed_vm(db, "box")
+    for name in ["held", "free"]:
+        if stop:
+            running_session(db, runtime[1], name, "box")
+        else:
+            seed_session(db, name, "box")
+    ready = threading.Event()
+    release = threading.Event()
+    holder_errors = []
+
+    def holder():
+        try:
+            with (
+                closing(Database(db.path)) as other,
+                native_locks(other.path, session_request(other, other.get_session("held"))),
+            ):
+                ready.set()
+                assert release.wait(timeout=30)
+        except BaseException as error:
+            holder_errors.append(error)
+
+    thread = threading.Thread(target=holder)
+    if late:
+        from agentworks.orchestration.batch import dispatch as original
+
+        def dispatch(*args, **kwargs):
+            thread.start()
+            assert ready.wait(timeout=30)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(
+            "agentworks.runtime_state._session_batch_stop.dispatch"
+            if stop
+            else "agentworks.runtime_state._session_batch.dispatch",
+            dispatch,
+        )
+    else:
+        thread.start()
+        assert ready.wait(timeout=30)
+    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", lambda *a: None)
+    rendered = []
+    monkeypatch.setattr("agentworks.runtime_state._session_batch.render", lambda results: rendered.extend(results))
+    try:
+        with pytest.raises(StateError):
+            (manager.stop_sessions if stop else manager.start_sessions)(
+                db,
+                make_config(),
+                names=["held", "free"],
+                jobs=2,
+                yes=True,
+                interaction=REFUSE,
+            )
+    finally:
+        release.set()
+        thread.join(timeout=30)
+    assert not thread.is_alive() and not holder_errors
+    assert {result.name: result.status for result in rendered} == {"held": "blocked", "free": "success"}
+
+
+def test_missing_ticks_are_completed_by_fenced_repair_before_dispatch(db, make_config, runtime, monkeypatch):
+    from tests.sessions.test_pid_repair_reconciliation import _observations
+
+    seed_vm(db, "box")
+    running_session(db, runtime[1], "one", "box")
+    db.set_session_run_id("one", str(uuid4()))
+    db._conn.execute("UPDATE sessions SET tmux_server_start_ticks = NULL WHERE name = 'one'")
+    db._conn.commit()
+    _observations(monkeypatch, "recovered", lambda: None)
+    executed = []
+
+    def execute(plan):
+        assert plan.stored_start_ticks == 201
+        executed.append(plan.session_name)
+
+    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", execute)
+    manager.stop_sessions(db, make_config(), all_sessions=True, jobs=1, yes=True, interaction=REFUSE)
+    assert executed == ["one"]
+    assert db.get_session("one").pid == PID_STOPPED
+
+
+@pytest.mark.parametrize("initial", [SessionStatus.RUNNING, SessionStatus.STOPPED])
+def test_spec_restart_reobserves_status_after_consent_before_acceptance(db, make_config, runtime, monkeypatch, initial):
+    seed_vm(db, "box")
+    running_session(db, runtime[1], "one", "box")
+    runtime[1]["one"] = initial
+    manager.set_session_desired_runtime_state(db, name="one", state=DesiredRuntimeState.STOPPED)
+    before = db.get_session("one")
+    confirmed = []
+
+    def confirm(*args, **kwargs):
+        confirmed.append(True)
+        runtime[1]["one"] = SessionStatus.STOPPED if initial is SessionStatus.RUNNING else SessionStatus.RUNNING
+        return True
+
+    monkeypatch.setattr("agentworks.output.confirm", confirm)
+    with pytest.raises(StateError):
+        manager.restart_sessions(
+            db,
+            make_config(),
+            names=["one"],
+            jobs=1,
+            spec='{"env":{"BATCH_VALUE":"set"}}',
+            interaction=TtyInteractionPolicy.ALLOW,
+        )
+    assert confirmed == [True]
+    assert db.instance_state.get_desired_overlay("session", "one") is None
+    assert db.get_session("one") == before
