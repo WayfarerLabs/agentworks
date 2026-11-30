@@ -166,32 +166,32 @@ def _ensure_agentworks_files_sourced(files: Files, log: InitLog, *, home: str, s
 
 _PATH_PREPEND_FUNCTION = """\
 _agentworks_prepend_path() {
-    _agw_path_dir=$1
-    _agw_path_remaining=$PATH
+    _agw_path_dir="$1"
+    _agw_path_remaining="$PATH"
     _agw_path_kept=
     _agw_path_separator=
     while :; do
         case "$_agw_path_remaining" in
             *:*)
-                _agw_path_field=${_agw_path_remaining%%:*}
-                _agw_path_remaining=${_agw_path_remaining#*:}
+                _agw_path_field="${_agw_path_remaining%%:*}"
+                _agw_path_remaining="${_agw_path_remaining#*:}"
                 _agw_path_more=1
                 ;;
             *)
-                _agw_path_field=$_agw_path_remaining
+                _agw_path_field="$_agw_path_remaining"
                 _agw_path_more=
                 ;;
         esac
         if [ "$_agw_path_field" != "$_agw_path_dir" ]; then
-            _agw_path_kept=$_agw_path_kept$_agw_path_separator$_agw_path_field
+            _agw_path_kept="$_agw_path_kept$_agw_path_separator$_agw_path_field"
             _agw_path_separator=:
         fi
         [ -n "$_agw_path_more" ] || break
     done
     if [ -n "$_agw_path_separator" ]; then
-        PATH=$_agw_path_dir:$_agw_path_kept
+        PATH="$_agw_path_dir:$_agw_path_kept"
     else
-        PATH=$_agw_path_dir
+        PATH="$_agw_path_dir"
     fi
     export PATH
 }

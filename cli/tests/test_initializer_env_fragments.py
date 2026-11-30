@@ -346,3 +346,30 @@ printf '%s' "$PATH"
         capture_output=True,
     )
     assert result.stdout == expected.encode()
+
+
+def test_zsh_glob_assignment_options_preserve_literal_path_and_options(home: Path) -> None:
+    executable = shutil.which("zsh")
+    if executable is None:
+        pytest.skip("zsh is unavailable")
+    directory = str(home / "npm902-[literal]")
+    guest = StepGuest()
+    _write_agentworks_profile(guest.files, [directory], guest.log, home=str(home), shell="zsh")
+    script = r"""
+setopt GLOB_ASSIGN GLOB_SUBST
+setopt
+printf '\0'
+. "$HOME/.agentworks-profile.sh"
+. "$HOME/.agentworks-profile.sh"
+printf '%s\0' "$PATH"
+setopt
+"""
+    result = subprocess.run(
+        [executable, "-c", script],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+    )
+    before, path, after = result.stdout.split(b"\0")
+    assert path == f"{directory}:/usr/bin:/bin".encode()
+    assert after == before
