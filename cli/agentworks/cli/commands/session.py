@@ -216,7 +216,7 @@ def session_list(
 
 @session_app.command("stop")
 def session_stop(
-    name: Annotated[str | None, typer.Argument(help="Session name")] = None,
+    names: Annotated[list[str] | None, typer.Argument(help="Session names")] = None,
     all_sessions: Annotated[bool, typer.Option("--all", help="Stop all running sessions")] = False,
     vm: Annotated[str | None, typer.Option("--vm", help="Filter by VM (with --all)")] = None,
     workspace: Annotated[str | None, typer.Option("--workspace", help="Filter by workspace (with --all)")] = None,
@@ -231,20 +231,21 @@ def session_stop(
         typer.Option("--admin", help="Only admin-mode sessions (with --all)"),
     ] = False,
     force: Annotated[bool, typer.Option("--force", help="Recover broken session state before stopping")] = False,
+    jobs: Annotated[
+        int | None,
+        typer.Option("--jobs", min=1, help="Maximum concurrent targets; explicitly enables batch mode"),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip batch confirmation")] = False,
 ) -> None:
-    """Stop a running session, or all running sessions with --all."""
-    interaction = ordinary_tty_interaction_policy()
-    from agentworks.config import load_config
-    from agentworks.sessions.manager import stop_all_sessions, stop_session
-
+    """Stop named sessions, or matching sessions with --all."""
     parsed_vm = parse_csv_filter(vm)
     parsed_workspace = parse_csv_filter(workspace)
     parsed_agent = parse_csv_filter(agent)
     parsed_harness_integration = parse_csv_filter(harness_integration)
     parsed_console = parse_csv_filter(console)
 
-    if name and all_sessions:
-        raise typer.BadParameter("provide a session name or --all, not both")
+    if names and all_sessions:
+        raise typer.BadParameter("provide session names or --all, not both")
     if admin and parsed_agent is not None:
         raise typer.BadParameter("--admin and --agent are mutually exclusive")
     if (
@@ -253,33 +254,32 @@ def session_stop(
         raise typer.BadParameter(
             "--vm, --workspace, --agent, --harness-integration, --console, and --admin require --all"
         )
-    if all_sessions:
-        stop_all_sessions(
-            get_db(),
-            load_config(),
-            vm_name=parsed_vm,
-            workspace_name=parsed_workspace,
-            agent_name=parsed_agent,
-            harness_integration_name=parsed_harness_integration,
-            console_name=parsed_console,
-            admin_only=admin,
-            force=force,
-            interaction=interaction,
-        )
-    elif name:
-        stop_session(
-            get_db(),
-            load_config(),
-            name=name,
-            force=force,
-            interaction=interaction,
-        )
-    else:
-        raise typer.BadParameter("provide a session name or use --all")
+    if not names and not all_sessions:
+        raise typer.BadParameter("provide session names or use --all")
+
+    from agentworks.config import load_config
+    from agentworks.sessions.manager import stop_sessions
+
+    stop_sessions(
+        get_db(),
+        load_config(),
+        names=names,
+        all_sessions=all_sessions,
+        vm_name=parsed_vm,
+        workspace_name=parsed_workspace,
+        agent_name=parsed_agent,
+        harness_integration_name=parsed_harness_integration,
+        console_name=parsed_console,
+        admin_only=admin,
+        force=force,
+        jobs=jobs,
+        yes=yes,
+        interaction=ordinary_tty_interaction_policy(),
+    )
 
 
 def _launch_sessions(
-    name: str | None,
+    names: list[str] | None,
     *,
     all_sessions: bool,
     vm: str | None,
@@ -292,32 +292,24 @@ def _launch_sessions(
     force_new: bool,
     resume_only: bool,
     replace_running: bool,
+    jobs: int | None = None,
     yes: bool = False,
     spec: str | None = None,
 ) -> None:
     """Validate and execute one canonical session launch operation."""
-    from agentworks.config import load_config
-    from agentworks.sessions.manager import (
-        restart_all_sessions,
-        restart_session,
-        start_all_sessions,
-        start_session,
-    )
-
-    if all_sessions and spec is not None:
-        raise typer.BadParameter("--spec requires one named session and cannot be used with --all")
+    if spec is not None and (all_sessions or len(names or []) != 1):
+        raise typer.BadParameter("--spec requires exactly one named session without --all")
 
     parsed_vm = parse_csv_filter(vm)
     parsed_workspace = parse_csv_filter(workspace)
     parsed_agent = parse_csv_filter(agent)
     parsed_harness_integration = parse_csv_filter(harness_integration)
     parsed_console = parse_csv_filter(console)
-    interaction = ordinary_tty_interaction_policy()
 
     if force_new and resume_only:
         raise typer.BadParameter("--resume-only and --force-new are mutually exclusive")
-    if name and all_sessions:
-        raise typer.BadParameter("provide a session name or --all, not both")
+    if names and all_sessions:
+        raise typer.BadParameter("provide session names or --all, not both")
     if admin and parsed_agent is not None:
         raise typer.BadParameter("--admin and --agent are mutually exclusive")
     if (
@@ -326,64 +318,32 @@ def _launch_sessions(
         raise typer.BadParameter(
             "--vm, --workspace, --agent, --harness-integration, --console, and --admin require --all"
         )
-    if all_sessions:
-        if replace_running:
-            restart_all_sessions(
-                get_db(),
-                load_config(),
-                vm_name=parsed_vm,
-                workspace_name=parsed_workspace,
-                agent_name=parsed_agent,
-                harness_integration_name=parsed_harness_integration,
-                console_name=parsed_console,
-                admin_only=admin,
-                force=force,
-                force_new=force_new,
-                resume_only=resume_only,
-                yes=yes,
-                interaction=interaction,
-            )
-        else:
-            start_all_sessions(
-                get_db(),
-                load_config(),
-                vm_name=parsed_vm,
-                workspace_name=parsed_workspace,
-                agent_name=parsed_agent,
-                harness_integration_name=parsed_harness_integration,
-                console_name=parsed_console,
-                admin_only=admin,
-                force=force,
-                force_new=force_new,
-                resume_only=resume_only,
-                interaction=interaction,
-            )
-    elif name:
-        if replace_running:
-            restart_session(
-                get_db(),
-                load_config(),
-                name=name,
-                spec=spec,
-                force=force,
-                force_new=force_new,
-                resume_only=resume_only,
-                yes=yes,
-                interaction=interaction,
-            )
-        else:
-            start_session(
-                get_db(),
-                load_config(),
-                name=name,
-                spec=spec,
-                force=force,
-                force_new=force_new,
-                resume_only=resume_only,
-                interaction=interaction,
-            )
-    else:
-        raise typer.BadParameter("provide a session name or use --all")
+    if not names and not all_sessions:
+        raise typer.BadParameter("provide session names or use --all")
+
+    from agentworks.config import load_config
+    from agentworks.sessions.manager import restart_sessions, start_sessions
+
+    launch = restart_sessions if replace_running else start_sessions
+    launch(
+        get_db(),
+        load_config(),
+        names=names,
+        all_sessions=all_sessions,
+        vm_name=parsed_vm,
+        workspace_name=parsed_workspace,
+        agent_name=parsed_agent,
+        harness_integration_name=parsed_harness_integration,
+        console_name=parsed_console,
+        admin_only=admin,
+        spec=spec,
+        force=force,
+        force_new=force_new,
+        resume_only=resume_only,
+        jobs=jobs,
+        yes=yes,
+        interaction=ordinary_tty_interaction_policy(),
+    )
 
 
 @session_app.command("set-desired-state")
@@ -420,7 +380,7 @@ def session_reconcile(
 
 @session_app.command("start")
 def session_start(
-    name: Annotated[str | None, typer.Argument(help="Session name")] = None,
+    names: Annotated[list[str] | None, typer.Argument(help="Session names")] = None,
     spec: Annotated[
         str | None,
         typer.Option(
@@ -446,10 +406,15 @@ def session_start(
         bool,
         typer.Option("--resume-only", help="Fail unless the existing harness conversation can be resumed"),
     ] = False,
+    jobs: Annotated[
+        int | None,
+        typer.Option("--jobs", min=1, help="Maximum concurrent targets; explicitly enables batch mode"),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip batch confirmation")] = False,
 ) -> None:
-    """Start one session; --all starts matching stopped sessions by default."""
+    """Start named sessions; --all starts matching stopped sessions by default."""
     _launch_sessions(
-        name,
+        names,
         spec=spec,
         all_sessions=all_sessions,
         vm=vm,
@@ -462,12 +427,14 @@ def session_start(
         force_new=force_new,
         resume_only=resume_only,
         replace_running=False,
+        jobs=jobs,
+        yes=yes,
     )
 
 
 @session_app.command("restart")
 def session_restart(
-    name: Annotated[str | None, typer.Argument(help="Session name")] = None,
+    names: Annotated[list[str] | None, typer.Argument(help="Session names")] = None,
     spec: Annotated[
         str | None,
         typer.Option(
@@ -490,11 +457,15 @@ def session_restart(
         bool,
         typer.Option("--resume-only", help="Fail unless the existing harness conversation can be resumed"),
     ] = False,
-    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation for running sessions")] = False,
+    jobs: Annotated[
+        int | None,
+        typer.Option("--jobs", min=1, help="Maximum concurrent targets; explicitly enables batch mode"),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip batch or running-session confirmation")] = False,
 ) -> None:
-    """Restart a session, or all sessions with --all."""
+    """Restart named sessions, or matching sessions with --all."""
     _launch_sessions(
-        name,
+        names,
         spec=spec,
         all_sessions=all_sessions,
         vm=vm,
@@ -507,6 +478,7 @@ def session_restart(
         force_new=force_new,
         resume_only=resume_only,
         replace_running=True,
+        jobs=jobs,
         yes=yes,
     )
 

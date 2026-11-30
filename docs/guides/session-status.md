@@ -92,11 +92,11 @@ fallback does not establish identity or authorize recovery mutations.
 Named `session start` and `session restart` accept `--spec` to replace the complete stored instance
 spec before launching. Omission retains the current spec; an explicit `{}` clears all instance
 overrides. The selected template still supplies inherited defaults. This option is refused with
-`--all`. Inspect `agw session describe NAME --output json` before replacing the spec, and include
-any existing instance fields you want to keep. A valid replacement is retained as desired state if
-subsequent launch work fails; invalid input or cancelled restart confirmation preserves the prior
-spec. Changing a running session's spec through `start` does not itself replace its runtime; use
-`restart` when the running workload must use the replacement immediately.
+`--all` or multiple names. Inspect `agw session describe NAME --output json` before replacing the
+spec, and include any existing instance fields you want to keep. A valid replacement is retained as
+desired state if subsequent launch work fails; invalid input or cancelled restart confirmation
+preserves the prior spec. Changing a running session's spec through `start` does not itself replace
+its runtime; use `restart` when the running workload must use the replacement immediately.
 
 A tmux client carries out requests from the server it connects to with the client's own rights, so
 every tmux client Agentworks starts runs as the account that owns the server. One rule, applied to a
@@ -151,20 +151,28 @@ survived; a changed boot follows the ordinary safe absence/recovery path. Retain
 imply that a session is currently running or that process death was verified while the guest was
 unreachable.
 
-`agw session stop --all` runs complete-fingerprint dedicated teardown operations concurrently, with
-a fixed ceiling of eight active sessions. Each worker sends its requests on its VM's admin access,
-as root, each with a 10-second deadline, and performs only remote identity validation, tmux
-teardown, absence proof, and exact socket cleanup. The VM's requests from every worker are written
-to one `session-stop-all` operation log per VM. The invoking thread retains database and output
-ownership, persists verified results before announcing success, and runs incomplete dedicated or
-shared-server compatibility work serially after the concurrent lane. A failure in one session does
-not cancel its siblings.
+`session start`, `session stop`, and `session restart` accept multiple space-separated names or
+`--all`, not both. Multiple names, `--all`, or an explicit positive `--jobs N` use one batch
+confirmation and one bounded execution budget. One name without `--jobs` retains ordinary behavior;
+`--yes` alone does not change that mode. Filters require `--all`. Use `--jobs 1` for serial batch
+execution and `--yes` to approve the selected set without a TTY prompt. See the
+[session command reference](../../cli/command-reference.md#sessions) for selection and launch
+policy.
+
+Batch stop retains each target's independent native authority through teardown and persistence.
+Complete-fingerprint dedicated runtimes can overlap when their native requests do not conflict;
+legacy shared-server work remains ordered and exact-session only. Named selections retain the
+session owner's access route; `--all` retains the VM admin route. Remote workers receive immutable
+teardown authority and perform identity validation, tmux teardown, absence proof, and exact socket
+cleanup. The invoking thread owns database reconciliation, persists verified results, and
+acknowledges completion before releasing that target's authority. Each target has its own operation
+log. `--jobs` bounds the whole invocation without another nested teardown pool.
 
 Before submission, an actionable unknown runtime refuses the entire destructive batch. Stopped
 intent accepted by the command remains recorded for retry. Safe PID repair and fresh observation
 precede that decision after shared workload preparation; a failed repair write prevents status or
-teardown from continuing with stale identity. Named stop remains synchronous, and an off parent is
-never activated solely to stop its children.
+teardown from continuing with stale identity. Ordinary one-name stop remains synchronous, and an off
+parent is never activated solely to stop its children.
 
 Named and batch teardown share the same remote protocol for complete-fingerprint runtimes. Every
 teardown stopped-state update, including incomplete-runtime recovery, stopped-row socket cleanup,
@@ -173,11 +181,17 @@ copied before remote observations. A changed identity causes a conflict instead 
 newer state. Recording incomplete or absent identity for persistence does not authorize native
 cleanup or make a row eligible for parallel teardown.
 
-An interrupt cancels teardown that has not started but cannot terminate a running worker safely.
-Agentworks visibly drains bounded in-flight work, persists every verified result, and then exits as
-interrupted. Known native, persistence and completion-recording failures remain failed even when a
-sibling is interrupted. Queued work that never ran remains blocked. During a quiet concurrent wait
-it reports completed, active, and queued counts every five seconds.
+Common setup failure aborts before target dispatch. Once dispatch begins, a failed or externally
+blocked target does not cancel its peers: every selected branch is attempted. Target-labelled
+progress and an ordered final summary report each outcome and its actual log path, or why no log
+exists. A non-successful target makes the batch nonzero.
+
+An interrupt stops new dispatch and requests cooperative cancellation of active work. Agentworks
+drains submitted work and persists verified results before releasing resources and exiting as
+interrupted. Killing a local SSH client does not prove that a delivered remote mutation did not
+happen; uncertain effects retain their normal recovery evidence. Completed successes and known
+native, persistence, and completion-recording failures remain truthful when a sibling is
+interrupted.
 
 `--force` is intentionally narrow. It permits stale dedicated-socket cleanup only after the stored
 boot/PID/start-time fingerprint proves the old server process is absent. It does not turn a request

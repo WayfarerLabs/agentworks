@@ -680,7 +680,7 @@ class TestOptionFlagsInSpec:
         commands = _walk_commands(spec)
         session = commands["agentworks.session"]
         assert {"start", "restart"} <= session.subcommands.keys()
-        for parameter in ("name", "vm", "workspace", "agent", "console"):
+        for parameter in ("names", "vm", "workspace", "agent", "console"):
             assert ("session.start", parameter) in DYNAMIC_COMPLETIONS
             assert ("session.restart", parameter) in DYNAMIC_COMPLETIONS
 
