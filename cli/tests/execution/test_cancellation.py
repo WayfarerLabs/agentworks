@@ -87,12 +87,15 @@ def test_cancel_active_io_logs_uncertainty_and_reaps_client(monkeypatch: pytest.
         return original_message(request, nonce=nonce, **kwargs)
 
     def argv(*args, **kwargs) -> list[str]:
-        prefix = f"{chr(30)}{nonces[-1]} "
+        start = b"\x1e" + nonces[-1].encode("ascii") + b" start\n"
         program = (
             "import sys,time\n"
-            f"sys.stdout.write({(prefix + 'start' + chr(10))!r}); sys.stdout.flush()\n"
-            f"sys.stderr.write({(prefix + 'start' + chr(10))!r}); sys.stderr.flush()\n"
-            "sys.stdout.write('ready'); sys.stdout.flush(); time.sleep(30)\n"
+            # Exercise Windows text translation on every controller; protocol
+            # frames and payload bytes must bypass the text wrappers.
+            "sys.stdout.reconfigure(newline='\\r\\n'); sys.stderr.reconfigure(newline='\\r\\n')\n"
+            f"sys.stdout.buffer.write({start!r}); sys.stdout.buffer.flush()\n"
+            f"sys.stderr.buffer.write({start!r}); sys.stderr.buffer.flush()\n"
+            "sys.stdout.buffer.write(b'ready'); sys.stdout.buffer.flush(); time.sleep(30)\n"
         )
         return [getattr(sys, "_base_executable", sys.executable), "-c", program]
 
@@ -122,11 +125,12 @@ def test_cancel_active_io_logs_uncertainty_and_reaps_client(monkeypatch: pytest.
     with ThreadPoolExecutor(max_workers=1) as executor:
         future = executor.submit(run)
         try:
-            assert delivered.wait(10)
+            received = delivered.wait(10)
         finally:
             event.set()
         with pytest.raises(UserAbort):
             future.result(timeout=10)
+    assert received
     assert len(logs) == 1 and isinstance(logs[0].completion, Unknown)
     assert len(children) == 1 and children[0].returncode is not None
     assert all(pipe is None or pipe.closed for pipe in (children[0].stdin, children[0].stdout, children[0].stderr))
