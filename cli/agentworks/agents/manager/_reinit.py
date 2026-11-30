@@ -191,22 +191,23 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
     from agentworks.orchestration.walk import walk
     from agentworks.vms.nodes import live_vm_node
 
-    agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
-    node = live_vm_node(db, config, registry, vm)
-    template = agent_template_node(registry, candidate.template)
-    nodes = walk(live_agent_node(agent, node), template)
-    inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
-    names = tuple(dict.fromkeys((*secret_union(nodes), *(() if inputs is None else inputs.secret_names(registry)))))
-    return ReinitSetup(
-        candidate,
-        node,
-        template,
-        nodes,
-        agent_scope(db, agent.vm_name, agent.name),
-        layer_inputs(db, vm, agent=agent),
-        inputs,
-        names,
-    )
+    with db.snapshot():
+        agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
+        node = live_vm_node(db, config, registry, vm)
+        template = agent_template_node(registry, candidate.template)
+        nodes = walk(live_agent_node(agent, node), template)
+        inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
+        names = tuple(dict.fromkeys((*secret_union(nodes), *(() if inputs is None else inputs.secret_names(registry)))))
+        return ReinitSetup(
+            candidate,
+            node,
+            template,
+            nodes,
+            agent_scope(db, agent.vm_name, agent.name),
+            layer_inputs(db, vm, agent=agent),
+            inputs,
+            names,
+        )
 
 
 def validate_setup(db: Database, setup: ReinitSetup) -> None:
