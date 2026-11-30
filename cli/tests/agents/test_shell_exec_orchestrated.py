@@ -20,7 +20,7 @@ from uuid import uuid4
 import pytest
 
 from agentworks.agents import manager as agent_manager
-from agentworks.db import Database, VMStatus
+from agentworks.db import Database, DesiredRuntimeState, VMStatus
 from agentworks.errors import AuthorizationError, StateConflictError, ValidationError
 from agentworks.execution.access import Agent
 from agentworks.execution.requests import Script, Shell
@@ -40,7 +40,9 @@ AGENT = Agent("a1", "agt-a1")
 
 @pytest.mark.windows
 @pytest.mark.parametrize("operation", ["shell", "exec"])
-@pytest.mark.parametrize("change", ["agent", "vm-identity", "vm-address", "unchanged"])
+@pytest.mark.parametrize(
+    "change", ["agent", "vm-identity", "vm-intent", "vm-template", "vm-admin-template", "late-vm-address", "unchanged"]
+)
 def test_direct_access_checks_original_incarnation_after_secret_preparation(
     db: Database,
     make_config,
@@ -77,7 +79,16 @@ def test_direct_access_checks_original_incarnation_after_secret_preparation(
             elif change == "vm-identity":
                 other._conn.execute("UPDATE vms SET vm_uuid = ? WHERE name = 'box'", (str(uuid4()),))
                 other._conn.commit()
-            elif change == "vm-address":
+            elif change == "vm-intent":
+                vm = other.get_vm("box")
+                assert vm is not None
+                other.set_vm_desired_runtime_state("box", DesiredRuntimeState.ON_DEMAND, expected_vm_uuid=vm.vm_uuid)
+            elif change == "vm-template":
+                other._conn.execute("UPDATE vms SET template = 'changed' WHERE name = 'box'")
+                other._conn.commit()
+            elif change == "vm-admin-template":
+                other.update_vm_admin_template("box", "changed")
+            elif change == "late-vm-address":
                 other.update_vm_tailscale("box", "100.64.0.10")
         observed.append(change)
 
@@ -86,10 +97,11 @@ def test_direct_access_checks_original_incarnation_after_secret_preparation(
 
     @contextmanager
     def refreshed_boundary(*args, **kwargs):
-        with boundary(*args, **kwargs) as (_node, resolver, context):
-            # A gate may publish a refreshed row. The access guard must still
-            # compare against its original pre-gate snapshot, not this row.
-            yield SimpleNamespace(row=db.get_vm("box")), resolver, context
+        with boundary(*args, **kwargs) as (node, resolver, context):
+            # A refreshed row cannot authorize a different incarnation or
+            # declaration. A post-admission address change must also refuse.
+            admitted = node.row if change == "late-vm-address" else db.get_vm("box")
+            yield SimpleNamespace(row=admitted), resolver, context
 
     monkeypatch.setattr(access_module, "gated_vm_boundary", refreshed_boundary)
 
