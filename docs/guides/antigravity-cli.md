@@ -135,12 +135,16 @@ Create that workstation source before setup. Settings map to
 `.agents/`, with MCP in `.agents/mcp_config.json`. There is no Antigravity-specific home override.
 Removing the settings mapping retains its current native values.
 
-Hints and rules use native rule activation, skills retain their complete packages, and representable
-agents use native Markdown definitions. Unsupported metadata, discovery policy or placements defer
-explicitly. Native manifest exclusions and higher-priority catalogs can prevent registration;
-writing a file alone does not prove effective discovery. Inspect reported deferrals before assuming
-an artifact is available. Complex external or inherited discovery manifests are not resolved by this
-adapter.
+Hints and rules use native `always_on` activation. Rendered rule files above 24,000 bytes defer
+rather than accepting native truncation. Skills retain their complete packages; unsupported
+activation metadata, including `allowed-tools`, `paths`, `user-invocable` and
+`disable-model-invocation`, defers the skill. Agents use native Markdown definitions and accept
+`native_options.antigravity` fields `model`, `tools`, `mainAgent`, `subagent`, and
+`commandExecutionPolicy`. Native string choices remain open. Unsupported metadata, discovery policy
+or placements defer explicitly. Native manifest exclusions and higher-priority catalogs can prevent
+registration; writing a file alone does not prove effective discovery. Inspect reported deferrals
+before assuming an artifact is available. Complex external or inherited discovery manifests are not
+resolved by this adapter.
 
 Stdio MCP environment references forward only their namesake parent variable by native inheritance;
 literal environment assignments remain literal. HTTP header environment references defer the
