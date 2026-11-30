@@ -14,6 +14,7 @@ from agentworks.capabilities.harness_integration.setup import UserSetupInvocatio
 from agentworks.errors import ExternalError
 from agentworks.execution.requests import Bytes, CaptureOutput, PythonProgram
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS
+from agentworks.plugins.antigravity.native_metadata import METADATA_SOURCE
 
 if TYPE_CHECKING:
     from agentworks.capabilities.harness_integration.setup import WorkspaceSetupInvocation
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 # settings values and authentication files never enter this observation's output.
 _PROBE = (
     resources.files("agentworks.artifacts").joinpath("publication_plan.py").read_text(encoding="utf-8")
+    + METADATA_SOURCE
     + r"""
 import hashlib, json, os, pathlib, re, stat, sys
 request = json.load(sys.stdin)
@@ -73,23 +75,6 @@ def reject(kind, reason, unknown=False):
             rejected[identity] = reason
     if unknown:
         unsafe.add(kind)
-
-def read_json(path):
-    if not path.exists() and not path.is_symlink():
-        return {}
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
-        raise ValueError()
-    def unique(pairs):
-        value = {}
-        for key, child in pairs:
-            if key in value:
-                raise ValueError()
-            value[key] = child
-        return value
-    value = json.loads(path.read_text(), object_pairs_hook=unique)
-    if not isinstance(value, dict):
-        raise ValueError()
-    return value
 
 locations = [root]
 if not user:
@@ -145,45 +130,6 @@ for location in locations:
             reject(kind, 'Antigravity discovery policy could not be read safely.', True)
 if user and 'skill' in kinds:
     catalogs += [('skill', home / '.gemini' / 'antigravity-cli' / 'skills'), ('skill', home / '.gemini' / 'skills')]
-
-def native_name(path, fallback, required):
-    if path.is_symlink() or not path.is_file():
-        raise ValueError()
-    with path.open('rb') as stream:
-        first = stream.readline(65537)
-        if first.strip() != b'---':
-            raise ValueError()
-        header = bytearray()
-        while True:
-            line = stream.readline(65537)
-            if not line or len(header) + len(line) > 65536:
-                raise ValueError()
-            if line.strip() == b'---':
-                break
-            header.extend(line)
-    fields = re.findall(r'^name:[ \t]*(.*)$', header.decode('utf-8'), re.M)
-    if not fields:
-        if required:
-            raise ValueError()
-        return fallback
-    if len(fields) != 1:
-        raise ValueError()
-    value = fields[0].strip()
-    if value.startswith('"'):
-        value, end = json.JSONDecoder().raw_decode(value)
-        trailer = fields[0].strip()[end:].lstrip()
-        if trailer and not trailer.startswith('#'):
-            raise ValueError()
-    elif value.startswith("'"):
-        match = re.fullmatch(r"'([^']*)'(?:[ \t]+#.*)?", value)
-        if match is None:
-            raise ValueError()
-        value = match[1]
-    else:
-        value = value.split(' #', 1)[0].rstrip()
-    if not isinstance(value, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', value) is None:
-        raise ValueError()
-    return value
 
 inventory = {}
 count = 0

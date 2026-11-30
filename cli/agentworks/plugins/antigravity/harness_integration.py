@@ -20,6 +20,7 @@ from agentworks.plugins.antigravity import setup
 from agentworks.plugins.antigravity.artifacts import session_artifacts
 from agentworks.plugins.antigravity.conversation_probe import resumable_conversation
 from agentworks.plugins.antigravity.recorder import helper_argv, install_recorder, title_settings
+from agentworks.plugins.antigravity.visibility import warn_ancestor_visibility
 from agentworks.schema import AgwModel, Interpolated, MergeStrategy
 from agentworks.topics import TopicProse
 
@@ -231,6 +232,7 @@ class AntigravityIntegration(HarnessIntegration):
                 hint="Retry without --resume-only to allow a fresh conversation.",
             )
 
+        warn_ancestor_visibility(access, context)
         install_recorder(access, home=home)
         native = ["agy", "--settings", title_settings(home=home, session_uuid=session_uuid, run_id=run_id)]
         if conversation is not None:
