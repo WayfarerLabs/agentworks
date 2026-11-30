@@ -107,6 +107,25 @@ concrete architecture that delivers the full operator surface.
       matched serial/parallel samples; record state, sample counts and any dominant shared wait. Use
       that evidence to confirm the conservative default, not to build a tuning framework.
 
+Private validation checkpoint (2026-11-30): the frozen `deb9834d0` full CLI run returned 16,043
+passed, 79 failed and 88 skipped. The 68 Claude native-plugin failures have exactly the established
+#996 baseline node IDs. Nine change-related failures and two noncanonical-environment launcher
+failures were investigated separately, not hidden by a baseline exception. Corrections at
+`8874bb175` and `a33cba081` preserve planned-set consent and fresh absence proof, update the actual
+public CLI seams, and route worker database opens through current-schema inspection and canonical
+safe-open without worker migration. The focused CLI run passed 256 tests with four PowerShell skips;
+the focused runtime/safety run passed 93 tests. Five Windows-marked database cases passed on Linux,
+not on a Windows workstation. A new exact-head full run and bound private re-review remain required.
+
+The `deb9834d0` non-editable wheel passed all 555 source/wheel/installation payload comparisons and
+27 actual local CLI grammar/refusal cases with no live targets, no logical database change and no
+operation log. These results establish that artifact's local behavior, not a later head, healthy
+runtime execution, Windows coverage or latency. Its first scratch acceptance attempt omitted config
+initialization and correctly refused; the corrected harness explicitly initializes an isolated
+config and disposable keypair. Both raw observations are retained. Implementation disposition of
+the #996 baseline remains an explicit operator question; the earlier exception covered only the
+design checkpoint.
+
 Definition of done: all three session commands deliver the same explicit batch contract, without
 regressions to resume, force-new, intent, identity, teardown or single-name behavior. No hidden
 nested concurrency exceeds the requested cap.
