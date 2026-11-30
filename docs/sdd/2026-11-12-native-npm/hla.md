@@ -31,9 +31,11 @@ Both user flows run dotfiles setup, mise setup, npm setup, and then custom user 
 The managed profile publishes package paths and custom-command path declarations early, with
 custom-command paths retaining their established precedence. Failed custom-command paths leave the
 final profile. Shared `Files` operations preserve metadata and refuse unsafe file targets;
-source-line repair remains in the established lifecycle. Profile application is guarded per shell
-process so historical source statements and chained startup files do not duplicate managed PATH
-entries. Changed managed settings take effect in a new login shell.
+source-line repair remains in the established lifecycle. Each profile application removes existing
+exact occurrences of its declared directories before prepending them in order, preserving unrelated
+PATH entries and empty components. Historical source statements and chained startup files therefore
+restore the declared lookup precedence without duplicating managed directories. A new login shell
+loads the current managed environment after reinitialization.
 
 Mise becomes optional at VM scope through `mise_enabled`, default true. Disabling it skips its apt
 repository, package, admin setup, and agent setup, without uninstalling existing software.

@@ -52,9 +52,9 @@ The npm prefix is `~/.local` in the target user's home. Packages install under
 executable directory to the user's managed shell profile before custom install commands run.
 Sessions inherit the same PATH.
 
-The managed profile applies once per shell process. After reinitialization, start a new login shell
-to load changed PATH or identity settings; re-sourcing the profile in an initialized shell does not
-reload them.
+Sourcing the managed profile reapplies its declared PATH precedence without duplicating those
+directories. After reinitialization, start a new login shell to load the current managed
+environment; re-sourcing alone does not reset the rest of an existing shell's environment.
 
 The stable prefix is independent of Node's installation directory. Changing Node does not move the
 packages; packages with native extensions may still need reinstallation for the new runtime.

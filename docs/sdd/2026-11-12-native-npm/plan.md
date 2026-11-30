@@ -56,8 +56,9 @@ profile setup.
 ruff, mypy, formatting, file-quality lint, Typer isolation, locked-SDD checks, and Rulesync drift
 checks pass. Website verification passed 160 Python tests, 103 Node tests, and deterministic double
 builds for both site bases. Isolated-HOME CLI checks passed for resource explanation, samples,
-schemas, and `concept-npm` guide discovery. No VM backend has been used for this effort, so the
-local registry evidence does not claim remote SSH or VM create/reinit coverage.
+schemas, and `concept-npm` guide discovery. Those original checks used no VM backend and did not
+establish remote SSH or VM create/reinit coverage; the later independent live report is recorded
+under round 2 below with its actual tested head.
 
 ## Publication verification (2026-11-13)
 
@@ -108,9 +109,9 @@ integration. This round retains main's account-bound execution requests, install
 locking, interpolation, and initialization behavior while porting npm and the independent VM-level
 mise flag onto those APIs.
 
-- [ ] Integrate current main and adapt the npm runner, both user initialization flows, and their
+- [x] Integrate current main and adapt the npm runner, both user initialization flows, and their
       behavioral tests without restoring the retired transport interface.
-- [ ] Clarify new-login behavior and current installation ordering in the guide, and record the
+- [x] Clarify new-login behavior and current installation ordering in the guide, and record the
       newly received independent live report with its actual tested head and limitations.
 - [ ] Validate the combined head and complete independent project, complexity, correctness, and
       PR-level review before a new ready handoff.
@@ -125,3 +126,16 @@ bootstrap. Other workstation/backend combinations and authenticated model use we
 This evidence belongs to the pre-integration runtime and does not validate the upcoming combined
 head. The full qualifications and preserved observer/proxy/setup failures remain in
 [the published report](https://github.com/WayfarerLabs/agentworks/pull/902#issuecomment-6868394831).
+
+The round-2 private review reproduced a precedence failure in the earlier PID guard: Debian's stock
+interactive Bash startup sources the managed profile through `.bashrc`, prepends `~/.local/bin`,
+then skips the final managed source. This round supersedes that guard with repeat-safe per-directory
+PATH prepending, retaining the earlier completed requirement for idempotent profile application. The
+correction is checked against stock startup files and exact PATH-field edge cases.
+
+An initial combined-head full-suite run was intentionally interrupted after that defect was
+confirmed. It recorded 8,896 passes, 114 skips, and six environment failures: four tmux socket paths
+exceeded Unix socket limits under the workspace's long temporary path, and two tests inherited
+collaboration ACL/setgid state before exercising their subject. The unchanged head passed all 26
+related cases using the private short root `/tmp/npm902-r2-kiuoipmx`. The new full run uses that
+short root; reports remain in session scratch and the short root will be removed after validation.

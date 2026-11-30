@@ -681,9 +681,9 @@ login shell therefore already has every declared directory on `PATH`, its own in
 install commands run earlier, before the admin's profile is written: on a first create they see none
 of it, and on reinit they see the previous one.
 
-Enabled npm declarations also add `~/.local/bin` before the user install commands run. The managed
-profile applies once per shell process; start a new login shell after reinitialization to load
-changed PATH or identity settings.
+Enabled npm declarations also add `~/.local/bin` before the user install commands run. Re-sourcing
+the managed profile restores declared PATH precedence without duplicating those directories. Start a
+new login shell after reinitialization to load the current managed environment.
 
 `test_exec` resolves a command on `PATH` in the target user's login shell. `test_file` and
 `test_dir` check for an existing path; a leading `~` resolves to the target user's home. Declare a
