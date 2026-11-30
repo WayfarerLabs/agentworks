@@ -922,3 +922,31 @@ def test_incomplete_actual_secret_union_never_dispatches_a_partial_target(db, co
         "setup-second",
     ]
     assert [result.status for result in outcomes] == ["skipped", "skipped"] and closed == [True]
+
+
+@pytest.mark.windows
+def test_setup_inputs_and_layer_evidence_share_a_read_snapshot(db, config, fleet, monkeypatch):
+    from agentworks.harness_setup import lifecycle
+
+    before = VersionedPayload(2, {"vm": {"env": {"PARENT_VALUE": {"value": "before"}}}, "admin": {}})
+    after = VersionedPayload(2, {"vm": {"env": {"PARENT_VALUE": {"value": "after"}}}, "admin": {}})
+    db.instance_state.put_desired_overlay("vm", "box", before)
+    prepare = lifecycle.prepare_agent_setup
+    seen: list[str | None] = []
+    changed: list[bool] = []
+
+    def prepare_inputs(*args, **kwargs):
+        inputs = prepare(*args, **kwargs)
+        assert inputs is not None
+        seen.append(inputs.target.vm["PARENT_VALUE"].value)
+        with closing(Database(db.path)) as other:
+            other.instance_state.put_desired_overlay("vm", "box", after)
+        changed.append(True)
+        return inputs
+
+    monkeypatch.setattr(lifecycle, "prepare_agent_setup", prepare_inputs)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("stale setup inputs executed"))
+    with pytest.raises(StateError) as caught:
+        manager.reinit_agent(db, config, name="first", spec='{"harness_integrations":{"shell":{}}}', interaction=REFUSE)
+    assert seen == ["before"] and changed == [True], str(caught.value)
+    assert db.instance_state.get_desired_overlay("vm", "box").payload == after
