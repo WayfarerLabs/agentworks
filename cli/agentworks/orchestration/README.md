@@ -195,7 +195,7 @@ inactivity discloses that the guest was not inspected for that observation. Resu
 retain this provenance; each fresh observation replaces it, even when the domain status is
 unchanged.
 
-Explicit named and bulk stops use the target-owned batch path described in the
+Explicit session stop batches, whether named or bulk, use the target-owned path described in the
 [runtime-state module guide](../runtime_state/README.md#stop). After complete common secret success,
 caller-thread PID repair and identity checks use brief per-target sets. Named targets retain
 verified owning-user access; bulk targets use admin access with the existing sudo policy, without
