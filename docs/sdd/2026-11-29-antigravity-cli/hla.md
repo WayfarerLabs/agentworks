@@ -86,8 +86,9 @@ Agentworks does not silently escalate the posture when a prerequisite is absent.
 ## Delivery
 
 Use one feature PR, initially draft for SDD review, then a complete implementation handoff on the
-same branch. There is no sibling effort that currently requires an early artifact merge. The lead
-owns requirements drafting, architecture, plan, sequencing and disposition. Delegated developers own
-bounded implementation in isolated worktrees. Independent project and complexity reviews precede
-each handoff; code handoffs add a generic correctness/security lane. A final PR-level review and
-live validation remain separate obligations.
+same branch. Leave the SDD unlocked at that merge. A small closeout PR records the post-merge
+shipped-build validation and locks the completed effort. There is no sibling effort that currently
+requires an early artifact merge. The lead owns requirements drafting, architecture, plan,
+sequencing and disposition. Delegated developers own bounded implementation in isolated worktrees.
+Independent project and complexity reviews precede each handoff; code handoffs add a generic
+correctness/security lane. A final PR-level review and live validation remain separate obligations.

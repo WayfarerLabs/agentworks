@@ -2,7 +2,9 @@
 
 Owner: effort lead `wf-agw-neon`. Requirements: [FRD](frd.md). Design: [HLA](hla.md).
 
-Vehicle: one feature PR on `feat/antigravity-cli`, initially draft for pre-implementation review.
+Vehicle: one feature PR on `feat/antigravity-cli`, initially draft for pre-implementation review,
+followed by a small closeout PR after post-merge shipped-build validation. The feature PR leaves
+this SDD unlocked; the closeout PR records the remaining evidence and locks the completed effort.
 Label: `sdd:antigravity-cli`. Base inspected: `782cdd79d`.
 
 The authenticated allowance is at most three published feedback/fix cycles per PR. Before each
@@ -60,8 +62,8 @@ with durable exact resume and explicit unsupported-artifact handling.
 - [ ] Verify merge, CI and the intended shipped version. Install or update the selected operator
       environment and enable the integration only within the agreed configuration scope.
 - [ ] Run an authenticated Antigravity session through that build and verify exact resume again.
-- [ ] Promote remaining operational knowledge into permanent docs. Add the truthful closeout
-      lockfile in the final appropriate PR, never ahead of still-required work.
+- [ ] Promote remaining operational knowledge into permanent docs. Review and merge the closeout PR
+      with truthful completion records and the lockfile after shipped-build validation.
 - [ ] Settle PR-related Agention threads whose matters are over and remove owned scratch, worktrees
       and disposable runtime resources. Audit every FRD acceptance item before completion.
 
