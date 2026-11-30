@@ -1,4 +1,4 @@
-"""Completed stop notifications survive cancellation without guessing success."""
+"""Stop receipt persistence, acknowledgement and authority release stay caller-owned."""
 
 from __future__ import annotations
 
@@ -7,70 +7,178 @@ from collections import Counter
 
 import pytest
 
+from agentworks.db import PID_STOPPED
 from agentworks.errors import UserAbort
-from agentworks.sessions.manager import _teardown as teardown
-from tests.sessions.test_session_batch_stop_parallelism import _plan, _RecordingDB
+from agentworks.native_locks import NativeLockBusyError, probe_locks, prompt_notice
+from agentworks.runtime_state import _session_batch_stop as stop
+from agentworks.sessions.manager import _teardown
+from tests.sessions.teardown_support import seeded_stop_states
 
 
-@pytest.mark.parametrize("signal", [KeyboardInterrupt, UserAbort])
 @pytest.mark.parametrize("interruptions", [1, 2])
-def test_post_commit_observer_retries_before_primary_cancellation_escapes(monkeypatch, signal, interruptions):
-    plans = [_plan("session-1"), _plan("session-2")]
+def test_post_commit_notification_retries_same_receipt_without_repeating_cas(db, monkeypatch, interruptions):
+    states = seeded_stop_states(db, ["one", "two"])
     ready = threading.Barrier(2)
-    main_thread = threading.get_ident()
+    owner = threading.get_ident()
+    remote, persisted, notified = [], [], set()
+    attempts: Counter[str] = Counter()
+    current = []
+    cas, complete = db.compare_and_set_session_stopped, stop.complete
 
     def execute(plan):
-        ready.wait(timeout=2)
+        remote.append(plan.session_name)
+        ready.wait(timeout=10)
 
-    monkeypatch.setattr(teardown, "execute_dedicated_teardown", execute)
-    db = _RecordingDB()
-    errors = [signal(f"cancelled after commit {index}") for index in range(interruptions)]
-    attempts: Counter[str] = Counter()
-    notified = set()
+    def persist(snapshot):
+        assert threading.get_ident() == owner
+        cas(snapshot)
+        persisted.append(snapshot.name)
 
-    def completed(plan, failure_reason):
-        assert failure_reason is None
-        assert threading.get_ident() == main_thread
-        assert any(name == plan.session_name for _, name in db.calls)
-        attempts[plan.session_name] += 1
-        index = sum(attempts.values()) - 1
-        if index < len(errors):
-            raise errors[index]
-        notified.add(plan.session_name)
+    def completing(db, state, outcome):
+        current[:] = [state]
+        complete(db, state, outcome)
 
-    with pytest.raises(signal) as caught:
-        teardown.execute_concurrent_dedicated_teardowns(plans, db=db, on_outcome=completed)
+    def notify(_message):
+        state = current[0]
+        name = state.work.target.name
+        assert threading.get_ident() == owner and db.get_session(name).pid == PID_STOPPED
+        with pytest.raises(NativeLockBusyError):
+            probe_locks(db.path, state.work.target.request)
+        attempts[name] += 1
+        if sum(attempts.values()) <= interruptions:
+            raise KeyboardInterrupt
+        notified.add(name)
 
-    assert caught.value is errors[0]
-    assert notified == {plan.session_name for plan in plans}
-    assert sum(attempts.values()) == len(plans) + interruptions
-    assert {thread for thread, _ in db.calls} == {main_thread}
-    assert len(db.calls) == len(plans)
+    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", execute)
+    monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
+    monkeypatch.setattr(stop, "complete", completing)
+    monkeypatch.setattr(stop.output, "info", notify)
+    result = stop.dispatch_stops(db, states, jobs=2)
+
+    assert result.interrupted and not result.coordinator_errors
+    assert Counter(remote) == Counter(persisted) == {"one": 1, "two": 1}
+    assert notified == {"one", "two"} and sum(attempts.values()) == 2 + interruptions
+    assert all(state.held is None and state.receipt.status == "success" for state in states)
+    prompt_notice()
 
 
-def test_observer_failure_does_not_repeat_native_mutation_or_erase_sibling_success(monkeypatch):
-    plans = [_plan("session-1"), _plan("session-2")]
-    executed = []
-    monkeypatch.setattr(teardown, "execute_dedicated_teardown", lambda plan: executed.append(plan.session_name))
-    db = _RecordingDB()
-    notified = []
-    failed = []
+@pytest.mark.parametrize("failure", [RuntimeError, UserAbort])
+def test_notification_failure_does_not_erase_native_receipt_or_abandon_peers(db, monkeypatch, failure):
+    states = seeded_stop_states(db, ["one", "two", "later"])
+    remote, notified, current = [], [], []
+    complete = stop.complete
 
-    def completed(plan, failure_reason):
-        if failure_reason is not None:
-            failed.append((plan.session_name, failure_reason))
-            return
-        if plan.session_name == "session-1":
-            raise RuntimeError("completion recording failed")
-        notified.append(plan.session_name)
+    def completing(db, state, outcome):
+        current[:] = [state]
+        complete(db, state, outcome)
 
-    failures = teardown.execute_concurrent_dedicated_teardowns(plans, db=db, on_outcome=completed)
+    def notify(_message):
+        name = current[0].work.target.name
+        if name == "one":
+            raise failure("notification unavailable")
+        notified.append(name)
 
-    assert [name for name, _ in failures] == ["session-1"]
-    assert set(executed) == {"session-1", "session-2"}
-    assert len(executed) == 2
-    assert notified == ["session-2"]
-    assert {name for _, name in db.calls} == {"session-1", "session-2"}
+    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", lambda plan: remote.append(plan.session_name))
+    monkeypatch.setattr(stop, "complete", completing)
+    monkeypatch.setattr(stop.output, "info", notify)
+    result = stop.dispatch_stops(db, states, jobs=1)
 
-    assert failed == failures
-    assert len(db.calls) == len(plans)
+    assert not result.interrupted
+    assert remote == ["one", "two", "later"] and notified == ["two", "later"]
+    assert [(error.index, error.phase) for error in result.coordinator_errors] == [(0, "complete")]
+    assert all(state.receipt.status == "success" and state.held is None for state in states)
+    assert all(db.get_session(name).pid == PID_STOPPED for name in remote)
+    prompt_notice()
+
+
+def test_failed_cas_receipt_survives_notification_interrupt_without_retrying_native_work(db, monkeypatch):
+    states = seeded_stop_states(db, ["one", "two"])
+    remote, persisted, current, attempts = [], [], [], Counter()
+    cas, complete = db.compare_and_set_session_stopped, stop.complete
+
+    def persist(snapshot):
+        persisted.append(snapshot.name)
+        if snapshot.name == "one":
+            row = db.get_session("one")
+            db.update_session_runtime(
+                "one", socket_path=row.socket_path, pid=999, boot_id=row.boot_id, tmux_server_start_ticks=999
+            )
+        cas(snapshot)
+
+    def completing(db, state, outcome):
+        current[:] = [state]
+        complete(db, state, outcome)
+
+    def notify(_message):
+        state = current[0]
+        name = state.work.target.name
+        attempts[name] += 1
+        if name == "one":
+            assert state.receipt.status == "failed"
+            if attempts[name] == 1:
+                raise KeyboardInterrupt
+
+    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", lambda plan: remote.append(plan.session_name))
+    monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
+    monkeypatch.setattr(stop, "complete", completing)
+    monkeypatch.setattr(stop.output, "info", notify)
+    result = stop.dispatch_stops(db, states, jobs=2)
+
+    assert result.interrupted and not result.coordinator_errors
+    assert Counter(remote) == Counter(persisted) == {"one": 1, "two": 1}
+    assert attempts == {"one": 2, "two": 1}
+    assert db.get_session("one").pid == 999 and db.get_session("two").pid == PID_STOPPED
+    assert all(state.held is None for state in states)
+    prompt_notice()
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("first_finished", ["one", "two"])
+def test_stop_adapter_releases_acknowledged_native_authority_in_either_completion_order(
+    db, monkeypatch, first_finished
+):
+    states = seeded_stop_states(db, ["one", "two"])
+    owner = threading.get_ident()
+    ready, released_first = threading.Barrier(2), threading.Event()
+    released, acknowledged, current = [], [], []
+    complete, release = stop.complete, stop.release
+
+    def execute(plan):
+        ready.wait(timeout=10)
+        if plan.session_name != first_finished:
+            assert released_first.wait(10)
+
+    def completing(db, state, outcome):
+        current[:] = [state]
+        complete(db, state, outcome)
+
+    def notify(_message):
+        state = current[0]
+        assert threading.get_ident() == owner
+        assert db.get_session(state.work.target.name).pid == PID_STOPPED
+        with pytest.raises(NativeLockBusyError):
+            probe_locks(db.path, state.work.target.request)
+        acknowledged.append(state.work.target.name)
+
+    def releasing(state):
+        name = state.work.target.name
+        assert threading.get_ident() == owner and name in acknowledged
+        release(state)
+        probe_locks(db.path, state.work.target.request)
+        if name == first_finished:
+            other = next(candidate for candidate in states if candidate is not state)
+            with pytest.raises(NativeLockBusyError):
+                probe_locks(db.path, other.work.target.request)
+            released_first.set()
+        released.append(name)
+
+    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", execute)
+    monkeypatch.setattr(stop, "complete", completing)
+    monkeypatch.setattr(stop.output, "info", notify)
+    monkeypatch.setattr(stop, "release", releasing)
+    result = stop.dispatch_stops(db, states, jobs=2)
+
+    assert not result.interrupted and not result.coordinator_errors
+    assert released[0] == first_finished and set(released) == {"one", "two"}
+    assert all(state.receipt.status == "success" and state.held is None for state in states)
+    prompt_notice()
