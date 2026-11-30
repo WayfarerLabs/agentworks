@@ -118,6 +118,7 @@ def test_early_gate_failure_diagnostic_is_redacted_before_workload_boundary(
         manager.start_sessions(db, config, names=["one"], jobs=1, yes=True, interaction=REFUSE)
     assert "gate-canary-private" not in str(caught.value)
     assert rendered and "gate-canary-private" not in repr(rendered)
+    assert caught.value.__context__ is None
     if error_type is StateError:
         assert caught.value is failure
     else:

@@ -57,6 +57,7 @@ def run_parallel_session_batch(
         resources.callback(resolver.close)
         planning = [snapshot(db, session) for session in selected]
         states: list[stop.StopState] = []
+        unexpected_failure: StateError | None = None
         try:
             with preparing(f"Planning session {operation} for {len(selected)} target(s)"):
                 targets, contexts = prepare(
@@ -121,8 +122,13 @@ def run_parallel_session_batch(
                     f"{type(error).__name__}: {error}",
                     redactions=tuple(redactions),
                 )
-                raise StateError(diagnostic, entity_kind="session") from None
-            raise
+                unexpected_failure = StateError(diagnostic, entity_kind="session")
+            else:
+                raise
+        if unexpected_failure is not None:
+            # Leave the raw exception's handler before raising its sanitized
+            # replacement, so Python cannot retain it as implicit context.
+            raise unexpected_failure from None
         if operation in {"stop", "stop-all"}:
             with preparing(f"Executing session {operation}; waiting for owned target work"):
                 batch = stop.dispatch_stops(db, tuple(states), jobs=jobs, contexts=contexts)
