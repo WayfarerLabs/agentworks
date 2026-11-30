@@ -156,6 +156,10 @@ before dispatch returns still propagates through the existing cleanup path; it s
 outcomes to invent or relabel. Keep this handling in the agent coordinator, without a new shared
 reporter policy knob or a change to the report-gated parent.
 
+A late success-coded `SystemExit` cannot override a known failed/blocked target, cleanup diagnostic
+or coordinator failure. Keep those invocations nonzero without rewriting target metadata. Safe
+nonzero exit codes and ordinary interruption/abort control remain intact.
+
 ## Validation
 
 Preserve all ordinary reinit candidate/overlay/intent-retention, recipe gates, native setup and
