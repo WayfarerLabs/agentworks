@@ -655,9 +655,10 @@ adopted. The setters perform no observation, activation, repair, or secret resol
 `agw vm reconcile NAME` selects that VM and its stored sessions and consoles;
 `agw vm reconcile --all` explicitly selects the managed fleet. Exactly one of name or `--all` is
 required. `agw session reconcile NAME` and `agw console reconcile NAME` select only that workload
-and its required parent activation; focused console recovery never starts member sessions. Add
-`--dry-run` to any form to preview without applying changes. These commands have no new operational
-JSON family or saved-plan input.
+and its required parent activation. `agw session reconcile --all` selects sessions using the
+[batch filters](#sessions) and applies each match's stored target. Focused console recovery never
+starts member sessions. Add `--dry-run` to any form to preview without applying changes. These
+commands have no new operational JSON family or saved-plan input.
 
 Reconciliation applies existing targets without changing them. It preserves healthy runtimes and
 ordinary harness continuation, blocks unknown or unsafe recovery, and creates no missing durable
@@ -1259,6 +1260,7 @@ no `--workspace` flag is needed for most commands.
 | `agw session start <name>`                     | Start a stopped session                            |
 | `agw session set-desired-state <name> <state>` | Record running or stopped without runtime work     |
 | `agw session reconcile <name> [--dry-run]`     | Apply the session target without changing siblings |
+| `agw session reconcile --all [--dry-run]`      | Apply each matching session's stored target        |
 | `agw session restart <name>`                   | Replace the session runtime                        |
 | `agw session delete <name>`                    | Stop and delete a session                          |
 | `agw session logs <name>`                      | Dump session scrollback buffer                     |
@@ -1290,8 +1292,10 @@ stored instance layer before runtime work. Omit the option to retain the layer, 
 clear every instance override. This option cannot be combined with `--all`; see
 [Instance specs](#instance-specs) for validation, persistence and field-preservation rules.
 
-`session stop`, `session start`, and `session restart` operate on a single session by default. Pass
-`--all` to batch over matching sessions. Ordinary batch start adopts running intent for every
+`session stop`, `session start`, `session restart`, and `session reconcile` operate on a single
+session when given its name. Use `--all` in place of the name to batch over matching sessions.
+Reconciliation applies the stored target of every match and preserves healthy runtimes. An empty
+selection succeeds without runtime work. Ordinary batch start adopts running intent for every
 accepted match, including already-running no-ops; stopped and domain-safe residual runtimes can be
 started without replacing healthy peers. Batch stop adopts accepted absent no-ops too. Known
 read-only policy refusals leave targets unchanged. Start/restart gathers the complete eligible

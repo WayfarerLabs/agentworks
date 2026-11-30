@@ -64,8 +64,11 @@ When the operator has authorized recovery of a named VM and its workloads, previ
 `agw vm reconcile NAME --dry-run`, review blockers, then use `agw vm reconcile NAME` to apply its
 recorded targets. Execution can activate the VM, start or stop workloads, rebuild views, or stop the
 VM according to those targets. `--all` selects the fleet only when that broader scope is intended.
-Focused `session reconcile NAME` or `console reconcile NAME` applies only that workload's target;
-console recovery does not start member sessions. VM start alone does not restore children.
+Focused `session reconcile NAME` or `console reconcile NAME` applies only that workload's target.
+When the operator authorizes recovery of multiple sessions, use `agw session reconcile --help` for
+batch filters. Preview the authorized selection with `--dry-run` and review which sessions would
+start or stop before applying. Console recovery does not start member sessions. VM start alone does
+not restore children.
 
 If intent or recovery scope is unknown, inspect and report the adoption requirement or blocker
 instead of selecting targets or changing runtimes. A stopped parent blocks running children while

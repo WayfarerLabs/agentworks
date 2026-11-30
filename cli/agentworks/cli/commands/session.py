@@ -402,10 +402,20 @@ def session_set_desired_state(
 
 @session_app.command("reconcile")
 def session_reconcile(
-    name: Annotated[str, typer.Argument(help="Session name")],
+    name: Annotated[str | None, typer.Argument(help="Session name")] = None,
+    all_sessions: Annotated[bool, typer.Option("--all", help="Reconcile all matching sessions")] = False,
+    vm: Annotated[str | None, typer.Option("--vm", help="Filter by VM (with --all)")] = None,
+    workspace: Annotated[str | None, typer.Option("--workspace", help="Filter by workspace (with --all)")] = None,
+    agent: Annotated[str | None, typer.Option("--agent", help="Filter by agent (with --all)")] = None,
+    harness_integration: Annotated[
+        str | None,
+        typer.Option("--harness-integration", help="Filter by harness integration (with --all)"),
+    ] = None,
+    console: Annotated[str | None, typer.Option("--console", help="Filter by console (with --all)")] = None,
+    admin: Annotated[bool, typer.Option("--admin", help="Only admin-mode sessions (with --all)")] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Observe and report without changing runtime")] = False,
 ) -> None:
-    """Converge the session to stored runtime targets."""
+    """Apply the stored runtime target for one session or every match with --all."""
     from agentworks.config import load_config
     from agentworks.runtime_state import reconcile_session
 
@@ -413,6 +423,13 @@ def session_reconcile(
         get_db(),
         load_config(),
         name=name,
+        all_sessions=all_sessions,
+        vm_name=parse_csv_filter(vm),
+        workspace_name=parse_csv_filter(workspace),
+        agent_name=parse_csv_filter(agent),
+        harness_integration_name=parse_csv_filter(harness_integration),
+        console_name=parse_csv_filter(console),
+        admin_only=admin,
         dry_run=dry_run,
         interaction=ordinary_tty_interaction_policy(),
     )
