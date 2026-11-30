@@ -277,8 +277,9 @@ def test_reporting_failure_retains_remote_outcome_releases_and_attempts_peers() 
     assert not result.interrupted
 
 
-def test_submit_escape_cannot_run_unmapped_native_work_and_does_not_abandon_peers(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("abort_interrupts", [0, 2])
+def test_submit_escape_cannot_run_unmapped_native_work_and_drains_after_repeated_interrupts(
+    monkeypatch: pytest.MonkeyPatch, abort_interrupts: int
 ) -> None:
     attempted, released = [], []
     failure = RuntimeError("submission escaped after creating its future")
@@ -292,15 +293,29 @@ def test_submit_escape_cannot_run_unmapped_native_work_and_does_not_abandon_peer
             return future
 
     monkeypatch.setattr(batch, "ThreadPoolExecutor", EscapingExecutor)
+    original_abort = batch._SubmissionGate.abort
+
+    def abort(self) -> None:
+        nonlocal abort_interrupts
+        if abort_interrupts:
+            abort_interrupts -= 1
+            raise KeyboardInterrupt
+        original_abort(self)
+
+    monkeypatch.setattr(batch._SubmissionGate, "abort", abort)
 
     def work(plan: Target) -> str:
         attempted.append(plan.name)
         return plan.name
 
     result = dispatch((target("a"), target("b")), work, jobs=1, on_release=lambda plan: released.append(plan.name))
-    assert attempted == ["b"] and released == ["a", "b"]
     assert result.outcomes[0].error is failure and not result.outcomes[0].started
-    assert result.outcomes[1].value == "b"
+    if result.interrupted:
+        assert not attempted and released == ["a"]
+        assert isinstance(result.outcomes[1].error, UserAbort) and not result.outcomes[1].started
+    else:
+        assert attempted == ["b"] and released == ["a", "b"]
+        assert result.outcomes[1].value == "b"
     assert [(error.index, error.phase) for error in result.coordinator_errors] == [(0, "submit")]
 
 
