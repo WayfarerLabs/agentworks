@@ -29,13 +29,13 @@ resumability, and the accepted requirements have no implementation-blocking ambi
 
 ## 2. Implementation
 
-- [ ] Delegate plugin registration, installer, templates, session config, readiness and all launch
+- [x] Delegate plugin registration, installer, templates, session config, readiness and all launch
       intents to an isolated developer at a named head, using the approved binding LLD.
-- [ ] Delegate or sequence user/workspace settings and artifact translation with complete ownership,
+- [x] Delegate or sequence user/workspace settings and artifact translation with complete ownership,
       discovery checks, conflicts and retirement. Preserve existing integration behavior.
-- [ ] Add behavioral tests for intent policies, state boundaries, concurrency, argv quoting and
+- [x] Add behavioral tests for intent policies, state boundaries, concurrency, argv quoting and
       inheritance, settings roles, native metadata and artifact ownership/cleanup.
-- [ ] Update permanent harness docs, native setup guide, README integrated-software inventory,
+- [x] Update permanent harness docs, native setup guide, README integrated-software inventory,
       sample config and any affected completion/schema collateral in the implementation change.
 
 Done when the real shipped CLI exposes the plugin and native files represent their claimed behavior,
@@ -107,3 +107,19 @@ removed when implementation began; the PR remains draft.
 - 2026-11-30: The operator directed the lead to complete available checks and mark the completed PR
   ready for the integration tester, which owns the configured backend environment (Agention thread
   2, message 2). Backend acceptance evidence remains required; this changes its handoff sequence.
+- 2026-11-30: Signed-in TUI recovery retained its exact conversation ID and synthetic fact after
+  process loss. During a real native child run, all 26 nonempty parent callbacks among 30 total
+  retained the parent ID. The binding LLD selects invocation-only recording and direct read-only
+  SQLite validation, with no shared hook or summary classifier.
+- 2026-11-30: Native setup integrated from local commits `548e64229` and `713b664c2`. Its focused
+  run reported 441 passed and one existing Claude-specific skip. The harness lane's initial handoff
+  `b5e8166e9` reported 245 affected tests passed, including manager ordering and generated-shell
+  execution. Full integrated gates and independent reviews remain unchecked above.
+- 2026-11-30: The real source CLI in a private filesystem profile listed Antigravity as disabled,
+  hid it without `--include-disabled`, exposed it after explicit enablement, listed exactly three
+  bundled posture templates, and explained the session fields with exit 0. HOME was unchanged; no
+  operator configuration or backend was used.
+- 2026-11-30: Automatic approval review rejected the intermediate setup-branch push because trusted
+  direction did not explicitly authorize that private-source payload to GitHub. No retry or
+  alternate publication route was used. Finish the concrete integrated head and private review
+  before requesting publication authorization for that payload.

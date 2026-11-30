@@ -95,8 +95,9 @@ document using the native command interactively. Do not translate a goal into an
 claim native goal behavior.
 
 `extra_args` retains replacement inheritance and context interpolation before shell quoting. Block
-native conversation-selection aliases, headless/remote-target switches and `--settings` overrides
-that would defeat the managed launch. Preserve open upstream choice sets and compatible additional
+native conversation-selection aliases, headless/remote-target switches, known root subcommand tokens
+and `--settings` overrides that would defeat the managed launch. A literal flag value that matches a
+reserved command uses `--flag=value`. Preserve open upstream choice sets and compatible additional
 flags. Artifact-disabling controls are restricted only when they contradict selected delivery.
 
 ## Title preservation

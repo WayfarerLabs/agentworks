@@ -79,7 +79,8 @@ optional boolean; `dangerously_skip_permissions` requires an explicit true value
 
 `extra_args` is an argv list. A child template replaces its parent's list. Context references render
 before shell quoting, so replacement values remain literal argument data. Managed conversation
-selection, headless/remote execution and callback-settings overrides are reserved. Use the modeled
+selection, headless/remote execution, known native subcommands and callback-settings overrides are
+reserved. Use `--flag=value` for a literal flag value matching a reserved command. Use the modeled
 fields for managed behavior. Compatible additional flags remain available without an Agentworks
 release.
 
@@ -135,16 +136,16 @@ Create that workstation source before setup. Settings map to
 `.agents/`, with MCP in `.agents/mcp_config.json`. There is no Antigravity-specific home override.
 Removing the settings mapping retains its current native values.
 
-Hints and rules use native `always_on` activation. Rendered rule files above 24,000 bytes defer
-rather than accepting native truncation. Skills retain their complete packages; unsupported
-activation metadata, including `allowed-tools`, `paths`, `user-invocable` and
-`disable-model-invocation`, defers the skill. Agents use native Markdown definitions and accept
-`native_options.antigravity` fields `model`, `tools`, `mainAgent`, `subagent`, and
-`commandExecutionPolicy`. Native string choices remain open. Unsupported metadata, discovery policy
-or placements defer explicitly. Native manifest exclusions and higher-priority catalogs can prevent
-registration; writing a file alone does not prove effective discovery. Inspect reported deferrals
-before assuming an artifact is available. Complex external or inherited discovery manifests are not
-resolved by this adapter.
+Hints and rules use native `always_on` activation. Rendered rule files above 24,000 bytes defer.
+Native includes and aggregate context budgets still apply; the CLI can replace inline rules with
+file pointers. Skills retain their complete packages; unsupported activation metadata, including
+`allowed-tools`, `paths`, `user-invocable` and `disable-model-invocation`, defers the skill. Agents
+use native Markdown definitions and accept `native_options.antigravity` fields `model`, `tools`,
+`mainAgent`, `subagent`, and `commandExecutionPolicy`. Native string choices remain open.
+Unsupported metadata, discovery policy or placements defer explicitly. Native manifest exclusions
+and higher-priority catalogs can prevent registration; writing a file alone does not prove effective
+discovery. Inspect reported deferrals before assuming an artifact is available. Complex external or
+inherited discovery manifests are not resolved by this adapter.
 
 Stdio MCP environment references forward only their namesake parent variable by native inheritance;
 literal environment assignments remain literal. HTTP header environment references defer the
