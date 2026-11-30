@@ -221,6 +221,10 @@ results.
       identity/declaration/request checks and --jobs, without peer-failure admission barriers.
 - [ ] Implement independent DB/node/harness/log ownership, target-labelled output and cooperative
       active-I/O cancellation with drain/recovery semantics.
+- [ ] Converge and implement the [declaration freshness response](declaration-freshness-lld.md):
+      coherent manifest inputs, selected dependency/composition evidence and held comparison before
+      provider/guest work and terminal success, without extra secret reads or unrelated-target
+      invalidation. Cover ordinary and batch reinit and re-review the complete candidate.
 - [ ] Cover shared guest file/account contention, external busy targets, common setup failures,
       interrupted work and per-target result/log reporting.
 - [ ] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
