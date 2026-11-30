@@ -24,16 +24,20 @@ import sys
 import uuid
 
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+TRAVERSE_FLAGS = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
 def canonical_uuid(value):
     return isinstance(value, str) and str(uuid.UUID(value)) == value
 
 
-def directory(path, create=False):
-    fd = os.open('/', DIRECTORY_FLAGS)
+def directory(path, create=False, readable=False):
+    # Looking up a known child needs search permission, not directory listing.
+    # Preparation explicitly opens its owned leaf for fchmod and listdir.
+    fd = os.open('/', TRAVERSE_FLAGS)
     try:
-        for part in path.split('/')[1:]:
+        components = path.split('/')[1:]
+        for index, part in enumerate(components):
             if not part or part in ('.', '..'):
                 raise ValueError('invalid-directory')
             if create:
@@ -41,7 +45,8 @@ def directory(path, create=False):
                     os.mkdir(part, 0o700, dir_fd=fd)
                 except FileExistsError:
                     pass
-            next_fd = os.open(part, DIRECTORY_FLAGS, dir_fd=fd)
+            flags = DIRECTORY_FLAGS if readable and index == len(components) - 1 else TRAVERSE_FLAGS
+            next_fd = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = next_fd
         return fd
@@ -112,7 +117,7 @@ def write_record(fd, session, run, conversation):
 
 def prepare(home, session, run):
     path = session_directory(home, session)
-    session_fd = directory(path, create=True)
+    session_fd = directory(path, create=True, readable=True)
     try:
         os.fchmod(session_fd, 0o700)
         try:
