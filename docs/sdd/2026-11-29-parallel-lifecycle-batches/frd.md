@@ -209,3 +209,25 @@ final default selection and readiness. The operator added:
 The same message selected "Publish design checkpoint", with the known #996 native baseline failures
 explicitly recorded. This authorizes the draft checkpoint, not a claim that those tests passed or
 that the complete implementation has received live acceptance.
+
+### Agent incarnation and implementation-gate rulings, 2026-11-30
+
+In Agention thread 3, message 43, the authenticated operator answered the agent identity question by
+selecting "Add incarnation fencing" and wrote:
+
+> Let's add the ID, similar to sessions and VMs. The name is still th PK but this lets us
+> differentiate between incarnations.
+
+The same message answered whether an implementation handoff could proceed with only the verified
+issue #996 baseline failures remaining, selecting:
+
+> Allow narrow #996 exception
+
+The operator's accompanying message was:
+
+> Lmk if any of this is really problematic.
+
+In Agention thread 3, message 48, the operator answered the separate direct-access fencing scope
+question by selecting:
+
+> Add preparation-end guard

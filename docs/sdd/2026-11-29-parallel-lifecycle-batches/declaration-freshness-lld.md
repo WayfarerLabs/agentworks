@@ -100,3 +100,23 @@ rollback or continuous monitoring.
   results while keeping known target/cleanup/invocation failures nonzero.
 - Re-run three pinned private review lanes and exact-head gates. Historical live evidence and
   dependent private checks do not prove corrected-parent acceptance.
+
+## Agent reinit application
+
+Common agent-batch preparation constructs its Resolver and every candidate from one manifest set.
+Within `prepare_candidate`, template resolution and the prospective live registry use that same set.
+Ordinary reinit reads one set for its candidate too. The operation root is prospective live
+`agent/name`, with its owning VM and effective declaration dependencies.
+
+Transfer detached evidence in `AgentTarget`. Under the worker's original native set, compare its
+coherent candidate evidence alongside incarnation, route, request, layer, template, setup-input and
+secret-footprint checks. Rebuild fresh structural evidence before `prepare_vm_runtime` and target
+execution; execute using the already checked local graph, not newly adopted behavior. Before
+terminal success, repeat that fresh comparison under the same set. Preserve late-grant join-only
+behavior and legacy conversion without a terminal full-request-equality check.
+
+Ordinary reinit performs the same held checks before setup and success, preserving accepted-intent
+retention and its final SSH-config refresh. Referenced admin settings such as
+`git_force_safe_directory` must be covered even when the agent template and credential names are
+unchanged. Cover both ordinary and batch paths with external attempted-provider/guest counters,
+coherent candidate builds and the existing host-readiness/absent-reference controls.

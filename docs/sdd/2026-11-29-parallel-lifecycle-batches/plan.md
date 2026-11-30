@@ -10,6 +10,8 @@ Source/design work proceeds in parallel. No existing effort's locked or owned ar
 - [Requirements](frd.md), accepted with the dated attempt-all error-policy ruling.
 - [Architecture](hla.md).
 - [Execution and ownership LLD](execution-lld.md).
+- [Agent incarnation LLD](agent-incarnation-lld.md).
+- [Agent reinit LLD](agent-reinit-lld.md).
 - [GCP power-wait LLD](provider-power-wait-lld.md).
 - [Selected declaration freshness response](declaration-freshness-lld.md).
 - [Research](prior-art-research.md).
@@ -26,13 +28,14 @@ added lines, including the SDDs, before agent reinit. Use the planned second por
 complete batch agent reinit so each implementation review has one complete command surface to hold.
 It bases on the first branch and does not introduce a second design stream. These are independently
 useful command surfaces, not an unused-framework PR followed by its first consumer. The final agent
-slice carries closeout for the shared SDD; the session slice leaves that work visibly pending.
+slice carries the shared implementation acceptance audit. The SDD remains open for followup tweaks
+under the operator's later lock-deferral direction below.
 
 The first slice must receive clean material-feedback disposition before work is stacked above it.
 Both slices must preserve the operator's conditional #936 ruling and keep #777 after batching. Every
 SDD PR carries `sdd:parallel-lifecycle-batches`; a label/checkpoint is applied only with a pushed
-coherent head and signed handoff. The final slice carries `locked.md`, never the initial design
-checkpoint.
+coherent head and signed handoff. No `locked.md` ships in this effort while the operator's later
+lock-deferral direction remains in effect.
 
 The operator authorized up to three published PR feedback/fix iterations per PR, confirmed in
 Agention thread 3, message 10. Wait at least an hour after each published handoff and for its
@@ -102,9 +105,9 @@ concrete architecture that delivers the full operator surface.
       and `8311c73b8`, 2026-11-30).
 - [x] Update completions, CLI/service names, guides and permanent architecture alongside their
       implementation (`88f5426aa`, `299f77542` and `cfff93cdb`, 2026-11-30).
-- [ ] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
+- [x] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
       checks and separate Linux/Windows real-backend validation.
-- [ ] Through the normal independent handoff, compare the preserved base and candidate with basic
+- [x] Through the normal independent handoff, compare the preserved base and candidate with basic
       matched serial/parallel samples; record state, sample counts and any dominant shared wait. Use
       that evidence to confirm the conservative default, not to build a tuning framework.
 
@@ -155,9 +158,9 @@ corrected-head coverage.
       provider/guest work and terminal success.
 - [x] Preserve frozen statuses/reasons/logs across worker/native/DB/coordinator cleanup and late
       reporter exit, without allowing late success-coded control to hide known failures.
-- [ ] Re-run three pinned private review lanes, complete exact-head gates, artifact provenance and
+- [x] Re-run three pinned private review lanes, complete exact-head gates, artifact provenance and
       installed-command checks before a new ready handoff.
-- [ ] Receive the new normal independent final assessment; carry the historical observations and
+- [x] Receive the new normal independent final assessment; carry the historical observations and
       coverage gaps into its validation focus without claiming a cause or erasing failed evidence.
 
 Private round-1 source checkpoint (2026-11-30): all three pinned review lanes clear `b4bd01b93`. The
@@ -240,9 +243,9 @@ unresolved; neither finding expands this round's implementation scope.
       preserving accepted child intent/declarations, freshness checks and eligible peers. Nine
       before-fix cases fail on unwanted work; the corrected surrounding selection passes 73 cases,
       including ten stopped-parent cases (2026-11-30).
-- [ ] Complete three pinned private review lanes, exact-head full gates, installed artifact checks
+- [x] Complete three pinned private review lanes, exact-head full gates, installed artifact checks
       and hosted CI, then publish the whole round with a new ready handoff.
-- [ ] Receive the new independent assessment at the corrected head before final session acceptance.
+- [x] Receive the new independent assessment at the corrected head before final session acceptance.
 
 The initial private round-2 review at `1b043e1f1` found an entry-path bypass: explicit batch restart
 with a replacement spec observed the guest before common preparation. The followup skips that
@@ -252,24 +255,156 @@ the corrected selection passes 107 cases, including existing spec and ordinary r
 superseded complete test attempt was deliberately interrupted with exit 2 after 863 passes and four
 skips, not reported as a full pass. Fresh corrected-head review and gates remain required.
 
+Those round-2 followups completed at `441215a2d`: all ten hosted jobs pass, the full
+source-equivalent local run has 16,362 passes and only the exact 68 authorized baseline failures,
+and all 559 installed payloads match. The fresh independent report at 14:09:54 UTC recommends
+MERGE_AS_IS after 12 real stopped-parent/mixed/spec cases and a complete source review. The lead
+accepted its scoped evidence; parent source remains unchanged, with two of three published fix
+rounds used. Broader Windows/GCP observations remain bound to their reported builds, not relabelled
+as fresh executions.
+
 ## Phase 3: complete batch agent reinit
 
-- [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
+- [x] Complete and independently review the agent incarnation response to the operator's dated
+      ruling, including safe schema migration, lifecycle/restore identity semantics and prepared
+      operation fencing while preserving the name primary key (`45bfa1164`, 2026-11-30). Project and
+      complexity reviews converged after removing unused supplied-ID/model-generation APIs.
+- [x] Converge the concrete shared-path reinit execution response (`a3eb332de`, 2026-11-30),
+      resolving the terminal-request/late-grant compatibility conflict and moving batch SSH-config
+      refresh to one common prerequisite. These are design results, not implemented behavior.
+- [x] Implement and test the persisted incarnation identity through every applicable row, creation,
+      rename, restore, serialization and recheck path; retain canonical database safety and cover
+      same-name replacement with unchanged route/declarations.
+- [x] Extract reinit preparation/execution while keeping ordinary single-target behavior and
       intent-retention/retry tests green.
-- [ ] Implement explicit names and bulk VM/template/inheritance selection; validate the complete
+- [x] Implement explicit names and bulk VM/template/inheritance selection; validate the complete
       deterministic set and one-target-only modifiers.
-- [ ] Implement one confirmation, all-or-nothing distinct-secret resolution and scoped
+- [x] Implement one confirmation, all-or-nothing distinct-secret resolution and scoped
       source-disabled target values, with cache disposal on every exit.
-- [ ] Implement bounded conflict-aware admission, actual per-target native sets and fresh
+- [x] Implement bounded conflict-aware admission, actual per-target native sets and fresh
       identity/declaration/request checks and --jobs, without peer-failure admission barriers.
-- [ ] Implement independent DB/node/harness/log ownership, target-labelled output and cooperative
+- [x] Implement independent DB/node/harness/log ownership, target-labelled output and cooperative
       active-I/O cancellation with drain/recovery semantics.
-- [ ] Cover shared guest file/account contention, external busy targets, common setup failures,
+- [x] Converge and implement the [declaration freshness response](declaration-freshness-lld.md):
+      coherent manifest inputs, selected dependency/composition evidence and held comparison before
+      provider/guest work and terminal success, without extra secret reads or unrelated-target
+      invalidation. Cover ordinary and batch reinit and re-review the complete candidate.
+- [x] Cover shared guest file/account contention, external busy targets, common setup failures,
       interrupted work and per-target result/log reporting.
-- [ ] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
+- [x] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
       reference and permanent execution/secret documentation.
-- [ ] Run required exact-head gates, private lanes, package provenance checks and separate
-      installed-CLI/live acceptance before marking the PR ready.
+- [x] Run required exact-head gates, private lanes, package provenance checks and installed-CLI
+      acceptance before marking the PR ready with its complete signed handoff.
+- [x] Receive and critically read the normal ready-triggered separate live/Windows report and basic
+      matched timing before final acceptance; preserve actual gaps and apply authorized feedback
+      rounds rather than treating the ready transition as a live pass.
+
+Private implementation checkpoint (2026-11-30): identity, backend and CLI/collateral units are
+integrated. The `ab6463eee` draft push is recoverable WIP, not a handoff; its hosted Windows job
+passed and the remaining full Python jobs are still running. The later private `f16fe4c9f` candidate
+includes selected structural declaration evidence and cleanup diagnostics that preserve held target
+outcomes. The new freshness selection passed 18 cases and the controlled real-release/ facade-close
+fault selection passed six. The preceding combined selection had 144 passes and one new
+readiness-owner assertion failure; that assertion was corrected and passed in the 18-case run. No
+full combined suite, final whole-candidate review or live result is inferred from those focused
+runs. Three final pinned private lanes, exact gates, installed artifact verification and the normal
+independent live handoff remain required. No SDD lock or completed live-acceptance claim is added.
+
+Final focused implementation checkpoint: source `7498e15db` passed 151 selected regression cases;
+the following test-only `d675af898` strengthens refusal oracles with unconditional external I/O
+counters and passed the 24-case freshness/cleanup selection. Full typing passed 1,240 files. The
+checked implementation items above record code and focused behavioral coverage, not the separate
+whole-candidate gates, private review, shared-guest timing or live/Windows acceptance still
+unchecked below. The 239-case positive CLI/completion run used the actual combined service, with
+five PowerShell skips; no temporary API stub supplied those results.
+
+Further private quality corrections (2026-11-30): the actual-dispatch/reporter-exit selection
+reproduced missing aggregation before its fix, then the 78-case regression selection passed in
+159.43 seconds. Negative controls also demonstrated the schema and two common-preparation refusal
+oracles, now checked through external attempt counters rather than caught assertions. The final
+three affected oracle cases passed in 2.60 seconds. A subsequent combined fault exposed a late
+success-coded exit overriding a known target failure; source `a35d0762b` corrects that precedence,
+and its 17 actual-dispatch/control cases passed in 38.37 seconds with full typing clean.
+
+The local whole-suite attempts at `ba9e33d53` and `c288383ec` were deliberately interrupted for
+these corrections: respectively 494 passed/four skipped and 333 passed, both exit 2. Neither is a
+full-gate pass. The latter head's typing, Python lint/format, full file lint, generated-policy and
+locked-SDD gates passed. At that checkpoint, complete corrected-head review, full gates and
+installed acceptance remained pending. The original parent report was subsequently received; current
+stack acceptance still requires a fresh ready-triggered assessment.
+
+Native npm composition checkpoint: worker `469b1040f` relocates main's effective VM `mise_enabled`
+forwarding into the one shared ordinary/batch reinit executor. Both stored-VM-overlay routes failed
+before the adapter and pass after it. The focused surrounding selection recorded 308 passes and
+seven npm fixture setup errors: the private HOME could not select a runtime through the host's mise
+shim. Using the existing direct Node 24.18.0/npm 11.16.0 runtime, those npm cases recorded six
+passes and one unchanged capability skip requiring npm 11.17.0. No fixture, test skip or installed
+tool was changed. Full worker typing passed 1,254 files. The official child is now rebased onto
+parent `b1d7ba417`; these focused worker results are not final composed-head gates.
+
+Parent round-2 composition (2026-11-30): the local agent candidate is rebased onto `441215a2d`,
+including the stopped-parent session preflight and explicit spec/restart correction. The 34-commit
+range comparison preserves the agent production/test patches; only SDD hunk context changes around
+the inherited round-2 journal. The earlier `da8faf888` complete local suite recorded 16,545 passes,
+68 exact authorized baseline failures, 89 skips and four existing SDK warnings; its package and
+installed acceptance passed at that historical head. Those results do not substitute for fresh
+composed-head gates. Agent publication still awaits the separate authenticated destination grant; no
+denied push has been retried, and no live or hosted current-head pass is claimed.
+
+### Initial agent handoff and first acceptance followup
+
+The operator authorized the two named origin publication branches in authenticated Agention message
+100 on 2026-11-30. The complete `72a6504be` candidate was then pushed with explicit leases, with no
+unrelated files or credentials. All three private lanes clear that head; its full local selection
+records 16,558 passed, 68 exact authorized baseline failures, 89 skipped and four existing SDK
+warnings (exit 1). All ten fresh hosted CI jobs pass, including Windows 864 passed/23 skipped. The
+installed wheel matches 567 source/wheel/install payloads; 29 agent plus 39 inherited session CLI
+cases pass. The initial ready event is 15:46:10 UTC; published agent fix cycles used then: zero.
+
+The terminal independent report at 17:06:08 UTC recommends MERGE_AS_IS with real Linux/remote-Lima
+coverage of selection, actual resolver/backend counts, shared-VM/workspace overlap, native-busy peer
+progress, terminal declaration/incarnation fences, partial failure and recovery. One matched
+four-agent sample takes 79.806 seconds serial versus 27.038 at default concurrency; actual setup
+intervals witness all six concurrent pairs. This supports the conservative default, not a general
+benchmark claim. All 66 closed raw operation-log bodies were retained before verified cleanup.
+
+Preserve its qualifications: the full local invocation exits 1 with 49 failures, 16,899 passes and
+147 skips. Unchanged reruns correct 47 Git-config-environment fixture failures and two source-local
+editable-layout failures, yielding a qualified aggregate of 16,948 passes/147 skips, not a green
+full invocation. The stronger prompt-remote-hook-disappearance oracle also failed: all 30 local SSH
+clients ended, while a delivered finite guest hook survived initial probes before later exiting.
+Later ordinary recovery passed. This is not silently credited as remote rollback or a product fix.
+
+The lead accepts that measured Linux evidence but does not waive R8: no candidate
+Windows-workstation live lane was selected. Hosted Windows unit checks and older parent live results
+do not supply new agent live coverage. Authorized feedback/validation cycle 1/3 returns the PR to
+draft after both the hour and terminal-report gates, updates this owned evidence plan without
+changing product code, then re-hands off for the remaining normal Windows lane. No surrogate tester
+or inventory request.
+
+- [x] Complete the required Windows-workstation installed/native-lock agent validation, retaining
+      existing Linux evidence at its actual head and every fixture/platform qualification.
+- [x] Re-run bound private review and applicable exact-head gates for this evidence-only update,
+      then publish the complete followup with a new ready event.
+- [x] Receive the followup assessment and finish the shared-SDD evidence audit before locking.
+
+The evidence-only `e97bc255a` followup passed all ten fresh hosted jobs and its bound private
+project/complexity lanes, then returned ready at 17:38:26 UTC. Its independently built wheel is
+byte-identical to `72a6504be`. The terminal report at 19:04:29 UTC recommends MERGE_AS_IS, with a
+fresh full unit invocation exiting 0 (16,948 passed/147 skipped) and actual Windows Server/NTFS,
+PowerShell 5.1/7.7 and Python 3.12.16 execution against Proxmox 8.4.21. Real native account
+contention, independent peer progress and 7.993 seconds of two-agent setup overlap close the R8
+Windows gap. The Windows fixture's initial missing PATHEXT failure and corrected unchanged-code run
+remain explicit; other platform/workstation cells are not implied passes.
+
+The [final evidence audit](acceptance-audit.md) records the operative R1-R8 and dated rulings,
+observed timings, exact source/artifact/gate provenance, preserved failures and cancellation limits,
+cleanup and permanent homes. The lead accepts this measured coverage without requiring another
+product-code fix. The hour and terminal-report gates both elapsed before documentation closeout
+cycle 2/3 began. No accepted requirement or executable code changes in that closeout. A stale
+permanent stop-orchestration paragraph was corrected during private review; because its README is
+packaged, final artifact proof must measure the documentation delta rather than assume whole-wheel
+identity with e97.
 
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
@@ -291,15 +426,34 @@ evidence identifies the actual artifact.
 
 ## Phase 4: handoff and closeout
 
-- [ ] Critically read each published review and independent integration report; batch authorized
+- [x] Revalidate the dependent agent branch after adopting corrected parent `441215a2d` before its
+      final merge-intent handoff. The historical parent report is received; current independent
+      acceptance still needs a fresh ready event. Prior agent gates describe their original tested
+      head, not this new stack.
+- [x] Critically read each published review and independent integration report; batch authorized
       fixes only after the wait/report gate, preserving scope.
-- [ ] Re-run the bound private lanes and exact-head validation after each changed handoff, and
+- [x] Re-run the bound private lanes and exact-head validation after each changed handoff, and
       resolve only threads with nothing still owed.
-- [ ] Audit every R1-R8 requirement against actual current evidence and track any unresolved issue
+- [x] Audit every R1-R8 requirement against actual current evidence and track any unresolved issue
       rather than calling partial implementation complete.
-- [ ] Promote surviving contracts into permanent homes and add an honest lockfile in the final
+- [x] Promote surviving contracts into permanent homes and add an honest lockfile in the final
       implementation PR with no premature completion boxes.
-- [ ] Confirm every PR is pushed, CI-green, conflict-free, complete and ready to merge in the agreed
-      order; preserve the operator's merge authority.
-- [ ] Retire only this session's temporary runtimes/worktrees, retain scoped receipts and artifact,
-      and settle Agention matters that are actually over.
+- [x] Confirm the completed implementation handoffs at session `441215a2d` and agent `e97bc255a` are
+      pushed, CI-green, conflict-free and independently MERGE_AS_IS against their stated bases;
+      preserve bottom-up landing and the operator's merge authority.
+- [x] Retire completed disposable local fixtures after independent process/socket checks; retain
+      receipts, wheels and active source/review worktrees while this session's remaining goal runs.
+      Keep Agention matters actionable for the pending merges, #936 investigation and #777 followup.
+
+The checkboxes record completed implementation/acceptance milestones at their stated heads, not
+future validation results. Final documentation closeout still follows the normal bound private
+review, exact-state gates and signed ready handoff before it is offered to merge. That delivery does
+not require another product feature or alter the accepted evidence audit. No self-merge.
+
+### Operator lock deferral, 2026-11-30
+
+After the c65 handoff, the operator directed this session to hold off locking the SDD so that issues
+can receive followup tweaks. Accordingly, `locked.md` is removed before merge and the SDD stays
+open; completed implementation acceptance is unchanged. The checked lock-creation milestone above
+records work that happened before this direction and is superseded only as to shipping the lock. Do
+not recreate it automatically during this handoff or on merge.

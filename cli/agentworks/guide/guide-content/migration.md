@@ -52,6 +52,15 @@ retains its independent-family infrastructure failure policy. Accepted targets s
 or cancellation. See `agw session start --help`, `agw session stop --help`, and
 `agw session restart --help` before updating batch automation.
 
+`agent reinit` accepts several names or filtered `--all` selection. Review the fixed selected set
+for one batch confirmation, or approve it with `--yes`; use positive `--jobs N` to bound concurrent
+work and `--jobs 1` for the same contract serially. One name without `--jobs` retains ordinary
+no-extra-confirmation behavior. `--update-template` and `--spec` remain single-named-agent options,
+not bulk selection filters. Common setup failures abort before dispatch; after dispatch begins,
+every branch is attempted despite peer failure. Accepted declaration changes and completed effects
+are not rolled back. Use `agw agent reinit --help` for the current selection grammar and inspect
+results before retrying.
+
 On WSL2, live stopped-intent guests receive no idle protection during access or management commands
 and may stop mid-command. Use `vm set-desired-state NAME on-demand` or `running` only when both
 normal holds and future activation are intended. This is a policy change, not a keepalive-only

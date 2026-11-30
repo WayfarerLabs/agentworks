@@ -65,6 +65,20 @@ is attempted despite peer failures. Read every final outcome before deciding wha
 Ctrl-C stops new dispatch, requests cancellation, and drains submitted work; completed effects and
 uncertain runtime evidence remain available for recovery.
 
+Agent setup changes can also use a fixed batch: `agw agent reinit build review --jobs 2 --yes`, or
+`agw agent reinit --all --vm build-vm --inherits-from-template tools --jobs 4 --yes`. These commands
+reapply declared setup and recorded workspace access to the selected Linux accounts; they may
+activate permitted parent VMs and change native configuration. Review the selected set before
+approving it. Inspect `agent list`, `agent describe NAME`, or `agw agent reinit --help` first when
+that work is not yet authorized. Filters select agents and do not replace their template bindings.
+
+One named agent without `--jobs` keeps ordinary reinit behavior without extra batch consent, even
+with `--yes`. An explicit `--jobs 1` uses batch consent and reporting serially. Template/spec
+replacement still requires exactly one named agent without `--all`. Common prerequisites must
+succeed before any target dispatch; later branch failures do not stop peers. Accepted declarations,
+completed activation, and native checkpoints remain after a failure or cancellation: review every
+outcome before retrying, and do not assume atomic rollback or that setup success started a harness.
+
 ## Record intent and recover
 
 Runtime exit and external shutdown leave desired state unchanged. Plain lists expose recorded intent

@@ -40,15 +40,26 @@ so this effort needs no temporary compatibility alias or removal-release deadlin
 3. Add the complete agent batch surface using the shared contracts, with matching docs/completions.
 4. Remove replaced serial batch branches and unused transitional adapters once the session surface
    uses the new path. Do not keep two competing batch APIs.
-5. Promote the surviving execution/secret/output contracts into permanent docs, run final acceptance
-   and lock this SDD with the final implementation PR.
+5. Promote the surviving execution/secret/output contracts into permanent docs and run final
+   acceptance. Leave this SDD unlocked under the operator's 2026-11-30 direction so followup issues
+   can receive tweaks; do not add a lock automatically with the implementation PR or its merge.
 
 ## Data and state
 
-No schema migration, persisted job, queued secret value or new durable runtime identity is required.
-Existing row UUIDs, desired intent, run IDs, native process fingerprints and declaration layers
-remain authoritative. Preparation snapshots are invocation-local. Each target still uses existing
-conditional writes and repair semantics; the batch is not a database transaction across targets.
+The session slice requires no schema migration or new durable runtime identity. Its existing row
+UUIDs, desired intent, run IDs, native process fingerprints and declaration layers remain
+authoritative.
+
+The operator's 2026-11-30 agent-incarnation ruling adds a persisted agent identity, following the
+existing VM/session pattern while keeping the name as primary key. The agent slice includes a real
+schema migration and the corresponding creation, rename/restore and prepared-operation fences; it
+does not silently retain the earlier named-slot replacement contract. Migration remains at the
+canonical safe-open boundary, never inside a worker. The detailed identity response and its
+validation matrix must converge before implementation.
+
+No persisted job or queued secret value is introduced. Preparation snapshots remain
+invocation-local. Each target still uses conditional writes and repair semantics; the batch is not a
+database transaction across targets.
 
 If a failure occurs after accepted target intent, retain it and its supported restore/retry
 diagnostic. Do not roll back successful independent targets or discard a runtime whose absence is

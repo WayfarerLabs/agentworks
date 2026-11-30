@@ -200,12 +200,8 @@ def create_agent_on_vm(
     that runs as root on the agent's behalf and matches the rule that
     operations whose target user is the agent run as the agent's Linux user.
     """
-    # DRIFT GUARD (Phase 7, recipe use-gate): this function is itself never
-    # gated; it runs ``_run_install_commands`` (a declarable consumer), so
-    # the recipe gate (``ensure_recipe_enabled``) must sit at each COMMAND ENTRY
-    # that reaches it (agent create/reinit, session create --new-agent). If you
-    # add a NEW caller of ``create_agent_on_vm``, add its command-entry gate and
-    # update tests/agents/test_recipe_gate_drift.py's enumerated caller set.
+    # Each command entry (agent create/reinit, session create --new-agent)
+    # gates the recipe before any guest work reaches this initializer.
     from agentworks.sessions.tmux import (
         cleanup_stale_sockets,
         ensure_agent_socket_dir,
@@ -455,10 +451,10 @@ def create_agent_on_vm(
         )
 
     # User install commands, as the agent, reading the profile fragment written
-    # above. DRIFT GUARD (Phase 7, recipe use-gate): this runner consumes
+    # above. This runner consumes
     # user-install-command rows by name and must never run a disabled plugin's
     # row; the recipe gate lives at each command entry that reaches this
-    # function (tests/agents/test_recipe_gate_drift.py's entry table).
+    # function.
     failed = _run_install_commands(
         agent_files,
         agent_tmpl.user_install_commands,

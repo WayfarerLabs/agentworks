@@ -14,10 +14,10 @@ from agentworks.db import Database
 from agentworks.errors import StateError, UserAbort
 from agentworks.execution.oplog import OperationLogFile
 from agentworks.native_locks import probe_locks
+from agentworks.orchestration import progress
 from agentworks.orchestration.batch import CoordinatorError
 from agentworks.orchestration.batch import dispatch as real_dispatch
 from agentworks.runtime_state import _session_batch as batch
-from agentworks.runtime_state import _session_batch_prepare as preparation
 from agentworks.runtime_state import _session_batch_start as starting
 from agentworks.runtime_state import _session_batch_stop as stopping
 from agentworks.secrets.resolver import Resolver
@@ -139,7 +139,7 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
         original_close(resolver)
         closed.append(True)
 
-    monkeypatch.setattr(preparation, "Thread", reporter)
+    monkeypatch.setattr(progress, "Thread", reporter)
     monkeypatch.setattr(stopping if stop else batch, "dispatch_stops" if stop else "dispatch", dispatch)
     monkeypatch.setattr(manager, "execute_session_start", execute)
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", teardown)
@@ -269,11 +269,11 @@ def test_late_success_exit_cannot_mask_coordinator_fault(db, make_config, runtim
         result = original_dispatch(*args, **kwargs)
         return replace(result, coordinator_errors=(CoordinatorError(0, phase_value, OSError("late pve-token")),))
 
-    original_preparing = preparation.preparing
+    original_preparing = progress.preparing
 
     @contextmanager
-    def preparing(label):
-        with original_preparing(label):
+    def preparing(label, **kwargs):
+        with original_preparing(label, **kwargs):
             yield
         if rendered_dispatch:
             raise SystemExit(0)

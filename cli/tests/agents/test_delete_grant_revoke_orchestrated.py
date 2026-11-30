@@ -26,6 +26,7 @@ from agentworks.capabilities.base import RunContext
 from agentworks.db import SessionMode, VMStatus
 from agentworks.errors import (
     NotFoundError,
+    StateConflictError,
     StateError,
     UserAbort,
     ValidationError,
@@ -69,6 +70,62 @@ def _seed(db: Database) -> None:
     db.update_vm_tailscale("box", "100.64.0.9")
     seed_vm_trust("box")
     db.insert_agent("a1", "box", "agt-a1", template="default")
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("operation", ["delete", "grant", "revoke"])
+def test_prepared_agent_operation_refuses_same_name_same_account_recreation(
+    db: Database,
+    make_config,
+    target,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    from contextlib import closing
+
+    from agentworks.db import Database
+    from agentworks.secrets.resolver import Resolver
+
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="work")
+    if operation == "revoke":
+        db.insert_agent_grant("a1", "work", "explicit")
+    original = db.get_agent("a1")
+    assert original is not None
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+    replacements = []
+
+    def replace_after_resolution(resolver):
+        resolve(resolver)
+        with closing(Database(db.path)) as other:
+            other.delete_agent("a1")
+            current = other.insert_agent("a1", "box", "agt-a1", template="default")
+            assert current.agent_uuid != original.agent_uuid
+            replacements.append(current)
+
+    monkeypatch.setattr(Resolver, "resolve", replace_after_resolution)
+    with pytest.raises(StateConflictError):
+        if operation == "delete":
+            agent_manager.delete_agent(db, make_config(), name="a1", yes=True, interaction=TtyInteractionPolicy.REFUSE)
+        elif operation == "grant":
+            agent_grants.grant_workspaces(
+                db,
+                make_config(),
+                agent_name="a1",
+                workspace_names=["work"],
+                interaction=TtyInteractionPolicy.REFUSE,
+            )
+        else:
+            agent_grants.revoke_workspaces(
+                db,
+                make_config(),
+                agent_name="a1",
+                workspace_names=["work"],
+                interaction=TtyInteractionPolicy.REFUSE,
+            )
+    assert len(replacements) == 1 and db.get_agent("a1") == replacements[0]
+    assert target.commands == []
 
 
 def _seed_workspace(db: Database, *, vm_name: str, name: str) -> None:

@@ -216,6 +216,15 @@ setup failure aborts before dispatch. After dispatch begins, every selected bran
 regardless of peer failure, and the final summary reports all outcomes. See the
 [session command reference](command-reference.md#sessions) for modifiers, consent, and recovery.
 
+For several agents affected by a shared setup declaration, use
+`agw agent reinit build review --jobs 2 --yes`, or select with `--all` and the VM,
+recorded-template, or inherited-template filters. Nonempty batches use one confirmation and one
+bounded job budget; common setup failure prevents dispatch, while a target failure after dispatch
+does not cancel peers. Accepted declarations and completed effects are retained rather than rolled
+back. One name without `--jobs` keeps ordinary reinit behavior. See the
+[agent command reference](command-reference.md#agents) for exact selection and single-target
+modifier rules.
+
 Reconciliation collects eligible workload secrets before deferred runtime changes. A required
 workload secret failure prevents that complete deferred batch; VM activation may already have
 completed. An infrastructure credential failure blocks only dependent families unless an eligible
@@ -707,7 +716,8 @@ untouched.
 
 Completions include dynamic VM, vm-site, workspace, session, secret, and template name lookups.
 `agw secret verify` completes registered secret names at every positional argument. Session start,
-stop, and restart complete session names at every operand, including after batch options. Reinstall
+stop, and restart complete session names at every operand, including after batch options.
+`agent reinit` likewise completes repeated agent names, VM filters, and template filters. Reinstall
 completions after upgrading so all three shells recognize the current grammar.
 
 ## State

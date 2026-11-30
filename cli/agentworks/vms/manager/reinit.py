@@ -212,8 +212,7 @@ def reinit_vm(
         effective_references(reinit_vm_tmpl, ("vm", vm.name), layered_reinit_vm_tmpl.provenance),
     )
     # Refuse a recipe drawing on a disabled plugin's declarable resource before
-    # the reinit realize (Phase 7, LLD b). Drift guard:
-    # tests/agents/test_recipe_gate_drift.py.
+    # the reinit realize (Phase 7, LLD b).
     ensure_recipe_enabled(registry, "vm-template", reinit_vm_tmpl.name)
     ensure_effective_references_enabled(
         registry,

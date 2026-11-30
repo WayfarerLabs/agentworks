@@ -114,6 +114,11 @@ the invocation cancellation event. Only explicit operator cancellation stops new
 
 ### Agent reinit
 
+Use the durable agent UUID required by the operator's later ruling, following the
+[agent incarnation response](agent-incarnation-lld.md). Name-based rows/references and native
+account entities remain unchanged. Capture the UUID before prompts and compare it at each held
+declaration/execution boundary; do not substitute a timestamp or silently rebind a prepared target.
+
 Extract preparation and execution from `reinit_agent`, retaining the existing single-target entry as
 a wrapper. Preserve declaration acceptance and later intent-retention semantics. The batch prepares
 every target's declaration and secret needs, then runs target setup with cached values. Each target
