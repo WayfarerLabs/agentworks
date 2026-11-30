@@ -111,6 +111,7 @@ def test_reinit_raises_when_the_account_probe_goes_unanswered(
             credential_requests=(),
             logger=SimpleNamespace(record=lambda *a: None),  # type: ignore[arg-type]
             admin_git_force_safe_directory=False,
+            mise_enabled=True,
         )
 
     assert _useradds(recorder) == []
