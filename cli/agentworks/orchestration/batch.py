@@ -135,8 +135,10 @@ def dispatch[T, W, R](
     receipt/CAS and notification callbacks must be idempotent. Completion
     errors are recorded separately and never replace remote evidence.
     ``on_release`` follows acknowledgement or finalized completion failure;
-    it must tolerate retry after interrupted local release. Neither hook
-    starts new remote work. Worker exceptions never cancel their peers.
+    it must tolerate retry after interrupted local release. Completion may
+    make idempotent terminal validation reads, never dispatch or replay a
+    mutation. Release remains strictly local. Worker exceptions never
+    cancel their peers.
     """
     # A service caller can supply the job count directly, outside CLI typing.
     if isinstance(jobs, bool) or not isinstance(jobs, int) or jobs < 1:

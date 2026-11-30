@@ -155,6 +155,13 @@ never native work. Keep this explicit stop ownership variant instead of transfer
 manager across threads or making the remote worker use the caller's database. Target logs/accesses
 likewise remain alive through acknowledgement.
 
+Completion may make idempotent terminal validation reads using already prepared credentials; it
+never dispatches or replays a native mutation. In particular, an outcome based on an inactive parent
+must recheck that premise while target authority is held. A changed or unknown premise refuses
+rather than reporting stale success, activating the parent or clearing retained runtime evidence. An
+already-stopped guest result likewise requires an under-held final observation, not only the earlier
+common-preparation snapshot. Admission and release remain strictly local.
+
 Legacy shared-server work remains ordered and exact-session only. Unreachable or uncertain native
 identity never becomes permission to kill a numeric PID. Retain the current CAS predicates and
 evidence when a parent is off or a receipt cannot establish absence.
