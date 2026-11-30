@@ -67,12 +67,16 @@ def test_selected_declaration_drift_refuses_before_worker_provider_or_guest_io(
 
     caller = get_ident()
     prepare = vms.prepare_vm_runtime
-    observed = []
+    observed, apis, effects = [], [], []
 
     def provider(*args, **kwargs):
+        observed.append(get_ident())
         assert get_ident() == caller, "changed declarations reached worker provider preparation"
-        observed.append(True)
         return prepare(*args, **kwargs)
+
+    def api(*args):
+        apis.append(True)
+        raise StateError("unexpected API construction")
 
     def change():
         if edit == "admin":
@@ -83,14 +87,13 @@ def test_selected_declaration_drift_refuses_before_worker_provider_or_guest_io(
             _edit(config, declarations, "vm-site", "proxmox", platform=site)
 
     monkeypatch.setattr(vms, "prepare_vm_runtime", provider)
-    monkeypatch.setattr(ProxmoxPlatform, "_build_api", lambda *a: pytest.fail("changed declaration constructed an API"))
-    monkeypatch.setattr(
-        initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("changed declaration reached guest")
-    )
+    monkeypatch.setattr(ProxmoxPlatform, "_build_api", api)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(True))
     _after_common(monkeypatch, change)
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
-    assert observed == [True] and outcomes[0].status == "failed" and outcomes[0].log_path is None
+    assert observed == [caller] and not apis and not effects
+    assert outcomes[0].status == "failed" and outcomes[0].log_path is None
 
 
 def test_fresh_held_comparison_refuses_edit_during_actual_native_acquisition(
@@ -101,7 +104,7 @@ def test_fresh_held_comparison_refuses_edit_during_actual_native_acquisition(
 
     caller = get_ident()
     acquiring, changed = Event(), Event()
-    errors, provider_calls = [], []
+    errors, provider_calls, effects = [], [], []
     open_entity, prepare = _sets._open_entity_lock, vms.prepare_vm_runtime
 
     def edit():
@@ -121,15 +124,15 @@ def test_fresh_held_comparison_refuses_edit_during_actual_native_acquisition(
         return handle
 
     def provider(*args, **kwargs):
+        provider_calls.append(get_ident())
         assert get_ident() == caller
-        provider_calls.append(True)
         return prepare(*args, **kwargs)
 
     editor = Thread(target=edit)
     editor.start()
     monkeypatch.setattr(_sets, "_open_entity_lock", open_lock)
     monkeypatch.setattr(vms, "prepare_vm_runtime", provider)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("stale held graph executed"))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(True))
     try:
         with pytest.raises(StateError):
             manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
@@ -137,7 +140,7 @@ def test_fresh_held_comparison_refuses_edit_during_actual_native_acquisition(
         changed.set()
         editor.join(timeout=10)
     assert acquiring.is_set() and not errors and not editor.is_alive()
-    assert provider_calls == [True] and outcomes[0].status == "failed"
+    assert provider_calls == [caller] and not effects and outcomes[0].status == "failed"
 
 
 @pytest.mark.parametrize("ordinary", [True, False])
@@ -170,6 +173,7 @@ def test_composition_and_dependency_edits_refuse_while_unrelated_resource_is_not
     declarations.append(ManifestDoc("agent-template", "parent", {"shell": "bash"}))
     declarations[2] = replace(declarations[2], spec={"inherits": ["parent"], "git_credentials": ["gh"], "shell": "zsh"})
     write_manifests(config.source_path.parent, *declarations)
+    effects = []
 
     def change():
         if edit == "parent":
@@ -181,11 +185,11 @@ def test_composition_and_dependency_edits_refuse_while_unrelated_resource_is_not
         else:
             _edit(config, declarations, "agent-template", "default", git_credentials=[])
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("changed dependency executed"))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(True))
     _after_common(monkeypatch, change)
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
-    assert outcomes[0].status == "failed"
+    assert not effects and outcomes[0].status == "failed" and outcomes[0].log_path is None
 
 
 @pytest.mark.parametrize("edit", ["unrelated", "metadata"])
