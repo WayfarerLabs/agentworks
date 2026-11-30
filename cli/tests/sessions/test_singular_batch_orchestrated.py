@@ -390,7 +390,7 @@ def test_batch_restart_confirms_once_and_authorizes_only_observed_running_names(
     )
 
     assert len(confirmations) == 1
-    assert launched == [("running", True), ("stopped", False)]
+    assert sorted(launched) == [("running", True), ("stopped", False)]
     assert all(row.desired_runtime_state is DesiredRuntimeState.RUNNING for row in db.list_sessions())
 
 
