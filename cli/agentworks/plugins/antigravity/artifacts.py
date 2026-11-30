@@ -17,6 +17,7 @@ from agentworks.artifacts.native.common import (
     skill_files,
 )
 from agentworks.artifacts.native.guidance import guidance_entries
+from agentworks.errors import ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -78,10 +79,15 @@ def outer_artifacts(inputs: ArtifactInputs, root: str) -> ArtifactApplication:
             else:
                 files.extend(skill_files(f"{root}/skills", item, name))
         elif content.type is ArtifactType.AGENT:
+            try:
+                options = persona_options(item, "antigravity", _AGENT_OPTIONS)
+            except ConfigError as error:
+                deferred.append(ArtifactDeferral(input_id=item.identity, destination="session", reason=str(error)))
+                continue
             metadata = {
                 "name": name,
                 "description": content.description,
-                **persona_options(item, "antigravity", _AGENT_OPTIONS),
+                **options,
             }
             header = yaml.safe_dump(metadata, sort_keys=False)
             files.append(

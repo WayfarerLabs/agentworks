@@ -59,7 +59,7 @@ def user_init(
         else render_setup_artifacts(invocation, lambda inputs: outer_artifacts(inputs, root))
     )
     validate_user_placement(application, invocation.home)
-    application = check_discovery(invocation, application, root=root)
+    application = check_discovery(invocation, application, root=root, preferences=prepared is not None)
     if prepared is not None:
         destination = guest_path(invocation.home) + "/.gemini/antigravity-cli/settings.json"
         observed = invocation.files.read(destination)

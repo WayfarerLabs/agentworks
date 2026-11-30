@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from agentworks.artifacts import publication
 from agentworks.artifacts.application import ArtifactApplication, ArtifactDeferral
+from agentworks.artifacts.model import ArtifactType
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation
 from agentworks.errors import ExternalError
 from agentworks.execution.requests import Bytes, CaptureOutput, PythonProgram
@@ -31,7 +32,10 @@ user = request['home'] is not None
 if user and str(home) != request['home']:
     raise SystemExit(2)
 if user:
-    for location in (root, home / '.gemini' / 'antigravity-cli'):
+    selected_roots = ([root] if request['customizations'] else [])
+    if request['preferences']:
+        selected_roots.append(home / '.gemini' / 'antigravity-cli')
+    for location in selected_roots:
         if not location.resolve().is_relative_to(home.resolve()) or location.resolve() == home.resolve():
             raise SystemExit(3)
 
@@ -75,7 +79,14 @@ def read_json(path):
         return {}
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
         raise ValueError()
-    value = json.loads(path.read_text())
+    def unique(pairs):
+        value = {}
+        for key, child in pairs:
+            if key in value:
+                raise ValueError()
+            value[key] = child
+        return value
+    value = json.loads(path.read_text(), object_pairs_hook=unique)
     if not isinstance(value, dict):
         raise ValueError()
     return value
@@ -118,11 +129,15 @@ for location in locations:
             excluded = manifest.get('exclude', [])
             if not isinstance(excluded, list) or any(not isinstance(value, str) for value in excluded):
                 raise ValueError()
+            if any(not isinstance(manifest.get(key, []), list) for key in ('entries', 'inherits')):
+                raise ValueError()
+            if any('/' in value or '\\' in value for value in excluded):
+                reject(kind, 'Antigravity relative-path manifest exclusions require explicit native reconciliation.')
             if manifest.get('entries') or manifest.get('inherits'):
                 reject(kind, 'Antigravity discovery manifest entries/inheritance '
                              'require explicit native reconciliation.')
             for identity in entries.values():
-                names = {value.removesuffix('.md') for value in excluded}
+                names = {value.removesuffix('.md') if kind != 'skill' else value for value in excluded}
                 if identity.startswith(kind + ':') and identity.split(':', 1)[1] in names:
                     rejected[identity] = 'Antigravity discovery manifest excludes this native name.'
             catalogs.append((kind, folder))
@@ -155,9 +170,15 @@ def native_name(path, fallback, required):
         raise ValueError()
     value = fields[0].strip()
     if value.startswith('"'):
-        value = json.loads(value)
-    elif value.startswith("'") and value.endswith("'"):
-        value = value[1:-1]
+        value, end = json.JSONDecoder().raw_decode(value)
+        trailer = fields[0].strip()[end:].lstrip()
+        if trailer and not trailer.startswith('#'):
+            raise ValueError()
+    elif value.startswith("'"):
+        match = re.fullmatch(r"'([^']*)'(?:[ \t]+#.*)?", value)
+        if match is None:
+            raise ValueError()
+        value = match[1]
     else:
         value = value.split(' #', 1)[0].rstrip()
     if not isinstance(value, str) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', value) is None:
@@ -172,11 +193,11 @@ for kind, folder in catalogs:
     try:
         if folder.is_symlink():
             raise ValueError()
-        children = list(folder.iterdir()) if folder.exists() else []
-        count += len(children)
-        if count > 512:
-            raise ValueError()
+        children = folder.iterdir() if folder.exists() else ()
         for child in children:
+            count += 1
+            if count > 512:
+                raise ValueError()
             if child.is_symlink():
                 raise ValueError()
             if kind == 'skill':
@@ -210,6 +231,7 @@ def check_discovery(
     application: ArtifactApplication,
     *,
     root: str,
+    preferences: bool = False,
 ) -> ArtifactApplication:
     """Validate proposed native entries against the guarded publication that will actually occur."""
     original = invocation.artifacts
@@ -217,17 +239,25 @@ def check_discovery(
         roots = (invocation.home,) if isinstance(invocation, UserSetupInvocation) else (invocation.root,)
         group = "" if isinstance(invocation, UserSetupInvocation) else invocation.linux_group
         previous = () if invocation.prior is None else invocation.prior.artifact_files
+        entries = {
+            file.path: file.native_identity
+            for file in application.files
+            if file.native_identity and (file.package_root is None or file.path.endswith("/SKILL.md"))
+        }
         request = {
             "root": root,
+            "preferences": preferences,
+            "customizations": bool(
+                application.files
+                or previous
+                or any(item.content.type is ArtifactType.MCP_SERVER for item in invocation.artifacts.items())
+                or (invocation.prior and invocation.prior.claims)
+            ),
             "home": invocation.home if isinstance(invocation, UserSetupInvocation) else None,
             "workspace": "" if isinstance(invocation, UserSetupInvocation) else invocation.root,
             "previous": publication.publication_placements(previous, roots=roots, group=group, root=False),
             "desired": publication.publication_placements(application.files, roots=roots, group=group, root=False),
-            "entries": {
-                file.path: file.native_identity
-                for file in application.files
-                if file.native_identity and (file.package_root is None or file.path.endswith("/SKILL.md"))
-            },
+            "entries": entries,
             "retain": sorted(invocation.retain_artifact_origins),
             "bytes": DEFAULT_CAPTURE_LIMITS.total_bytes,
         }
@@ -255,12 +285,15 @@ def check_discovery(
                 raise ValueError()
             rejected, unsafe = observed["rejected"], observed["unsafe"]
             if (
-                not isinstance(rejected, dict)
+                set(observed) != {"rejected", "unsafe"}
+                or not isinstance(rejected, dict)
                 or any(not isinstance(key, str) or not isinstance(value, str) for key, value in rejected.items())
+                or not set(rejected) <= set(entries.values())
                 or not isinstance(unsafe, list)
+                or any(not isinstance(kind, str) or kind not in {"rule", "skill", "agent"} for kind in unsafe)
             ):
                 raise ValueError()
-        except (KeyError, ValueError, UnicodeError):
+        except (KeyError, ValueError, UnicodeError, RecursionError):
             raise ExternalError("Antigravity native discovery returned invalid observations.") from None
         if unsafe and any((file.native_identity or "").split(":", 1)[0] in unsafe for file in previous):
             raise ExternalError("Antigravity discovery policy is unavailable; existing artifact effects were retained.")

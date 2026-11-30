@@ -264,7 +264,7 @@ def persona_options(item: ArtifactInput, integration: str, allowed: Mapping[str,
         expected = allowed.get(key)
         if expected is None or type(value) is not expected:
             raise ConfigError(f"agent '{item.content.name}': unsupported {integration} native option '{key}'")
-        if isinstance(value, int) and value < 1:
+        if type(value) is int and value < 1:
             raise ConfigError(f"agent '{item.content.name}': native option '{key}' must be positive")
         if isinstance(value, list) and any(not isinstance(element, str) for element in value):
             raise ConfigError(f"agent '{item.content.name}': native option '{key}' must contain strings")
