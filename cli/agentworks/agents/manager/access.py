@@ -5,10 +5,12 @@ agent's own ``authorized_keys`` accepts the operator's key (see
 ``agents/initializer.py``). Both commands reach the VM through
 ``agentworks.execution``.
 
-After gate and secret preparation, both commands compare the original VM and
-agent incarnation snapshots before any access probe or command dispatch. This
-is a preparation-end guard, not a retained account lock or an atomic guarantee
-against changes after that check.
+After gate and secret preparation, both commands compare the original VM
+identity, intent and template bindings, and the original agent incarnation,
+before any access probe or command dispatch. The gate may admit a refreshed VM
+address; the admitted row must still match the database. This preparation-end
+guard adds neither a retained account lock nor an atomic guarantee against
+changes after that check.
 """
 
 from __future__ import annotations
@@ -39,12 +41,24 @@ from ._common import (
 
 if TYPE_CHECKING:
     from agentworks.config import Config
-    from agentworks.db import AgentRow, Database
+    from agentworks.db import AgentRow, Database, VMRow
     from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
 
 _PROBE_DEADLINE_SECONDS = 30
 _ADMIN_PROBE_DEADLINE_SECONDS = 10
+
+
+def _require_access_preparation_unchanged(db: Database, prepared: VMRow, admitted: VMRow, agent: AgentRow) -> None:
+    """Retain the original incarnation and declaration, but use the gate's admitted route."""
+    require_unchanged(
+        "vm",
+        prepared.name,
+        (prepared.name, prepared.vm_uuid, prepared.desired_runtime_state, prepared.template, prepared.admin_template),
+        (admitted.name, admitted.vm_uuid, admitted.desired_runtime_state, admitted.template, admitted.admin_template),
+    )
+    require_vm_unchanged(db, admitted)
+    require_unchanged("agent", agent.name, agent_fields(agent), agent_fields(db.get_agent(agent.name)))
 
 
 def _assert_agent_access_works(access: VMAccess, admin: VMAccess, agent: AgentRow) -> None:
@@ -157,10 +171,7 @@ def shell_agent(
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name
 
-        # Compare the original preparation snapshots before using the gate's
-        # refreshed row. This guard adds no retained account lock to access.
-        require_vm_unchanged(db, vm)
-        require_unchanged("agent", name, agent_fields(agent), agent_fields(db.get_agent(name)))
+        _require_access_preparation_unchanged(db, vm, vm_node.row, agent)
         vm = vm_node.row
 
         ctx = ResourceContext(
@@ -264,10 +275,7 @@ def exec_agent(
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name
 
-        # Compare the original preparation snapshots before using the gate's
-        # refreshed row. This guard adds no retained account lock to access.
-        require_vm_unchanged(db, vm)
-        require_unchanged("agent", name, agent_fields(agent), agent_fields(db.get_agent(name)))
+        _require_access_preparation_unchanged(db, vm, vm_node.row, agent)
         vm = vm_node.row
 
         ctx = ResourceContext(
