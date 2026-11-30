@@ -18,12 +18,13 @@ With no checks, the command always runs.
 
 ## Re-pointing the bound template
 
-`agent reinit` accepts `--update-template <name>`. The DB declares the desired state and reinit
-converges live state to it, so re-pointing is a two-part operation: the flag changes _which_
-template the agent is bound to (validated against the resource registry, then persisted to the DB),
-and the existing reinit run then applies it exactly as it applies any template change. Plain reinit
-already re-reads the current content of the stored template each run; the flag only changes the
-binding.
+One named `agent reinit` accepts `--update-template <name>` and `--spec`, including an explicit
+one-target `--jobs 1` batch. Multi-name and `--all` requests refuse those declaration modifiers. The
+DB declares the desired state and reinit converges live state to it, so re-pointing is a two-part
+operation: the flag changes _which_ template the agent is bound to (validated against the resource
+registry, then persisted to the DB), and the existing reinit run then applies it exactly as it
+applies any template change. Plain reinit already re-reads the current content of the stored
+template each run; the flag only changes the binding.
 
 An undeclared template name is rejected up front, before any prompt or on-VM work, and leaves the
 stored binding untouched.
@@ -115,6 +116,23 @@ These add things on reinit but do not remove them when removed from config:
 | Retired tmuxinator projects | Removed for every workspace on the VM; see [Retired workspace tmuxinator projects](#retired-workspace-tmuxinator-projects).                                                                                                                                                                      |
 
 ## Agent reinit
+
+For a shared declaration change, `agw agent reinit build review --jobs 2 --yes` selects several
+agents in operand order. `--all` selects inventory alphabetically and supports CSV VM,
+recorded-template, and inherited-template filters. A nonempty batch confirms its fixed set once;
+`--yes` approves it without a prompt. One named agent without `--jobs` retains ordinary behavior.
+`--jobs 1` explicitly uses the serial batch contract. See the
+[agent command reference](../../cli/command-reference.md#agents) for exact filter and modifier
+rules.
+
+Common selection, preparation, credential, activation, and SSH-config failures abort target
+dispatch. Accepted declarations and completed activation remain recorded. Once dispatch begins,
+every selected branch is attempted regardless of peer failures; native conflicts are serialized, and
+independent target work can overlap within the job bound. Each target keeps its own operation log
+and reports setup success or failure independently. Successful siblings are not rolled back when
+another target fails. Ctrl-C stops new dispatch, requests active cancellation, and drains submitted
+work; completed checkpoints and uncertain guest effects retain their existing retry semantics rather
+than becoming an atomic transaction.
 
 `agent reinit` re-runs the full agent setup using the stored template. The user step converges
 rather than blindly creating: an existing user is left in place (with its shell corrected if the

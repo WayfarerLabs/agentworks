@@ -20,8 +20,8 @@ shape its admin user. `agent reinit`, `vm reinit`, and named `session start`/`se
 replace an existing instance layer: `agent reinit` and the session commands accept `--spec JSON`,
 and `vm reinit` accepts `--admin-spec JSON`, because those reinit commands can change the bound
 template (`--update-template` and `--admin-template`). Other reinit, repair, start, restart, or copy
-commands do not accept an instance spec, multi-name and `--all` session operations reject `--spec`,
-and a VM's own `--spec` layer cannot change after create.
+commands do not accept an instance spec. Multi-name and `--all` agent reinit and session lifecycle
+operations reject `--spec`, and a VM's own `--spec` layer cannot change after create.
 
 The JSON must be one object written directly on the command line. It cannot be a file path, `null`,
 an array, or multiple JSON values. Duplicate keys, non-finite numbers, unknown fields, and the
@@ -1137,19 +1137,19 @@ workspace's sessions, use `agw console create` + `agw console attach`.
 
 Manage agents (isolated Linux users) on VMs. Agents are VM-scoped and access workspaces via grants.
 
-| Command                                                            | Description                              |
-| ------------------------------------------------------------------ | ---------------------------------------- |
-| `agw agent create <name> [--vm]`                                   | Create an agent on a VM                  |
-| `agw agent list [--vm <vm>]`                                       | List agents                              |
-| `agw agent describe <name>`                                        | Show agent details and grants            |
-| `agw agent reinit <name> [--update-template <tmpl>] [--spec JSON]` | Re-run agent setup                       |
-| `agw agent grant-workspaces <name> <ws>...`                        | Grant workspace access                   |
-| `agw agent grant-workspaces <name> --all`                          | Grant access to all workspaces           |
-| `agw agent revoke-workspaces <name> <ws>...`                       | Revoke workspace access                  |
-| `agw agent revoke-workspaces <name> --all`                         | Revoke all explicit grants               |
-| `agw agent shell <name> [--workspace <ws>]`                        | Open an interactive shell as the agent   |
-| `agw agent exec <name> [--workspace <ws>] -- <cmd...>`             | Run a one-shot command non-interactively |
-| `agw agent delete <name>`                                          | Delete an agent                          |
+| Command                                                | Description                              |
+| ------------------------------------------------------ | ---------------------------------------- |
+| `agw agent create <name> [--vm]`                       | Create an agent on a VM                  |
+| `agw agent list [--vm <vm>]`                           | List agents                              |
+| `agw agent describe <name>`                            | Show agent details and grants            |
+| `agw agent reinit [<name>...] [--all]`                 | Re-run setup for selected agents         |
+| `agw agent grant-workspaces <name> <ws>...`            | Grant workspace access                   |
+| `agw agent grant-workspaces <name> --all`              | Grant access to all workspaces           |
+| `agw agent revoke-workspaces <name> <ws>...`           | Revoke workspace access                  |
+| `agw agent revoke-workspaces <name> --all`             | Revoke all explicit grants               |
+| `agw agent shell <name> [--workspace <ws>]`            | Open an interactive shell as the agent   |
+| `agw agent exec <name> [--workspace <ws>] -- <cmd...>` | Run a one-shot command non-interactively |
+| `agw agent delete <name>`                              | Delete an agent                          |
 
 `agent create <name>` takes the agent name as a required positional. Optional flags: `--vm`,
 `--template`, `--spec`, and `--grant-all-workspaces`.
@@ -1157,10 +1157,55 @@ Manage agents (isolated Linux users) on VMs. Agents are VM-scoped and access wor
 `agent list` accepts `--vm` to narrow the result set to one VM's agents. An unknown name in the
 filter is an error, not an empty result.
 
-`agent reinit --update-template <tmpl>` re-points the agent to a different declared template
+`agent reinit` accepts space-separated names, or `--all` to select defined agents, never both.
+Explicit names retain operand order; bulk selection is alphabetical. Duplicate or unknown names
+refuse the complete request. With `--all`, `--vm`, `--template`, and `--inherits-from-template`
+narrow the selection. Each filter accepts one name or CSV values; values within a filter are ORed,
+and different filters compose with AND. Unknown filter names are errors, not empty results. A valid
+empty selection succeeds without confirmation or runtime work.
+
+`--template` matches the agent's recorded template binding. `--inherits-from-template` matches a
+bound template that is the requested template or inherits from it transitively, including a mixin
+inherited through another template. An agent with no recorded template uses the implicit `default`
+for inherited-template selection. A dangling named binding or inheritance cycle refuses that
+selection instead of silently choosing default. These filters select agents; they do not replace a
+template.
+
+`agent reinit NAME --update-template <tmpl>` re-points the agent to a different declared template
 (validated against the resource registry, then persisted) before re-running setup. An unknown
 template name is rejected up front, leaving the stored binding unchanged. Its optional `--spec`
-changes the final instance layer under the rules in [Instance specs](#instance-specs).
+changes the final instance layer under the rules in [Instance specs](#instance-specs). Both
+modifiers require exactly one named agent without `--all`, including when `--jobs 1` explicitly
+selects a one-target batch. Bulk use is refused even if the filters happen to match only one agent.
+
+Multiple names, `--all`, or an explicit positive `--jobs N` select batch mode. One name without
+`--jobs` retains ordinary setup behavior with no extra batch prompt; `--yes` alone does not change
+that mode. Every nonempty batch shows its fixed selected set for one confirmation. Use `--yes` or
+`-y` to approve it without prompting, including under `--non-interactive`. `--jobs N` bounds
+concurrent target work across the invocation and therefore on each VM. `--jobs 1` retains batch
+selection, consent, and reporting while executing serially. The default bound is four. Native
+request conflicts serialize affected targets while independent targets can overlap; an external lock
+holder blocks only its target.
+
+Common preparation validates declarations, collects each distinct required secret once, prepares
+permitted parent VMs, and refreshes workstation SSH config once before dispatch. Any failure in that
+common path prevents target dispatch. Accepted template/spec changes and completed VM activation can
+remain after failure; the batch does not roll them back. Workers receive only their declared secret
+subset and do not prompt, look up sources, activate parents, or migrate state.
+
+Once target dispatch begins, every selected branch is attempted regardless of peer failures unless
+the operator interrupts. Progress names its target; the ordered final summary reports each outcome
+and its actual operation-log path, or why no log exists. The command succeeds only if every target
+succeeds. Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before
+releasing its resources. Completed native setup checkpoints and uncertain guest effects retain their
+ordinary retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup
+success does not claim that a harness process is running.
+
+```console
+agw agent reinit build review --jobs 2 --yes
+agw agent reinit --all --vm build-vm --inherits-from-template tools --jobs 4 --yes
+agw agent reinit worker --update-template dev --spec '{}' --jobs 1 --yes
+```
 
 `agent shell` and `agent exec` both SSH directly as the agent's Linux user. `agent shell` opens an
 interactive login shell (sources the agent's profile). `agent exec` runs a single command
