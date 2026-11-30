@@ -332,12 +332,11 @@ def _run_install_commands(
     (those reach runtime shells only). A completion test that cannot run
     counts as not installed.
     """
-    # DRIFT GUARD (Phase 7, recipe use-gate): this runner consumes
+    # This runner consumes
     # install-command rows by name and must never run a disabled plugin's row.
     # It is reached only via ``_phase_b_setup`` (vm create / reinit) and
     # ``create_agent_on_vm`` (agent create / reinit); the recipe
-    # gate lives at each command entry that reaches it (see
-    # tests/agents/test_recipe_gate_drift.py's entry table).
+    # gate lives at each command entry that reaches it.
     total = len(command_names)
     failed: list[str] = []
 

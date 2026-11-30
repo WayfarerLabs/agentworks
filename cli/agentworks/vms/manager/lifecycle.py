@@ -188,7 +188,7 @@ def create_vm(
     # Refuse a vm-template recipe that draws on a disabled plugin's declarable
     # resource (a bundled install-command / apt entry / inherited template)
     # BEFORE any DB or backend work, with the enable-plugin hint (Phase 7,
-    # LLD b). Drift guard: tests/agents/test_recipe_gate_drift.py. The
+    # LLD b). The
     # admin-template recipe is gated below, once it is resolved.
     from agentworks.resources.access import ensure_recipe_enabled
 

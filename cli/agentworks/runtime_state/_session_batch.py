@@ -10,10 +10,11 @@ from agentworks import output
 from agentworks.db import DatabaseDriverError
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.orchestration.batch import BatchResult, dispatch
+from agentworks.orchestration.progress import preparing
 
 from ._service import _publisher
 from ._session_batch_models import failed, render, require_success, restore_advice, with_log
-from ._session_batch_prepare import prepare, preparing, snapshot
+from ._session_batch_prepare import prepare, snapshot
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -77,7 +78,7 @@ def run_parallel_session_batch(
         states: list[stop.StopState] = []
         unexpected_failure: StateError | None = None
         try:
-            with preparing(f"Planning session {operation} for {len(selected)} target(s)"):
+            with preparing(f"Planning session {operation} for {len(selected)} target(s)", target="session-batch"):
                 targets, contexts = prepare(
                     db,
                     config,
@@ -92,7 +93,7 @@ def run_parallel_session_batch(
                     declarations=declarations,
                 )
             if operation in {"stop", "stop-all"}:
-                with preparing("Validating session teardown authority"):
+                with preparing("Validating session teardown authority", target="session-batch"):
                     stop.prepare_stops(
                         db,
                         config,
@@ -175,7 +176,7 @@ def run_parallel_session_batch(
         reporter_diagnostic: str | None = None
         reporter_control: BaseException | None = None
         try:
-            with preparing(f"Executing session {operation}; waiting for owned target work"):
+            with preparing(f"Executing session {operation}; waiting for owned target work", target="session-batch"):
                 if operation in {"stop", "stop-all"}:
                     batch = stop.dispatch_stops(db, tuple(states), jobs=jobs, contexts=contexts)
                 else:

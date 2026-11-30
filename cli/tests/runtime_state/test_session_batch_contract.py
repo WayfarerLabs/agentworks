@@ -300,7 +300,7 @@ def test_live_stopped_noop_revalidates_exact_guest_state_before_success(
 
 
 def test_common_phases_share_one_owned_reporter(db, make_config, runtime, monkeypatch):
-    from agentworks.runtime_state import _session_batch_prepare as preparation
+    from agentworks.orchestration import progress as preparation
     from agentworks.secrets.resolver import Resolver
     from agentworks.vms.manager import prepare_vm_runtime
 
