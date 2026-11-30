@@ -70,7 +70,14 @@ class LinkedRcFile(ExternalError):
 
 
 def ensure_source_line(
-    files: Files, rc: str, marker: str, line: str, log: InitLog, *, exact: bool = False, existing_only: bool = False
+    files: Files,
+    rc: str,
+    marker: str,
+    line: str,
+    log: InitLog,
+    *,
+    exact_lines: tuple[str, ...] = (),
+    existing_only: bool = False,
 ) -> None:
     """Make ``rc`` source a fragment, matching its marker or an exact source line.
 
@@ -79,8 +86,9 @@ def ensure_source_line(
     no newline gets one first. A link at ``rc`` is never written through:
     when its target already holds the requested marker or line, ``log`` says
     so and nothing is written; otherwise :class:`LinkedRcFile` names the line to add
-    there. Profile callers require an exact source line, so comments mentioning
-    the fragment cannot suppress sourcing; optional Bash login files are only
+    there. Profile callers accept the current and historical managed source
+    lines as exact full lines, so comments mentioning the fragment cannot
+    suppress sourcing; optional Bash login files are only
     updated when present. Any other file type is the read's own refusal.
     """
     access = files.access
@@ -90,16 +98,23 @@ def ensure_source_line(
         linked = Command(("test", "-L", rc), deadline=files.deadline)
         if refused.reason is not PathRefusal.UNSUITABLE or status(access, linked) != 0:
             raise
-        match = line if exact else marker
-        flags = "-qsFx" if exact else "-qsF"
-        if status(access, Command(("grep", flags, "--", match, rc), deadline=files.deadline)) != 0:
+        if exact_lines:
+            patterns = tuple(arg for candidate in exact_lines for arg in ("-e", candidate))
+            probe = ("grep", "-qsFx", *patterns, "--", rc)
+        else:
+            probe = ("grep", "-qsF", "--", marker, rc)
+        if status(access, Command(probe, deadline=files.deadline)) != 0:
             raise LinkedRcFile(rc, line) from None
         log.output(f"{rc} is a link whose target already sources {marker}")
         return
     if observed is None and existing_only:
         return
     if observed is not None:
-        present = line.encode() in observed.splitlines() if exact else marker.encode() in observed
+        present = (
+            any(candidate.encode() in observed.splitlines() for candidate in exact_lines)
+            if exact_lines
+            else marker.encode() in observed
+        )
         if present:
             return
     current = observed or b""
@@ -119,10 +134,13 @@ def _ensure_fragment_sourced(files: Files, log: InitLog, *, home: str, shell: st
     """Ensure each rc file :func:`source_files` names for ``fragment`` sources it; each failure warns on its own."""
     profile = fragment == AGENTWORKS_PROFILE
     line = f'. "$HOME/{fragment}"' if profile else f". {home}/{fragment}"
+    # Keep the complete managed source statements earlier releases accepted,
+    # including in dotfiles reached through links.
+    exact_lines = (line, f". {home}/{fragment}", f". $HOME/{fragment}", f". ~/{fragment}") if profile else ()
     optional = (f"{home}/.bash_profile", f"{home}/.bash_login") if profile else ()
     for rc in (*source_files(home, shell)[fragment], *optional):
         try:
-            ensure_source_line(files, rc, fragment, line, log, exact=profile, existing_only=rc in optional)
+            ensure_source_line(files, rc, fragment, line, log, exact_lines=exact_lines, existing_only=rc in optional)
         except STEP_FAILURES as error:
             warn_step(log, f"sourcing {fragment} from {rc} failed", error)
 
