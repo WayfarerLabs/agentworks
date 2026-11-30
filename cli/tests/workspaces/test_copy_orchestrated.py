@@ -24,6 +24,7 @@ from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
 from agentworks.workspaces.acls import workspace_acl_commands
+from agentworks.workspaces.guest import archive_tree
 from tests.vm_access_support import install_access_recorder
 from tests.workspaces._lifecycle_support import (
     ConvergingGuest,
@@ -47,7 +48,7 @@ if TYPE_CHECKING:
     from tests.conftest import CapturedOutput
     from tests.vm_access_support import Call
 
-PACK = starts("tar", "czf")
+SOURCE_ARCHIVE = archive_tree("/srv/ws1")
 UNPACK = starts("tar", "xzf")
 
 
@@ -59,7 +60,7 @@ class CopyGuest(Guest):
         self._pack_events = events
 
     def respond(self, request: object) -> Result | None:
-        if PACK(request):
+        if request == SOURCE_ARCHIVE:
             self._pack_events.append("pack")
         if is_occupancy_probe(request):
             return Result(Completed(1))
@@ -109,9 +110,9 @@ def test_copy_cross_vm_runs_two_sequential_boundaries_with_nested_holds(
 ) -> None:
     """Cross-VM copy: TWO boundary bursts in order (source first, then
     dest; one shared site config here, so both bursts name the site's
-    secret), the dest boundary only entered after the pack (the dest VM is
-    resolved mid-command), and BOTH holds open concurrently (the dest span
-    nests inside the source span)."""
+    secret), both entered before the pack, so every prompt precedes the
+    guards, and BOTH holds open concurrently (the dest span nests inside
+    the source span)."""
     config = make_config()
     seed(db)
     _second_vm(db)
@@ -122,8 +123,7 @@ def test_copy_cross_vm_runs_two_sequential_boundaries_with_nested_holds(
     _copy(db, config, vm_name="box2")
 
     assert resolve_counter == [["proxmox-token"], ["proxmox-token"]]
-    assert events.index("hold-enter:box") < events.index("pack")
-    assert events.index("pack") < events.index("hold-enter:box2")
+    assert events.index("hold-enter:box") < events.index("hold-enter:box2") < events.index("pack")
     assert events.index("hold-exit:box2") < events.index("hold-exit:box")
     row = db.get_workspace("ws2")
     assert row is not None and row.vm_name == "box2" and row.template == "copied"
@@ -149,7 +149,7 @@ def test_copy_streams_the_source_tree_into_the_destination_with_nothing_staged(
     fake = _wire_copy(monkeypatch, [])
     archive = b"\x1f\x8b fixture archive \r\n\x00"
     delivered: list[tuple[Path, bytes]] = []
-    source = Command(("tar", "czf", "-", "-C", "/srv/ws1", "."))
+    source = SOURCE_ARCHIVE
 
     def answer(call: Call) -> Result | None:
         request = call.request

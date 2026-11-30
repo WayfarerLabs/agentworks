@@ -108,7 +108,12 @@ class StateConflictError(StateError):
     """Persisted state no longer matches the snapshot an operation prepared.
 
     Callers must not continue with that stale selection after this failure.
+    A command that recorded a new intent before this refusal may set
+    ``restore_intent``, the command words that put back the intent it
+    replaced (:mod:`agentworks.intent_restore`).
     """
+
+    restore_intent: tuple[str, ...] | None = None
 
 
 class MigrationBlockedError(StateError):
@@ -155,13 +160,14 @@ class BusyStateError(StateError):
     contract, solve it once across the whole AgentworksError hierarchy
     rather than special-casing this subtype.
 
-    Covers every state-database busy surface: inspect_schema's
+    Raised at these state-database busy surfaces: inspect_schema's
     classification (the writable path and Database.check_schema), the
     read-only constructor's own connect (used directly by
-    open_completion_database, doctor, and the guide service), and the
-    migration lock. ``BackupError`` remains separately scoped to the
-    backup and restore operation boundary (``_raise_sqlite_error``); this
-    type does not cover it.
+    open_completion_database, doctor, and the guide service), the
+    migration lock, and the write lock ``Database.transaction`` waits for.
+    ``BackupError`` remains separately scoped to the backup and restore
+    operation boundary (``_raise_sqlite_error``); this type does not cover
+    it.
     """
 
     def __init__(self) -> None:

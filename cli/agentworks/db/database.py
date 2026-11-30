@@ -59,6 +59,9 @@ if TYPE_CHECKING:
 DatabaseDriverError = sqlite3.DatabaseError
 """Driver failure type exposed so read-only consumers need no SQLite import."""
 
+_WRITE_LOCK_WAIT_SECONDS = 5.0
+"""How long a writable connection waits for another writer's lock before failing busy."""
+
 
 def _is_read_only_error(error: BaseException) -> bool:
     """Classify SQLite's primary read-only result without leaking the driver."""
@@ -90,6 +93,7 @@ class Database:
         self._read_only = read_only
         self._read_tx_active = False
         self._tx_depth = 0
+        self._snapshot_active = False
         self._use_lock: sqlite3.Connection | None = None
         db_path = (path or _db.DB_PATH).resolve()
         self.path = db_path
@@ -153,7 +157,7 @@ class Database:
             raise BusyStateError()
         writable_connection: sqlite3.Connection | None = None
         try:
-            writable_connection = sqlite3.connect(str(db_path))
+            writable_connection = sqlite3.connect(str(db_path), timeout=_WRITE_LOCK_WAIT_SECONDS)
             self._conn = writable_connection
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA foreign_keys = ON")
@@ -183,13 +187,24 @@ class Database:
     def transaction(self) -> Iterator[None]:
         """Compose transaction-aware operations, committing or rolling back together.
 
-        Nested blocks join the outer transaction. Database write methods defer
-        their standalone commits to the outer transaction.
-        """
-        if self._read_only:
-            from agentworks.errors import StateError
+        The outermost block begins with ``BEGIN IMMEDIATE``, taking the
+        database write lock before the caller's first read, so gather-then-write
+        operations keep one snapshot that no other writer can change underneath
+        them. A block waits up to ``_WRITE_LOCK_WAIT_SECONDS`` for the lock and
+        raises ``BusyStateError`` when that expires. The lock is held until the
+        block ends, so keep remote calls, prompts, and other slow work outside
+        it: every other writer waits on it.
 
+        Nested blocks join the outer transaction. Database write methods defer
+        their standalone commits to the outer transaction. A write transaction
+        cannot open inside ``snapshot()``.
+        """
+        from agentworks.errors import StateError
+
+        if self._read_only:
             raise StateError("a write transaction requires a writable database", entity_kind="database")
+        if self._snapshot_active:
+            raise StateError("a write transaction cannot open inside a read snapshot", entity_kind="database")
         if self._tx_depth > 0:
             self._tx_depth += 1
             try:
@@ -197,14 +212,22 @@ class Database:
             finally:
                 self._tx_depth -= 1
             return
+        from agentworks.db.backup import _is_busy
+        from agentworks.errors import BusyStateError
+
+        self._discard_failed_write()
         self._tx_depth = 1
         try:
             with self._conn:
-                if not self._conn.in_transaction:
-                    # A connection context controls commit and rollback but does not
-                    # start a transaction. Begin before the caller's first read so
-                    # gather-then-write operations retain one SQLite snapshot.
-                    self._conn.execute("BEGIN")
+                # A connection context controls commit and rollback but does
+                # not start a transaction. Only this statement waits for the
+                # lock: in WAL mode the commit needs no further lock.
+                try:
+                    self._conn.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as error:
+                    if _is_busy(error):
+                        raise BusyStateError() from error
+                    raise
                 yield
         finally:
             self._tx_depth = 0
@@ -234,15 +257,52 @@ class Database:
 
     @contextmanager
     def snapshot(self) -> Iterator[None]:
-        """Hold one read snapshot on either writable or read-only facades.
+        """Hold one read-only snapshot on either writable or read-only facades.
 
-        Writable command-owned databases use the composable transaction
-        boundary; completion and path-owned read-only facades use the strict
-        read transaction. Callers need not inspect private connection mode.
+        Read-only facades use the strict read transaction. A writable facade
+        begins a deferred transaction, fixed at its first read, so a snapshot
+        neither waits for nor blocks writers, and sets SQLite's ``query_only``
+        for the block, so any write inside it fails. Nested snapshots join the
+        outer one, and a snapshot inside ``transaction()`` reads that
+        transaction's view, still read-only. Callers need not inspect private
+        connection mode.
         """
-        context = self.read_transaction() if self._read_only else self.transaction()
-        with context:
+        if self._read_only:
+            with self.read_transaction():
+                yield
+            return
+        if self._snapshot_active:
             yield
+            return
+        owns_transaction = self._tx_depth == 0
+        if owns_transaction:
+            self._discard_failed_write()
+        self._snapshot_active = True
+        try:
+            self._conn.execute("PRAGMA query_only = ON")
+            if owns_transaction:
+                self._conn.execute("BEGIN")
+            try:
+                yield
+            finally:
+                if owns_transaction:
+                    self._conn.rollback()
+        finally:
+            self._snapshot_active = False
+            self._conn.execute("PRAGMA query_only = OFF")
+
+    def _discard_failed_write(self) -> None:
+        """Roll back what a standalone write that raised left uncommitted.
+
+        Outside ``transaction()`` and ``snapshot()`` every write method commits
+        before it returns, so the driver's implicit transaction is open there
+        only when a write raised first. Its changes never committed, and a
+        write that failed after taking the database lock still holds it.
+        Adopting it would make the next block skip ``BEGIN IMMEDIATE`` or, for a
+        snapshot, never end its read view.
+        """
+        if self._conn.in_transaction:
+            self._conn.rollback()
 
     def _commit_unless_in_tx(self) -> None:
         """Commit pending changes unless inside an explicit transaction()."""
@@ -490,7 +550,7 @@ class Database:
         self._require_target_match(result, "session", name)
 
     def set_console_desired_runtime_state(self, name: str, state: DesiredRuntimeState) -> None:
-        """Write a console selected by the manager under its family guard."""
+        """Write a console selected by the manager under the console's lock."""
         target = _runtime_state(state, "console")
         result = self._conn.execute(
             "UPDATE consoles SET updated_at = CASE WHEN desired_runtime_state IS ? THEN updated_at "
@@ -768,14 +828,6 @@ class Database:
                 "WHERE agent_name = ? AND workspace_name = ? AND grant_type = ? AND session_name IS NULL",
                 (agent_name, workspace_name, grant_type),
             )
-        self._commit_unless_in_tx()
-
-    def delete_explicit_grants(self, agent_name: str) -> None:
-        """Remove all explicit grants for an agent."""
-        self._conn.execute(
-            "DELETE FROM agent_workspace_grants WHERE agent_name = ? AND grant_type = 'explicit'",
-            (agent_name,),
-        )
         self._commit_unless_in_tx()
 
     def has_any_grant(self, agent_name: str, workspace_name: str) -> bool:
@@ -1455,13 +1507,12 @@ class Database:
         tuple[DesiredOverlayRecord, ...],
         tuple[AppliedStateSlice, ...],
     ]:
-        """Read the currently exported VM backup rows in one transaction.
+        """Read the currently exported VM backup rows in one snapshot.
 
         Returns (vm, agents, workspaces, sessions, events,
         grants_by_agent, desired_overlays, applied_slices).
         """
-        self._conn.execute("BEGIN")
-        try:
+        with self.snapshot():
             vm = self.get_vm(vm_name)
             agents = self.list_agents(vm_name=vm_name)
             workspaces = self.list_workspaces(vm_name=vm_name)
@@ -1485,8 +1536,6 @@ class Database:
                     for record in self.instance_state.get_applied_slices("session", session.name)
                 ),
             )
-        finally:
-            self._conn.execute("COMMIT")
         return (
             vm,
             agents,

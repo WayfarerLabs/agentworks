@@ -17,6 +17,7 @@ from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
 from agentworks.workspaces.backends.vm import default_workspace_path
+from agentworks.workspaces.guest import archive_tree
 from tests.workspaces._lifecycle_support import (
     FailingGuest,
     Guest,
@@ -63,7 +64,7 @@ def test_a_failed_repair_step_warns_with_the_guests_stderr_and_repair_keeps_a_lo
     captured_output: CapturedOutput,  # noqa: ANN001
 ) -> None:
     _ready(db, monkeypatch)
-    guest = FailingGuest({("which", "setfacl"): "", ("apt-get", "install"): "E: fixture apt failure"})
+    guest = FailingGuest({("which", "setfacl"): "", ("apt-get",): "E: fixture apt failure"})
     recorder = route(monkeypatch, guest)
 
     workspace_manager.repair_workspace(db, make_config(), "ws1", interaction=TtyInteractionPolicy.REFUSE)
@@ -132,11 +133,15 @@ def test_a_copy_that_fails_outside_a_request_names_the_log_of_the_side_that_fail
     _ready(db, monkeypatch)
     guest = FailingGuest()
     recorder = route(monkeypatch, guest)
-    failing = "czf" if side == "source" else "xzf"
+
+    def failing(request: object) -> bool:
+        if side == "source":
+            return request == archive_tree("/srv/ws1")
+        return isinstance(request, Command) and "xzf" in request.argv
 
     def answer(call: Call) -> Result | None:
         request = call.request
-        if isinstance(request, Command) and failing in request.argv:
+        if failing(request):
             raise OSError(5, "Input/output error")
         return guest.answer(call)
 
@@ -163,7 +168,7 @@ def test_a_source_read_that_does_not_complete_names_its_log(
 
     def answer(call: Call) -> Result | None:
         request = call.request
-        if isinstance(request, Command) and "czf" in request.argv:
+        if request == archive_tree("/srv/ws1"):
             raise lost
         return guest.answer(call)
 
