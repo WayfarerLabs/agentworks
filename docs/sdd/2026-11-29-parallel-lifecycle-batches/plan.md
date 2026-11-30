@@ -288,10 +288,10 @@ evidence identifies the actual artifact.
 
 ## Phase 4: handoff and closeout
 
-- [ ] After the parent's pending report and authorized declaration-fencing correction, update the
-      dependent agent branch to that corrected base and revalidate affected work before its final
-      merge-intent handoff. Current agent gates remain evidence of their exact tested head, not of a
-      future stack that has not been built.
+- [ ] Revalidate the dependent agent branch after adopting corrected parent `6414364b0` before its
+      final merge-intent handoff. The historical parent report is received; current independent
+      acceptance still needs a fresh ready event. Prior agent gates describe their original tested
+      head, not this new stack.
 - [ ] Critically read each published review and independent integration report; batch authorized
       fixes only after the wait/report gate, preserving scope.
 - [ ] Re-run the bound private lanes and exact-head validation after each changed handoff, and
