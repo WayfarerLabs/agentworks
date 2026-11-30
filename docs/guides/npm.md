@@ -52,6 +52,10 @@ The npm prefix is `~/.local` in the target user's home. Packages install under
 executable directory to the user's managed shell profile before custom install commands run.
 Sessions inherit the same PATH.
 
+The managed profile applies once per shell process. After reinitialization, start a new login shell
+to load changed PATH or identity settings; re-sourcing the profile in an initialized shell does not
+reload them.
+
 The stable prefix is independent of Node's installation directory. Changing Node does not move the
 packages; packages with native extensions may still need reinstallation for the new runtime.
 
@@ -80,9 +84,9 @@ custom user install commands in that order. Both package installers finish their
 custom commands start, and their managed executable paths are available to those commands on the
 first initialization.
 
-Agent dotfiles now run before custom user install commands, matching admin setup. Provision tools
-needed by a dotfiles installer through apt or system install commands, or make that installer
-self-contained; it cannot rely on a later custom user command to supply them on a fresh account.
+Provision tools needed by a dotfiles installer through apt or system install commands, or make that
+installer self-contained; it cannot rely on a later custom user command to supply them on a fresh
+account.
 
 Mise is optional at VM scope. Set `mise_enabled: false` on the VM template to skip its repository,
 system package, per-user setup, activation, and managed shim PATH. This does not disable npm or

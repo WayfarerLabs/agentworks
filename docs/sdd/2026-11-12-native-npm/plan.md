@@ -102,11 +102,11 @@ paragraph; it was fixed before the round handoff.
 
 ## PR feedback round 2 (2026-11-29)
 
-The operator resumed the effort and explicitly requested careful integration with current main.
-The prior ready handoff was `77bc66b43`; refreshed main is `782cdd79d`. The PR returned to draft
-before integration. This round retains main's account-bound execution requests, installer PATH
-publication, locking, interpolation, and initialization behavior while porting npm and the
-independent VM-level mise flag onto those APIs.
+The operator resumed the effort and explicitly requested careful integration with current main. The
+prior ready handoff was `77bc66b43`; refreshed main is `782cdd79d`. The PR returned to draft before
+integration. This round retains main's account-bound execution requests, installer PATH publication,
+locking, interpolation, and initialization behavior while porting npm and the independent VM-level
+mise flag onto those APIs.
 
 - [ ] Integrate current main and adapt the npm runner, both user initialization flows, and their
       behavioral tests without restoring the retired transport interface.
@@ -116,12 +116,12 @@ independent VM-level mise flag onto those APIs.
       PR-level review before a new ready handoff.
 
 The independent tester's report published on 2026-11-14 recommends merging `77bc66b43` as-is. It
-reports all twelve local gate families passing, 13,424 non-integration passes with 61 skips, verified
-packaging, and a Linux aarch64 workstation driving remote Lima on Debian 13. The campaign covered
-admin/agent packages, release-age and engine policies, toggle combinations, reinitialization and
-repair, shell PATH behavior, a managed session, reboot, and scoped cleanup. Its first npm-enabled
-admin initialization was reinit after explicit runtime staging, not initial VM-create bootstrap.
-Other workstation/backend combinations and authenticated model use were not established. This
-evidence belongs to the pre-integration runtime and does not validate the upcoming combined head.
-The full qualifications and preserved observer/proxy/setup failures remain in
+reports all twelve local gate families passing, 13,424 non-integration passes with 61 skips,
+verified packaging, and a Linux aarch64 workstation driving remote Lima on Debian 13. The campaign
+covered admin/agent packages, release-age and engine policies, toggle combinations, reinitialization
+and repair, shell PATH behavior, a managed session, reboot, and scoped cleanup. Its first
+npm-enabled admin initialization was reinit after explicit runtime staging, not initial VM-create
+bootstrap. Other workstation/backend combinations and authenticated model use were not established.
+This evidence belongs to the pre-integration runtime and does not validate the upcoming combined
+head. The full qualifications and preserved observer/proxy/setup failures remain in
 [the published report](https://github.com/WayfarerLabs/agentworks/pull/902#issuecomment-6868394831).

@@ -10,11 +10,13 @@ package age filtering applies to the registry install path.
 
 ## Execution
 
-A shared native npm runner operates through the target user's existing transport and login shell. It
-installs into a stable directory under that user's home, without sudo, using npm's native minimum
-release age and strict engine checks. Unsupported npm versions fail closed before any package
-install. Errors use the existing nonfatal initialization warning convention and never retry without
-the age filter.
+A shared native npm runner operates through the target user's account-bound `VMAccess` and typed
+`Command` requests that invoke the login shell. It installs into a stable directory under that
+user's home, without sudo, using npm's native minimum release age and strict engine checks.
+Unsupported npm versions fail closed before any package install. Errors use the existing nonfatal
+initialization warning convention and never retry without the age filter. The runner consumes byte
+streams through the current execution result API and uses the shared initialization log and failure
+policy; trust, account, and VM-readiness failures retain their existing fatal boundaries.
 
 Runtime provisioning remains explicit through existing apt or system install mechanisms, as selected
 by the operator. npm does not invoke mise or bootstrap its runtime automatically. The npm version
@@ -26,9 +28,12 @@ to enforce.
 ## Ordering and profiles
 
 Both user flows run dotfiles setup, mise setup, npm setup, and then custom user install commands.
-Managed PATH state makes the installed tools available before the custom commands run and preserves
-those additions in the final profile. Dotfiles and source-line repair remain in the established
-lifecycle.
+The managed profile publishes package paths and custom-command path declarations early, with
+custom-command paths retaining their established precedence. Failed custom-command paths leave the
+final profile. Shared `Files` operations preserve metadata and refuse unsafe file targets;
+source-line repair remains in the established lifecycle. Profile application is guarded per shell
+process so historical source statements and chained startup files do not duplicate managed PATH
+entries. Changed managed settings take effect in a new login shell.
 
 Mise becomes optional at VM scope through `mise_enabled`, default true. Disabling it skips its apt
 repository, package, admin setup, and agent setup, without uninstalling existing software.

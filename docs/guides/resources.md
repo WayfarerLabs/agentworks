@@ -648,11 +648,11 @@ assumes no particular runtime, and a session runs whatever integration its templ
 ## Install-command reruns and optional checks
 
 Prefer a VM template's `apt`, `apt_packages`, or `snap` fields for system software and
-`mise_packages` for user tools. Use an install-command only when those package paths do not fit. Its
-`command` must be one logical shell invocation written as a single-line YAML scalar, either plain or
-quoted. Prefer one maintained package-manager or vendor entry point. Embedded scripts, block
-scalars, here-documents, multi-step installers, state machines, signature pipelines, and cleanup
-routines do not belong in an install-command manifest.
+`mise_packages` or `npm_packages` for user tools. Use an install-command only when those package
+paths do not fit. Its `command` must be one logical shell invocation written as a single-line YAML
+scalar, either plain or quoted. Prefer one maintained package-manager or vendor entry point.
+Embedded scripts, block scalars, here-documents, multi-step installers, state machines, signature
+pipelines, and cleanup routines do not belong in an install-command manifest.
 
 Agentworks runs install commands during init and may run them again during every reinit. Each
 invocation must therefore be repeat-safe itself or declare `test_exec`, `test_file`, or `test_dir`
@@ -662,8 +662,8 @@ all must pass before Agentworks skips the command. With no checks, the command a
 A `system-install-command` is VM-wide in scope, but Agentworks executes it as the VM admin user, not
 root. The command must explicitly use `sudo` for each step that needs root privileges. A
 `user-install-command` runs as the admin or agent user whose template selects it and should not
-assume elevation. For either account it runs after that account's dotfiles sync and mise install,
-with mise's shims on its `PATH`.
+assume elevation. For either account it runs after that account's dotfiles sync and enabled mise and
+npm installations, with their managed executable paths on `PATH`.
 
 An install-command's `path` entries persist in the target user's managed `~/.agentworks-profile.sh`.
 User install commands contribute to the selected admin or agent user's profile; system install
@@ -680,6 +680,10 @@ precedence over them. A leading `~` resolves to the target user's home. A user i
 login shell therefore already has every declared directory on `PATH`, its own included. System
 install commands run earlier, before the admin's profile is written: on a first create they see none
 of it, and on reinit they see the previous one.
+
+Enabled npm declarations also add `~/.local/bin` before the user install commands run. The managed
+profile applies once per shell process; start a new login shell after reinitialization to load
+changed PATH or identity settings.
 
 `test_exec` resolves a command on `PATH` in the target user's login shell. `test_file` and
 `test_dir` check for an existing path; a leading `~` resolves to the target user's home. Declare a
