@@ -65,7 +65,9 @@ cycles do not consume published-round budget. Do not self-merge.
       checkpoint handoff and `review-requested` (2026-11-30, 00:08:35 UTC). Hosted checks, including
       Windows, passed. This checkpoint does not claim complete batch implementation or live
       validation.
-- [ ] Absorb authorized published design feedback through the checkpoint review process.
+- [x] Inspect checkpoint feedback after the required one-hour window (2026-11-30, 01:10 UTC). No
+      published comments or reviews had arrived; no published fix round was consumed. This is not an
+      implementation approval or a waiver of the later independent validation.
 - [x] Revalidate against merged native-lock simplification at `782cdd79d`, preserving public
       builders, full-mode rechecks, owner-thread release, spelled paths and covered-workspace
       membership behavior without restoring removed grant entities or guest walks (2026-11-29).
@@ -75,23 +77,30 @@ concrete architecture that delivers the full operator surface.
 
 ## Phase 2: complete session lifecycle batches
 
-- [ ] Implement multi-name start/stop/restart alongside the existing bulk filters, with one
-      planned-set consent and preserved per-target policy/modifiers.
+- [x] Implement multi-name start/stop/restart alongside the existing bulk filters, with one
+      planned-set consent and preserved per-target policy/modifiers (`b5311eb03`, 2026-11-30).
 - [x] Implement the caller-owned GCP power wait, shared safe classification and permanent timeout
       documentation at `6737384b3`, preserving the other hard-wall consumers and no-compensation
       behavior; 416 focused tests pass after removing six redundant cases (2026-11-29). Live GCP
       validation remains part of the later handoff gate.
-- [ ] Replace the explicit lifecycle family-union lifetime with target ownership, preserving
-      separate VM/console reconciliation behavior and its tests.
-- [ ] Integrate independent start/restart execution and harness-state persistence with the shared
-      interaction and admission contracts.
-- [ ] Integrate dedicated teardown with the one job budget, preserving immutable authority,
-      caller-side receipts/CAS, legacy ordering and bulk admin access.
-- [ ] Prove runtime replacement, off-parent, uncertain transport, common-setup abort, attempt-all
-      execution after target failure and interruption/reporting boundaries without unsafe retries.
-- [ ] Remove replaced serial batch branches and all unconsumed transition code.
-- [ ] Update completions, CLI/service names, guides and permanent architecture in the same change
-      that makes each statement true.
+- [x] Replace the explicit lifecycle family-union lifetime with target ownership, preserving
+      separate VM/console reconciliation behavior and its tests (`299f77542`, 2026-11-30).
+- [x] Integrate independent start/restart execution and harness-state persistence with the shared
+      interaction and admission contracts, including coordinator-admitted target-only value
+      projections (`299f77542`, 2026-11-30).
+- [x] Integrate dedicated teardown with the one job budget, preserving immutable authority,
+      caller-side receipts/CAS, serial legacy ordering and bulk admin access (`6ead42473` and
+      `b04ce125e`, 2026-11-30).
+- [x] Add behavioral coverage for runtime replacement, off-parent, uncertain transport, common-setup
+      abort, attempt-all execution after target failure and interruption/reporting boundaries
+      without native retries. Component runs include 231 owned runtime tests, 356 focused
+      CLI/adapter tests, 44 integrated direct-adapter tests and 38 final core tests (2026-11-30).
+      These runs are not full-suite or live validation.
+- [x] Remove the replaced bulk family branch, obsolete dedicated executor and unused plural
+      restart-consent branch; preserve ordinary single-name and reconciliation paths (`6ead42473`
+      and `8311c73b8`, 2026-11-30).
+- [x] Update completions, CLI/service names, guides and permanent architecture alongside their
+      implementation (`88f5426aa`, `299f77542` and `cfff93cdb`, 2026-11-30).
 - [ ] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
       checks and separate Linux/Windows real-backend validation.
 - [ ] Through the normal independent handoff, compare the preserved base and candidate with basic
