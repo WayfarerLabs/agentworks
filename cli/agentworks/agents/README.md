@@ -29,6 +29,12 @@ once before dispatch. Any common failure prevents worker dispatch; accepted
 intent and completed VM starts are not rolled back. Busy targets are blocked
 branches rather than common failures.
 
+Batch setup graphs and source-free input validation precede consent and intent
+acceptance. After acceptance only the permitted agent declaration evidence is
+updated; ancestor snapshots are not refreshed from unconfirmed state. Ordinary
+one-agent execution retains its earlier acceptance boundary, so even a later
+setup-input refusal leaves its accepted intent available for recovery.
+
 The existing bounded dispatcher schedules nonconflicting native requests and
 attempts later branches after a target fails. A worker receives detached target
 evidence and only its own cached name/value projection. It opens and closes its
@@ -43,6 +49,8 @@ creating an uncovered workspace group.
 Each target owns its operation log, installs redactions before setup can write
 bytes and reports the actual opened path even on a partial failure. Immutable
 outcomes retain sanitized diagnostics, not raw exceptions or secret values.
+Later coordinator/reporting errors are separate invocation failures; they do not
+rewrite a target outcome already frozen under its native authority.
 Caller progress uses the shared, joined preparation reporter; execution uses
 the existing cancellation/pump/drain lifecycle. All admitted workers drain
 before projections, common resolver values and active holds are released.

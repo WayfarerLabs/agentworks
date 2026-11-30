@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
@@ -21,7 +22,7 @@ from agentworks.recheck import (
     require_vm_unchanged,
 )
 
-from ._common import _require_vm
+from ._common import _require_vm, agent_scope
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -110,11 +111,15 @@ def prepare_candidate(
     if agent is None:
         raise NotFoundError(f"agent '{name}' not found", entity_kind="agent", entity_name=name)
     vm = _require_vm(db, agent.vm_name)
-    saved = declaration(db, name)
+    # Bind acceptance to the exact row and overlay used below. Re-reading
+    # the row here could authorize a newer binding while preparing the old
+    # row's template. A concurrent change instead fails the held comparison.
+    stored = db.instance_state.get_desired_overlay("agent", name)
+    saved = (agent.template, stored)
     parsed = None if spec is None else parse_instance_spec("agent", "{}" if spec == "" else spec)
     binding = agent.template if update_template is None else update_template
     base = resolve_template_with_provenance(registry, binding).value.harness_integrations
-    original = db.instance_state.get_desired_overlay("agent", name) if parsed is None else None
+    original = stored if parsed is None else None
     candidate = parsed
     if original is not None:
         candidate = cast("InstanceOverlay[BaseModel]", decode_stored_overlay(original, legacy_user_base=base))
@@ -179,19 +184,15 @@ def accept_candidate(db: Database, candidate: ReinitCandidate) -> tuple[ReinitCa
         return replace(candidate, agent=current, declaration=declaration(db, agent.name)), outcome
 
 
-def prepare_setup(
-    db: Database, config: Config, candidate: ReinitCandidate, *, vm_node: LiveVMNode | None = None
-) -> ReinitSetup:
+def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> ReinitSetup:
     """Build this flow's local graph and source-free required-name footprint."""
     from agentworks.agents.nodes import agent_template_node, live_agent_node
-    from agentworks.capabilities.base import OperationScope, ScopeLevel
-    from agentworks.db import SYSTEM_SLUG_KEY
     from agentworks.harness_setup.lifecycle import prepare_agent_setup
     from agentworks.orchestration.walk import walk
     from agentworks.vms.nodes import live_vm_node
 
     agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
-    node = live_vm_node(db, config, registry, vm) if vm_node is None else vm_node
+    node = live_vm_node(db, config, registry, vm)
     template = agent_template_node(registry, candidate.template)
     nodes = walk(live_agent_node(agent, node), template)
     inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
@@ -201,12 +202,7 @@ def prepare_setup(
         node,
         template,
         nodes,
-        OperationScope(
-            level=ScopeLevel.AGENT,
-            system_slug=db.get_setting(SYSTEM_SLUG_KEY) or None,
-            vm=agent.vm_name,
-            agent=agent.name,
-        ),
+        agent_scope(db, agent.vm_name, agent.name),
         layer_inputs(db, vm, agent=agent),
         inputs,
         names,
@@ -317,10 +313,11 @@ def execute_setup(
                 checkpoint_conversion(db, candidate.original_overlay, candidate.candidate_overlay.payload)
                 converted = db.instance_state.get_desired_overlay("agent", name)
     except KeyboardInterrupt:
-        output.warn(
-            f"Cancelling agent reinit '{name}'. The agent may be in a partial state. "
-            f"Re-run 'agent reinit {name}' to retry. Operation log: {log.display_path}"
-        )
+        with suppress(BaseException):
+            output.warn(
+                f"Cancelling agent reinit '{name}'. The agent may be in a partial state. "
+                f"Re-run 'agent reinit {name}' to retry. Operation log: {log.display_path}"
+            )
         raise
     except AgentworksError as error:
         if error.entity_kind is None and error.entity_name is None:
