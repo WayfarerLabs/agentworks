@@ -4,6 +4,11 @@ Direct-agent-user SSH, as opposed to the admin+sudo detour: the
 agent's own ``authorized_keys`` accepts the operator's key (see
 ``agents/initializer.py``). Both commands reach the VM through
 ``agentworks.execution``.
+
+After gate and secret preparation, both commands compare the original VM and
+agent incarnation snapshots before any access probe or command dispatch. This
+is a preparation-end guard, not a retained account lock or an atomic guarantee
+against changes after that check.
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ from agentworks.execution.access import Admin, Agent, stream_to_operator
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.requests import Command, LoginShell, Script, Shell, shell_command_line
 from agentworks.execution.results import Completed, Unknown, UnknownReason
+from agentworks.recheck import agent_fields, require_unchanged, require_vm_unchanged
 from agentworks.vms.manager import gated_vm_boundary
 
 from ._common import (
@@ -151,7 +157,10 @@ def shell_agent(
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name
 
-        # The body runs on the row the gate admitted.
+        # Compare the original preparation snapshots before using the gate's
+        # refreshed row. This guard adds no retained account lock to access.
+        require_vm_unchanged(db, vm)
+        require_unchanged("agent", name, agent_fields(agent), agent_fields(db.get_agent(name)))
         vm = vm_node.row
 
         ctx = ResourceContext(
@@ -255,7 +264,10 @@ def exec_agent(
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name
 
-        # The body runs on the row the gate admitted.
+        # Compare the original preparation snapshots before using the gate's
+        # refreshed row. This guard adds no retained account lock to access.
+        require_vm_unchanged(db, vm)
+        require_unchanged("agent", name, agent_fields(agent), agent_fields(db.get_agent(name)))
         vm = vm_node.row
 
         ctx = ResourceContext(

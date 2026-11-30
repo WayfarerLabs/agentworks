@@ -742,8 +742,8 @@ class Database:
         grant_all: bool = False,
     ) -> AgentRow:
         self._conn.execute(
-            "INSERT INTO agents (name, vm_name, linux_user, template, grant_all) VALUES (?, ?, ?, ?, ?)",
-            (name, vm_name, linux_user, template, int(grant_all)),
+            "INSERT INTO agents (name, agent_uuid, vm_name, linux_user, template, grant_all) VALUES (?, ?, ?, ?, ?, ?)",
+            (name, str(uuid4()), vm_name, linux_user, template, int(grant_all)),
         )
         self._commit_unless_in_tx()
         result = self.get_agent(name)
