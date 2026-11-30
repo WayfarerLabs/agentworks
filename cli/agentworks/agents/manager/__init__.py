@@ -23,6 +23,7 @@ delete_agent``) so the patch reaches them too.
 
 from __future__ import annotations
 
+from ._batch import reinit_agents
 from ._common import (
     AGENT_PREFIX,
     MAX_AGENT_NAME_LENGTH,
@@ -75,6 +76,7 @@ __all__ = [
     "exec_agent",
     "list_agents",
     "reinit_agent",
+    "reinit_agents",
     "render_agent_description",
     "render_agent_listing",
     "shell_agent",

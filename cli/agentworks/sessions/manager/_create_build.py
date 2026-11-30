@@ -274,8 +274,7 @@ def _build_session_graph(
     # agent-template's recipe too, before any transport work (Phase 7, LLD b).
     # The --new-agent gate is BLOCKING 2: without it a disabled plugin's
     # user-install-command (or an inherited disabled agent-template) would run
-    # ungated on the ephemeral-agent realize path. Drift guard:
-    # tests/agents/test_recipe_gate_drift.py.
+    # ungated on the ephemeral-agent realize path.
     ensure_recipe_enabled(registry, "session-template", template.name)
     if new_agent:
         assert agent_tmpl is not None  # set on the new_agent branch above

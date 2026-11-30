@@ -91,11 +91,8 @@ def realize_agent(
     workspaces after the row is inserted, so it can reach one created after
     the caller built its set, which the set does not name.
     """
-    # DRIFT GUARD (Phase 7, recipe use-gate): this choreography is itself never
-    # gated; the recipe gate (``ensure_recipe_enabled``) lives at each COMMAND
-    # ENTRY that reaches it (agent create, session create --new-agent). If you
-    # add a NEW caller of ``realize_agent``, add its command-entry gate and
-    # update tests/agents/test_recipe_gate_drift.py's enumerated caller set.
+    # The recipe gate belongs at each command entry (agent create, session
+    # create --new-agent), before this choreography can perform guest work.
     from agentworks.agents.initializer import create_agent_on_vm, create_new_agent_user, delete_agent_on_vm
     from agentworks.agents.manager import derive_linux_user
     from agentworks.execution.oplog import OperationLogFile

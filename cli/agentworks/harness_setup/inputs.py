@@ -66,9 +66,10 @@ class SetupInputs:
             label=self.target.label,
         )
 
-    def register(self, resolver: Resolver, registry: Registry) -> None:
-        """Join the operation's eager resolution before mutation or log creation."""
+    def secret_names(self, registry: Registry) -> tuple[str, ...]:
+        """Validate authored setup inputs and collect their source-free footprint."""
         from agentworks.capabilities.harness_integration.activations import activation_references, validate_activations
+        from agentworks.secrets.orchestration import compute_needed_secrets
 
         source = (self.kind, self.name)
         validate_activations(self.activations, facet=self.facet, source=source, provenance={})
@@ -79,10 +80,16 @@ class SetupInputs:
                 harness_integration_for(name).require_setup_implementation(
                     facet, owner_kind=self.kind, owner_name=self.name
                 )
-        resolver.register_targets([self.environment_target])
+        names = [decl.name for decl in compute_needed_secrets([self.environment_target], registry)]
         for reference in activation_references(self.activations, facet=self.facet, source=source, provenance={}):
             if reference.kind == "secret":
-                resolver.register_name(reference.name)
+                names.append(reference.name)
+        return tuple(dict.fromkeys(names))
+
+    def register(self, resolver: Resolver, registry: Registry) -> None:
+        """Join the operation's eager resolution before mutation or log creation."""
+        for name in self.secret_names(registry):
+            resolver.register_name(name)
 
     def environment(self, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
         """Render setup's authored winners and supply its complete managed identity."""
