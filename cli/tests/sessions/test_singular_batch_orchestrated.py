@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from agentworks.db import PID_STOPPED, ProvisioningStatus, SessionMode, SessionStatus, VMStatus
+from agentworks.db import PID_STOPPED, DesiredRuntimeState, ProvisioningStatus, SessionMode, SessionStatus, VMStatus
 from agentworks.errors import NotFoundError, StateError
 from agentworks.execution.errors import ExecutionIncomplete, TrustMismatch, TrustMissing, VMNotReady
 from agentworks.execution.results import NotDeliveredReason, Result, Unknown, UnknownReason
@@ -21,6 +21,7 @@ from agentworks.vms import manager as vm_manager
 from agentworks.vms.applied_state import VMSSHIdentityPolicyError
 from tests._runtime_probes import framed_runtime_result
 from tests.conftest import _FakeResult, seed_vm_trust, stub_vm_ssh_identity
+from tests.runtime_state.runtime_support import runtime as runtime
 from tests.vm_access_support import AccessRecorder, Call, command_line, is_command_check, route_vm_access_to_guest
 
 if TYPE_CHECKING:
@@ -255,8 +256,12 @@ def test_stop_all_accepts_absent_matches_without_runtime_activation(
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda *a: VMStatus.RUNNING)
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda *a: pytest.fail("stop activated VM"))
     monkeypatch.setattr(ProxmoxPlatform, "vm_active", lambda *a, **k: pytest.fail("stop opened active hold"))
-    monkeypatch.setattr(session_manager, "check_session_status", lambda *a, **k: SessionStatus.STOPPED)
-    session_manager.stop_all_sessions(db, make_config(), interaction=TtyInteractionPolicy.REFUSE)
+    monkeypatch.setattr(
+        session_manager,
+        "observe_session_statuses",
+        lambda rows, **kwargs: {row.name: SessionStatus.STOPPED for row in rows},
+    )
+    session_manager.stop_all_sessions(db, make_config(), yes=True, interaction=TtyInteractionPolicy.REFUSE)
     assert resolve_counter == [["proxmox-token"]]
     assert all(db.get_session(name).desired_runtime_state is DesiredRuntimeState.STOPPED for name in ("s-a", "s-b"))
 
@@ -270,7 +275,7 @@ def test_stop_all_off_parents_never_start_or_open_holds(db, make_config, resolve
     events: list[str] = []
     _stop_the_vms(monkeypatch, events)
     _record_holds(monkeypatch, events)
-    session_manager.stop_all_sessions(db, make_config(), interaction=TtyInteractionPolicy.REFUSE)
+    session_manager.stop_all_sessions(db, make_config(), yes=True, interaction=TtyInteractionPolicy.REFUSE)
     assert all(event.startswith("status:") for event in events)
     assert resolve_counter == [["proxmox-token"]]
     assert all(
@@ -283,7 +288,6 @@ def test_batch_empty_vm_set_is_a_complete_noop(
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
     monkeypatch: pytest.MonkeyPatch,
-    captured_output,  # noqa: ANN001
 ) -> None:
     """An empty VM set costs zero registry builds, zero resolver work,
     and zero gate activity (the imperative lazy-bind property)."""
@@ -293,11 +297,11 @@ def test_batch_empty_vm_set_is_a_complete_noop(
         raise AssertionError("build_registry must not run for an empty VM set")
 
     monkeypatch.setattr(bootstrap, "build_registry", _boom)
+    monkeypatch.setattr("agentworks.output.confirm", lambda *args, **kwargs: pytest.fail("empty selection prompted"))
 
     session_manager.stop_all_sessions(db, make_config(), interaction=TtyInteractionPolicy.REFUSE)
 
     assert resolve_counter == []
-    assert any("No running sessions to stop" in m for m in captured_output.info)
 
 
 @pytest.mark.parametrize("operation_name", ["start_all_sessions", "restart_all_sessions"])
@@ -307,10 +311,7 @@ def test_batch_launch_delegates_all_selected_matches(db, make_config, monkeypatc
         _seed_session(db, name, "ws-box")
     selected: list[str] = []
     monkeypatch.setattr(
-        session_manager, "observe_session_statuses", lambda rows, **k: {row.name: SessionStatus.STOPPED for row in rows}
-    )
-    monkeypatch.setattr(
-        "agentworks.runtime_state.run_session_batch",
+        "agentworks.runtime_state._session_batch.run_parallel_session_batch",
         lambda db_, config, rows, **k: selected.extend(row.name for row in rows),
     )
     getattr(session_manager, operation_name)(db, make_config(), interaction=TtyInteractionPolicy.REFUSE)
@@ -325,13 +326,21 @@ def _stub_batch_restart(
     _seed_vm(db, "box", "100.64.0.9")
     for name in statuses:
         _seed_session(db, name, "ws-box")
+        session = db.get_session(name)
+        assert session is not None
+        db.set_session_desired_runtime_state(
+            name, DesiredRuntimeState.STOPPED, expected_session_uuid=session.session_uuid
+        )
     launched: list[tuple[str, bool | None]] = []
     monkeypatch.setattr(session_manager, "observe_session_statuses", lambda selected, **kwargs: statuses)
 
-    def run_batch(db_, config, rows, *, running_restart_authorized, **kwargs):
-        launched.extend((row.name, row.name in running_restart_authorized) for row in rows)
+    from agentworks.runtime_state._session_batch_models import SessionBatchResult
 
-    monkeypatch.setattr("agentworks.runtime_state.run_session_batch", run_batch)
+    def execute(target, **kwargs):
+        launched.append((target.name, target.running_authorized))
+        return SessionBatchResult(target.name, "success")
+
+    monkeypatch.setattr("agentworks.runtime_state._session_batch_start.execute_start", execute)
     return launched
 
 
@@ -339,6 +348,7 @@ def test_batch_restart_confirms_once_and_authorizes_only_observed_running_names(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
+    runtime,
 ) -> None:
     launched = _stub_batch_restart(
         db,
@@ -346,10 +356,14 @@ def test_batch_restart_confirms_once_and_authorizes_only_observed_running_names(
         {"running": SessionStatus.RUNNING, "stopped": SessionStatus.STOPPED},
     )
     confirmations: list[None] = []
-    monkeypatch.setattr(
-        "agentworks.sessions.manager._lifecycle.output.confirm",
-        lambda *_args, **_kwargs: confirmations.append(None) is None,
-    )
+
+    def confirm(*args, **kwargs):
+        assert launched == []
+        assert all(row.desired_runtime_state is DesiredRuntimeState.STOPPED for row in db.list_sessions())
+        confirmations.append(None)
+        return True
+
+    monkeypatch.setattr("agentworks.output.confirm", confirm)
 
     session_manager.restart_all_sessions(
         db,
@@ -359,6 +373,7 @@ def test_batch_restart_confirms_once_and_authorizes_only_observed_running_names(
 
     assert len(confirmations) == 1
     assert launched == [("running", True), ("stopped", False)]
+    assert all(row.desired_runtime_state is DesiredRuntimeState.RUNNING for row in db.list_sessions())
 
 
 def test_batch_restart_refuses_a_recreated_session_before_preparation(
@@ -417,6 +432,7 @@ def test_batch_restart_noninteractive_refusal_precedes_every_launch(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
+    runtime,
 ) -> None:
     launched = _stub_batch_restart(db, monkeypatch, {"running": SessionStatus.RUNNING})
     monkeypatch.setattr(
@@ -433,12 +449,15 @@ def test_batch_restart_noninteractive_refusal_precedes_every_launch(
         )
 
     assert launched == []
+    session = db.get_session("running")
+    assert session is not None and session.desired_runtime_state is DesiredRuntimeState.STOPPED
 
 
 def test_declined_batch_restart_precedes_every_launch(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
+    runtime,
 ) -> None:
     from agentworks.errors import UserAbort
 
@@ -461,29 +480,39 @@ def test_declined_batch_restart_precedes_every_launch(
         )
 
     assert launched == []
+    session = db.get_session("running")
+    assert session is not None and session.desired_runtime_state is DesiredRuntimeState.STOPPED
 
 
 @pytest.mark.parametrize("yes", [False, True])
-def test_batch_restart_with_only_non_running_sessions_does_not_confirm_or_authorize_running_race(
+def test_stopped_batch_restart_still_requires_consent_without_authorizing_a_running_race(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
     yes: bool,
+    runtime,
 ) -> None:
     launched = _stub_batch_restart(db, monkeypatch, {"stopped": SessionStatus.STOPPED})
-    monkeypatch.setattr(
-        "agentworks.sessions.manager._lifecycle.output.confirm",
-        lambda *_args, **_kwargs: pytest.fail("non-running batch must not confirm"),
-    )
+    confirmations: list[bool] = []
+
+    def confirm(*args, **kwargs):
+        assert not yes
+        confirmations.append(True)
+        return True
+
+    monkeypatch.setattr("agentworks.output.confirm", confirm)
 
     session_manager.restart_all_sessions(
         db,
         make_config(),
         yes=yes,
-        interaction=TtyInteractionPolicy.REFUSE,
+        interaction=TtyInteractionPolicy.REFUSE if yes else TtyInteractionPolicy.ALLOW,
     )
 
     assert launched == [("stopped", False)]
+    assert confirmations == ([] if yes else [True])
+    session = db.get_session("stopped")
+    assert session is not None and session.desired_runtime_state is DesiredRuntimeState.RUNNING
 
 
 def test_batch_stop_under_stopped_parent_accepts_without_guest_probes(db, make_config, monkeypatch):
@@ -495,7 +524,7 @@ def test_batch_stop_under_stopped_parent_accepts_without_guest_probes(db, make_c
     db.set_vm_desired_runtime_state(row.name, DesiredRuntimeState.STOPPED, expected_vm_uuid=row.vm_uuid)
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda *a: VMStatus.STOPPED)
     monkeypatch.setattr("agentworks.execution.vm_access", lambda *a, **k: pytest.fail("off guest probed"))
-    session_manager.stop_all_sessions(db, make_config(), interaction=TtyInteractionPolicy.REFUSE)
+    session_manager.stop_all_sessions(db, make_config(), yes=True, interaction=TtyInteractionPolicy.REFUSE)
     assert db.get_session("s-a").desired_runtime_state is DesiredRuntimeState.STOPPED
     assert db.get_vm("vm-a").desired_runtime_state is DesiredRuntimeState.STOPPED
 

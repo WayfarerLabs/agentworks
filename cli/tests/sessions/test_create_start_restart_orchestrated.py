@@ -249,7 +249,7 @@ def _restart_fixture(
 
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", _marking_resolve_env)
 
-    def teardown(session, **kwargs):
+    def teardown(session, *, db, **kwargs):
         events.append("kill")
         runtime_status[0] = SessionStatus.STOPPED
         db.compare_and_set_session_stopped(SessionRuntimeSnapshot.from_session(session))
