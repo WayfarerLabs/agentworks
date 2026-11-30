@@ -51,12 +51,40 @@ _MANAGED_FLAGS = {
     "--remote-agent",
     "--project",
     "--new-project",
+    "--help",
+    "-h",
+    "--version",
+}
+
+# CLI 1.5.20's root command and alias set. Bare tokens select a different
+# workload even when they follow generated root flags. Values colliding with
+# these names remain available through --flag=value.
+_ROOT_COMMANDS = {
+    "acp",
+    "agent",
+    "agents",
+    "changelog",
+    "conversations",
+    "help",
+    "install",
+    "mcp",
+    "mic-serve",
+    "models",
+    "plugin",
+    "plugins",
+    "remote-control",
+    "update",
 }
 
 
 def _validate_extra_args(tokens: Sequence[str]) -> None:
     """Validate external argv without freezing upstream model or option values."""
     for token in tokens:
+        if token in _ROOT_COMMANDS:
+            raise ConfigError(
+                "Antigravity extra_args must not select a native subcommand.",
+                hint="For a literal option value that matches a subcommand, use --flag=value.",
+            )
         flag = token.split("=", 1)[0]
         short = token.startswith(("-r", "-c", "-p", "-i")) and not token.startswith("--")
         if token == "--" or flag in _MANAGED_FLAGS or short:

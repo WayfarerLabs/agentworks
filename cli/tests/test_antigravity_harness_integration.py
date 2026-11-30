@@ -367,6 +367,28 @@ def test_escape_hatch_cannot_replace_identity_or_launch_contract(flag: str) -> N
         _integration(config={"extra_args": [flag]})
 
 
+@pytest.mark.parametrize("command", ["acp", "models", "plugins", "help"])
+def test_escape_hatch_cannot_select_a_native_subcommand(command: str) -> None:
+    with pytest.raises(ConfigError):
+        _integration(config={"extra_args": [command]})
+
+
+@pytest.mark.parametrize("flag", ["--help", "-h", "--version"])
+def test_escape_hatch_cannot_replace_the_workload_with_diagnostics(flag: str) -> None:
+    with pytest.raises(ConfigError):
+        _integration(config={"extra_args": [flag]})
+
+
+def test_subcommand_named_values_remain_available_via_equals(installations: list[str]) -> None:
+    integration = _integration(config={"extra_args": ["--future=models", "--future-option", "future-value"]})
+    command = integration.start(
+        RunContext(admin_access=_target("absent", identity=None)), intent=HarnessLaunchIntent.CREATE
+    )
+    argv = _argv(command.command)
+    assert "--future=models" in argv
+    assert argv[argv.index("--future-option") + 1] == "future-value"
+
+
 def test_configuration_keeps_choice_sets_open_and_replacement_inheritance() -> None:
     config = AntigravityConfig(model="future", reasoning_effort="future", mode="future", sandbox=True)
     assert config.model == "future"
