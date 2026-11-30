@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import Context
 from dataclasses import replace
 from sys import exception
@@ -241,11 +241,22 @@ def prepare(
         if launching:
             if target.vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
                 raise StateError("parent VM has stopped desired state", entity_kind="vm", entity_name=name)
-            vms.activate_vm_runtime(context)
-            stack.enter_context(context.node.hold_active())
-            context.observed_status = vms.observe_vm_runtime(context)
-            if context.observed_status is not VMStatus.RUNNING:
-                raise StateError("VM is not running after activation", entity_kind="vm", entity_name=name)
+            notice = f"VM '{name}': start completed during preparation."
+            try:
+                vms.activate_vm_runtime(context)
+                stack.enter_context(context.node.hold_active())
+                context.observed_status = vms.observe_vm_runtime(context)
+                if context.observed_status is not VMStatus.RUNNING:
+                    raise StateError("VM is not running after activation", entity_kind="vm", entity_name=name)
+            except BaseException:
+                if context.started:
+                    # Reporting cannot replace the error or control already
+                    # unwinding a known provider effect. No compensation runs.
+                    with suppress(BaseException):
+                        output.notice(notice)
+                raise
+            if context.started:
+                output.notice(notice)
     prepared_launches = {}
     for index, target in enumerate(targets):
         if target.blocked is not None:

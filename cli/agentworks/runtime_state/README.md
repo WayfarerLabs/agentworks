@@ -11,6 +11,10 @@ all-or-nothing secret union. A common failure prevents dispatch. Accepted intent
 evidence and completed activation are not rolled back. Stop preparation observes an inactive parent
 without starting it, opening guest transport or clearing persisted runtime evidence.
 
+A known completed VM start has a VM-associated notice before common preparation continues, including
+when later activation, hold or readiness preparation fails. The notice reports the completed start,
+not a guarantee of current power state or a compensating action.
+
 Only declared target projections leave the secret boundary. Workers receive supplied values, never
 the Resolver; provider observations use `ScopedSecrets.get` as a source-disabled lookup. A fresh
 graph with a different declaration or secret footprint refuses execution. Every owned projection is
