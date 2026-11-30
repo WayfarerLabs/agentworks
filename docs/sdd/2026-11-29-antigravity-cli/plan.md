@@ -78,8 +78,8 @@ removed when implementation began; the PR remains draft.
 The complete implementation at `59c7f8f66` was published after authenticated terminal authorization
 on 2026-11-30. CI run `46371321060` passed all ten jobs. Before Ready, the freshness check found
 `main` had advanced to `0d9aa2fe8`; merge `3600beef7` integrated it without conflicts. Supplemental
-private review and complete CI at the refreshed head remain required. This is still preparation
-for the first implementation handoff, not a published feedback/fix round.
+private review and complete CI at the refreshed head remain required. This is still preparation for
+the first implementation handoff, not a published feedback/fix round.
 
 ## Evidence and decisions
 
@@ -140,6 +140,6 @@ for the first implementation handoff, not a published feedback/fix round.
   parent canary and retained the literal. This closes the signed-in native MCP/production-recording
   gaps; actual Agentworks backend/session lifecycle and shipped-build evidence remain pending.
 - 2026-11-30: The operator authorized feature-branch publication, including force pushes if
-  necessary, under the standard process with up to three feedback/fix rounds per PR. The source
-  push was a fast-forward. Agention thread 3 records that direction and the resolved publication
-  request; validation and tester handoff continue in thread 2.
+  necessary, under the standard process with up to three feedback/fix rounds per PR. The source push
+  was a fast-forward. Agention thread 3 records that direction and the resolved publication request;
+  validation and tester handoff continue in thread 2.
