@@ -148,6 +148,14 @@ failures if a notice also fails. Raw exception/context chains must not escape as
 sanitized worker results. Close target value copies and invocation Resolver storage only after
 consumers drain; do not promise Python string erasure.
 
+The execution reporter is presentation, not a second owner of completed work. If its exit raises
+after the dispatcher has returned, retain that returned batch result, aggregate and render the
+original frozen target outcomes, then report a sanitized invocation failure or preserve the late
+control action. Do not retain the reporter's raw exception/traceback as result data. A failure
+before dispatch returns still propagates through the existing cleanup path; it supplies no returned
+outcomes to invent or relabel. Keep this handling in the agent coordinator, without a new shared
+reporter policy knob or a change to the report-gated parent.
+
 ## Validation
 
 Preserve all ordinary reinit candidate/overlay/intent-retention, recipe gates, native setup and
