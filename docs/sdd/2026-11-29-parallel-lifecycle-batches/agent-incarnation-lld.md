@@ -26,14 +26,14 @@ authorities with the captured UUID; neither substitutes for the other.
 
 Follow the existing session identity precedent rather than adding a new identity framework:
 
-- Add an `AgentRow.agent_uuid` string field with a UUID4 default for an unpersisted model, matching
-  the session model pattern. Persisted row conversion must explicitly supply the stored value.
-- Extend `Database.insert_agent` with an optional keyword-only `agent_uuid`, preserving every
-  existing positional argument. Validate/canonicalize a supplied UUID; generate one when absent.
-  Normal production creation continues through this insertion boundary.
-- Add the small agent identity validator following the existing session input/converter convention.
-  Invalid inserts refuse before a row is written. Malformed stored identity raises the normal typed
-  state error with agent context; reads never mint a replacement identity.
+- Add a required `AgentRow.agent_uuid` string field. Persisted row conversion explicitly supplies
+  the stored value; constructing a model must not silently mint a throwaway incarnation.
+- Mint the normal creation UUID inside `Database.insert_agent`, preserving its current signature.
+  All production creation already flows through this boundary. There is no caller-supplied-ID API
+  without an actual import/restore consumer that needs one.
+- Add the small agent identity validator following the existing persisted-row converter convention.
+  Malformed stored identity raises the normal typed state error with agent context; reads never mint
+  a replacement identity. The schema enforces required, unique stored values.
 - Rebuild `agents` in a transaction with `agent_uuid TEXT NOT NULL UNIQUE`, retaining the name
   primary key, unique Linux user, VM cascade FK, timestamps, templates and grant flags. Generate one
   UUID4 per existing row during the copy, without a fabricated SQL default shared by legacy rows.
@@ -105,7 +105,7 @@ are explicit boundaries, not a claim of universal fencing.
 
 ## Verification and completion
 
-- Real SQLite CRUD: generated/canonical supplied IDs, duplicate/invalid-ID refusal, stable reinit,
+- Real SQLite CRUD: generated canonical IDs, duplicate/invalid stored-ID refusal, stable reinit,
   same-name recreation with unchanged other fields, and malformed stored identity refusal.
 - Actual legacy-table migration: stable one-time backfill, row/timestamp/data preservation,
   downstream sessions/grants/FKs retained, sentinels and foreign-key checks, interrupted-copy
