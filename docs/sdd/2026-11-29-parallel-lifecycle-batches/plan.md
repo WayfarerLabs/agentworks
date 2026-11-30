@@ -320,8 +320,18 @@ and its 17 actual-dispatch/control cases passed in 38.37 seconds with full typin
 The local whole-suite attempts at `ba9e33d53` and `c288383ec` were deliberately interrupted for
 these corrections: respectively 494 passed/four skipped and 333 passed, both exit 2. Neither is a
 full-gate pass. The latter head's typing, Python lint/format, full file lint, generated-policy and
-locked-SDD gates passed. Complete corrected-head review, full gates and installed acceptance remain
-pending; the separate report still gates parent corrections and final stack acceptance.
+locked-SDD gates passed. At that checkpoint, complete corrected-head review, full gates and
+installed acceptance remained pending. The original parent report was subsequently received;
+current stack acceptance still requires a fresh ready-triggered assessment.
+
+Native npm composition checkpoint: worker `469b1040f` relocates main's effective VM
+`mise_enabled` forwarding into the one shared ordinary/batch reinit executor. Both stored-VM-overlay
+routes failed before the adapter and pass after it. The focused surrounding selection recorded
+308 passes and seven npm fixture setup errors: the private HOME could not select a runtime through
+the host's mise shim. Using the existing unshimmed Node 24.18.0/npm 11.16.0 runtime, those npm cases
+recorded six passes and one unchanged capability skip requiring npm 11.17.0. No fixture, test skip
+or installed tool was changed. Full worker typing passed 1,254 files. The official child is now
+rebased onto parent `b1d7ba417`; these focused worker results are not final composed-head gates.
 
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
@@ -343,7 +353,7 @@ evidence identifies the actual artifact.
 
 ## Phase 4: handoff and closeout
 
-- [ ] Revalidate the dependent agent branch after adopting corrected parent `8aef6ca77` before its
+- [ ] Revalidate the dependent agent branch after adopting corrected parent `b1d7ba417` before its
       final merge-intent handoff. The historical parent report is received; current independent
       acceptance still needs a fresh ready event. Prior agent gates describe their original tested
       head, not this new stack.
