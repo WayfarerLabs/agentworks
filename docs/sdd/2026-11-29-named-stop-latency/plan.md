@@ -42,8 +42,9 @@ real-backend latency conclusion is available yet; the prototype remains unpromot
       substitute instrumented timing for unmodified controls.
 - [ ] Update permanent identity/timeout documentation and promote a measurement harness only after
       it has earned the maintained-harness contract.
-- [ ] Run required exact-head gates, private lanes, immutable package checks and independent live
-      validation before a complete ready handoff.
+- [ ] Run required exact-head gates, private lanes, immutable package and installed-command checks
+      before a complete ready handoff; receive the normal ready-triggered independent live report
+      before final acceptance. The earlier measurement prerequisite remains separate and required.
 - [ ] Resolve the pre-existing accepted-FRD Markdownlint MD018 issue at its wrapped issue-reference
       line before PR validation, preserving the accepted R1-R6 content.
 - [ ] Apply the operator's published feedback/fix budget only after the standard hour/report gate;
