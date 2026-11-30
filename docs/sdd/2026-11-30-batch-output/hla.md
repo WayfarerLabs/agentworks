@@ -38,7 +38,7 @@ atomicity and dead-sink guards. If the handler boundary changes, adapt every imp
 capture together. Raw protocol and operation logs are not presentation sinks and never receive
 prefixes or terminal escapes.
 
-## Proposed dot-line response
+## Dot-line response
 
 Use append-only output, not a live screen or cursor-repainting framework. Emit the phase label once,
 ending in `...`, and flush each later dot at the existing tick. Before another message or prompt,
@@ -46,10 +46,11 @@ finish the open dot run with a newline. Later ticks start a dot-only continuatio
 the phase label. End any remaining run on completion, failure or cancellation. Use the same readable
 rule on terminals and redirected streams, without cursor escapes.
 
-This interruption rule needs explicit operator acceptance: a single physical line cannot remain the
-append position after an interleaved worker line without moving the cursor or repainting. The
-proposal preserves the quiet intent without inventing a terminal UI. No output failure may strand
-the reporter or obscure an operation's existing failure/receipt recovery semantics.
+The operator accepted this interruption rule in Agention thread 4, message 4, on 2026-11-30. A
+single physical line cannot remain the append position after an interleaved worker line without
+moving the cursor or repainting. The chosen rule preserves the quiet intent without inventing a
+terminal UI. No output failure may strand the reporter or obscure an operation's existing
+failure/receipt recovery semantics.
 
 Remove the old reporter's fake `agent-batch`/`session-batch` target argument. The joined reporter
 receives its coordinator phase handle, not a target identity or domain state. There is one current

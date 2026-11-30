@@ -17,7 +17,7 @@ output have no prefix or color. Ordinals retain operand order or the existing so
 not completion order. A single-target explicit batch still uses `[1/1 ...]`; an ordinary singular
 command retains its current output.
 
-Dot lines terminate before other output and resume as unlabeled runs under the proposed append-only
+Dot lines terminate before other output and resume as unlabeled runs under the accepted append-only
 rule. Preserve raw evidence from both terminal and redirected transcripts for review. Rollback is
 the ordinary code revert, not state repair; this change must not alter persisted or native effects
 in the first place.

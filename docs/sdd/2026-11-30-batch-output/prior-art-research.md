@@ -37,8 +37,8 @@ classification and checks under each exact target set. Initial session observati
 - No requirement calls for a generic log-format DSL, new dependency, terminal screen manager,
   process-global stdout interception or preflight scheduling rewrite.
 
-## Remaining decision
+## Operator disposition
 
-The append-only interrupted-dot rule is proposed rather than silently substituted for a permanently
-reserved screen line. Obtain the operator's disposition before implementing it. No performance
-benchmark or preflight speedup is claimed.
+The operator accepted append-only interrupted-dot continuation in Agention thread 4, message 4, on
+2026-11-30, rather than a permanently reserved screen line. No performance benchmark or preflight
+speedup is claimed.

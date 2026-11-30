@@ -68,3 +68,14 @@ with the behavior.
 The FRD and the dot-line interruption response require operator disposition before implementation.
 Published feedback/fix authorization for this new PR is requested separately rather than inferred
 from the completed batching PRs.
+
+## Operator rulings
+
+2026-11-30, Agention thread 4, message 4, authenticated operator. This acceptance record supersedes
+the draft status above; the preceding requirements are unchanged.
+
+- Question: "When worker output interrupts a dot line, use append-only dot-only continuation runs,
+  or keep a live repainted terminal status line?" Answer: "Append-only continuation".
+- Question: "Accept the attached R1-R6 as this effort's governing requirements and authorize
+  implementation in a new PR with up to 3 published feedback/fix rounds total?" Answer: "Accept and
+  implement".
