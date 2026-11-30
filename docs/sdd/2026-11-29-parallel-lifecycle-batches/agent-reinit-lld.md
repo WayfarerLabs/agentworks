@@ -125,6 +125,14 @@ not a claim that a harness process is running or that every guest artifact recei
 observation. Freeze sanitized immutable outcome metadata before releasing authority; coordinator
 aggregation cannot reclassify it afterward.
 
+Native-set release and database-facade closure can themselves fail after that result was frozen.
+Retain its target status, primary reason and actual log path. Carry subsequent cleanup diagnostics
+as separate immutable sanitized companion data on the result, without raw exceptions or retained
+frames. Attempt each remaining owned cleanup, report its actual uncertainty and keep the invocation
+nonzero even if every target completed successfully. Cleanup failure does not cancel eligible peers
+or replace a primary target failure. The result's companion diagnostics are not additional
+under-held validation and do not imply that a failed release completed.
+
 ## Cancellation, values and outcomes
 
 Reuse the actual execution cancellation context so owned active pipe I/O observes the shared event.
@@ -153,6 +161,11 @@ raising sinks, failed log close and retained native checkpoints. Prove workers c
 sources, activate parents, migrate a DB or use a coordinator facade. Keep completion-order tests
 separate from the deterministic final summary contract. Mark appropriate host-only cases for
 Windows.
+
+Inject failures after real native release and actual facade closure for both successful and failed
+target execution. Verify the original status/reason/log remain, cleanup canaries are redacted,
+remaining cleanup still runs and independent work remains admissible. Record these as controlled
+fault observations, not proof that every real failed unlock has released its authority.
 
 Ship service/function names, help, all shell completions, permanent guide teaching, command
 reference and ownership/secret docs with the code. Full exact-head gates, installed wheel
