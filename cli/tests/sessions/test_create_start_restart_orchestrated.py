@@ -491,7 +491,7 @@ def test_batch_restart_uses_shared_prepared_execution(
 
     session_manager.restart_all_sessions(
         db,
-        SimpleNamespace(session=SimpleNamespace(history_limit=1)),
+        SimpleNamespace(source_path=tmp_path / "config.toml", session=SimpleNamespace(history_limit=1)),
         yes=True,
         interaction=TtyInteractionPolicy.REFUSE,
     )  # type: ignore[arg-type]
