@@ -1,0 +1,94 @@
+# Antigravity CLI prior art and native observations
+
+Owner: effort lead `wf-agw-neon`. Researched 2026-11-29.
+
+## Findings
+
+The standalone executable is `agy`. Google supplies a user installer and native binaries for Linux,
+macOS and Windows. Its Unix installer defaults to `~/.local/bin`, verifies the release payload
+against its manifest, and then invokes native shell setup. An existing binary causes the installer
+to return without reinstalling. The integration should use this official route and verify it does
+not prompt during provisioning.
+[Quickstart](https://antigravity.google/docs/getting-started?tab=cli),
+[installer source](https://antigravity.google/cli/install.sh).
+
+The release service advertised `1.5.20` for Linux ARM64 during the probe. The downloaded payload's
+SHA-512 matched the official manifest. Its actual `--help` lists `--conversation`,
+model/effort/agent selection, `--prompt-interactive`, sandbox/mode controls, and session-only
+`--settings`. The earlier documentation/changelog snapshot showed `1.5.16`; implementation evidence
+must name the actual binary rather than treating a cached doc version as the current runtime.
+[Release manifest](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json),
+[changelog](https://antigravity.google/docs/changelog),
+[CLI reference](https://antigravity.google/docs/cli/reference/).
+
+Native `--continue` selects the most recent conversation. Exact resume uses `--conversation` with a
+native ID; `--resume` and `-r` are newer aliases. This supports an exact-binding design but does not
+by itself establish how an interactive fresh launch exposes its minted ID.
+[Conversation guide](https://antigravity.google/docs/cli/conversations/).
+
+Hooks receive `conversationId` and a native transcript path. `SessionStart` runs before the first
+model invocation. User hooks are in `~/.gemini/config/hooks.json`, not CLI `settings.json`. Native
+UI status callbacks expose `conversation_id`, initially empty before a conversation starts. These
+are candidate binding mechanisms, subject to real root/subagent and concurrency tests.
+[Hooks](https://antigravity.google/docs/hooks/),
+[status callbacks](https://antigravity.google/docs/cli/statusline/).
+
+User customizations live in `~/.gemini/config/`; workspace customizations use `.agents/`. Rules
+require valid `trigger` frontmatter. Skills and agents have native discovery and manifest precedence
+that differs from the current Grok adapter. MCP uses JSON `mcpServers` in separate user/workspace
+files; remote CLI servers use Streamable HTTP, not legacy SSE.
+[Discovery](https://antigravity.google/docs/customization-discovery/),
+[rules](https://antigravity.google/docs/rules/), [MCP](https://antigravity.google/docs/mcp/).
+
+Google sign-in supports personal accounts and remote SSH OAuth. A Gemini API key requires
+`modelProvider: gemini` in addition to `GEMINI_API_KEY`, and is a separate usage route. The operator
+has AI Pro and will authenticate directly in the CLI. No credential inspection or transport is part
+of the experiment. [Authentication](https://antigravity.google/docs/install),
+[plans](https://antigravity.google/pricing?app=cli).
+
+Auto mode availability depends on sandbox support, OS, and account. It can fall back to the
+interactive default; permission bypass is a distinct explicit flag. The adapter should preserve this
+distinction and avoid frozen account/model/mode lists.
+[Execution modes](https://antigravity.google/docs/cli/modes/).
+
+## Existing Agentworks patterns
+
+- `cli/agentworks/plugins/grok/harness_integration.py:74` provides a focused open-string schema,
+  initial prompt/goal handling and token-list escape hatch.
+- `cli/agentworks/capabilities/harness_integration/base.py:83` defines the four launch intents.
+- `cli/agentworks/plugins/codex/recorder.py:60` documents why a native root conversation must be
+  distinguished from subagents before persisting a binding.
+- `cli/agentworks/capabilities/harness_integration/settings.py:124` and
+  `cli/agentworks/artifacts/config_files.py:13` provide reusable settings capture and publication.
+- `cli/agentworks/plugins/_harness_native/native.py:48` and
+  `cli/agentworks/artifacts/native/layout.py:21` encode tool-specific root/format assumptions.
+  Antigravity needs explicit separate roles, not accidental Claude/Codex/Grok fallback branches.
+
+Anchors were inspected at `782cdd79d`; re-read them before implementation if the base moves.
+
+## Refuted or unproven claims
+
+- An IDE launcher is not the target: use the independently available standalone CLI.
+- A shared workspace's latest conversation is not a session identity.
+- The existence of a transcript alone is not proof the CLI can resume a saved conversation.
+- A hook payload with an ID is not proof that ID belongs to the primary conversation.
+- Writing Markdown into a native directory is not proof the CLI discovers or activates it.
+- CLI settings and shared customization/MCP/hook locations are not one interchangeable root.
+- Published docs are not runtime evidence for new flags or fallback behavior.
+
+## Open proof obligations
+
+Prove primary identity capture, actual persisted resumability, startup slash-command behavior,
+native discovery/manifest precedence, MCP reference expansion, unsupported metadata, and the
+installer's non-interactive behavior. Record concrete results in the binding LLD and live report.
+
+## Source quality
+
+| Sources                                               | Quality and angle                                  |
+| ----------------------------------------------------- | -------------------------------------------------- |
+| Official release manifest and downloaded native CLI   | Primary release/runtime evidence                   |
+| Official installer source                             | Primary provisioning behavior                      |
+| Official CLI, setup, discovery and auth documentation | Primary supported surface; may lag runtime         |
+| Current Agentworks source and tests                   | Primary local contract and implementation evidence |
+
+No third-party wrapper or undocumented account-token exchange is part of the design.

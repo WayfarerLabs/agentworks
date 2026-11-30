@@ -1,0 +1,82 @@
+# Antigravity CLI delivery plan
+
+Owner: effort lead `wf-agw-neon`. Requirements: [FRD](frd.md). Design: [HLA](hla.md).
+
+Vehicle: one feature PR on `feat/antigravity-cli`, initially draft for pre-implementation review.
+Label: `sdd:antigravity-cli`. Base inspected: `782cdd79d`.
+
+The authenticated allowance is at most three published feedback/fix cycles per PR. Before each
+round, collect the fixed batch only after the standard handoff interval of at least one hour. Track
+the round, head, batch and dispositions below. Private reviews do not consume this allowance.
+Requirements changes return to the operator. Do not equate a clean review with merge authorization.
+
+## 1. Acceptance and native proof
+
+- [ ] Publish the draft FRD, HLA, research and plan after the private project/complexity review.
+- [ ] Obtain authenticated acceptance of the FRD and designation of this governing SDD.
+- [ ] Verify the latest stable upstream executable, installation behavior and flags on Linux.
+- [ ] Prepare isolated OAuth access and obtain operator sign-in without transporting credentials.
+- [ ] Prove native fresh launch, initial-prompt and goal dispatch, saved-state shape, exact resume,
+      strict-resume absence/error distinctions, root/subagent identity and concurrent-session
+      isolation. Record commands, observed values, version and gaps in a binding LLD.
+- [ ] Resolve settings, rules/skills/agents/MCP discovery and reference semantics with real native
+      inventory or behavior observations. Separate authenticated and unauthenticated evidence.
+
+Done when the binding design is supported by observed primary-conversation identity and native
+resumability, and the accepted requirements have no implementation-blocking ambiguity.
+
+## 2. Implementation
+
+- [ ] Delegate plugin registration, installer, templates, session config, readiness and all launch
+      intents to an isolated developer at a named head, using the approved binding LLD.
+- [ ] Delegate or sequence user/workspace settings and artifact translation with complete ownership,
+      discovery checks, conflicts and retirement. Preserve existing integration behavior.
+- [ ] Add behavioral tests for intent policies, state boundaries, concurrency, argv quoting and
+      inheritance, settings roles, native metadata and artifact ownership/cleanup.
+- [ ] Update permanent harness docs, native setup guide, README integrated-software inventory,
+      sample config and any affected completion/schema collateral in the implementation change.
+
+Done when the real shipped CLI exposes the plugin and native files represent their claimed behavior,
+with durable exact resume and explicit unsupported-artifact handling.
+
+## 3. Validation and handoff
+
+- [ ] Run ruff, format, mypy and the coherent affected pytest suites. Run required repository
+      file-quality, rulesync-drift, locked-SDD and architecture checks.
+- [ ] Run independent project, complexity and generic correctness/security lanes at one pinned
+      implementation head in isolated worktrees; dispose every material finding.
+- [ ] Drive real Agentworks discovery, enablement, installation, setup, session create, attach,
+      process-loss recovery, resume-only, force-new, and teardown on an authorized backend. Exercise
+      existing integrations as far as credentials permit and inspect native outputs.
+- [ ] Record command-surface coverage, workstation/backend, tool versions, measured outcomes and
+      gaps. Verify cleanup independently and retain only the explicitly requested operator setup.
+- [ ] Push the complete green head and publish the exact handoff with review/live evidence, then
+      mark ready. Obtain the independent PR-level review and monitor CI and published feedback.
+- [ ] Complete or escalate the authorized feedback/fix rounds, respecting the per-PR limit.
+
+## 4. Live delivery and closeout
+
+- [ ] Obtain the operator's disposition of the final reviewable PR and merge/activation path.
+- [ ] Verify merge, CI and the intended shipped version. Install or update the selected operator
+      environment and enable the integration only within the agreed configuration scope.
+- [ ] Run an authenticated Antigravity session through that build and verify exact resume again.
+- [ ] Promote remaining operational knowledge into permanent docs. Add the truthful closeout
+      lockfile in the final appropriate PR, never ahead of still-required work.
+- [ ] Settle PR-related Agention threads whose matters are over and remove owned scratch, worktrees
+      and disposable runtime resources. Audit every FRD acceptance item before completion.
+
+## Published rounds
+
+No PR has been published and no feedback/fix round has started.
+
+## Evidence and decisions
+
+- 2026-11-29: The operator approved the research plan in Agention thread 1 and asked how to use an
+  existing Google AI Pro subscription for experiments. The lead prepared an isolated native CLI
+  terminal and requested direct OAuth completion. No token material is copied or logged.
+- 2026-11-29: The official release manifests advertise CLI `1.5.20`, ahead of the documentation's
+  previously observed `1.5.16`. The Linux ARM64 binary was downloaded and SHA-512 verified. Its help
+  reports `--settings` as an invocation-only JSON/file override and confirms `--conversation`.
+- 2026-11-29: Factual scouting found the existing high-level native settings/plugin reconciler is
+  Claude/Codex-specific. Reuse the settings/publication primitives and add a bounded Antigravity
+  adapter; do not remodel separate native roots as one directory.
