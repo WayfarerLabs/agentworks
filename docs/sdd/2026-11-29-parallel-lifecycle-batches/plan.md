@@ -197,6 +197,21 @@ not the primary base for a new comparison. The composed head still requires fres
 gates and installed/live acceptance; neither the merge nor the base-artifact proof supplies those
 results.
 
+The composed session head `8aef6ca77` subsequently passed all ten hosted CI jobs and its complete
+normal-permission local selection recorded 16,144 passed, 68 failed, 88 skipped and four existing
+SDK warnings. The exact failed-node comparison matched only the authorized issue #996 baseline.
+Its wheel matched all 556 source/wheel/install payloads and passed 39 installed CLI invocations,
+including 33 post-setup logical-state checks. These are historical results at that head, not
+clearance for later composition.
+
+Before the next ready handoff, main advanced again to `0d9aa2fe8` with native npm initialization
+(#902). Merge `c44299023` imports its initializer and account-bound npm/profile implementation
+unchanged. Agent reinit must forward the effective VM `mise_enabled` flag through the shared
+ordinary/batch executor; both routes need the stored-VM-overlay regression. No new batch npm model
+or secret environment injection is introduced. Fresh exact-head gates, private reviews and
+installed artifacts are required for both composed PRs. The superseded agent full-test attempt
+ended deliberately with exit 2 after 3,284 passes and five skips; it is not a full-suite pass.
+
 ## Phase 3: complete batch agent reinit
 
 - [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
