@@ -49,6 +49,7 @@ class AgentBatchResult:
     status: Literal["success", "failed", "blocked", "skipped", "canceled"]
     reason: str = ""
     log_path: str | None = None
+    cleanup_errors: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,9 +115,13 @@ def render(results: tuple[AgentBatchResult, ...]) -> None:
         reason = f": {result.reason}" if result.reason else ""
         log = f"log {result.log_path}" if result.log_path else "no log: target did not reach logged execution"
         output.result(f"agent '{result.name}': {result.status}{reason}; {log}")
+        for diagnostic in result.cleanup_errors:
+            output.warn(f"agent '{result.name}' cleanup: {diagnostic}")
 
 
 def require_success(results: tuple[AgentBatchResult, ...]) -> None:
     count = sum(result.status != "success" for result in results)
     if count:
         raise StateError(f"{count} agent(s) could not complete reinit", entity_kind="agent")
+    if any(result.cleanup_errors for result in results):
+        raise StateError("agent reinit cleanup did not complete cleanly", entity_kind="agent")
