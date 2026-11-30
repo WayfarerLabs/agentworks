@@ -5,7 +5,7 @@ Owner: effort lead `wf-agw-neon`. Requirements: [FRD](frd.md). Design: [HLA](hla
 Vehicle: one feature PR on `feat/antigravity-cli`, initially draft for pre-implementation review,
 followed by a small closeout PR after post-merge shipped-build validation. The feature PR leaves
 this SDD unlocked; the closeout PR records the remaining evidence and locks the completed effort.
-Label: `sdd:antigravity-cli`. Base inspected: `782cdd79d`.
+Label: `sdd:antigravity-cli`. Current base inspected: `0d9aa2fe8`.
 
 The authenticated allowance is at most three published feedback/fix cycles per PR. Before each
 round, collect the fixed batch only after the standard handoff interval of at least one hour. Track
@@ -75,6 +75,12 @@ Draft [PR #1005](https://github.com/WayfarerLabs/agentworks/pull/1005) published
 `5a005c59d` checkpoint on 2026-11-30. No feedback/fix round has started. The checkpoint label was
 removed when implementation began; the PR remains draft.
 
+The complete implementation at `59c7f8f66` was published after authenticated terminal authorization
+on 2026-11-30. CI run `46371321060` passed all ten jobs. Before Ready, the freshness check found
+`main` had advanced to `0d9aa2fe8`; merge `3600beef7` integrated it without conflicts. Supplemental
+private review and complete CI at the refreshed head remain required. This is still preparation
+for the first implementation handoff, not a published feedback/fix round.
+
 ## Evidence and decisions
 
 - 2026-11-29: The operator approved the research plan in Agention thread 1 and asked how to use an
@@ -133,3 +139,7 @@ removed when implementation began; the PR remains draft.
   and matching saved marker. The local stdio server initialized/listed tools, inherited its named
   parent canary and retained the literal. This closes the signed-in native MCP/production-recording
   gaps; actual Agentworks backend/session lifecycle and shipped-build evidence remain pending.
+- 2026-11-30: The operator authorized feature-branch publication, including force pushes if
+  necessary, under the standard process with up to three feedback/fix rounds per PR. The source
+  push was a fast-forward. Agention thread 3 records that direction and the resolved publication
+  request; validation and tester handoff continue in thread 2.

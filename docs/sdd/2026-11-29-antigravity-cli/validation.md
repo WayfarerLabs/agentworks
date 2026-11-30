@@ -89,10 +89,26 @@ production-validation task submitted one prompt and observed one completed gener
 Research processes were reaped and introduced helper/MCP files removed; the isolated signed-in
 profile remains for the active goal.
 
+## Published-head CI and base refresh
+
+Authenticated terminal direction authorized feature-branch publication and up to three PR
+feedback/fix rounds. The push of `59c7f8f66` was a fast-forward to draft PR #1005. CI run
+[`46371321060`](https://github.com/WayfarerLabs/agentworks/actions/runs/46371321060) passed all ten
+jobs: Ruff/format/mypy/typer isolation, file quality, rulesync, locked SDD, website, the Linux Python
+3.12/3.13/3.14 matrix, Windows Python 3.13 and the aggregate gate. Each Linux run reported 16,264
+passed and 273 skipped; Windows reported 685 passed and 23 skipped. These complete green runs
+resolve the prior full-suite gate without changing the record of the failed constrained-host run.
+
+The final freshness check found `main` had advanced to `0d9aa2fe8`, including native npm
+initialization and batch session reconciliation. Merge `3600beef7` integrated it without conflicts.
+The Antigravity production files are unchanged, but the refreshed head still requires supplemental
+private review and its own complete green CI before Ready. No implementation feedback/fix round
+has started.
+
 ## Remaining delivery gates
 
-Publish the concrete reviewed source only after the requested authorization. Obtain complete green
-CI before ready handoff, then the operator's integration tester supplies real backend setup/session,
+Obtain complete green CI at the refreshed head before ready handoff, then the operator's integration
+tester supplies real backend setup/session,
 process-loss recovery, isolation, force-new, MCP and cleanup evidence. Complete the independent
 PR-level review and authorized feedback rounds. After merge, verify the intended shipped build in
 the selected operator environment before closing and locking this SDD.
