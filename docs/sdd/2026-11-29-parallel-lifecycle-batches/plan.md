@@ -254,6 +254,20 @@ whole-candidate gates, private review, shared-guest timing or live/Windows accep
 unchecked below. The 239-case positive CLI/completion run used the actual combined service, with
 five PowerShell skips; no temporary API stub supplied those results.
 
+Further private quality corrections (2026-11-30): the actual-dispatch/reporter-exit selection
+reproduced missing aggregation before its fix, then the 78-case regression selection passed in
+159.43 seconds. Negative controls also demonstrated the schema and two common-preparation refusal
+oracles, now checked through external attempt counters rather than caught assertions. The final
+three affected oracle cases passed in 2.60 seconds. A subsequent combined fault exposed a late
+success-coded exit overriding a known target failure; source `a35d0762b` corrects that precedence,
+and its 17 actual-dispatch/control cases passed in 38.37 seconds with full typing clean.
+
+The local whole-suite attempts at `ba9e33d53` and `c288383ec` were deliberately interrupted for
+these corrections: respectively 494 passed/four skipped and 333 passed, both exit 2. Neither is a
+full-gate pass. The latter head's typing, Python lint/format, full file lint, generated-policy and
+locked-SDD gates passed. Complete corrected-head review, full gates and installed acceptance remain
+pending; the separate report still gates parent corrections and final stack acceptance.
+
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
 evidence identifies the actual artifact.
