@@ -95,11 +95,17 @@ The existing `agent shell`/`exec` path captures a row before workspace/env secre
 later uses VM-only gating. Adding UUID to `agent_fields` alone does not make those commands consult
 it. Source tracing establishes a preparation-time replacement gap, not a live reproduction.
 
-The operator selected the preparation-end guard in Agention thread 3, message 48. After the gate,
-compare current VM and agent fields with the originally prepared rows before the first access
-probe/dispatch. Use the established comparison/error mechanism. A same-name recreation during secret
-preparation must refuse before access; unchanged rows retain existing behavior. Cover both shell and
-exec, including changed VM identity and the exact same other agent fields with a new UUID.
+The operator selected the preparation-end guard in Agention thread 3, message 48. Before the first
+access probe/dispatch, preserve the original VM incarnation, declaration bindings and desired state,
+and compare original agent fields with the current row. Permit the gate's established address
+refresh for that same VM; compare the gate-admitted VM row with current state using the normal full
+route recheck. A rekey/recovery address change observed by the gate remains supported rather than
+being mistaken for incarnation replacement. Use the established comparison/error mechanism.
+
+A same-name recreation during secret preparation must refuse before access. Cover both shell and
+exec, including changed VM identity, the exact same other agent fields with a new UUID, successful
+gate-admitted address refresh and refusal if the admitted row changes again before use. Do not
+silently replace the original identity/declaration snapshot with the gate's newer row.
 
 This is not an atomic check-to-dispatch contract. Do not add retained account authority or hold a
 new account lock across an interactive shell. The later race and existing access lifetime semantics
