@@ -11,6 +11,7 @@ Source/design work proceeds in parallel. No existing effort's locked or owned ar
 - [Architecture](hla.md).
 - [Execution and ownership LLD](execution-lld.md).
 - [Agent incarnation LLD](agent-incarnation-lld.md).
+- [Agent reinit LLD](agent-reinit-lld.md).
 - [GCP power-wait LLD](provider-power-wait-lld.md).
 - [Selected declaration freshness response](declaration-freshness-lld.md).
 - [Research](prior-art-research.md).
