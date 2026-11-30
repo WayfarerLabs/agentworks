@@ -63,7 +63,9 @@ Changing host readiness must not change the authored evidence being compared.
 Launch/restart transfers common evidence in its detached target. Under original target authority,
 compare against the worker's coherent fresh evidence before `prepare_vm_runtime` and provider/guest
 I/O. Re-read structural evidence before terminal success while retaining authority. Existing
-incarnation, request, layer, template and secret-footprint checks remain.
+incarnation, request, layer and secret-footprint checks remain. Compare template behavior through
+selected canonical specs and composition inputs, not opaque resolved-model equality that also
+includes inherited descriptions. Metadata-only changes must not cause false refusal.
 
 Stop retains caller-thread authority, exact teardown receipts and CAS reconciliation. Check fresh
 selected inputs before target-dependent provider/guest preparation and execution, and at terminal
