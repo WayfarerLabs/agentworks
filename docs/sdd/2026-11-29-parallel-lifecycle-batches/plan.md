@@ -263,18 +263,18 @@ skips, not reported as a full pass. Fresh corrected-head review and gates remain
 - [x] Converge the concrete shared-path reinit execution response (`a3eb332de`, 2026-11-30),
       resolving the terminal-request/late-grant compatibility conflict and moving batch SSH-config
       refresh to one common prerequisite. These are design results, not implemented behavior.
-- [ ] Implement and test the persisted incarnation identity through every applicable row, creation,
+- [x] Implement and test the persisted incarnation identity through every applicable row, creation,
       rename, restore, serialization and recheck path; retain canonical database safety and cover
       same-name replacement with unchanged route/declarations.
-- [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and
+- [x] Extract reinit preparation/execution while keeping ordinary single-target behavior and
       intent-retention/retry tests green.
-- [ ] Implement explicit names and bulk VM/template/inheritance selection; validate the complete
+- [x] Implement explicit names and bulk VM/template/inheritance selection; validate the complete
       deterministic set and one-target-only modifiers.
-- [ ] Implement one confirmation, all-or-nothing distinct-secret resolution and scoped
+- [x] Implement one confirmation, all-or-nothing distinct-secret resolution and scoped
       source-disabled target values, with cache disposal on every exit.
-- [ ] Implement bounded conflict-aware admission, actual per-target native sets and fresh
+- [x] Implement bounded conflict-aware admission, actual per-target native sets and fresh
       identity/declaration/request checks and --jobs, without peer-failure admission barriers.
-- [ ] Implement independent DB/node/harness/log ownership, target-labelled output and cooperative
+- [x] Implement independent DB/node/harness/log ownership, target-labelled output and cooperative
       active-I/O cancellation with drain/recovery semantics.
 - [ ] Converge and implement the [declaration freshness response](declaration-freshness-lld.md):
       coherent manifest inputs, selected dependency/composition evidence and held comparison before
@@ -282,7 +282,7 @@ skips, not reported as a full pass. Fresh corrected-head review and gates remain
       invalidation. Cover ordinary and batch reinit and re-review the complete candidate.
 - [ ] Cover shared guest file/account contention, external busy targets, common setup failures,
       interrupted work and per-target result/log reporting.
-- [ ] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
+- [x] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
       reference and permanent execution/secret documentation.
 - [ ] Run required exact-head gates, private lanes, package provenance checks and installed-CLI
       acceptance before marking the PR ready with its complete signed handoff.
@@ -300,6 +300,14 @@ readiness-owner assertion failure; that assertion was corrected and passed in th
 full combined suite, final whole-candidate review or live result is inferred from those focused
 runs. Three final pinned private lanes, exact gates, installed artifact verification and the normal
 independent live handoff remain required. No SDD lock or completed live-acceptance claim is added.
+
+Final focused implementation checkpoint: source `7498e15db` passed 151 selected regression cases;
+the following test-only `d675af898` strengthens refusal oracles with unconditional external I/O
+counters and passed the 24-case freshness/cleanup selection. Full typing passed 1,240 files. The
+checked implementation items above record code and focused behavioral coverage, not the separate
+whole-candidate gates, private review, shared-guest timing or live/Windows acceptance still
+unchecked below. The 239-case positive CLI/completion run used the actual combined service, with
+five PowerShell skips; no temporary API stub supplied those results.
 
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
