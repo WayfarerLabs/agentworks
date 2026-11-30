@@ -136,6 +136,7 @@ def realize_agent(
         create_new_agent_user(vm, config, linux_user, shell=template.shell, logger=log)
         try:
             from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
+            from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
             create_agent_on_vm(
                 vm,
@@ -152,6 +153,7 @@ def realize_agent(
                     vm.name,
                     vm.admin_template,
                 ).git_force_safe_directory,
+                mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
             )
 
             native_setup = None

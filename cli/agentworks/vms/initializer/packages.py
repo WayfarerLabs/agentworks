@@ -178,7 +178,7 @@ def _resolve_apt_sources(
     return {name: (source, source.source_for(debian_release)) for name, source in required_sources.items()}
 
 
-def _install_system_packages(files: Files, log: InitLog) -> None:
+def _install_system_packages(files: Files, log: InitLog, *, mise_enabled: bool) -> None:
     """Install system repos and packages. Always runs on every init/reinit.
 
     Only the package install itself is required: its failure propagates and
@@ -186,15 +186,18 @@ def _install_system_packages(files: Files, log: InitLog) -> None:
     """
     log.step("System packages")
 
-    # Add mise apt source
-    try:
-        files.access.run(
-            Command(("curl", "-fsSL", MISE_GPG_KEY_URL, "-o", MISE_GPG_KEY_PATH), elevated=True, deadline=30),
-            check=True,
-        )
-        files.write(MISE_SOURCE_FILE, (MISE_SOURCE_LINE + "\n").encode(), mode=0o644, parent_mode=0o755, elevated=True)
-    except STEP_FAILURES as error:
-        warn_step(log, "mise apt source setup failed", error)
+    if mise_enabled:
+        # Add mise apt source
+        try:
+            files.access.run(
+                Command(("curl", "-fsSL", MISE_GPG_KEY_URL, "-o", MISE_GPG_KEY_PATH), elevated=True, deadline=30),
+                check=True,
+            )
+            files.write(
+                MISE_SOURCE_FILE, (MISE_SOURCE_LINE + "\n").encode(), mode=0o644, parent_mode=0o755, elevated=True
+            )
+        except STEP_FAILURES as error:
+            warn_step(log, "mise apt source setup failed", error)
 
     output.info("Running apt-get update...")
     try:
@@ -202,8 +205,9 @@ def _install_system_packages(files: Files, log: InitLog) -> None:
     except STEP_FAILURES as error:
         warn_step(log, "apt-get update failed", error)
 
-    output.info(f"Installing {output.count(len(INIT_SYSTEM_PACKAGES), 'system package')}...")
-    files.access.run(apt_install(INIT_SYSTEM_PACKAGES), check=True)
+    packages = [*INIT_SYSTEM_PACKAGES, *(["mise"] if mise_enabled else [])]
+    output.info(f"Installing {output.count(len(packages), 'system package')}...")
+    files.access.run(apt_install(packages), check=True)
 
 
 def _install_apt_packages(

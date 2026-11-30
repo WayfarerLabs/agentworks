@@ -211,6 +211,7 @@ def test_dotfiles_render_target_fields_and_keep_source_literal(
             credential_requests=(),
             logger=StepGuest().log,
             admin_git_force_safe_directory=False,
+            mise_enabled=True,
         )
     else:
         _admin_phase_b(db, config, registry, monkeypatch, AdminConfig(name="default", username=user, **fields))

@@ -163,13 +163,19 @@ def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
         admin: AdminConfig | None = None,
         operation: driver.VMInitializationOperation = driver.VMInitializationOperation.VM_REINIT,
         system_install_commands: tuple[str, ...] = ("sys-tool",),
+        mise_enabled: bool = True,
     ) -> None:
         log: Any = guest.log
         driver._phase_b_setup(
             db,
             config,
             registry,
-            ResolvedVMTemplate(name="default", apt=["jq"], system_install_commands=list(system_install_commands)),
+            ResolvedVMTemplate(
+                name="default",
+                apt=["jq"],
+                system_install_commands=list(system_install_commands),
+                mise_enabled=mise_enabled,
+            ),
             admin or AdminConfig(user_install_commands=["user-tool"]),
             "box",
             guest.files,
@@ -300,7 +306,7 @@ def test_skel_seeds_and_the_zprofile_block_are_written_after_apt_installs(
     installs = [
         index
         for index, request in enumerate(requests)
-        if request in (apt_install(INIT_SYSTEM_PACKAGES), apt_install(["jq"]))
+        if request in (apt_install([*INIT_SYSTEM_PACKAGES, "mise"]), apt_install(["jq"]))
     ]
     seeds = [
         index
@@ -404,24 +410,38 @@ def test_a_failed_install_command_s_paths_leave_the_admin_s_profile(
 
 
 def test_the_admin_writes_its_fragments_first_and_ensures_their_lines_around_its_install_commands(
-    run_section: Callable[..., None], tmp_path: Path
+    run_section: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The fragments come before the dotfiles install, whose login shell reads them; their source lines
     again after it and mise, before the user install commands; and a final pass after those."""
     guest = Guest()
 
-    run_section(guest, _local_dotfiles(tmp_path))
+    def npm(access, packages, shell, home, age, log):  # noqa: ANN001, ANN202
+        access.run(Command(("npm-probe",)))
+
+    monkeypatch.setattr(driver, "run_npm_install", npm)
+    admin = _local_dotfiles(tmp_path).model_copy(update={"mise_packages": ["jq@1"], "npm_packages": ["probe@1.0.0"]})
+    run_section(guest, admin)
 
     requests = guest.access.requests()
     profile = next(index for index, request in enumerate(requests) if _is_write_of(PROFILE)(request))
     rc = next(index for index, request in enumerate(requests) if _is_write_of(f"{HOME}/.agentworks-rc.sh")(request))
     dotfiles = requests.index(Command(("bash", "-lc", "./install.sh"), cwd=f"{HOME}/.dotfiles", deadline=120))
+    config = next(
+        index for index, request in enumerate(requests) if _is_write_of(f"{HOME}/.config/mise/config.toml")(request)
+    )
+    mise = next(
+        index
+        for index, request in enumerate(requests)
+        if isinstance(request, Command) and request.argv[-1].startswith("mise install")
+    )
+    npm_install = requests.index(Command(("npm-probe",)))
     install = requests.index(install_run("bash", "install-user-tool"))
     reads = [
         index for index, request in enumerate(requests) if _file_operation(request) == ("read", f"{HOME}/.profile")
     ]
-    assert profile < rc < dotfiles < install
-    assert any(dotfiles < index < install for index in reads)
+    assert profile < rc < config < dotfiles < mise < npm_install < install
+    assert any(mise < index < npm_install for index in reads)
     assert max(reads) > install
 
 
@@ -506,7 +526,7 @@ def _dns_latched(guest: Guest) -> None:
     [
         (
             lambda guest: guest.fail(
-                _is(apt_install(INIT_SYSTEM_PACKAGES)),
+                _is(apt_install([*INIT_SYSTEM_PACKAGES, "mise"])),
                 CommandFailed("box", 100, Result(Completed(100)), streams_logged=True),
             ),
             CommandFailed,
@@ -534,3 +554,12 @@ def test_what_stops_initialization_is_raised_not_warned(
 
     assert guest.log.warned == []
     assert not any(_is_write_of(SKEL_BASHRC_PATH)(request) for request in guest.access.requests())
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_vm_mise_toggle_controls_admin_config_and_install(run_section: Callable[..., None], enabled: bool) -> None:
+    guest = Guest()
+    run_section(guest, AdminConfig(mise_packages=["jq@1"]), mise_enabled=enabled)
+    requests = guest.access.requests()
+    assert any(_is_write_of(f"{HOME}/.config/mise/config.toml")(request) for request in requests) is enabled
+    assert any(_runs_mise(request) for request in requests) is enabled
