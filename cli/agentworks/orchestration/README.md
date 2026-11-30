@@ -195,23 +195,22 @@ inactivity discloses that the guest was not inspected for that observation. Resu
 retain this provenance; each fresh observation replaces it, even when the domain status is
 unchanged.
 
-Explicit named and bulk stops retain their selected rows through the shared boundary. Safe
-caller-thread PID repair then precedes status and teardown. Named stop retains its owning-user
-transport; bulk stop uses admin access with the existing sudo policy and does not require unused
-direct-agent SSH readiness. Only public bulk stop selects the dedicated teardown coordinator, with
-strict actionable-unknown refusal and serial compatibility work afterward. Reconciliation retains
-its independent-family behavior and read-only preparation.
+Explicit named and bulk stops use the target-owned batch path described in the
+[runtime-state module guide](../runtime_state/README.md#stop). After complete common secret success,
+caller-thread PID repair and identity checks use brief per-target sets. Named targets retain
+verified owning-user access; bulk targets use admin access with the existing sudo policy, without
+unused direct-agent SSH readiness. The complete prepared set is checked for duplicate dedicated
+socket/process authority before dispatch. Dedicated teardown overlaps under the one job budget;
+exact legacy-session work follows serially without acquiring authority over a shared server.
 
-The native teardown coordinator owns its existing collision, submission, timeout and drain policy.
-It conditionally persists stopped evidence before notifying the invocation of a completed target,
-and also notifies each native, persistence or completion-recording failure. Established receipts
-stay pending until caller-thread notification finishes, so interrupted notification retries preserve
-both success and failure without repeating native work or a completed persistence attempt. Family
-lock sets and the writable database remain owned until all submitted work drains. Stop-only paths do
-not acquire a hold that could boot an off VM.
-
-If a failure notification itself fails, the coordinator cancels queued work, drains submitted
-teardown work and propagates the reporting error, retaining any earlier primary exception.
+The caller owns each admitted target's native set, database access, completion receipt and log
+through conditional persistence and acknowledgement, then releases that target independently.
+Interrupted acknowledgement retries the stored receipt rather than native work. Frozen outcomes
+survive later completion, reporting or cleanup failures; these failures add invocation diagnostics
+and a non-success exit, not peer cancellation or a rewritten target result. Only invocation
+cancellation stops new admission and requests active cancellation; every submitted operation drains
+before its resources are discarded. Stop-only paths never acquire a hold that could boot an off VM.
+VM/console family reconciliation retains its separate lock-union composition and failure scope.
 
 The shared prepared-stop helper validates the original session/runtime snapshot, parent route and
 desired target before returning for an off parent. That path retains every runtime fingerprint field
