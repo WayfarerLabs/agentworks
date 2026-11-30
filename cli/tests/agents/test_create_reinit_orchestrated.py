@@ -1552,6 +1552,45 @@ def test_reinit_refuses_a_declaration_changed_after_its_early_save(
     assert "agent_name" not in mutation
 
 
+@pytest.mark.windows
+@pytest.mark.parametrize("recreate", [False, True])
+def test_reinit_preserves_identity_or_refuses_recreated_account(
+    db: Database,
+    make_config,
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    recreate: bool,
+) -> None:
+    from contextlib import closing
+
+    from agentworks.errors import StateConflictError
+    from agentworks.secrets.resolver import Resolver
+
+    _seed_vm(db)
+    original = db.insert_agent("dev", "box", "agt-dev", template="default")
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def replace_after_resolution(resolver: Resolver) -> None:
+        resolve(resolver)
+        if recreate:
+            with closing(db_module.Database(db.path)) as other:
+                other.delete_agent("dev")
+                replacement = other.insert_agent("dev", "box", "agt-dev", template="default")
+                assert replacement.agent_uuid != original.agent_uuid
+
+    monkeypatch.setattr(Resolver, "resolve", replace_after_resolution)
+    if recreate:
+        with pytest.raises(StateConflictError):
+            agent_manager.reinit_agent(db, make_config(), name="dev", interaction=TtyInteractionPolicy.REFUSE)
+        assert mutation == {}
+    else:
+        agent_manager.reinit_agent(db, make_config(), name="dev", interaction=TtyInteractionPolicy.REFUSE)
+        assert mutation["agent_name"] == "dev"
+        current = db.get_agent("dev")
+        assert current is not None and current.agent_uuid == original.agent_uuid
+
+
 def test_reinit_refuses_a_grant_added_between_its_probe_and_its_lock(
     db: Database,
     make_config,  # noqa: ANN001

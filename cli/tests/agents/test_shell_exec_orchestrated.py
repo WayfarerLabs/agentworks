@@ -12,13 +12,16 @@ recording ``VMAccess`` (``vm_access_recorder``) are the fakes.
 
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 
 from agentworks.agents import manager as agent_manager
-from agentworks.db import VMStatus
-from agentworks.errors import AuthorizationError, ValidationError
+from agentworks.db import Database, VMStatus
+from agentworks.errors import AuthorizationError, StateConflictError, ValidationError
 from agentworks.execution.access import Agent
 from agentworks.execution.requests import Script, Shell
 from agentworks.instance_specs import parse_instance_spec
@@ -29,11 +32,84 @@ from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
 
 if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope, RunContext
-    from agentworks.db import Database
     from agentworks.execution.requests import TerminalRequest
     from tests.vm_access_support import AccessRecorder
 
 AGENT = Agent("a1", "agt-a1")
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("operation", ["shell", "exec"])
+@pytest.mark.parametrize("change", ["agent", "vm-identity", "vm-address", "unchanged"])
+def test_direct_access_checks_original_incarnation_after_secret_preparation(
+    db: Database,
+    make_config,
+    vm_access_recorder: AccessRecorder,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    change: str,
+) -> None:
+    from agentworks.agents.manager import access as access_module
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config(manifests=[AGENT_ENV_TEMPLATE])
+    _seed(db)
+    _reachable(monkeypatch, True)
+    prepared = db.get_agent("a1")
+    assert prepared is not None
+    resolve = Resolver.resolve
+    observed = []
+
+    def resolve_then_replace(resolver: Resolver) -> None:
+        resolve(resolver)
+        assert vm_access_recorder.calls == []
+        with closing(Database(db.path)) as other:
+            if change == "agent":
+                other.delete_agent("a1")
+                replacement = other.insert_agent("a1", "box", "agt-a1", template="default")
+                assert replacement.agent_uuid != prepared.agent_uuid
+                assert (replacement.vm_name, replacement.linux_user, replacement.template, replacement.grant_all) == (
+                    prepared.vm_name,
+                    prepared.linux_user,
+                    prepared.template,
+                    prepared.grant_all,
+                )
+            elif change == "vm-identity":
+                other._conn.execute("UPDATE vms SET vm_uuid = ? WHERE name = 'box'", (str(uuid4()),))
+                other._conn.commit()
+            elif change == "vm-address":
+                other.update_vm_tailscale("box", "100.64.0.10")
+        observed.append(change)
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_replace)
+    boundary = vm_manager.gated_vm_boundary
+
+    @contextmanager
+    def refreshed_boundary(*args, **kwargs):
+        with boundary(*args, **kwargs) as (_node, resolver, context):
+            # A gate may publish a refreshed row. The access guard must still
+            # compare against its original pre-gate snapshot, not this row.
+            yield SimpleNamespace(row=db.get_vm("box")), resolver, context
+
+    monkeypatch.setattr(access_module, "gated_vm_boundary", refreshed_boundary)
+
+    def access() -> int:
+        if operation == "shell":
+            return agent_manager.shell_agent(db, config, name="a1", interaction=TtyInteractionPolicy.REFUSE)
+        return agent_manager.exec_agent(
+            db, config, name="a1", command=["true"], interaction=TtyInteractionPolicy.REFUSE
+        )
+
+    if change == "unchanged":
+        assert access() == 0
+        assert vm_access_recorder.requests("attach" if operation == "shell" else "stream")
+    else:
+        with pytest.raises(StateConflictError) as refused:
+            access()
+        assert refused.value.entity_kind == ("agent" if change == "agent" else "vm")
+        assert vm_access_recorder.calls == []
+    assert observed == [change]
+
 
 # An agent template with an env-block secret reference: a RUNTIME
 # input for these commands, joining the boundary through the

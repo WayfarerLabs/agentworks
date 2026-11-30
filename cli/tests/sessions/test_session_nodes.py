@@ -727,6 +727,7 @@ def _live_agent(db: Database, vm: LiveVMNode, name: str = "dev"):
 
     row = AgentRow(
         name=name,
+        agent_uuid="f034c74d-1b42-4dcf-9cd6-44d5231a0f44",
         vm_name=vm.row.name,
         linux_user=f"agw-{name}",
         template=None,

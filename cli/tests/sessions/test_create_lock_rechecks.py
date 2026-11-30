@@ -56,3 +56,42 @@ def test_a_session_for_an_existing_agent_refuses_its_layer_replaced_while_its_se
 
     assert realized == []
     assert db.get_session("s1") is None
+
+
+@pytest.mark.windows
+def test_session_create_refuses_same_name_same_account_agent_recreation(
+    db: Database,
+    make_config,
+    guest: Guest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import closing
+
+    from agentworks.db import Database
+    from agentworks.secrets.resolver import Resolver
+
+    seed(db)
+    original = db.insert_agent("a1", "box", "agt-a1", template="default")
+    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
+    resolve = Resolver.resolve
+
+    def replace_after_resolution(resolver):
+        resolve(resolver)
+        with closing(Database(db.path)) as other:
+            other.delete_agent("a1")
+            current = other.insert_agent("a1", "box", "agt-a1", template="default")
+            assert current.agent_uuid != original.agent_uuid
+
+    monkeypatch.setattr(Resolver, "resolve", replace_after_resolution)
+    rolled = []
+    monkeypatch.setattr("agentworks.sessions.manager._create._roll_forward", lambda *a, **k: rolled.append(True))
+    with pytest.raises(StateConflictError):
+        session_manager.create_session(
+            db,
+            make_config(),
+            name="s1",
+            workspace="ws1",
+            agent="a1",
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+    assert rolled == [] and db.get_session("s1") is None

@@ -18,8 +18,8 @@ Each ``*_fields`` function names those fields for one row and returns
 placement are compared, never whole rows: timestamps and recorded pids
 change under ordinary use.
 
-VMs and sessions carry an identity (``vm_uuid``, ``session_uuid``) that the
-compare includes. Workspaces, agents and consoles have none, so their fields
+VMs, agents and sessions carry an identity (``vm_uuid``, ``agent_uuid``,
+``session_uuid``) that the compare includes. Workspaces and consoles have none, so their fields
 bind the named slot: a replacement under the same name with the same fields
 passes, by design, since the operator confirmed the name.
 """
@@ -87,7 +87,7 @@ def workspace_fields(row: WorkspaceRow | None) -> Fields:
 
 
 def agent_fields(row: AgentRow | None) -> Fields:
-    return None if row is None else (row.vm_name, row.linux_user, row.grant_all)
+    return None if row is None else (row.agent_uuid, row.vm_name, row.linux_user, row.grant_all)
 
 
 def session_fields(row: SessionRow | None) -> Fields:

@@ -177,6 +177,32 @@ def _add_session_identity(conn: sqlite3.Connection, _context: MigrationContext) 
     conn.execute("ALTER TABLE sessions_new RENAME TO sessions")
 
 
+def _add_agent_identity(conn: sqlite3.Connection, _context: MigrationContext) -> None:
+    """Assign each legacy agent one durable incarnation while retaining name-based relationships."""
+    # The runner disables foreign keys before the rebuild and validates them
+    # before committing this same transaction with its schema checkpoint.
+    conn.execute("BEGIN IMMEDIATE")
+    conn.execute("""
+        CREATE TABLE agents_new (
+            name           TEXT PRIMARY KEY,
+            agent_uuid     TEXT NOT NULL UNIQUE,
+            vm_name        TEXT NOT NULL REFERENCES vms(name) ON DELETE CASCADE,
+            linux_user     TEXT NOT NULL UNIQUE,
+            template       TEXT,
+            grant_all      INTEGER NOT NULL DEFAULT 0,
+            created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        )
+    """)
+    columns = "name, vm_name, linux_user, template, grant_all, created_at"
+    for row in conn.execute(f"SELECT {columns} FROM agents"):
+        conn.execute(
+            f"INSERT INTO agents_new ({columns}, agent_uuid) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (*row, str(uuid4())),
+        )
+    conn.execute("DROP TABLE agents")
+    conn.execute("ALTER TABLE agents_new RENAME TO agents")
+
+
 def _migrate_vm_sites(conn: sqlite3.Connection, context: MigrationContext) -> None:
     """v27 (the vm-site refactor): ``vms`` grows ``platform_metadata`` /
     ``operator_stopped`` / ``hostname``; remote-Lima rows re-point at
@@ -857,6 +883,7 @@ MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], Non
     39: _add_desired_runtime_state,
     # Relative workspace paths, from a relative paths.vm_workspaces. --------
     40: _anchor_relative_workspace_paths,
+    41: _add_agent_identity,
 }
 
 LATEST_VERSION = max(MIGRATIONS)
@@ -992,6 +1019,7 @@ _SCHEMA_SENTINEL_ADDITIONS: dict[int, dict[str, tuple[str, ...]]] = {
         "sessions": ("desired_runtime_state",),
         "consoles": ("desired_runtime_state",),
     },
+    41: {"agents": ("agent_uuid",)},
 }
 
 _SCHEMA_SENTINEL_REMOVED_TABLES: dict[int, tuple[str, ...]] = {
