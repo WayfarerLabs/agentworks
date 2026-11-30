@@ -69,7 +69,7 @@ def test_genuine_worker_abort_preserves_successful_sibling_and_does_not_cancel_a
     assert not result.interrupted and not result.coordinator_errors
     assert Counter(executed) == {"bad": 1, "good": 1, "later": 1}
     expected = "failed" if signal_type is SystemExit else "canceled"
-    assert [state.receipt.status for state in states] == [expected, "success", "success"]
+    assert [state.receipt.status for state in states if state.receipt is not None] == [expected, "success", "success"]
     assert db.get_session("bad").pid != PID_STOPPED
     assert db.get_session("good").pid == db.get_session("later").pid == PID_STOPPED
     assert persisted == [(owner, "good"), (owner, "later")]

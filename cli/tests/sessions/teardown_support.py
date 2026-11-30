@@ -16,7 +16,7 @@ from tests.vm_access_support import Admin, RecordingVMAccess
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from agentworks.db import Database, SessionRow
+    from agentworks.db import Database, SessionRow, SessionStatus
     from agentworks.execution.access import VMAccess
 
 
@@ -43,7 +43,7 @@ def prepared_stop_state(db: Database, session: SessionRow, *, access: VMAccess, 
 def seeded_stop_states(db: Database, names: Sequence[str]) -> tuple[StopState, ...]:
     """Seed complete independent native identities on one actual test database."""
     seed_vm(db, "box")
-    statuses = {}
+    statuses: dict[str, SessionStatus] = {}
     states = []
     for name in names:
         running_session(db, statuses, name, "box")
