@@ -1,8 +1,8 @@
 # Named session stop latency
 
-Status: accepted requirements. The operator authorized #777 through merge-ready on 2026-11-29, after
-#936 and the expanded #778/#992 batching work. Analysis and measurement preparation may proceed in
-parallel.
+Status: accepted requirements. The operator authorized #777 through merge-ready on 2026-11-29,\
+after #936 and the expanded #778/#992 batching work. Analysis and measurement preparation may
+proceed in parallel.
 
 ## Purpose
 
