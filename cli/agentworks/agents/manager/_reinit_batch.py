@@ -321,6 +321,13 @@ def run_agent_batch(
         if reporter_control is not None:
             # Constructed from safe metadata and raised outside the handler;
             # no original reporter traceback/context travels past aggregation.
+            if (
+                isinstance(reporter_control, SystemExit)
+                and reporter_control.code in (None, 0)
+                and (diagnostics or any(result.status != "success" or result.cleanup_errors for result in results))
+            ):
+                # A success-coded control cannot mask known batch failures.
+                reporter_control = SystemExit(1)
             raise reporter_control
         if diagnostics:
             raise StateError("agent reinit coordinator did not complete cleanly", entity_kind="agent")
