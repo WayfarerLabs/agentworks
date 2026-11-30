@@ -36,9 +36,9 @@ def test_post_commit_notification_retries_same_receipt_without_repeating_cas(db,
         cas(snapshot)
         persisted.append(snapshot.name)
 
-    def completing(db, state, outcome):
+    def completing(db, state, outcome, *, context=None):
         current[:] = [state]
-        complete(db, state, outcome)
+        complete(db, state, outcome, context=context)
 
     def notify(_message):
         state = current[0]
@@ -55,7 +55,7 @@ def test_post_commit_notification_retries_same_receipt_without_repeating_cas(db,
     monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
     monkeypatch.setattr(stop, "complete", completing)
     monkeypatch.setattr(output, "info", notify)
-    result = stop.dispatch_stops(db, states, jobs=2)
+    result = stop.dispatch_stops(db, states, jobs=2, contexts={})
 
     assert result.interrupted and not result.coordinator_errors
     assert Counter(remote) == Counter(persisted) == {"one": 1, "two": 1}
@@ -72,9 +72,9 @@ def test_notification_failure_does_not_erase_native_receipt_or_abandon_peers(db,
     current: list[StopState] = []
     complete = stop.complete
 
-    def completing(db, state, outcome):
+    def completing(db, state, outcome, *, context=None):
         current[:] = [state]
-        complete(db, state, outcome)
+        complete(db, state, outcome, context=context)
 
     def notify(_message):
         name = current[0].work.target.name
@@ -85,7 +85,7 @@ def test_notification_failure_does_not_erase_native_receipt_or_abandon_peers(db,
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", lambda plan: remote.append(plan.session_name))
     monkeypatch.setattr(stop, "complete", completing)
     monkeypatch.setattr(output, "info", notify)
-    result = stop.dispatch_stops(db, states, jobs=1)
+    result = stop.dispatch_stops(db, states, jobs=1, contexts={})
 
     assert not result.interrupted
     assert remote == ["one", "two", "later"] and notified == ["two", "later"]
@@ -112,9 +112,9 @@ def test_failed_cas_receipt_survives_notification_interrupt_without_retrying_nat
             )
         cas(snapshot)
 
-    def completing(db, state, outcome):
+    def completing(db, state, outcome, *, context=None):
         current[:] = [state]
-        complete(db, state, outcome)
+        complete(db, state, outcome, context=context)
 
     def notify(_message):
         state = current[0]
@@ -129,7 +129,7 @@ def test_failed_cas_receipt_survives_notification_interrupt_without_retrying_nat
     monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
     monkeypatch.setattr(stop, "complete", completing)
     monkeypatch.setattr(output, "info", notify)
-    result = stop.dispatch_stops(db, states, jobs=2)
+    result = stop.dispatch_stops(db, states, jobs=2, contexts={})
 
     assert result.interrupted and not result.coordinator_errors
     assert Counter(remote) == Counter(persisted) == {"one": 1, "two": 1}
@@ -156,9 +156,9 @@ def test_stop_adapter_releases_acknowledged_native_authority_in_either_completio
         if plan.session_name != first_finished:
             assert released_first.wait(10)
 
-    def completing(db, state, outcome):
+    def completing(db, state, outcome, *, context=None):
         current[:] = [state]
-        complete(db, state, outcome)
+        complete(db, state, outcome, context=context)
 
     def notify(_message):
         state = current[0]
@@ -184,7 +184,7 @@ def test_stop_adapter_releases_acknowledged_native_authority_in_either_completio
     monkeypatch.setattr(stop, "complete", completing)
     monkeypatch.setattr(output, "info", notify)
     monkeypatch.setattr(stop, "release", releasing)
-    result = stop.dispatch_stops(db, states, jobs=2)
+    result = stop.dispatch_stops(db, states, jobs=2, contexts={})
 
     assert not result.interrupted and not result.coordinator_errors
     assert released[0] == first_finished and set(released) == {"one", "two"}

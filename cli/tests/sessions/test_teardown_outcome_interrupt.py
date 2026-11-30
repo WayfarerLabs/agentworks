@@ -35,7 +35,7 @@ def test_real_sigint_during_completed_outcome_retrieval_still_reconciles(db, mon
         return original_exception(future, *args, **kwargs)
 
     monkeypatch.setattr(Future, "exception", exception)
-    result = dispatch_stops(db, states, jobs=1)
+    result = dispatch_stops(db, states, jobs=1, contexts={})
 
     assert injected and result.interrupted and not result.coordinator_errors
     assert remote == ["one"] and db.get_session("one").pid == PID_STOPPED
@@ -64,7 +64,7 @@ def test_genuine_worker_abort_preserves_successful_sibling_and_does_not_cancel_a
 
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", execute)
     monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
-    result = dispatch_stops(db, states, jobs=1)
+    result = dispatch_stops(db, states, jobs=1, contexts={})
 
     assert not result.interrupted and not result.coordinator_errors
     assert Counter(executed) == {"bad": 1, "good": 1, "later": 1}

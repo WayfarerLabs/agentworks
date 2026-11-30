@@ -373,7 +373,7 @@ def test_stop_dispatch_overlaps_under_one_job_budget_and_reconciles_on_caller(
     monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
     monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
 
-    result = stop_mod.dispatch_stops(db, states, jobs=jobs)
+    result = stop_mod.dispatch_stops(db, states, jobs=jobs, contexts={})
 
     assert not result.interrupted and not result.coordinator_errors
     assert maximum_active == jobs
@@ -538,7 +538,7 @@ def test_failed_stop_receipt_does_not_suppress_peer_persistence(
             raise ExternalError("remote failure")
 
     monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
-    result = stop_mod.dispatch_stops(db, states, jobs=1)
+    result = stop_mod.dispatch_stops(db, states, jobs=1, contexts={})
 
     assert not result.interrupted and not result.coordinator_errors
     assert attempted == ["good-1", "bad-2", "good-3"]

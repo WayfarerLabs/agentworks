@@ -186,7 +186,7 @@ def test_unreadable_runtime_recovery_preserves_state_in_both_lanes(
             )
     else:
         state = prepared_stop_state(db, session, access=access, force=force)
-        result = dispatch_stops(db, (state,), jobs=1)
+        result = dispatch_stops(db, (state,), jobs=1, contexts={})
         assert not result.interrupted and not result.coordinator_errors
         assert state.receipt is not None and state.receipt.status == "failed"
     assert db.get_session(session.name) == session
