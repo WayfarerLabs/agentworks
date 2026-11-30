@@ -44,6 +44,12 @@ use a small documented native metadata projection. MCP translation uses the nati
 shape and only supported transports and reference semantics. Unsupported metadata or transports
 defer explicitly rather than being silently discarded.
 
+In the headless native fixture, MCP placeholder strings were literal, while stdio processes
+inherited parent environment values. Canonical stdio references forward the variable named by the
+environment key: omit those native assignments to inherit them and retain explicit literals. HTTP
+header references defer until a supported native mechanism is verified. Validation with a signed-in
+Google account remains required; do not replace this boundary with a secret-resolving wrapper.
+
 VM artifacts defer to a supported scope. Session artifacts default to explicit terminal deferrals.
 Add a session carrier only when observation proves a supported mechanism and the need earns its
 complexity; any workaround follows the existing named opt-in model.
@@ -68,6 +74,11 @@ The API-provider protocol fixture observed exact IDs through a session-only titl
 native SQLite conversation files, while advertised transcript paths did not exist. A callback path
 is not itself resumability evidence. Account-backed storage and root-versus-child behavior still
 need observation before the binding LLD is final.
+
+A headless subagent fixture found distinct root/child summary nesting fields, but identical general
+trajectory type/source values and empty parent-reference tables. Do not classify a conversation as
+primary using those general fields. Summary metadata is a candidate defensive check whose fork and
+freshness semantics remain unproven.
 
 The launch decision obeys all four existing intents. Fresh launches do not replay old startup
 content. Resume launches reapply process controls while preserving native conversation history.

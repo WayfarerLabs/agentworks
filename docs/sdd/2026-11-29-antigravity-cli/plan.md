@@ -90,3 +90,7 @@ No PR has been published and no feedback/fix round has started.
   Callback transcript paths did not exist. No completed TUI response, child identity, actual
   Google-account behavior or startup-goal dispatch was proved. See
   [the research findings](prior-art-research.md#native-protocol-fixture-observations).
+- 2026-11-29: Additional offline cases observed child summary nesting, native empty-mode behavior,
+  literal MCP placeholders with direct stdio environment inheritance, user/workspace artifact
+  discovery and precedence, and visibility despite exact local Git exclusions. These narrow the
+  adapter design; they do not complete the account-backed or TUI proof obligations.

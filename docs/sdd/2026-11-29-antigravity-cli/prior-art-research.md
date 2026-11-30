@@ -91,6 +91,65 @@ native shell setup, and exited successfully without a login prompt. A second inv
 documented already-installed path and exited successfully without downloading again. This is
 installer evidence on the local namespace fixture, not end-to-end Agentworks provisioning evidence.
 
+### Child state and native parameters
+
+A bounded headless fixture induced one real `invoke_subagent` call. Root and child received
+different IDs and separate conversation databases. The summary database marked the child with its
+root's `parent_conversation_id` and `nesting_depth: 1`; the root had an empty parent and depth zero.
+General trajectory type/source values were identical, and both `parent_references` tables were
+empty. Those general fields cannot classify this pair. Summary fields are a candidate check, not a
+proven stable root classifier: fork semantics, cache freshness, and actual TUI callback behavior
+during child activity remain unknown.
+
+Real headless turns also showed that `--mode=default` emits an unrecognized-value warning before
+falling back to `request-review`. An empty `--mode=` is accepted without that warning and reports
+`request-review`. `--sandbox=false` parses and completes successfully; this did not test sandbox
+containment. Examples should express the native empty mode rather than recommend the warned value.
+
+### MCP reference semantics
+
+Real native stdio and workspace Streamable HTTP clients completed MCP initialization and tool
+listing against local handshake fixtures. Both `${NAME}` and `${env:NAME}` arrived literally in
+tested `env` values and HTTP headers. A synthetic source variable was present in the parent process
+and was inherited directly by the stdio child, so missing parent environment does not explain the
+lack of interpolation. No MCP tool execution or actual server authentication was tested.
+
+Agentworks' canonical stdio schema only permits a reference when its name matches the environment
+key (`cli/agentworks/artifacts/mcp.py:76`). Such pass-through entries can use observed native
+inheritance by omitting that native assignment; literal values remain explicit assignments. HTTP
+header references have no equivalent verified native mechanism and must defer unless a supported one
+is established. Do not publish an unexpanded placeholder or resolve a secret into shared
+configuration. These are projection decisions to validate through the actual account-backed path.
+[Native MCP configuration](https://antigravity.google/docs/mcp/).
+
+### Artifact discovery and exact Git exclusions
+
+Eight fresh headless fixture cases in a standalone Git root confirmed user/workspace `always_on`
+rule bodies in actual model requests, cumulative same-basename rules, and plain `AGENTS.md` and
+`GEMINI.md` guidance. A modular rule without trigger frontmatter was absent. A `model_decision` rule
+exposed its URI and description while its body stayed absent. These are request-construction
+observations, not proof of model compliance.
+
+Skill catalogs contained name, description and absolute `SKILL.md` path. Native slash expansion
+included the skill body and its relative resource reference, without automatically including the
+resource contents. Both flat agent files and `<name>/agent.md` selected the expected body from user
+and workspace scope. Workspace skills and agents won same-name precedence; a workspace manifest
+exclusion removed both user and workspace skill entries. `agy agents` omitted selectable workspace
+agents, so that subcommand cannot establish complete effective workspace discovery.
+
+A final selected-agent request retained workspace rule, skill catalog and agent visibility after Git
+confirmed exact anchored `.git/info/exclude` patterns for their four fixture files. Its canary set
+and request size matched the baseline. That supports ordinary native workspace placements without a
+Git-ignore workaround for this tested case. Other metadata, manifests, symlinks, resource execution
+and Google-account behavior remain untested.
+[Customization discovery](https://antigravity.google/docs/customization-discovery/).
+
+An additional TUI startup comparison observed no title escape sequences either with no title
+override or with a recorder callback printing nothing. The callback ran, while a nonempty-output
+control produced title events. This supports a recorder-only startup callback leaving native title
+behavior alone; completed-conversation behavior and preserving a preexisting custom title command
+still require validation.
+
 ## Existing Agentworks patterns
 
 - `cli/agentworks/plugins/grok/harness_integration.py:74` provides a focused open-string schema,
