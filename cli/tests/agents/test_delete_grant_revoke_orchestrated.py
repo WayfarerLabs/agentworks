@@ -10,14 +10,13 @@ on-VM choreography preserved from the imperative bodies.
 
 Real config, registry, resolver, and backend loop (env-var backend);
 the platform's backend power ops, the reachability probe, and the
-admin SSH transport are the fakes.
+admin's access are the fakes.
 """
 
 from __future__ import annotations
 
 import contextlib
-from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -32,13 +31,24 @@ from agentworks.errors import (
     ValidationError,
 )
 from agentworks.execution import trust
-from agentworks.execution.errors import TrustMissing
+from agentworks.execution.errors import CommandFailed, TrustMissing
+from agentworks.execution.requests import Command
+from agentworks.execution.results import Completed, Result
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
 from agentworks.vms import manager as vm_manager
 from agentworks.vms.manager.boundary import require_vm_ssh_boundary
+from tests._runtime_probes import owner_probe_line
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
+from tests.vm_access_support import (
+    Call,
+    command_line,
+    guest_result,
+    install_access_recorder,
+    is_command_check,
+    route_vm_access_to_guest,
+)
 
 # Captured at import, before the autouse fixture stubs the SSH precondition.
 _REAL_SSH_BOUNDARY = require_vm_ssh_boundary
@@ -101,8 +111,7 @@ def _stop_the_vm(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
         lambda self, row, ctx: events.append("status") or VMStatus.STOPPED,
     )
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda self, row, ctx: events.append("start"))
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", lambda *a, **k: events.append("tailscale"))
+    monkeypatch.setattr("agentworks.vms.manager._await_tailnet", lambda *a, **k: events.append("tailscale"))
 
 
 def _no_gate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,34 +135,30 @@ def _node_holding(db: Database, config: object, platform: object, *, vm_name: st
     return LiveVMNode(db, config, object(), row, site)  # type: ignore[arg-type]
 
 
-class _FakeAdminTarget:
-    """Admin transport double: every command is recorded and answers
-    ok, so tmux probes / kills, group ops, and the user delete all
-    proceed."""
+class _FakeAdminGuest:
+    """The guest behind the admin's access: every command line is recorded and
+    answers ok, so tmux probes / kills, group ops, and the user delete all
+    proceed; a stale-socket presence test finds nothing."""
 
     def __init__(self) -> None:
         self.commands: list[str] = []
 
-    def run(self, cmd: str, **kwargs: object) -> SimpleNamespace:
+    def answer(self, call: Call) -> Result | None:
+        cmd = command_line(call.request)
+        if cmd is None or is_command_check(call.request):
+            return None
         self.commands.append(cmd)
-        if cmd.startswith("test -e "):
-            return SimpleNamespace(ok=False, returncode=1, stdout="", stderr="")
-        return SimpleNamespace(ok=True, returncode=0, stdout="", stderr="")
+        # A stale-socket presence test finds nothing, and pgrep finds the account's processes gone.
+        return guest_result(1 if owner_probe_line(cmd).startswith(("test -e ", "pgrep ")) else 0)
 
 
 @pytest.fixture
-def target(monkeypatch: pytest.MonkeyPatch) -> _FakeAdminTarget:
-    """One recording admin target behind every module that captured the
-    eager ``transport`` import (manager's session kill, grants' group
-    ops, initializer's user delete)."""
-    fake = _FakeAdminTarget()
-    factory = lambda vm, config, **kwargs: fake  # noqa: E731
-    for mod in (
-        "agentworks.agents.manager.transport",
-        "agentworks.agents.grants.transport",
-        "agentworks.agents.initializer.transport",
-    ):
-        monkeypatch.setattr(mod, factory)
+def target(monkeypatch: pytest.MonkeyPatch) -> _FakeAdminGuest:
+    """One recording guest behind the admin's access (its session teardown,
+    grants' group ops, initializer's user delete), answering each request
+    from its command line."""
+    fake = _FakeAdminGuest()
+    route_vm_access_to_guest(monkeypatch, fake.answer)
     return fake
 
 
@@ -211,7 +216,7 @@ def test_grant_reachable_vm_is_one_boundary_burst(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -237,7 +242,7 @@ def test_grant_stopped_vm_gate_burst_seeds_the_whole_union(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -262,7 +267,7 @@ def test_revoke_reachable_vm_is_one_boundary_burst(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -288,7 +293,7 @@ def test_revoke_stopped_vm_gate_burst_seeds_the_whole_union(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -312,7 +317,7 @@ def test_delete_reachable_vm_is_one_boundary_burst(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     synced: list[object],
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
@@ -331,7 +336,7 @@ def test_delete_on_a_vm_with_no_host_key_record_refuses_before_touching_the_row_
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     synced: list[object],
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
@@ -359,7 +364,7 @@ def test_delete_stopped_vm_gate_burst_seeds_the_whole_union(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     synced: list[object],
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
@@ -379,11 +384,11 @@ def test_delete_stopped_vm_gate_burst_seeds_the_whole_union(
 # -- validation stays pre-gate ------------------------------------------------
 
 
-def test_delete_sessions_guard_refuses_with_zero_resolves_and_zero_gate(
+def test_delete_sessions_lock_refuses_with_zero_resolves_and_zero_gate(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -405,7 +410,7 @@ def test_delete_declined_confirm_aborts_with_zero_resolves_and_zero_gate(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -426,7 +431,7 @@ def test_grant_empty_request_fails_with_zero_resolves_and_zero_gate(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = make_config()
@@ -446,7 +451,7 @@ def test_revoke_unknown_agent_fails_with_zero_resolves_and_zero_gate(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = make_config()
@@ -468,7 +473,7 @@ def test_revoke_unknown_agent_fails_with_zero_resolves_and_zero_gate(
 def test_agent_scope_reaches_node_readiness(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -505,7 +510,7 @@ def test_agent_scope_reaches_node_readiness(
 def test_delete_choreography_end_to_end_standalone(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     synced: list[object],
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
@@ -539,10 +544,10 @@ def test_delete_choreography_end_to_end_standalone(
     agent_manager.delete_agent(db, config, name="a1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
 
     assert any("tmux -S /run/agentworks/agent-tmux-sockets/agt-a1/s1.sock kill-server" in c for c in target.commands)
-    assert any("gpasswd -d agt-a1 ws-ws1" in c for c in target.commands)
+    assert any("usermod -r -G ws-ws1 agt-a1" in c for c in target.commands)
     assert any("pkill -u agt-a1" in c for c in target.commands)
     assert any("userdel -r agt-a1" in c for c in target.commands)
-    assert any("rm -rf /run/agentworks/agent-tmux-sockets/agt-a1" in c for c in target.commands)
+    assert any("rm -rf -- /run/agentworks/agent-tmux-sockets/agt-a1" in c for c in target.commands)
     assert db.get_session("s1") is None
     assert db.get_agent("a1") is None
     assert len(synced) == 1
@@ -551,72 +556,54 @@ def test_delete_choreography_end_to_end_standalone(
     assert "Deleted 1 session(s)" in captured_output.detail
 
 
-class _KwargRecordingTarget:
-    """Admin transport double that records each command with its kwargs
-    (so a test can assert ``sudo`` / ``check``), and faithfully raises
-    ``SSHError`` on a failing command only when ``check`` is truthy,
-    mirroring the real transport's default-checked contract."""
+SOCKET_DIR_REMOVAL = Command(("rm", "-rf", "--", "/run/agentworks/agent-tmux-sockets/agt-a1"), elevated=True)
+PKILL = Command(("pkill", "-u", "agt-a1"), elevated=True)
+PGREP = Command(("pgrep", "-u", "agt-a1"), elevated=True)
+USERDEL = Command(("userdel", "-r", "agt-a1"), elevated=True)
 
-    def __init__(self, *, fail_substr: str | None = None) -> None:
-        self.calls: list[tuple[str, dict[str, object]]] = []
-        self._fail_substr = fail_substr
 
-    def run(self, cmd: str, **kwargs: object) -> SimpleNamespace:
-        self.calls.append((cmd, kwargs))
-        if self._fail_substr is not None and self._fail_substr in cmd:
-            if kwargs.get("check", True):
-                from agentworks.ssh import SSHError
+def _delete_on_recorder(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    failing: Command,
+    outcome: Result | BaseException,
+) -> list[Any]:
+    from agentworks.agents import initializer as agent_initializer
+    from agentworks.execution.oplog import OperationLogFile
 
-                raise SSHError(f"boom: {cmd}")
-            return SimpleNamespace(ok=False, returncode=1, stdout="", stderr="")
-        return SimpleNamespace(ok=True, returncode=0, stdout="", stderr="")
+    config = make_config()
+    _seed(db)
+    vm = db.get_vm("box")
+    assert vm is not None
+    recorder = install_access_recorder(monkeypatch)
+    recorder.access().respond(failing, outcome)
+    recorder.access().respond(PGREP, Result(Completed(1)))
+
+    with contextlib.suppress(CommandFailed):
+        agent_initializer.delete_agent_on_vm(
+            vm, config, "agt-a1", agent_name="a1", logger=OperationLogFile("box", "test-delete-socket-dir")
+        )
+
+    requests = recorder.requests("run")
+    assert all(request.elevated for request in requests)
+    return requests
 
 
 def test_delete_removes_per_agent_socket_dir_best_effort(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
 ) -> None:
     """``delete_agent_on_vm`` removes the per-agent tmux socket directory
-    (the same path create derives via ``ensure_agent_socket_dir``), with
-    sudo, best-effort (``check=False``), before the ``userdel``. Even when
+    (the same path create derives via ``ensure_agent_socket_dir``), as root,
+    best-effort (its status is not read), before the ``userdel``. Even when
     the removal fails it does not abort the delete."""
-    import shlex
+    requests = _delete_on_recorder(db, make_config, monkeypatch, SOCKET_DIR_REMOVAL, Result(Completed(1)))
 
-    from agentworks.agents import initializer as agent_initializer
-    from agentworks.sessions.tmux import agent_socket_dir
-    from agentworks.ssh import SSHLogger
-
-    config = make_config()
-    _seed(db)
-    vm = db.get_vm("box")
-    assert vm is not None
-
-    # The removal "fails" on the VM; check=False must keep it from aborting.
-    fake = _KwargRecordingTarget(fail_substr="rm -rf")
-    monkeypatch.setattr(agent_initializer, "transport", lambda *a, **k: fake)
-
-    agent_initializer.delete_agent_on_vm(
-        vm,
-        config,
-        "agt-a1",
-        logger=SSHLogger("box", "test-delete-socket-dir"),
-    )
-
-    expected_path = shlex.quote(agent_socket_dir("agt-a1"))
-    assert expected_path == "/run/agentworks/agent-tmux-sockets/agt-a1"
-
-    userdel_idx = next(i for i, (cmd, _k) in enumerate(fake.calls) if cmd.startswith("userdel -r agt-a1"))
-    rm_matches = [(i, kwargs) for i, (cmd, kwargs) in enumerate(fake.calls) if cmd == f"rm -rf {expected_path}"]
-    assert len(rm_matches) == 1, fake.calls
-    rm_idx, rm_kwargs = rm_matches[0]
-
-    # Before the userdel: the pkill already freed the sockets, and running
-    # the rm first means a failing userdel cannot skip it (see the dedicated
-    # regression test below).
-    assert rm_idx < userdel_idx
-    assert rm_kwargs.get("sudo") is True
-    assert rm_kwargs.get("check") is False  # best-effort: a failing rm does not abort
+    assert requests == [PKILL, SOCKET_DIR_REMOVAL, PGREP, USERDEL]
+    assert captured_output.warnings == []
 
 
 def test_delete_socket_dir_runs_even_when_userdel_fails(
@@ -626,46 +613,19 @@ def test_delete_socket_dir_runs_even_when_userdel_fails(
     captured_output: CapturedOutput,
 ) -> None:
     """Regression (#296): a failing ``userdel`` must not skip the socket-dir
-    removal. ``userdel`` runs checked, so on failure it raises; because the
-    ``rm`` now runs BEFORE it, the socket dir is already cleaned and does not
-    re-orphan under the freed uid. The delete still warns rather than aborts."""
-    import shlex
+    removal. Because the ``rm`` runs BEFORE it, the socket dir is already
+    cleaned and does not re-orphan under the freed uid when ``userdel``
+    fails."""
+    requests = _delete_on_recorder(db, make_config, monkeypatch, USERDEL, Result(Completed(12)))
 
-    from agentworks.agents import initializer as agent_initializer
-    from agentworks.sessions.tmux import agent_socket_dir
-    from agentworks.ssh import SSHLogger
-
-    config = make_config()
-    _seed(db)
-    vm = db.get_vm("box")
-    assert vm is not None
-
-    # userdel "fails" on the VM (checked -> raises); the rm must have already run.
-    fake = _KwargRecordingTarget(fail_substr="userdel")
-    monkeypatch.setattr(agent_initializer, "transport", lambda *a, **k: fake)
-
-    agent_initializer.delete_agent_on_vm(
-        vm,
-        config,
-        "agt-a1",
-        logger=SSHLogger("box", "test-delete-socket-userdel-fail"),
-    )
-
-    expected_path = shlex.quote(agent_socket_dir("agt-a1"))
-    commands = [cmd for cmd, _k in fake.calls]
-    assert f"rm -rf {expected_path}" in commands  # socket dir cleaned despite the userdel failure
-    assert any(c.startswith("userdel -r agt-a1") for c in commands)
-    rm_idx = commands.index(f"rm -rf {expected_path}")
-    userdel_idx = next(i for i, c in enumerate(commands) if c.startswith("userdel -r agt-a1"))
-    assert rm_idx < userdel_idx
-    assert captured_output.warnings
+    assert requests.index(SOCKET_DIR_REMOVAL) < requests.index(USERDEL)
 
 
 def test_delete_nested_platform_path_reuses_the_callers_composition(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     synced: list[object],
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
@@ -716,7 +676,7 @@ def test_delete_nested_rejects_a_mismatched_vm_node(
     """Enforce-invariants pin: a teardown must hand ``delete_agent`` the
     agent's OWN vm node. A node for a different VM would hold that VM
     active while the delete body issues SSH + DB work against the agent's
-    real VM, a silent footgun; the guard raises a typed ``StateError``
+    real VM, a silent footgun; the lock raises a typed ``StateError``
     before the hold is ever entered."""
     config = make_config()
     _seed(db)  # a1 on 'box'
@@ -742,7 +702,7 @@ def test_delete_nested_rejects_a_mismatched_vm_node(
 def test_grant_all_sets_flag_and_adds_every_vm_workspace(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
 ) -> None:
@@ -771,7 +731,7 @@ def test_grant_all_sets_flag_and_adds_every_vm_workspace(
 def test_grant_missing_workspace_warns_and_skips(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
 ) -> None:
@@ -793,7 +753,7 @@ def test_grant_missing_workspace_warns_and_skips(
 def test_revoke_named_workspace_with_implicit_access_keeps_membership(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
 ) -> None:
@@ -812,14 +772,14 @@ def test_revoke_named_workspace_with_implicit_access_keeps_membership(
     )
 
     assert db.has_any_grant("a1", "ws1")  # the implicit grant survives
-    assert not any("gpasswd" in c for c in target.commands)
+    assert not any(c.startswith("usermod -r") for c in target.commands)
     assert "Revoked: ws1 (still has implicit access via sessions)" in captured_output.info
 
 
 def test_revoke_all_warns_about_remaining_implicit_access(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeAdminTarget,
+    target: _FakeAdminGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
 ) -> None:
@@ -853,7 +813,208 @@ def test_revoke_all_warns_about_remaining_implicit_access(
     assert not db.has_any_grant("a1", "ws2")
     # ws2's only grant was explicit, so with it gone the agent is removed
     # from ws2's group; ws1 still has its implicit grant, so it is not.
-    assert any("gpasswd -d agt-a1 ws-ws2" in c for c in target.commands)
+    assert any("usermod -r -G ws-ws2 agt-a1" in c for c in target.commands)
     assert not any("ws-ws1" in c for c in target.commands)
     assert "All explicit grants revoked for agent 'a1'" in captured_output.info
     assert "agent still has implicit access via sessions to: ws1" in captured_output.warnings
+
+
+def test_revoke_all_leaves_no_grant_from_a_workspace_create_beside_it(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workspace created while the revoke runs is granted by its own grant-all
+    pass. Revoke clears the flag before it lists the agent's grants, so that
+    pass either sees the flag cleared or wrote a row the list then holds; here
+    it runs just after the list, and grants nothing."""
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    db.update_agent_grant_all("a1", True)
+    db.insert_agent_grant("a1", "ws1", "explicit")
+    _reachable(monkeypatch, True)
+    listed = db.list_granted_workspaces
+
+    def list_then_create(agent_name: str) -> list[str]:
+        granted = listed(agent_name)
+        _seed_workspace(db, vm_name="box", name="late")
+        vm = db.get_vm("box")
+        assert vm is not None
+        agent_grants.materialize_grant_all_agents(db, config, vm, "late")
+        return granted
+
+    monkeypatch.setattr(db, "list_granted_workspaces", list_then_create)
+    agent_grants.revoke_workspaces(
+        db, config, agent_name="a1", workspace_names=[], revoke_all=True, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    assert db.list_agent_grants("a1") == []
+    assert not any("usermod -aG ws-late" in c for c in target.commands)
+
+
+def test_delete_asks_and_resolves_with_nothing_locked_then_refuses_a_session_added_since(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The confirmation named no sessions; one created after it is not what
+    the operator confirmed, so the delete refuses before any VM work."""
+    from agentworks import output as output_mod
+    from agentworks.errors import StateConflictError
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    _reachable(monkeypatch, True)
+    unlocked: list[str] = []
+
+    def confirm(message: str, default: bool = False) -> bool:
+        with native_locks(db.path, vm_exclusive("box")):
+            unlocked.append("confirm")
+        return True
+
+    resolve = Resolver.resolve
+
+    def resolve_then_a_session_appears(self: Resolver) -> None:
+        with native_locks(db.path, vm_exclusive("box")):
+            unlocked.append("resolve")
+        resolve(self)
+        _seed_live_session(db, name="late", ws="ws1", agent="a1")
+
+    monkeypatch.setattr(output_mod, "confirm", confirm)
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_a_session_appears)
+
+    with pytest.raises(StateConflictError):
+        agent_manager.delete_agent(db, config, name="a1", force=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert unlocked == ["confirm", "resolve"]
+    assert target.commands == []
+    assert db.get_agent("a1") is not None
+
+
+# -- the lock set rebuilt under itself ------------------------------------------
+
+
+def test_grant_all_refuses_a_workspace_created_between_its_probe_and_its_lock(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentworks.errors import StateConflictError
+    from tests.conftest import change_after_probe
+
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    _reachable(monkeypatch, True)
+    ran = change_after_probe(monkeypatch, lambda: _seed_workspace(db, vm_name="box", name="late"))
+
+    with pytest.raises(StateConflictError):
+        agent_grants.grant_workspaces(
+            db, config, agent_name="a1", workspace_names=[], grant_all=True, interaction=TtyInteractionPolicy.REFUSE
+        )
+
+    assert ran
+    row = db.get_agent("a1")
+    assert row is not None and not row.grant_all
+    assert not any(c.startswith("usermod") for c in target.commands)
+
+
+def test_revoke_all_refuses_a_workspace_created_between_its_probe_and_its_lock(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A named revoke locks the grants it names whatever the rows say; ``--all`` locks every workspace it reads."""
+    from agentworks.errors import StateConflictError
+    from tests.conftest import change_after_probe
+
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    db.insert_agent_grant("a1", "ws1", "explicit")
+    _reachable(monkeypatch, True)
+    ran = change_after_probe(monkeypatch, lambda: _seed_workspace(db, vm_name="box", name="late"))
+
+    with pytest.raises(StateConflictError):
+        agent_grants.revoke_workspaces(
+            db, config, agent_name="a1", workspace_names=[], revoke_all=True, interaction=TtyInteractionPolicy.REFUSE
+        )
+
+    assert ran
+    assert db.has_any_grant("a1", "ws1")
+    assert not any(c.startswith("usermod") for c in target.commands)
+
+
+def test_delete_removes_a_membership_granted_between_its_probe_and_its_lock(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    synced: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.conftest import change_after_probe
+
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    _reachable(monkeypatch, True)
+    ran = change_after_probe(monkeypatch, lambda: db.insert_agent_grant("a1", "ws1", "explicit"))
+
+    agent_manager.delete_agent(db, config, name="a1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert ran
+    assert db.get_agent("a1") is None
+    assert any("usermod -r -G ws-ws1 agt-a1" in c for c in target.commands)
+
+
+def test_delete_tears_down_the_session_rows_as_they_are_under_its_lock(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    synced: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A session whose recorded runtime changed after the confirmation is torn down by its current row."""
+    from agentworks.secrets.resolver import Resolver
+    from agentworks.sessions import manager as sessions_manager
+
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    _seed_live_session(db, name="s1", ws="ws1", agent="a1")
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def resolve_then_the_session_restarts(self: Resolver) -> None:
+        resolve(self)
+        before = db.get_session("s1")
+        assert before is not None
+        db.update_session_runtime(
+            "s1",
+            socket_path=before.socket_path,
+            pid=5151,
+            boot_id=before.boot_id,
+            tmux_server_start_ticks=before.tmux_server_start_ticks,
+        )
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_the_session_restarts)
+    monkeypatch.setattr(sessions_manager, "ensure_pids_batch", lambda sessions, **k: sessions)
+    torn_down: list[int | None] = []
+
+    monkeypatch.setattr(
+        sessions_manager, "_teardown_session", lambda session, **k: torn_down.append(getattr(session, "pid", None))
+    )
+
+    agent_manager.delete_agent(db, config, name="a1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert torn_down == [5151]
+    assert db.get_agent("a1") is None

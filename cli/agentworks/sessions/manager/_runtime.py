@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as _mgr
@@ -17,6 +16,7 @@ from ._runtime_observation import (
     require_unaddressed_session_absence,
 )
 from ._runtime_observation import observe_session_runtime as observe_session_runtime
+from ._tmux_server import resolve_session_tmux_server
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -25,13 +25,14 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.execution.access import VMAccess
     from agentworks.orchestration.node import Node
     from agentworks.resources import Registry
     from agentworks.secrets import SecretTarget
     from agentworks.sessions.nodes import LiveSessionNode
     from agentworks.sessions.template import SessionTemplate
     from agentworks.sessions.templates import ResolvedSessionTemplate
-    from agentworks.transports import Transport
+    from agentworks.vms.initializer.phase_a import OperationLog
     from agentworks.vms.nodes import LiveVMNode
     from agentworks.workspaces.nodes import LiveWorkspaceNode
 
@@ -59,15 +60,53 @@ class SessionLaunchDefinition:
     running_restart_authorized: bool
     force: bool
     intent: HarnessLaunchIntent
+    inputs: tuple[object, ...]
+    """What the definition was built from besides its session and VM rows: see :func:`launch_inputs`."""
+
+
+def launch_inputs(
+    db: Database, session: SessionRow, vm: VMRow | None, workspace: WorkspaceRow | None, agent: AgentRow | None
+) -> tuple[object, ...]:
+    """The rows and layers a launch composes from, beyond the session and VM rows its family compares.
+
+    The session's template binding, its workspace's placement, its agent's
+    account, and the layers of its VM, workspace and agent
+    (:func:`agentworks.recheck.layer_inputs`). A runtime family builds its
+    launch definitions before its final set, so it compares these again
+    under the set (step (g)) and launches only from rows that still match.
+    """
+    from agentworks.recheck import agent_fields, layer_inputs, workspace_fields
+
+    return (
+        session.template,
+        workspace_fields(workspace),
+        agent_fields(agent),
+        layer_inputs(db, vm, workspace, agent),
+    )
+
+
+def require_launch_inputs_unchanged(definition: SessionLaunchDefinition) -> None:
+    """Under the final set: refuse a definition whose workspace, agent or layers changed since it was built."""
+    from agentworks.recheck import require_unchanged
+
+    db, session = definition.db, definition.session
+    workspace = db.get_workspace(session.workspace_name)
+    vm = None if workspace is None else db.get_vm(workspace.vm_name)
+    agent = None if session.agent_name is None else db.get_agent(session.agent_name)
+    require_unchanged("session", session.name, definition.inputs, launch_inputs(db, session, vm, workspace, agent))
 
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedSessionLaunch:
-    """One eligible workload with its own SESSION scope and owning transport."""
+    """One eligible workload with its own SESSION scope and its owner's access.
+
+    Both accesses keep no log: preparation precedes secret resolution, and
+    the launch opens its own log once the redactions are known.
+    """
 
     definition: SessionLaunchDefinition
-    admin_target: Transport
-    session_target: Transport
+    admin_access: VMAccess
+    session_access: VMAccess
     observed_status: SessionStatus
     legacy: bool
     recovered_startup: bool
@@ -100,8 +139,8 @@ class PreparedSessionStop:
     session: SessionRow
     workspace: WorkspaceRow
     vm: VMRow
-    admin_target: Transport | None
-    session_target: Transport | None
+    admin_access: VMAccess | None
+    session_access: VMAccess | None
     observed_status: SessionStatus
     parent_off: bool
     force: bool
@@ -122,14 +161,16 @@ def prepare_session_definition(
 ) -> SessionLaunchDefinition:
     """Resolve the local definition and graph before infrastructure activation."""
     from agentworks.agents.nodes import live_agent_node
-    from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled
+    from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
     from agentworks.orchestration.walk import walk
     from agentworks.resources.access import ensure_recipe_enabled
     from agentworks.sessions.nodes import live_session_node
     from agentworks.workspaces.nodes import live_workspace_node
 
     workspace = _mgr._require_workspace(db, session.workspace_name)
+    agent = db.get_agent(session.agent_name) if session.agent_name is not None else None
     vm = _mgr._require_vm_for_workspace(db, workspace)
+    inputs = launch_inputs(db, session, vm, workspace, agent)
     if vm.vm_uuid != vm_node.row.vm_uuid:
         raise StateError("session parent changed during selection", entity_kind="session", entity_name=session.name)
     from agentworks.vms.manager import require_vm_ssh_boundary
@@ -156,9 +197,11 @@ def prepare_session_definition(
         )
         validate_effective_harness(template, ("session", session.name), layered.provenance)
     ensure_harness_integration_enabled(registry, template.harness_integration)
+    harness_integration_for(template.harness_integration).validate_launch_config(
+        template.harness_integration_config, intent=intent
+    )
     ensure_recipe_enabled(registry, "session-template", template.name)
     workspace_node = live_workspace_node(workspace, vm_node)
-    agent = db.get_agent(session.agent_name) if session.agent_name is not None else None
     if session.agent_name is not None and agent is None:
         raise NotFoundError("session agent not found", entity_kind="agent", entity_name=session.agent_name)
     agent_node = live_agent_node(agent, vm_node) if agent is not None else None
@@ -196,6 +239,7 @@ def prepare_session_definition(
         running_restart_authorized=running_restart_authorized,
         force=force,
         intent=intent,
+        inputs=inputs,
     )
 
 
@@ -253,28 +297,31 @@ def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessi
     from agentworks.sessions.tmux import startup_protection_enabled
 
     db, config, session = definition.db, definition.config, definition.session
-    from agentworks.sessions.manager._teardown import _validated_socket_path
 
     current = require_session_launch_identity(definition)
     if current.workspace_name != definition.workspace.name:
         raise StateError(
             "session workspace changed during preparation", entity_kind="session", entity_name=session.name
         )
+    server = resolve_session_tmux_server(db, current)
     from agentworks.vms.manager import require_vm_ssh_boundary
 
     require_vm_ssh_boundary(db, config, definition.vm)
-    admin_target = _mgr.transport(definition.vm, config)
+    # Preflight precedes secret resolution, so its accesses log nothing.
+    admin = _mgr._identity_access(definition.vm, config, None, logger=None)
     try:
-        status = observe_session_runtime(current, admin_target=admin_target)
+        status = observe_session_runtime(current, admin=admin, server=server)
     except StateError:
-        if not can_checkpoint_session(current, vm=definition.vm, admin_target=admin_target):
+        if not can_checkpoint_session(current, vm=definition.vm, admin=admin, server=server):
             raise
         status = SessionStatus.UNKNOWN
-    if status is SessionStatus.UNKNOWN and can_checkpoint_session(current, vm=definition.vm, admin_target=admin_target):
+    if status is SessionStatus.UNKNOWN and can_checkpoint_session(
+        current, vm=definition.vm, admin=admin, server=server
+    ):
         return PreparedSessionLaunch(
             definition=definition,
-            admin_target=admin_target,
-            session_target=admin_target,
+            admin_access=admin,
+            session_access=admin,
             observed_status=status,
             legacy=current.socket_path is None,
             recovered_startup=False,
@@ -292,14 +339,14 @@ def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessi
         if not definition.replace_running:
             if definition.intent is HarnessLaunchIntent.FORCE_NEW:
                 raise StateError("session is already running", entity_kind="session", entity_name=session.name)
-            if current.socket_path is not None:
+            if server is not None:
                 if _mgr._needs_repair(current):
                     recovered_startup = True  # status proved the interrupted launch's ownership
                 else:
                     protection = startup_protection_enabled(
                         current.name,
-                        socket_path=_validated_socket_path(db, current),
-                        run_command=partial(admin_target.run, sudo=current.mode == SessionMode.AGENT.value),
+                        socket_path=server.socket_path,
+                        run_command=_mgr.owner_run_command(admin, server),
                     )
                     if protection is None:
                         raise StateError(
@@ -311,8 +358,8 @@ def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessi
             if not recovered_startup:
                 return PreparedSessionLaunch(
                     definition=definition,
-                    admin_target=admin_target,
-                    session_target=admin_target,
+                    admin_access=admin,
+                    session_access=admin,
                     observed_status=status,
                     legacy=current.socket_path is None,
                     recovered_startup=False,
@@ -322,14 +369,16 @@ def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessi
             raise StateError(
                 "session became running without restart authorization", entity_kind="session", entity_name=session.name
             )
-    require_unaddressed_session_absence(current, vm=definition.vm, admin_target=admin_target)
-    target = _mgr._build_session_target(current, vm=definition.vm, config=config, db=db, admin_target=admin_target)
+    require_unaddressed_session_absence(current, vm=definition.vm, admin=admin)
+    session_access = _mgr._verified_session_access(
+        current, vm=definition.vm, config=config, db=db, admin=admin, logger=None
+    )
     if not recovered_startup or definition.replace_running:
         context = RunContext(
             config=config,
             operation_scope=definition.scope,
-            admin_target=admin_target,
-            agent_target=None if current.agent_name is None else target,
+            admin_access=admin,
+            agent_access=None if current.agent_name is None else session_access,
         )
         for node in definition.nodes:
             node.preflight(context)
@@ -340,12 +389,12 @@ def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessi
             vm=definition.vm,
             workspace=definition.workspace,
             agent_name=current.agent_name,
-            runner=target,
+            access=session_access,
         )
     return PreparedSessionLaunch(
         definition=definition,
-        admin_target=admin_target,
-        session_target=target,
+        admin_access=admin,
+        session_access=session_access,
         observed_status=status,
         legacy=current.socket_path is None,
         recovered_startup=recovered_startup,
@@ -360,27 +409,34 @@ def prepare_session_stop(
     *,
     parent_off: bool = False,
     force: bool = False,
+    logger: OperationLog | None = None,
 ) -> PreparedSessionStop:
-    """Prepare direct teardown, never activating or holding the parent VM."""
+    """Prepare direct teardown, never activating or holding the parent VM.
+
+    Its accesses log to ``logger``, the stop operation's own log, or to none.
+    """
     workspace = _mgr._require_workspace(db, session.workspace_name)
     vm = _mgr._require_vm_for_workspace(db, workspace)
+    # A parent that is off runs no tmux client, so only live preparation
+    # needs the row's server.
+    server = None if parent_off else resolve_session_tmux_server(db, session)
     if not parent_off:
         from agentworks.vms.manager import require_vm_ssh_boundary
 
         require_vm_ssh_boundary(db, config, vm)
-    admin_target = None if parent_off else _mgr.transport(vm, config)
+    admin = None if parent_off else _mgr._identity_access(vm, config, None, logger=logger)
     checkpoint_only = False
-    if admin_target is None:
+    if admin is None:
         status = SessionStatus.STOPPED
     else:
         try:
-            status = observe_session_runtime(session, admin_target=admin_target)
+            status = observe_session_runtime(session, admin=admin, server=server)
         except StateError:
-            if not can_checkpoint_session(session, vm=vm, admin_target=admin_target):
+            if not can_checkpoint_session(session, vm=vm, admin=admin, server=server):
                 raise
             status = SessionStatus.UNKNOWN
         checkpoint_only = status is SessionStatus.UNKNOWN and can_checkpoint_session(
-            session, vm=vm, admin_target=admin_target
+            session, vm=vm, admin=admin, server=server
         )
     if status is SessionStatus.UNKNOWN and not checkpoint_only:
         raise StateError("session runtime state is unknown", entity_kind="session", entity_name=session.name)
@@ -388,20 +444,20 @@ def prepare_session_stop(
         raise BrokenStateError(
             "session runtime requires explicit force recovery", entity_kind="session", entity_name=session.name
         )
-    if admin_target is not None and not checkpoint_only:
-        require_unaddressed_session_absence(session, vm=vm, admin_target=admin_target)
-    target = None
+    if admin is not None and not checkpoint_only:
+        require_unaddressed_session_absence(session, vm=vm, admin=admin)
+    owner = None
     if status is not SessionStatus.STOPPED and not checkpoint_only:
-        assert admin_target is not None
-        target = _mgr._build_session_target(session, vm=vm, config=config, db=db, admin_target=admin_target)
+        assert admin is not None
+        owner = _mgr._verified_session_access(session, vm=vm, config=config, db=db, admin=admin, logger=logger)
     return PreparedSessionStop(
         db=db,
         config=config,
         session=session,
         workspace=workspace,
         vm=vm,
-        admin_target=admin_target,
-        session_target=target,
+        admin_access=admin,
+        session_access=owner,
         observed_status=status,
         parent_off=parent_off,
         force=force,
@@ -433,23 +489,29 @@ def execute_session_stop(prepared: PreparedSessionStop) -> bool:
         # Inactive power is not proof of process death: suspended memory may resume.
         return False
     if prepared.checkpoint_only:
-        assert prepared.admin_target is not None
-        checkpoint_session_identity(prepared.db, session, vm=vm, admin_target=prepared.admin_target)
+        assert prepared.admin_access is not None
+        checkpoint_session_identity(
+            prepared.db,
+            session,
+            vm=vm,
+            admin=prepared.admin_access,
+            server=resolve_session_tmux_server(prepared.db, session),
+        )
     if prepared.observed_status is SessionStatus.STOPPED:
-        assert prepared.admin_target is not None
+        assert prepared.admin_access is not None
         if _mgr._needs_repair(session) or session.socket_path is None:
-            repaired = _mgr._ensure_pid(session, target=prepared.admin_target, db=prepared.db)
+            repaired = _mgr._ensure_pid(session, admin=prepared.admin_access, db=prepared.db)
             return repaired != session
         return False
-    assert prepared.admin_target is not None and prepared.session_target is not None
+    assert prepared.admin_access is not None and prepared.session_access is not None
     session = (
-        _mgr._ensure_pid(session, target=prepared.admin_target, db=prepared.db)
+        _mgr._ensure_pid(session, admin=prepared.admin_access, db=prepared.db)
         if session.socket_path is not None
         else session
     )
     _mgr._teardown_session(
         session,
-        target=prepared.session_target,
+        access=prepared.session_access,
         target_owns_session=True,
         db=prepared.db,
         force=prepared.force,

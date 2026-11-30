@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentworks.db import Database, SessionMode
+from agentworks.db import Database, ProvisioningStatus, SessionMode
 from tests.conftest import seed_vm_trust, stub_build_registry
 
 
@@ -34,6 +34,7 @@ def _stub_build_registry(monkeypatch: pytest.MonkeyPatch) -> None:
 def _seed_vm(db: Database, vm_name: str = "vm1", *, with_tailscale: bool = False) -> None:
     """Insert a VM and a workspace. No tailscale host -> live-sync skips."""
     db.insert_vm(vm_name, "lima", "h", admin_username="admin")
+    db.update_vm_provisioning_status(vm_name, ProvisioningStatus.COMPLETE)
     seed_vm_trust(vm_name)
     if with_tailscale:
         db._conn.execute(
@@ -79,11 +80,12 @@ class _StubTerminalConfig:
 class _StubConfig:
     """A no-op Config stand-in.
 
-    Tests that don't install the ``fake_target`` fixture also use VMs seeded
-    with ``with_tailscale=False`` so ``_live_target`` returns None up front
-    and the SSH layer is never entered. If you set ``with_tailscale=True``
-    without monkey-patching ``transports.transport`` you will hit an
-    AttributeError on this stub -- prefer the ``fake_target`` fixture.
+    Tests that don't install the ``scripted_guest`` fixture also use VMs seeded
+    with ``with_tailscale=False`` so ``_live_access`` returns None up front
+    and no access is built. If you set ``with_tailscale=True`` without
+    routing ``execution.vm_access`` to recording accesses you will hit an
+    AttributeError on this stub (it has no ``operator``); prefer the
+    ``scripted_guest`` fixture.
 
     ``named_console`` provides only what multi_console reads from Config;
     extend here as new fields are added to NamedConsoleConfig.

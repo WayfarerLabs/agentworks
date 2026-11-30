@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -14,9 +16,13 @@ from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.list_sorting import nullable_sort_value, sort_rows
 from agentworks.name_filters import validate_name_filters
 from agentworks.naming import validate_name
+from agentworks.path_rendering import format_host_path
+from agentworks.programs import resolve_program
 from agentworks.workspaces.manager._common import _guard_vm_status, _resolve_vm, _workspace_scope
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from agentworks.config import Config
     from agentworks.db import Database, InstanceStateInspection, WorkspaceRow
     from agentworks.instance_description import InstanceStateDescription
@@ -227,6 +233,12 @@ def create_workspace(
     ensure_effective_references_enabled(registry, pending.outbound)
     _guard_vm_status(vm)
 
+    from agentworks.native_locks import probe_locks
+    from agentworks.workspaces.locks import workspace_create_request
+
+    request = workspace_create_request(config, vm, ws_name)
+    probe_locks(db.path, request)
+
     # BUILD: the command names its direct resources (this VM, the
     # chosen workspace name) and constructs the pending workspace node
     # with its VM edge attached; the walk assembles the graph.
@@ -263,7 +275,10 @@ def create_workspace(
         resolver.register_name(secret_name)
 
     from agentworks.harness_setup.lifecycle import prepare_workspace_setup
+    from agentworks.recheck import layer_inputs
 
+    # The VM's layers the setup is prepared from, compared again under the set.
+    layers = layer_inputs(db, vm)
     setup_inputs = prepare_workspace_setup(
         db, registry, vm=vm, name=ws_name, template=template, root=pending_workspace.workspace_path
     )
@@ -275,7 +290,10 @@ def create_workspace(
     from agentworks.vms.manager import require_vm_ssh_boundary
 
     require_vm_ssh_boundary(db, config, vm)
-    with activation_gate(vm_node, gate_secret_resolver(config, registry, resolver)):
+    with (
+        contextlib.ExitStack() as stack,
+        activation_gate(vm_node, gate_secret_resolver(config, registry, resolver)),
+    ):
         # The preflight boundary: the sweep covers every participating
         # node, then the site's config secrets resolve in one pass (or
         # arrive pre-seeded from the gate). This command has never
@@ -289,7 +307,20 @@ def create_workspace(
         )
         resolver.resolve()
 
+        from agentworks.recheck import (
+            require_layers_unchanged,
+            require_unchanged,
+            require_vm_unchanged,
+            workspace_fields,
+        )
         from agentworks.workspaces.realize import realize_workspace
+
+        # The body runs on the row the gate admitted, the one compared under the set.
+        vm = vm_node.row
+        held = stack.enter_context(vm_node.locked(request))
+        require_vm_unchanged(db, vm)
+        require_layers_unchanged(db, "workspace", ws_name, layers, vm_name=vm.name)
+        require_unchanged("workspace", ws_name, None, workspace_fields(db.get_workspace(ws_name)))
 
         setup_failures: list[SetupFailure] = []
         vscode_path = realize_workspace(
@@ -303,6 +334,7 @@ def create_workspace(
             setup_inputs=setup_inputs,
             setup_values=resolver.values,
             overlay=overlay,
+            held=held,
         )
         # Bookkeeping only, deliberately not via a realization log:
         # this command never unwinds a realized workspace (a failure
@@ -312,9 +344,30 @@ def create_workspace(
         pending_workspace.mark_realized()
 
         if open_vscode:
-            subprocess.run(["code", str(vscode_path)], check=False)
+            _open_in_vscode(vscode_path)
 
         raise_setup_failures(setup_failures)
+
+
+def _open_in_vscode(path: Path) -> None:
+    """Open the workspace file ``path`` in VS Code through its ``code`` command, warning when it cannot.
+
+    The workspace exists by now, so an editor that cannot start is no reason
+    to fail. On Windows ``code`` is a batch file, which only ``cmd.exe`` can
+    start, and ``cmd.exe`` parses its arguments by its own rules, so ``agw``
+    does not start it there and says to open the file instead.
+    """
+    if sys.platform == "win32":
+        output.warn(
+            f"agw does not start VS Code on Windows; open {format_host_path(path)} in VS Code to use the workspace"
+        )
+        return
+    try:
+        program = resolve_program("code")
+    except FileNotFoundError:
+        output.warn("VS Code's 'code' command was not found on PATH, so the workspace was not opened in it")
+        return
+    subprocess.run([program, str(path)], check=False)
 
 
 def workspace_description(db: Database, config: Config, name: str) -> WorkspaceDescription:

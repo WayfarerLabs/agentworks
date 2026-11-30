@@ -14,7 +14,6 @@ from agentworks.db import (
     PID_STOPPED,
     Database,
     DatabaseDriverError,
-    DesiredRuntimeState,
     SessionMode,
     SessionRuntimeSnapshot,
 )
@@ -22,15 +21,15 @@ from agentworks.errors import StateConflictError, StateError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager, tmux
 from agentworks.sessions.manager import _lifecycle, _pids, _teardown
+from tests.vm_access_support import install_access_recorder
 
-from .test_session_batch_stop_parallelism import BOOT_ID, _prepared_stop_config, _seed_session, _Target
+from .test_session_batch_stop_parallelism import BOOT_ID, _access, _prepared_stop_config, _seed_session
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from agentworks.config import Config
     from agentworks.db import SessionRow
-    from agentworks.transports import Transport
     from tests.conftest import CapturedOutput
 
 
@@ -118,7 +117,7 @@ def test_each_repair_write_preserves_replacement_from_another_connection(
     with contextlib.closing(Database(db.path)) as other:
         _observations(monkeypatch, branch, lambda: changed.append(_replace(other, session, change)))
         with pytest.raises(StateConflictError):
-            _pids._repair_session_pid(session, target=cast("Transport", _Target("repair")), db=db)
+            _pids._repair_session_pid(session, admin=_access("repair"), db=db)
         assert len(changed) == 1
         assert db.get_session(session.name) == changed[0]
         assert other.get_session(session.name) == changed[0]
@@ -134,11 +133,11 @@ def test_repair_retains_positive_recovery_and_learned_boot_refusal(
     expected_runtime: tuple[int | None, str | None, int | None]
     if branch.endswith("boot"):
         with pytest.raises(StateError) as caught:
-            _pids._repair_session_pid(session, target=cast("Transport", _Target("repair")), db=db)
+            _pids._repair_session_pid(session, admin=_access("repair"), db=db)
         assert not isinstance(caught.value, StateConflictError)
         expected_runtime = (None, BOOT_ID, None)
     else:
-        assert _pids._repair_session_pid(session, target=cast("Transport", _Target("repair")), db=db)
+        assert _pids._repair_session_pid(session, admin=_access("repair"), db=db)
         expected_runtime = (101, BOOT_ID, 201) if branch == "recovered" else (PID_STOPPED, None, None)
     current = db.get_session(session.name)
     assert current is not None
@@ -157,7 +156,7 @@ def test_repair_writes_respect_enclosing_transaction_rollback(
     session = _session(db, branch)
     _observations(monkeypatch, branch, lambda: None)
     with pytest.raises(StateError), db.transaction():
-        _pids._repair_session_pid(session, target=cast("Transport", _Target("repair")), db=db, announce=False)
+        _pids._repair_session_pid(session, admin=_access("repair"), db=db, announce=False)
         raise StateError("roll back the completed repair")
     assert db.get_session(session.name) == session
     with contextlib.closing(Database(db.path)) as other:
@@ -166,34 +165,26 @@ def test_repair_writes_respect_enclosing_transaction_rollback(
 
 @pytest.mark.parametrize("branch", BRANCHES)
 @pytest.mark.parametrize("caller", ["named", "batch"])
-@pytest.mark.parametrize("enclosing_transaction", [False, True])
-def test_repair_conflict_refuses_callers_before_status_or_destructive_dispatch(
-    db: Database, monkeypatch: pytest.MonkeyPatch, branch: str, caller: str, enclosing_transaction: bool, make_config
+@pytest.mark.parametrize("failure", ["conflict", "driver"])
+def test_repair_failure_refuses_callers_before_status_or_destructive_dispatch(
+    db: Database, monkeypatch: pytest.MonkeyPatch, branch: str, caller: str, failure: str, make_config
 ) -> None:
     session = _session(db, branch)
     with contextlib.closing(Database(db.path)) as other:
         changed: list[SessionRow | None] = []
-        _observations(monkeypatch, branch, lambda: changed.append(_replace(other, session, "run_id")))
+        if failure == "conflict":
+            _observations(monkeypatch, branch, lambda: changed.append(_replace(other, session, "run_id")))
+        else:
+
+            def fail_later_writes() -> None:
+                # The repair's own database write then fails in the driver.
+                changed.append(db.get_session(session.name))
+                db._conn.execute("PRAGMA query_only = ON")
+
+            _observations(monkeypatch, branch, fail_later_writes)
         config = _prepared_stop_config(db, make_config, monkeypatch)
-        if enclosing_transaction:
-            # Isolate the post-accept repair boundary: a real acceptance write would
-            # upgrade this deliberately enclosing read transaction before the race.
-            db.set_session_desired_runtime_state(
-                session.name, DesiredRuntimeState.STOPPED, expected_session_uuid=session.session_uuid
-            )
-            accepted_session = db.get_session(session.name)
-            assert accepted_session is not None
-            session = accepted_session
-
-            def already_accepted(name, state, *, expected_session_uuid):
-                accepted = db.get_session(name)
-                assert accepted is not None
-                assert accepted.session_uuid == expected_session_uuid
-                assert accepted.desired_runtime_state is state is DesiredRuntimeState.STOPPED
-
-            monkeypatch.setattr(db, "set_session_desired_runtime_state", already_accepted)
         monkeypatch.setattr("agentworks.vms.manager.require_vm_ssh_boundary", lambda *args, **kwargs: None)
-        monkeypatch.setattr(manager, "transport", lambda *args, **kwargs: _Target("repair"))
+        install_access_recorder(monkeypatch).answer = _access("repair").answer
         workspace = db.get_workspace(session.workspace_name)
         assert workspace is not None
         vm = db.get_vm(workspace.vm_name)
@@ -205,19 +196,18 @@ def test_repair_conflict_refuses_callers_before_status_or_destructive_dispatch(
         monkeypatch.setattr(
             _teardown, "execute_dedicated_teardown", lambda *args: pytest.fail("stale destructive dispatch")
         )
-        with (
-            pytest.raises(DatabaseDriverError if enclosing_transaction else StateConflictError) as caught,
-            db.transaction() if enclosing_transaction else contextlib.nullcontext(),
-        ):
+        with pytest.raises(StateConflictError if failure == "conflict" else DatabaseDriverError) as caught:
             if caller == "named":
                 _lifecycle.stop_session(db, config, name=session.name, interaction=TtyInteractionPolicy.REFUSE)
             else:
                 _lifecycle.stop_all_sessions(db, config, interaction=TtyInteractionPolicy.REFUSE)
-        if enclosing_transaction:
-            assert getattr(caught.value, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY_SNAPSHOT
-        assert len(changed) == 1
-        assert db.get_session(session.name) == changed[0]
-        assert other.get_session(session.name) == changed[0]
+        if failure == "conflict":
+            assert len(changed) == 1
+            assert db.get_session(session.name) == changed[0]
+            assert other.get_session(session.name) == changed[0]
+        else:
+            assert getattr(caught.value, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY
+            assert other.get_session(session.name) == changed[0]
 
 
 @pytest.mark.parametrize(
@@ -260,7 +250,7 @@ def test_batch_repair_retains_best_effort_for_ordinary_ownership_refusal(
     _observations(monkeypatch, "recovered", lambda: None)
     monkeypatch.setattr(tmux, "_matches_launch_attempt", lambda **kwargs: False)
     monkeypatch.setattr("agentworks.vms.manager.require_vm_ssh_boundary", lambda *args, **kwargs: None)
-    monkeypatch.setattr(manager, "transport", lambda *args, **kwargs: _Target("repair"))
+    install_access_recorder(monkeypatch).answer = _access("repair").answer
     result = _pids.ensure_pids_batch([session], db=db, config=cast("Config", SimpleNamespace()))
     assert result == [session]
     assert db.get_session(session.name) == session

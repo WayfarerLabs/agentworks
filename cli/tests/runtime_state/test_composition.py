@@ -2,137 +2,28 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from types import SimpleNamespace
-from typing import TYPE_CHECKING
-
 import pytest
 
-from agentworks.db import PID_STOPPED, DesiredRuntimeState, InitStatus, SessionMode, SessionStatus, VMStatus
+from agentworks.db import (
+    DesiredRuntimeState,
+    InitStatus,
+    ProvisioningStatus,
+    SessionStatus,
+    VMStatus,
+)
 from agentworks.errors import AgentworksError, ValidationError
-from agentworks.harness_setup.locking import native_mutation_guard
+from agentworks.native_locks import native_locks
+from agentworks.native_locks.rows import vm_exclusive
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.runtime_state import reconcile_console, reconcile_session, reconcile_vm
-from agentworks.secrets.policy import TtyInteractionPolicy
-from agentworks.sessions import manager, tmux
+from agentworks.runtime_state._models import Outcome
+from agentworks.sessions import manager
 from agentworks.sessions import multi_console as mc
-from agentworks.sessions.tmux import ProbeStatus, TmuxServerFingerprint
-from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
+from agentworks.sessions.tmux import ProbeStatus
+from tests.conftest import ManifestDoc
 from tests.console_helpers import create_console_record
-
-if TYPE_CHECKING:
-    from agentworks.db import Database, VMRow
-
-
-REFUSE = TtyInteractionPolicy.REFUSE
-BOOT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-
-
-def seed_vm(
-    db: Database, name: str, *, target: DesiredRuntimeState = DesiredRuntimeState.RUNNING, site: str = "proxmox"
-) -> VMRow:
-    row = db.insert_vm(name, site, name, admin_username="admin", desired_runtime_state=target)
-    db.update_vm_tailscale(name, "100.64.0.5")
-    seed_vm_trust(name)
-    db.update_vm_init_status(name, InitStatus.COMPLETE)
-    db._conn.execute(
-        "INSERT INTO workspaces (name,vm_name,workspace_path,linux_group) VALUES(?,?,?,?)",
-        (f"ws-{name}", name, f"/srv/{name}", f"ws-{name}"),
-    )
-    db._conn.commit()
-    return row
-
-
-def seed_session(
-    db: Database,
-    name: str,
-    vm: str,
-    *,
-    template: str = "default",
-    target: DesiredRuntimeState = DesiredRuntimeState.RUNNING,
-) -> None:
-    db.insert_session(
-        name,
-        f"ws-{vm}",
-        template,
-        SessionMode.ADMIN,
-        socket_path=f"/run/agentworks/admin-tmux-sockets/admin/{name}.sock",
-        desired_runtime_state=target,
-    )
-    db.update_session_runtime(
-        name,
-        socket_path=f"/run/agentworks/admin-tmux-sockets/admin/{name}.sock",
-        pid=PID_STOPPED,
-        boot_id=None,
-        tmux_server_start_ticks=None,
-    )
-
-
-@pytest.fixture
-def runtime(monkeypatch):
-    powers: dict[str, VMStatus] = {}
-    statuses: dict[str, SessionStatus] = {}
-    events: list[tuple[str, str]] = []
-    stub_vm_ssh_identity(monkeypatch)
-    monkeypatch.setattr(ProxmoxPlatform, "status", lambda self, row, ctx: powers.get(row.name, VMStatus.RUNNING))
-
-    def start(self, row, ctx):
-        events.append(("vm-start", row.name))
-        powers[row.name] = VMStatus.RUNNING
-
-    def stop(self, row, ctx):
-        events.append(("vm-stop", row.name))
-        powers[row.name] = VMStatus.STOPPED
-
-    @contextmanager
-    def hold(self, row, **kwargs):
-        events.append(("hold", row.name))
-        yield
-
-    monkeypatch.setattr(ProxmoxPlatform, "start", start)
-    monkeypatch.setattr(ProxmoxPlatform, "stop", stop)
-    monkeypatch.setattr(ProxmoxPlatform, "vm_active", hold)
-    monkeypatch.setattr("agentworks.vms.manager._tailscale_rejoin_required", lambda *a, **k: False)
-    monkeypatch.setattr(manager, "check_session_status", lambda row, **k: statuses.get(row.name, SessionStatus.STOPPED))
-    monkeypatch.setattr(
-        manager,
-        "observe_session_statuses",
-        lambda rows, **k: {row.name: statuses.get(row.name, SessionStatus.STOPPED) for row in rows},
-    )
-
-    class Target:
-        def run(self, command, **kwargs):
-            return SimpleNamespace(
-                returncode=0,
-                ok=True,
-                stdout="AGW_RUNTIME_STARTUP=off\n" if "AGW_RUNTIME_STARTUP=" in command else "",
-                stderr="",
-            )
-
-        def write_file(self, *args, **kwargs):
-            pass
-
-    target = Target()
-    monkeypatch.setattr(manager, "transport", lambda *a, **k: target)
-    monkeypatch.setattr("agentworks.transports.transport", lambda *a, **k: target)
-    monkeypatch.setattr(manager, "_get_boot_id", lambda target: BOOT)
-    monkeypatch.setattr(manager, "_regenerate_tmuxinator", lambda *a, **k: None)
-    monkeypatch.setattr(tmux, "deploy_restricted_config", lambda *a, **k: None)
-    monkeypatch.setattr(tmux, "finalize_session_start", lambda *a, **k: None)
-
-    def spawn(name, *args, **kwargs):
-        kwargs["before_spawn"]()
-        events.append(("session-start", name))
-        statuses[name] = SessionStatus.RUNNING
-        return f"/run/agentworks/admin-tmux-sockets/admin/{name}.sock", 4243
-
-    monkeypatch.setattr(tmux, "create_session", spawn)
-    monkeypatch.setattr(
-        tmux,
-        "capture_tmux_server_fingerprint",
-        lambda **k: tmux.FingerprintProbe(ProbeStatus.PRESENT, TmuxServerFingerprint(4243, BOOT, 1)),
-    )
-    return powers, statuses, events
+from tests.runtime_state.runtime_support import BOOT, REFUSE, seed_session, seed_vm
+from tests.runtime_state.runtime_support import runtime as runtime
 
 
 def test_invalid_vm_selector_is_local(db, monkeypatch):
@@ -185,9 +76,7 @@ def test_workload_secret_failure_blocks_all_tmux_and_provider_stops(db, make_con
         return prepared
 
     monkeypatch.setattr(manager, "prepare_session_stop", prepare)
-    monkeypatch.setattr(
-        manager, "_build_session_target", lambda *a, **k: manager.transport(db.get_vm("launch"), object())
-    )
+    monkeypatch.setattr(manager, "_verified_session_access", lambda *a, **k: k["admin"])
     monkeypatch.setattr(
         manager, "_teardown_session", lambda *a, **k: pytest.fail("session stopped before shared secrets")
     )
@@ -225,19 +114,19 @@ def test_off_child_stop_never_enters_guest_or_hold(db, make_config, runtime, mon
     seed_vm(db, "box", target=DesiredRuntimeState.STOPPED)
     seed_session(db, "work", "box", target=DesiredRuntimeState.STOPPED)
     powers["box"] = VMStatus.STOPPED
-    monkeypatch.setattr(manager, "transport", lambda *a, **k: pytest.fail("off guest transport"))
+    monkeypatch.setattr("agentworks.execution.vm_access", lambda *a, **k: pytest.fail("off guest transport"))
     reconcile_session(db, make_config(), name="work", interaction=REFUSE)
     assert not events
 
 
-def test_dry_run_has_no_native_guard_or_workload_sources(db, make_config, runtime, monkeypatch):
+def test_dry_run_has_no_native_lock_or_workload_sources(db, make_config, runtime, monkeypatch):
     powers, _, events = runtime
     seed_vm(db, "box")
     seed_session(db, "work", "box")
     powers["box"] = VMStatus.STOPPED
     before = db.get_session("work")
     monkeypatch.setattr(
-        "agentworks.harness_setup.locking.native_mutation_guard", lambda *a, **k: pytest.fail("native guard acquired")
+        "agentworks.native_locks._sets._acquire", lambda *a, **k: pytest.fail("dry run took a native lock")
     )
     monkeypatch.setattr(manager, "prepare_session_launch", lambda *a, **k: pytest.fail("guest readiness invoked"))
     reconcile_session(db, make_config(), name="work", dry_run=True, interaction=REFUSE)
@@ -246,21 +135,25 @@ def test_dry_run_has_no_native_guard_or_workload_sources(db, make_config, runtim
     assert not (db.path.parent / f".{db.path.name}.native-locks").exists()
 
 
-def unavailable_site() -> ManifestDoc:
+def proxmox_site(name: str, token_secret: str) -> ManifestDoc:
     return ManifestDoc(
         "vm-site",
-        "unavailable",
+        name,
         {
             "platform": {
                 "name": "proxmox",
-                "api_url": "https://unavailable:8006",
+                "api_url": f"https://{name}:8006",
                 "node": "pve1",
                 "token_id": "agw@pam!agw",
-                "token_secret": "shared-unavailable",
+                "token_secret": token_secret,
                 "template_vmids": {"trixie": 9001},
             }
         },
     )
+
+
+def unavailable_site() -> ManifestDoc:
+    return proxmox_site("unavailable", "shared-unavailable")
 
 
 def test_shared_failed_gate_is_attempted_once_and_isolates_unrelated_family(db, make_config, runtime, resolve_counter):
@@ -301,21 +194,53 @@ def test_failed_gate_overlap_blocks_complete_union_without_retry_or_other_lookup
     assert not any(action == "session-start" for action, _ in runtime[2])
 
 
-def test_shared_conditional_repair_key_resolves_once(db, make_config, runtime, resolve_counter, monkeypatch):
-    seed_vm(db, "a")
-    seed_vm(db, "b")
-    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "shared-rejoin-value")
-    monkeypatch.setattr("agentworks.vms.manager._tailscale_rejoin_required", lambda *a, **k: True)
-    repaired = []
+@pytest.mark.parametrize("dry_run", [True, False], ids=["preview", "apply"])
+@pytest.mark.parametrize(
+    "provisioning", [ProvisioningStatus.PENDING, ProvisioningStatus.IN_PROGRESS], ids=["pending", "in-progress"]
+)
+def test_incomplete_provisioning_blocks_its_family_before_any_effect(
+    db, make_config, runtime, resolve_counter, monkeypatch, provisioning, dry_run
+):
+    """A trusted VM a killed create left unattested is refused before its provider, credential, hold or guest
+    is touched; the complete VM beside it still previews or converges."""
+    powers, _, events = runtime
+    monkeypatch.setenv("AW_SECRET_INCOMPLETE_TOKEN", "would-resolve")
+    monkeypatch.setattr(
+        ProxmoxPlatform,
+        "status",
+        lambda self, row, ctx: events.append(("status", row.name)) or powers.get(row.name, VMStatus.RUNNING),
+    )
+    rendered: list = []
+    monkeypatch.setattr("agentworks.runtime_state._preview.render_results", lambda rows, **k: rendered.extend(rows))
+    monkeypatch.setattr("agentworks.runtime_state._service.render_results", lambda rows, **k: rendered.extend(rows))
+    seed_vm(db, "incomplete", site="incomplete-site")
+    seed_session(db, "work-incomplete", "incomplete")
+    db.update_vm_provisioning_status("incomplete", provisioning)
+    db.update_vm_init_status("incomplete", InitStatus.PENDING)
+    seed_vm(db, "healthy")
+    seed_session(db, "work-healthy", "healthy")
+    powers.update({"incomplete": VMStatus.STOPPED, "healthy": VMStatus.STOPPED})
+    original_vm = db.get_vm("incomplete")
+    original_session = db.get_session("work-incomplete")
+    config = make_config(manifests=[proxmox_site("incomplete-site", "incomplete-token")])
 
-    def repair(db_, config, row, *args, **kwargs):
-        assert kwargs["auth_keys"].get(kwargs["auth_key_name"]) == "shared-rejoin-value"
-        repaired.append(row.name)
+    with pytest.raises(AgentworksError):
+        reconcile_vm(db, config, all_vms=True, dry_run=dry_run, interaction=REFUSE)
 
-    monkeypatch.setattr("agentworks.vms.manager._ensure_tailscale", repair)
-    reconcile_vm(db, make_config(), all_vms=True, interaction=REFUSE)
-    assert repaired == ["a", "b"]
-    assert sum(call == ["tailscale-auth-key"] for call in resolve_counter) == 1
+    results = {(row.kind, row.name): row for row in rendered}
+    assert results[("vm", "incomplete")].outcome is Outcome.FAILED
+    assert results[("session", "work-incomplete")].outcome is Outcome.BLOCKED
+    assert all(name != "incomplete" for _, name in events)
+    assert not any("incomplete-token" in call for call in resolve_counter)
+    assert db.get_vm("incomplete") == original_vm
+    assert db.get_session("work-incomplete") == original_session
+    healthy = results[("vm", "healthy")]
+    assert (healthy.outcome, healthy.action) == (Outcome.CHANGED, "start")
+    if dry_run:
+        assert all(action == "status" for action, _ in events)
+    else:
+        assert ("vm-start", "healthy") in events
+        assert ("session-start", "work-healthy") in events
 
 
 def test_activation_precedes_unrelated_missing_workload_and_preserves_completed_effects(db, make_config, runtime):
@@ -358,7 +283,7 @@ def test_busy_family_does_not_prevent_independent_start(db, make_config, runtime
     seed_vm(db, "busy")
     seed_vm(db, "good")
     seed_session(db, "work", "good")
-    with native_mutation_guard(db.path, "busy"), pytest.raises(AgentworksError):
+    with native_locks(db.path, vm_exclusive("busy")), pytest.raises(AgentworksError):
         reconcile_vm(db, make_config(), all_vms=True, interaction=REFUSE)
     assert ("session-start", "work") in runtime[2]
 
@@ -437,7 +362,7 @@ def test_console_stop_requires_host_key_only_for_live_guest(db, make_config, mon
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda *a: events.append("status") or power)
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda *a: pytest.fail("started guest"))
     monkeypatch.setattr(ProxmoxPlatform, "vm_active", lambda *a, **k: pytest.fail("held guest"))
-    monkeypatch.setattr("agentworks.transports.transport", lambda *a, **k: pytest.fail("guest transport before trust"))
+    monkeypatch.setattr("agentworks.execution.vm_access", lambda *a, **k: pytest.fail("guest access before trust"))
     if power is VMStatus.RUNNING:
         with pytest.raises(AgentworksError):
             mc.stop_console(db, make_config(), name="console", interaction=REFUSE)
@@ -453,3 +378,32 @@ def test_console_stop_requires_host_key_only_for_live_guest(db, make_config, mon
         original_console.vm_name,
         original_console.created_at,
     )
+
+
+def test_a_vm_that_does_not_answer_blocks_its_family_naming_recover_and_resolves_no_key(
+    db, make_config, runtime, resolve_counter, monkeypatch, captured_output
+):
+    """Activation waits for each VM to answer and never repairs: a silent VM blocks its own family with a
+    failure naming recover, the other family converges, and no Tailscale key resolves, whatever the source holds."""
+    from agentworks.vms.manager.tailscale import VMNotAnswering
+
+    powers, _, events = runtime
+    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "unused")
+    for name in ("silent", "healthy"):
+        seed_vm(db, name)
+        seed_session(db, f"work-{name}", name)
+        powers[name] = VMStatus.STOPPED
+
+    def wait(db_, config, vm, **kwargs):
+        if vm.name == "silent":
+            raise VMNotAnswering(vm.name, vm.tailscale_host)
+
+    monkeypatch.setattr("agentworks.vms.manager._await_tailnet", wait)
+    with pytest.raises(AgentworksError):
+        reconcile_vm(db, make_config(), all_vms=True, interaction=REFUSE)
+
+    (silent,) = [line for _, _, line in captured_output.lines if line.startswith("vm 'silent'")]
+    assert "agw vm recover silent" in silent
+    assert ("session-start", "work-healthy") in events
+    assert ("session-start", "work-silent") not in events
+    assert not any("tailscale-auth-key" in call for call in resolve_counter)

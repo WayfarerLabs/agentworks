@@ -70,14 +70,14 @@ console recovery does not start member sessions. VM start alone does not restore
 If intent or recovery scope is unknown, inspect and report the adoption requirement or blocker
 instead of selecting targets or changing runtimes. A stopped parent blocks running children while
 retaining their targets. Read results before retrying: accepted intent survives later failure or
-cancellation, and infrastructure activation/repair may remain after workload-secret failure.
+cancellation, and infrastructure activation may remain after workload-secret failure.
 
 Batch start/restart collects eligible workload secrets before any deferred runtime changes. A
 required workload secret failure blocks that complete batch, including deferred VM stops during
 reconciliation. An infrastructure credential failure instead blocks the families that require it; if
 an eligible workload also needs that credential, the shared workload-secret boundary still fails.
-No-op targets contribute no unused workload secrets. Busy families may be waiting on secret
-interaction or console deletion consent; finish the existing operation before retrying.
+No-op targets contribute no unused workload secrets. Busy families may be waiting on a batch's
+secret interaction; finish the existing operation before retrying.
 
 For setup, return to `agw guide show concept-onboarding`. For failures, use
 `agw guide show concept-troubleshooting`. Exceptional conversion from retired configuration belongs

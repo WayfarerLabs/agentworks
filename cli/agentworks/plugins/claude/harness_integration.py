@@ -9,20 +9,15 @@ Claude process, including a real resume;
 ``--effort`` flags verbatim; ``remote_control`` enables Claude Code Remote
 Control; ``vim_mode`` and ``terminal_bell`` become session-local settings; and
 ``extra_args`` is a list of raw argv tokens emitted after generated options
-(the operator escape hatch for any flag the harness integration does not model). See
-``claude-code-lld.md``.
+(the operator escape hatch for any flag the harness integration does not model).
 
-Addressing uses a stored per-session Claude session id (a v4 uuid) kept in
-the harness integration's state namespace under ``session_id``: minted once on the first
-``start`` and read back on every ``restart``, because the session manager
-persists the blob to the session row after each op. Resume-vs-launch is an
-op-time existence probe for that id's transcript on disk (slug-independent,
-so it does not reconstruct Claude's brittle cwd-slug directory name): a
-transcript present means the session is resumable, so ``--resume``; absent
-means launch fresh with ``--session-id``. That file-presence boundary was
-empirically confirmed to equal Claude's own resume boundary, so neither a
-blind resume of a nonexistent session nor a resume of an unresumable stub
-is possible.
+Addressing uses a stored per-session UUID in the integration's ``session_id``
+state. Normal launches detect explicit continuation and parked-job pointers
+before starting Claude, refusing with an actionable recovery when a target UUID
+is known. ``force_uuid`` adopts an exact existing conversation and suppresses
+detection until removed. Missing transcripts on previously started sessions warn
+before retaining the ordinary resume-or-new policy. No pointer is followed
+automatically and no conversation is deleted.
 """
 
 from __future__ import annotations
@@ -35,6 +30,7 @@ from typing import TYPE_CHECKING, Annotated, ClassVar, Literal
 
 from pydantic import Field
 
+from agentworks import output
 from agentworks.artifacts.application import ArtifactApplication, ArtifactDeferral
 from agentworks.artifacts.model import ArtifactType
 from agentworks.artifacts.native.common import (
@@ -56,13 +52,17 @@ from agentworks.capabilities.harness_integration.base import (
     require_commands,
 )
 from agentworks.errors import StateError
+from agentworks.harness_setup.outcomes import Redactor
 from agentworks.plugins._harness_native.native import setup_user, setup_workspace
 from agentworks.plugins._harness_native.native_config import NativeUserConfig, NativeWorkspaceConfig
 from agentworks.plugins.claude.artifacts import outer_artifacts, session_artifacts
-from agentworks.schema import AgwModel, MergeStrategy
+from agentworks.plugins.claude.conversation_probe import probe_conversation
+from agentworks.schema import AgwModel, InstanceOnly, Interpolated, MergeStrategy
 from agentworks.topics import TopicProse
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pydantic import BaseModel
 
     from agentworks.capabilities.base import RunContext
@@ -72,7 +72,7 @@ if TYPE_CHECKING:
         VMSetupInvocation,
         WorkspaceSetupInvocation,
     )
-    from agentworks.transports import Transport
+    from agentworks.execution.access import VMAccess
 
 
 class ClaudeCodeUserConfig(NativeUserConfig):
@@ -88,7 +88,7 @@ class ClaudeCodeSetupConfig(AgwModel):
 
 
 class ClaudeCodeConfig(AgwModel):
-    """What a session template tells the ``claude-code`` integration.
+    """A session's effective ``claude-code`` harness configuration.
 
     The ``--permission-mode``, ``--model``, and ``--effort`` choice sets are
     Claude's own and drift between releases, so their values are forwarded
@@ -97,6 +97,18 @@ class ClaudeCodeConfig(AgwModel):
     The native workload flags, positional parser behavior, and ``/goal``
     composition were rechecked with Claude Code 2.1.231.
     """
+
+    force_uuid: Annotated[str | None, InstanceOnly()] = Field(
+        default=None,
+        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+    )
+    """Adopt this exact existing Claude conversation on creation or start.
+    Session instance only; templates cannot set it. Named start/restart
+    ``--spec`` replaces the complete instance spec; preserve other desired fields.
+    Requires a transcript or
+    live background job on the launch target. Suppresses detachment detection
+    and warns on every use; remove after adoption to restore detection.
+    An explicit force-new launch conflicts with this setting."""
 
     permission_mode: str | None = None
     """Forwarded as ``--permission-mode``."""
@@ -118,8 +130,11 @@ class ClaudeCodeConfig(AgwModel):
     replayed on resume."""
 
     agent: str | None = None
-    """Forwarded as ``--agent`` on every process launch, including resume.
-    Claude Code owns agent discovery and validation."""
+    """Select a Claude agent on every process launch, including resume.
+
+    Use the delivered name for a session artifact, such as ``vm-review``.
+    Agentworks qualifies that name with the session plugin when it supplies
+    the persona. Claude Code owns discovery and validation."""
 
     append_system_prompt: str | None = None
     """Forwarded as ``--append-system-prompt`` on every process launch,
@@ -144,12 +159,13 @@ class ClaudeCodeConfig(AgwModel):
     later and replaces this generated setting. False (the default) adds no
     override. A child template's value replaces its parent's."""
 
-    enabled_workarounds: Annotated[
-        list[Literal["session-skill-plugin", "session-agent-definitions", "session-mcp-config"]], MergeStrategy.REPLACE
-    ] = Field(default_factory=list)
-    """Explicitly enabled session artifact carriers. An authored list replaces inherited opt-ins."""
+    enabled_workarounds: (
+        list[Literal["session-skill-plugin", "session-agent-definitions", "session-mcp-config"]] | None
+    ) = Field(default_factory=list)
+    """Session artifact carriers append and deduplicate across layers.
+    Omission or an empty list inherits; null clears inherited opt-ins."""
 
-    extra_args: Annotated[list[str], MergeStrategy.REPLACE] = Field(default_factory=list)
+    extra_args: Annotated[list[Annotated[str, Interpolated()]], MergeStrategy.REPLACE] = Field(default_factory=list)
     """Appended after every generated CLI option, so it can carry
     any flag this integration does not model. Claude uses the last
     ``--settings`` occurrence, so a raw one here replaces all generated
@@ -160,17 +176,10 @@ class ClaudeCodeConfig(AgwModel):
     contents are literal data."""
 
 
-# The transcript's config root. ``CLAUDE_CONFIG_DIR`` is the CLI's own
-# override env var (confirmed present in the v2.1.205 binary); the default
-# is ``$HOME/.claude``. Expanded by the target-side shell inside the
-# find probe, never here.
-_PROJECTS_DIR = "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
-
-
 class ClaudeCodeIntegration(HarnessIntegration):
     """Runs Claude Code, resuming or launching fresh per on-disk state."""
 
-    contract_version: ClassVar[int] = 7
+    contract_version: ClassVar[int] = 8
     name: ClassVar[str] = "claude-code"
     description: ClassVar[str] = "Run Claude Code, resuming its session when one exists"
     config_model: ClassVar[type[ClaudeCodeConfig]] = ClaudeCodeConfig
@@ -181,6 +190,12 @@ class ClaudeCodeIntegration(HarnessIntegration):
         on-disk state resumes that conversation; starting a fresh one launches fresh, so
         ordinary `agw session start` or `agw session restart` and a reattach after a
         reboot behave the way an operator expects without either being configured.
+
+        Explicit continuation or parked-job evidence refuses launch with candidate UUIDs
+        and an instance-only `force_uuid` recovery setting. Set it to adopt an exact
+        existing conversation, then remove it to restore detection. Missing transcripts
+        after a prior start warn before following the ordinary launch policy. No branch
+        is selected automatically and no conversation is deleted.
 
         Ships as the opt-in `claude` system plugin, and needs the `claude` CLI on the
         session's target.
@@ -195,9 +210,6 @@ class ClaudeCodeIntegration(HarnessIntegration):
         """,
     )
 
-    # Set by _resume_or_launch on each start/restart; drives the ordinary
-    # HarnessStart note. None until the op runs (nothing decided yet).
-    _resumed: bool | None = None
     _artifact_plan: NativeSessionArtifacts = NativeSessionArtifacts()
     _rendered_extra_args: tuple[str, ...] = ()
 
@@ -221,16 +233,17 @@ class ClaudeCodeIntegration(HarnessIntegration):
                 lambda inputs: outer_artifacts(inputs, "/etc/claude-code/.claude", guidance_as_skills=True),
             )
         )
-        if plan.files:
+        if not self.retiring:
             plan = defer_setup_conflicts(
                 plan,
                 invocation,
                 lambda files: probe_native(
-                    invocation.runner,
+                    invocation.access,
                     tool="claude",
-                    environment=invocation.environment,
-                    redactions=invocation.secrets.values(),
+                    environment=invocation.request_environment(),
+                    redactor=invocation.redactor,
                     files=files,
+                    setup=invocation,
                     vm_only=True,
                 ),
             )
@@ -283,10 +296,10 @@ class ClaudeCodeIntegration(HarnessIntegration):
             item.content.type is not ArtifactType.MCP_SERVER for item in invocation.artifacts.items()
         ):
             probe_native(
-                invocation.runner,
+                invocation.access,
                 tool="claude",
-                environment=invocation.environment,
-                redactions=invocation.secrets.values(),
+                environment=invocation.request_environment(),
+                redactor=invocation.redactor,
                 home=invocation.home,
                 native_root=root,
                 check_policy=False,
@@ -301,18 +314,19 @@ class ClaudeCodeIntegration(HarnessIntegration):
             skip_mcp=skip_mcp,
         )
         mcp = replace(mcp, deferred=(*mcp.deferred, *mcp_deferred))
-        if plan.files:
+        if not self.retiring:
             plan = defer_setup_conflicts(
                 plan,
                 invocation,
                 lambda files: probe_native(
-                    invocation.runner,
+                    invocation.access,
                     tool="claude",
-                    environment=invocation.environment,
-                    redactions=invocation.secrets.values(),
+                    environment=invocation.request_environment(),
+                    redactor=invocation.redactor,
                     home=invocation.home,
                     native_root=root,
                     files=files,
+                    setup=invocation,
                 ),
             )
         return replace(
@@ -333,17 +347,18 @@ class ClaudeCodeIntegration(HarnessIntegration):
             )
         )
         mcp = setup_workspace("claude", config, invocation)
-        if plan.files:
+        if not self.retiring:
             plan = defer_setup_conflicts(
                 plan,
                 invocation,
                 lambda files: probe_native(
-                    invocation.runner,
+                    invocation.access,
                     tool="claude",
-                    environment=invocation.environment,
-                    redactions=invocation.secrets.values(),
+                    environment=invocation.request_environment(),
+                    redactor=invocation.redactor,
                     workspace=invocation.root,
                     files=files,
+                    setup=invocation,
                     workspace_only=True,
                 ),
             )
@@ -358,6 +373,13 @@ class ClaudeCodeIntegration(HarnessIntegration):
     def config(self) -> ClaudeCodeConfig:
         """This session's validated claude-code config."""
         return self._config_as(ClaudeCodeConfig)
+
+    @classmethod
+    def validate_launch_config(cls, config: Mapping[str, object], *, intent: HarnessLaunchIntent) -> None:
+        if config.get("force_uuid") is not None and intent is HarnessLaunchIntent.FORCE_NEW:
+            raise StateError(
+                "force_uuid conflicts with force-new; remove force_uuid before requesting a new conversation."
+            )
 
     @classmethod
     def hoist_legacy_state(cls, blob: dict[str, object]) -> None:
@@ -403,21 +425,22 @@ class ClaudeCodeIntegration(HarnessIntegration):
         intent: HarnessLaunchIntent = HarnessLaunchIntent.RESUME_OR_NEW,
     ) -> HarnessStart:
         """Choose the requested fresh, strict-resume, or fallback policy."""
-        self._rendered_extra_args = tuple(self.render_context_argv(token) for token in self.config.extra_args)
+        sid, resume = self._conversation(ctx, intent=intent)
+        self._rendered_extra_args = self.render_context_args("extra_args", self.config.extra_args)
         artifact_context = self._session_binding.artifact_context
-        runner = ctx.admin_target() if self._admin else ctx.agent_target()
+        access = ctx.admin_access() if self._admin else ctx.agent_access()
         self._artifact_plan, native_root = prepare_session_delivery(
-            runner,
+            access,
             tool="claude",
             integration=self.name,
             context=artifact_context,
             render=lambda prepared: session_artifacts(
                 prepared,
                 extra_args=self._rendered_extra_args,
-                enabled_workarounds=self.config.enabled_workarounds,
+                enabled_workarounds=self.config.enabled_workarounds or (),
                 mcp_conflicts=lambda inputs, prepared: session_mcp_conflicts(
                     "claude",
-                    runner,
+                    access,
                     inputs,
                     home=prepared.home,
                     environment=prepared.environment,
@@ -432,35 +455,99 @@ class ClaudeCodeIntegration(HarnessIntegration):
                 (native_root, f"{self._workspace_path}/.claude", "/etc/claude-code/.claude"),
                 files=("/etc/claude-code/CLAUDE.md",),
             )
-        command = self._resume_or_launch(ctx, intent=intent)
+        command = self._resume_or_launch(sid, resume=resume)
         if intent is HarnessLaunchIntent.FORCE_NEW:
             note = "Fresh Claude Code session requested. Starting a new one without resuming prior state..."
+        elif resume:
+            note = "Existing Claude Code session found. Resuming..."
         elif intent is HarnessLaunchIntent.CREATE:
             note = "Starting a new Claude Code session..."
-        elif self._resumed:
-            note = "Existing Claude Code session found. Resuming..."
         else:
             note = "No existing Claude Code session. Starting a new one..."
         if self._artifact_plan.argv:
             validate_native_command(command)
+        self._state["session_id"] = sid
         return HarnessStart(command, note, self._artifact_plan.application)
 
-    def _resume_or_launch(self, ctx: RunContext, *, intent: HarnessLaunchIntent) -> str:
-        """Read (or mint) the stored session id, probe the launch target
-        for its transcript, and return the single ``sh -c`` pane command
-        that echoes the visible decision and ``exec``s ``claude``."""
+    def _conversation(self, ctx: RunContext, *, intent: HarnessLaunchIntent) -> tuple[str, bool]:
+        """Observe addressing before artifact preparation or any Claude invocation."""
         fresh = intent.starts_fresh
         resume_only = intent is HarnessLaunchIntent.RESUME_ONLY
         stored_sid = self._state.get("session_id")
-        if resume_only and not (isinstance(stored_sid, str) and stored_sid):
+        forced = self.config.force_uuid
+        if forced is not None:
+            forced = forced.lower()
+            warning = (
+                "This has been adopted, please remove it to avoid future problems."
+                if stored_sid == forced
+                else f"Adopting exact conversation {forced}; remove this setting after adoption."
+            )
+            output.warn(f"Claude force_uuid: {warning} Detachment detection is disabled while this setting remains.")
+        self.validate_launch_config(self.config.model_dump(), intent=intent)
+        if resume_only and forced is None and not (isinstance(stored_sid, str) and stored_sid):
             raise self._resume_only_error()
-        sid = self._session_id(fresh=fresh)
-        launch_target = ctx.admin_target() if self._admin else ctx.agent_target()
-        resume = not fresh and launch_target is not None and self._transcript_exists(launch_target, sid)
+        sid = forced or (stored_sid if not fresh and isinstance(stored_sid, str) and stored_sid else str(uuid.uuid4()))
+        launch_target = ctx.admin_access() if self._admin else ctx.agent_access()
+        resume = False
+        if (not fresh or forced is not None) and launch_target is not None:
+            try:
+                context = self._session_binding.artifact_context
+                observed = probe_conversation(
+                    launch_target,
+                    sid,
+                    detect=forced is None,
+                    environment=context.environment if context is not None else {},
+                    redactor=context.redactor if context is not None else Redactor(),
+                )
+            except StateError as error:
+                raise StateError(
+                    f"session '{self._session_name}' on {self._target_label}: {error}",
+                    entity_kind="session",
+                    entity_name=self._session_name,
+                    hint=error.hint,
+                ) from error
+            resume = observed.transcript_exists or (forced is not None and observed.background_exists)
+            if forced is None:
+                if observed.candidates:
+                    settings = "; or ".join(
+                        json.dumps({"harness_integration": {"name": self.name, "force_uuid": candidate}})
+                        for candidate in observed.candidates
+                    )
+                    raise StateError(
+                        f"session '{self._session_name}': Claude conversation {sid} was handed off to "
+                        f"{', '.join(observed.candidates)}; refusing to resume the pinned conversation.",
+                        entity_kind="session",
+                        entity_name=self._session_name,
+                        hint=f"Use named session start/restart --spec with a complete JSON spec containing {settings}. "
+                        "--spec replaces all instance overrides; retain other desired fields. "
+                        "Choose the intended conversation, then remove force_uuid after adoption.",
+                    )
+                if observed.parked_job_ids:
+                    output.warn(
+                        f"session '{self._session_name}': Claude conversation {sid} has parked job(s) "
+                        f"{', '.join(observed.parked_job_ids)}, but their full conversation UUID "
+                        "could not be resolved. "
+                        "Inspect claude agents --json on the launch target before continuing work."
+                    )
+                elif not observed.transcript_exists and self._session_binding.last_started_at is not None:
+                    output.warn(
+                        f"session '{self._session_name}': previously started Claude conversation {sid} "
+                        "has no transcript on its launch target. This can occur before the first prompt "
+                        "or after backgrounding. If existing history is expected, inspect claude agents --json "
+                        "before setting force_uuid on this session to recover it."
+                    )
+        if forced is not None and not resume:
+            raise StateError(
+                f"force_uuid {forced}: no existing transcript or live background conversation on the launch target.",
+                entity_kind="session",
+                entity_name=self._session_name,
+            )
         if resume_only and not resume:
             raise self._resume_only_error()
-        self._resumed = resume
+        return sid, resume
 
+    def _resume_or_launch(self, sid: str, *, resume: bool) -> str:
+        """Render the selected addressing and prepared artifact flags as one pane command."""
         if resume:
             identity = ["--resume", sid]
             msg = f"agentworks harness integration (claude-code): resuming session {self._session_name}"
@@ -470,24 +557,12 @@ class ClaudeCodeIntegration(HarnessIntegration):
         parts = [shlex.quote(token) for token in (*identity, "--name", self._session_name, *self._managed_flags())]
         if self.config.agent is not None:
             selected_agent = self.config.agent
-            context = self._session_binding.artifact_context
-            selected_origins = (
-                {
-                    item.origin_identity
-                    for item in context.inputs.items()
-                    if item.content.type is ArtifactType.AGENT and item.content.name == selected_agent
-                }
-                if context is not None
-                else set()
-            )
-            delivered = {
-                file.native_identity.removeprefix("agent:")
-                for file in self._artifact_plan.application.files
-                if file.native_identity is not None
-                and file.native_identity.startswith("agent:")
-                and selected_origins.intersection(file.origins)
-            }
-            selected_agent = next(iter(delivered), selected_agent)
+            for file in self._artifact_plan.application.files:
+                kind, _, qualified = (file.native_identity or "").partition(":")
+                plugin, _, delivered = qualified.partition(":")
+                if kind == "agent" and plugin and delivered and delivered == selected_agent:
+                    selected_agent = qualified
+                    break
             parts += ["--agent", shlex.quote(selected_agent)]
         if self.config.append_system_prompt is not None:
             parts += ["--append-system-prompt", shlex.quote(self.config.append_system_prompt)]
@@ -511,25 +586,6 @@ class ClaudeCodeIntegration(HarnessIntegration):
             entity_name=self._session_name,
             hint="Retry without --resume-only to allow a new Claude Code conversation.",
         )
-
-    def _session_id(self, *, fresh: bool = False) -> str:
-        """The stored Claude session id, minted (and recorded in the state
-        blob) on first use. A v4 uuid: Claude accepts any valid uuid at
-        ``--session-id``, and global uniqueness keeps the transcript probe
-        slug-independent. ``self._state`` rides inside the session node's
-        full namespaced blob, which the manager persists after the op, so
-        a minted id survives to the next restart."""
-        sid = None if fresh else self._state.get("session_id")
-        if not isinstance(sid, str):
-            # If the op raises after this mint but before the manager
-            # persists the blob, the id is lost. That window is benign: it
-            # can only happen on a pre-migration session's FIRST restart
-            # (a create always persists its minted id with the new row);
-            # there, neither the old nor a re-minted id has a transcript,
-            # so the retry launches fresh either way, no history is lost.
-            sid = str(uuid.uuid4())
-            self._state["session_id"] = sid
-        return sid
 
     def _managed_flags(self) -> list[str]:
         """Managed argv tokens for this launch.
@@ -577,56 +633,12 @@ class ClaudeCodeIntegration(HarnessIntegration):
             prompt += f"\n\nInitial guidance for this goal:\n{self.config.initial_prompt}"
         return prompt
 
-    def _transcript_exists(self, transport: Transport, sid: str) -> bool:
-        """True iff the stored session's transcript (``<sid>.jsonl``) exists
-        under the projects dir on the launch target. Slug-independent
-        (``find`` matches under ANY project directory); shell-neutral (no
-        glob reaches the shell). Runs through ``$SHELL -lic`` like the
-        readiness probe.
-
-        On restart this probe runs before the orchestrator tears down the old
-        runtime, which may still be live. No flush wait is needed: Claude
-        writes transcript turns to the ``.jsonl`` incrementally as work
-        happens rather than flushing them only on exit.
-
-        The exit code is read, not just ``.ok``, to keep a probe that could
-        not EXECUTE from masquerading as "no transcript". The inner command
-        keeps find's own failure distinguishable from a clean no-match: a
-        missing projects dir (Claude never ran here) exits 1 up front; a
-        printed match exits 0 (a found transcript is definitive even if
-        find also stumbled elsewhere); a find that FAILED without printing
-        one (an unreadable subdir, not a mere no-match) exits 6 rather
-        than folding into "no transcript". Anything but {0, 1} (the 6, an
-        SSH failure's 255, a shell that could not start) raises: guessing
-        "fresh" would launch ``--session-id <reserved-uuid>``, which
-        Claude rejects as already-in-use on a real session's restart and
-        the pane fails to start."""
-        needle = shlex.quote(f"{sid}.jsonl")
-        inner = (
-            f'[ -d "{_PROJECTS_DIR}" ] || exit 1; '
-            f'out=$(find "{_PROJECTS_DIR}" -name {needle} -print -quit 2>/dev/null); rc=$?; '
-            f'[ -n "$out" ] && exit 0; [ "$rc" -eq 0 ] || exit 6; exit 1'
-        )
-        result = transport.run(f'"$SHELL" -lic {shlex.quote(inner)}', check=False)
-        if result.returncode == 0:
-            return True  # transcript on disk: resume
-        if result.returncode == 1:
-            return False  # the probe ran, no match: launch fresh
-        raise StateError(
-            f"session '{self._session_name}': could not probe for the Claude "
-            f"transcript on {self._target_label} (exit {result.returncode}); "
-            f"refusing to guess resume-vs-launch.",
-            entity_kind="session",
-            entity_name=self._session_name,
-            hint="Retry once the launch target is reachable.",
-        )
-
-    def _probe_target(self, transport: Transport) -> None:
+    def _probe_target(self, access: VMAccess) -> None:
         """Readiness proves only that ``claude`` is installed; it never
         inspects session state (detection is an op-time concern)."""
         require_commands(
             ("claude",),
-            transport,
+            access,
             harness_integration_name=self.name,
             template_name=self.owner_name,
             session_name=self._session_name,

@@ -14,9 +14,6 @@ connection to a VM chooses one of three modes explicitly:
 
 Connections to hosts, such as Remote Lima's, are not VM trust and select
 :data:`HOST_TRUST`.
-
-This module imports nothing from the legacy transport stack; legacy code calls
-it, never the reverse.
 """
 
 from __future__ import annotations
@@ -24,6 +21,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import hashlib
 import os
 import re
 import sys
@@ -49,7 +47,7 @@ STORE_DIR = CONFIG_DIR / "known_hosts"
 # a ``none`` value as a file name relative to the working directory, so a file
 # planted there could add a trusted key; the null device is accepted by every
 # version.
-_NULL_DEVICE = "NUL" if sys.platform == "win32" else "/dev/null"
+NULL_DEVICE = "NUL" if sys.platform == "win32" else "/dev/null"
 
 # What a VM name must satisfy to be a file name and a host-key alias. Persisted
 # names are not re-validated against the creation grammar, so this checks only
@@ -128,7 +126,8 @@ def literal_path(path: PurePath, what: str) -> str:
     OpenSSH expands tokens after parsing quotes. Refuse such a path rather
     than turning a configured file name into another file or an environment
     lookup. Shared by the store paths and the VM policy's identity file, so one
-    set of rules quotes every path ssh is given.
+    set of rules governs every path ssh is given. The result is bare; pass it
+    through :func:`option_value` to write it into an option.
     """
     value = path.as_posix()
     if (
@@ -141,6 +140,24 @@ def literal_path(path: PurePath, what: str) -> str:
             "absolute and free of '%', '$', quotes, backslashes and control characters",
         )
     return value
+
+
+def option_value(path_text: str) -> str:
+    """A path as an ``ssh`` option value: double-quoted when ssh would split or unquote it, bare otherwise.
+
+    ssh splits an option value at whitespace (``UserKnownHostsFile`` takes a
+    list of files) and reads ``'`` as a quote, so a path with either is wrapped
+    in double quotes to stay one literal value. Any other path stays bare:
+    quoting it gains nothing, and the ssh shipped with Git for Windows rejects a
+    quoted value without whitespace with ``invalid quotes``. A path with an
+    apostrophe and no whitespace has no form that client accepts; the execution
+    core never runs it, and the managed SSH config entries, which it may read,
+    refuse such a path on Windows (``ssh_config.py``). Every path written into
+    an option goes through here, for the ``-o`` arguments and the managed SSH
+    config entries alike. Callers pass :func:`literal_path` output, so
+    ``path_text`` holds no double quote that could end the quoting early.
+    """
+    return f'"{path_text}"' if any(char in " \t'" for char in path_text) else path_text
 
 
 def _store_error(action: str, path: Path, error: OSError, vm_name: str | None = None) -> StateError:
@@ -200,6 +217,15 @@ def is_valid_key(key_type: str, blob: str) -> bool:
     except (binascii.Error, ValueError):
         return False
     return ssh_identity.is_public_key_blob(raw, key_type)
+
+
+def fingerprint(key: HostKey) -> str:
+    """The key's fingerprint as OpenSSH prints it: ``SHA256:`` and the unpadded base64 of the blob's digest.
+
+    ``key`` must be one :func:`is_valid_key` accepted, whose blob decodes.
+    """
+    digest = hashlib.sha256(base64.b64decode(key.blob, validate=True)).digest()
+    return "SHA256:" + base64.b64encode(digest).decode("ascii").rstrip("=")
 
 
 def has_record(vm_name: str) -> bool:
@@ -286,12 +312,18 @@ def provisioning_binding(vm_name: str) -> Iterator[TrustBinding]:
         path.unlink(missing_ok=True)
 
 
-def _pinned_options() -> tuple[tuple[str, str], ...]:
-    """Settings every VM connection pins, whatever configuration says, as
-    (name, value). Shared by the spawn-time ``-o`` arguments and the managed
-    SSH entries, so the operator's own ``ssh`` pins what Agentworks pins."""
+def _store_value(path: Path) -> str:
+    return option_value(literal_path(path, "host-key store path"))
+
+
+def pinned_options() -> tuple[tuple[str, str], ...]:
+    """The pins every VM connection shares, as (name, value): host-key updates,
+    hashing and IP checks off. The spawn-time ``-o`` arguments and the managed
+    SSH entries (``ssh_config.py``) both carry them, so the operator's own
+    ``ssh`` pins what Agentworks pins. Which known-hosts file each names is theirs to choose:
+    the ``-o`` arguments pin the global one to the null device, and the
+    managed entries name the store there instead."""
     return (
-        ("GlobalKnownHostsFile", _NULL_DEVICE),
         ("UpdateHostKeys", "no"),
         ("HashKnownHosts", "no"),
         ("CheckHostIP", "no"),
@@ -299,9 +331,9 @@ def _pinned_options() -> tuple[tuple[str, str], ...]:
 
 
 def ssh_options(trust: TrustBinding | HostTrust) -> tuple[str, ...]:
-    """The ``-o`` arguments for ``ssh`` or ``scp`` under ``trust``.
+    """The ``-o`` arguments for ``ssh`` under ``trust``.
 
-    ``VM`` mode reads the store now, at spawn rather than when the transport was
+    ``VM`` mode reads the store now, at spawn rather than when the access was
     built, and raises :class:`TrustMissing` without a record.
 
     Every VM mode pins the global known-hosts file to the null device and
@@ -315,7 +347,7 @@ def ssh_options(trust: TrustBinding | HostTrust) -> tuple[str, ...]:
     if trust.mode is TrustMode.UNVERIFIED:
         assert trust.provisioning_file is not None  # TrustBinding.__post_init__
         values = [
-            f'UserKnownHostsFile="{literal_path(trust.provisioning_file, "host-key store path")}"',
+            f"UserKnownHostsFile={_store_value(trust.provisioning_file)}",
             "StrictHostKeyChecking=accept-new",
         ]
     else:
@@ -323,27 +355,9 @@ def ssh_options(trust: TrustBinding | HostTrust) -> tuple[str, ...]:
             require_record(trust.vm_name)
         checking = "yes" if trust.mode is TrustMode.VM else "accept-new"
         values = [
-            f'UserKnownHostsFile="{literal_path(store_file(trust.vm_name), "host-key store path")}"',
+            f"UserKnownHostsFile={_store_value(store_file(trust.vm_name))}",
             f"HostKeyAlias={host_key_alias(trust.vm_name)}",
             f"StrictHostKeyChecking={checking}",
         ]
-    values += [f"{name}={value}" for name, value in _pinned_options()]
+    values += [f"GlobalKnownHostsFile={NULL_DEVICE}", *(f"{name}={value}" for name, value in pinned_options())]
     return tuple(arg for value in values for arg in ("-o", value))
-
-
-def entry_options(vm_name: str) -> tuple[str, ...]:
-    """``ssh_config`` option lines that make the operator's own ``ssh`` verify
-    against the store, or none while the VM has no record.
-
-    Until the VM has a record the operator's ``ssh`` keeps working against their
-    own ``known_hosts``. The pinned settings stop that ``ssh`` from reading a
-    global known-hosts file, writing to the store, or hashing it.
-    """
-    if not has_record(vm_name):
-        return ()
-    return (
-        f"HostKeyAlias {host_key_alias(vm_name)}",
-        f'UserKnownHostsFile "{literal_path(store_file(vm_name), "host-key store path")}"',
-        "StrictHostKeyChecking yes",
-        *(f"{name} {value}" for name, value in _pinned_options()),
-    )

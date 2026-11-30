@@ -38,6 +38,8 @@ from agentworks.execution import trust
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from contextlib import AbstractContextManager
+    from pathlib import Path
 
     from agentworks.capabilities.base import RunContext, SecretReader
     from agentworks.capabilities.vm_platform import VMPlatform
@@ -45,7 +47,7 @@ if TYPE_CHECKING:
     from agentworks.db import Database, VMRow
     from agentworks.debian import DebianRelease
     from agentworks.git_credentials.nodes import GitCredentialNode
-    from agentworks.harness_setup.locking import NativeMutationGuard
+    from agentworks.native_locks import LockRequest, NativeLockSet
     from agentworks.orchestration.node import Node
     from agentworks.resources.reference import ResourceReference
     from agentworks.resources.registry import Registry
@@ -129,19 +131,15 @@ class LiveVMNode:
         row: VMRow,
         site: VMSiteNode,
         *,
-        held_native_guard: NativeMutationGuard | None = None,
-        repair_auth_key_name: str | None = None,
+        held: NativeLockSet | None = None,
     ) -> None:
         self._db = db
         self._config = config
         self._registry = registry
         self._row = row
         self._site = site
-        self._held_native_guard = held_native_guard
+        self._held = held
         self._observed: VMStatus | None = None
-        self._repair_refs: tuple[str, ...] | None = (
-            (repair_auth_key_name,) if repair_auth_key_name is not None else None
-        )
 
     @property
     def key(self) -> str:
@@ -153,9 +151,34 @@ class LiveVMNode:
         return self._row
 
     @property
-    def held_native_guard(self) -> NativeMutationGuard | None:
-        """The explicit operation token shared with nested lifecycle cleanup."""
-        return self._held_native_guard
+    def held(self) -> NativeLockSet | None:
+        """The lock set this node's operation holds, which nested operations handed the node reuse."""
+        return self._held
+
+    @contextmanager
+    def locked(self, request: LockRequest, *, prompts: bool = False) -> Iterator[NativeLockSet]:
+        """Acquire ``request`` for the rest of the operation (step 6), once its prompts are done.
+
+        The one rule: a command holding a live VM node takes its lock set
+        through this. Until it leaves, the node's later admissions and
+        starts, and the nested operations handed the node, reuse the held
+        set instead of contending for it. A node that already holds a set
+        (one built with ``held``, or inside an outer ``locked``) requires
+        ``request`` of it and acquires nothing. ``prompts`` marks one of the
+        acquisitions sanctioned to prompt while held.
+        """
+        from agentworks.native_locks import native_locks
+
+        if self._held is not None:
+            self._held.require(request, database_path=self._db.path)
+            yield self._held
+            return
+        with native_locks(self._db.path, request, prompts=prompts) as held:
+            self._held = held
+            try:
+                yield held
+            finally:
+                self._held = None
 
     @property
     def site(self) -> VMSiteNode:
@@ -191,36 +214,17 @@ class LiveVMNode:
 
     def _gate_ops_ctx(self, gate_secrets: SecretReader) -> RunContext:
         """The op-start context for gate-driven power ops: the gate's
-        scoped reader (eager gate values, lazy repair values, anything
-        else refused) behind the standard ``ctx.secret`` surface."""
+        scoped reader (its gate values, anything else refused) behind the
+        standard ``ctx.secret`` surface."""
         from agentworks.capabilities.base import RunContext
 
         return RunContext(config=self._config, secrets=gate_secrets)
-
-    def repair_secret_refs(self) -> tuple[str, ...]:
-        # The rejoin auth key comes from the VM's template row field.
-        # Resolved on FIRST call, not construction: the gate consults
-        # this only when the repair path actually reads a name, which
-        # keeps the healthy path free of template resolution, exactly
-        # like the imperative repair path (_ensure_tailscale resolves
-        # the template only after a failed reconnect). Memoized so the
-        # gate reader's authorization check and the node's own read
-        # share one template resolution.
-        if self._repair_refs is None:
-            from agentworks.vms.templates import resolve_live_template
-
-            # One ref, always: the resolved template's auth-key name is
-            # non-optional (the kind's default is "tailscale-auth-key"),
-            # so there is no absent case to fold to an empty tuple.
-            tmpl = resolve_live_template(self._db, self._registry, self._row.name, self._row.template)
-            self._repair_refs = (tmpl.tailscale_auth_key,)
-        return self._repair_refs
 
     def confirmed_active(self) -> bool:
         from agentworks.vms.manager import _is_tailscale_reachable
 
         row = self._row
-        # A row already marked manually stopped skips the reachability
+        # A row that already records stopped intent skips the reachability
         # probe: pinging a stopped VM burns the probe's full timeout
         # just to reach the refusal (the backend answers directly).
         # Truthiness on the host, matching the oracle: an empty string
@@ -257,55 +261,83 @@ class LiveVMNode:
         self._row = current
         return current
 
-    def auto_start(self, gate_secrets: SecretReader) -> None:
-        from agentworks import output
-        from agentworks.harness_setup.locking import native_mutation_guard
-        from agentworks.vms.manager import _ensure_tailscale, _tailscale_rejoin_required
+    @contextmanager
+    def booting(self) -> Iterator[bool]:
+        """Hold the vm exclusive for a boot: a brief lock of its own, or the held set's.
 
-        with native_mutation_guard(self._db.path, self._row.name, held=self._held_native_guard):
-            row = self.reload_row()
-            if row.desired_runtime_state is DesiredRuntimeState.STOPPED:
-                raise StateError(
-                    f"VM '{row.name}' has stopped intent so it will not be auto-started",
-                    entity_kind="vm",
-                    entity_name=row.name,
-                    hint=f"start it with: agw vm start {row.name}",
-                )
-            # Persisted trust may have changed since the command's preflight.
-            trust.require_record(row.name)
-            platform = self._site.platform
-            ctx = self._gate_ops_ctx(gate_secrets)
-            observed = platform.status(row, ctx)
-            self._observed = observed
-            # Another completed activation may have won the admission race.
-            # An indeterminate provider observation never authorizes power-on.
-            if observed not in (VMStatus.STOPPED, VMStatus.DEALLOCATED):
-                return
-            output.info(f"VM '{row.name}' is {observed.value}. Starting...")
-            platform.start(row, ctx)
-            self._db.record_vm_started(row.name)
-            with platform.vm_active(row, config=self._config):
-                if _tailscale_rejoin_required(self._db, self._config, row, already_running=False):
-                    auth_key_name = self.repair_secret_refs()[0]
-                    _ensure_tailscale(
-                        self._db,
-                        self._config,
-                        row,
-                        platform,
-                        ctx,
-                        auth_keys=gate_secrets,
-                        auth_key_name=auth_key_name,
-                    )
+        Yields whether the lock is the brief one, taken just now, so a caller
+        can re-observe what it saw unlocked. A held set that holds the vm only
+        shared cannot boot it, since no lock upgrades: the VM went down after
+        the command checked it, so the command refuses and the operator runs
+        it again.
+        """
+        from agentworks.native_locks import LockMode, LockRequest, vm_entity
+
+        vm = vm_entity(self._row.name)
+        brief = self._held is None
+        if self._held is not None and not self._held.covers(vm, LockMode.EXCLUSIVE):
+            raise StateError(
+                f"VM '{self._row.name}' stopped after this command checked it",
+                entity_kind="vm",
+                entity_name=self._row.name,
+                hint="Run the command again.",
+            )
+        with self.locked(LockRequest(exclusive=(vm,))):
+            yield brief
+
+    def auto_start(self, gate_secrets: SecretReader) -> None:
+        """Start the VM under its exclusive lock (:meth:`booting`), re-reading its row and status there."""
+        with self.booting():
+            self._start_under_lock(gate_secrets)
+
+    def _start_under_lock(self, gate_secrets: SecretReader) -> None:
+        from agentworks import output
+        from agentworks.vms.manager import _await_tailnet
+
+        row = self.reload_row()
+        if row.desired_runtime_state is DesiredRuntimeState.STOPPED:
+            raise StateError(
+                f"VM '{row.name}' has stopped intent so it will not be auto-started",
+                entity_kind="vm",
+                entity_name=row.name,
+                hint=f"start it with: agw vm start {row.name}",
+            )
+        # The commands that open this gate refuse a VM with no host-key record
+        # earlier, through require_vm_ssh_boundary, before any secret resolves.
+        # This is the last check ahead of the start for a gate opened without
+        # that precondition, and persisted trust may have changed since the
+        # command's preflight: the start is the first thing that spends
+        # anything, and with no record the wait after it could only fail.
+        trust.require_record(row.name)
+        platform = self._site.platform
+        ctx = self._gate_ops_ctx(gate_secrets)
+        observed = platform.status(row, ctx)
+        self._observed = observed
+        # Another completed activation may have won the admission race.
+        # An indeterminate provider observation never authorizes power-on.
+        if observed not in (VMStatus.STOPPED, VMStatus.DEALLOCATED):
+            return
+        output.info(f"VM '{row.name}' is {observed.value}. Starting...")
+        platform.start(row, ctx)
+        self._db.record_vm_started(row.name)
+        # A VM that does not answer fails naming 'agw vm recover'.
+        with platform.vm_active(row, config=self._config):
+            _await_tailnet(self._db, self._config, row, already_running=False)
 
     @contextmanager
-    def hold_active(self, *, held_native_guard: NativeMutationGuard | None = None) -> Iterator[None]:
-        """Admit a possibly booting hold atomically, then release admission locking."""
-        from agentworks.harness_setup.locking import native_mutation_guard
+    def hold_active(self) -> Iterator[None]:
+        """Admit the keepalive hold under the vm shared, then release the admission lock.
 
+        The admission is brief, as an access command's whole lock is: the
+        body runs under the hold (a keepalive, not a lock), so only a
+        VM-wide operation, which holds the vm exclusive, refuses it. A node
+        whose operation already holds a set admits under that.
+        """
+        from agentworks.native_locks import LockRequest, vm_entity
+
+        admission = LockRequest(shared=(vm_entity(self._row.name),))
         with ExitStack() as holds:
-            with native_mutation_guard(
-                self._db.path, self._row.name, held=held_native_guard or self._held_native_guard
-            ):
+            with self.locked(admission):
                 row = self.reload_row()
                 if row.desired_runtime_state is not DesiredRuntimeState.STOPPED:
                     holds.enter_context(self._site.platform.vm_active(row, config=self._config))
@@ -391,8 +423,9 @@ class PendingVMNode:
     identity is complete while it is still pending; the orchestrator
     flips it through ``RealizationLog.mark_realized`` once its row
     exists, and ``teardown`` is today's rollback body (delete the row)
-    relocated onto the node. The row is the only artifact this node
-    unwinds: a provisioning failure means nothing usable was created
+    relocated onto the node. The row, and the host-key store file
+    create resets for the name right after it, are the only artifacts
+    this node unwinds: a provisioning failure means nothing usable was created
     remotely (or the remote was unreachable), today's stance, and
     initialization failures are deliberately NOT unwound (the VM
     exists and is debuggable; reinit retries).
@@ -403,6 +436,7 @@ class PendingVMNode:
         db: Database,
         name: str,
         debian_release: DebianRelease,
+        hostname: str,
         template: VMTemplateNode,
         site: VMSiteNode,
         credentials: tuple[GitCredentialNode, ...],
@@ -410,6 +444,7 @@ class PendingVMNode:
         self._db = db
         self._name = name
         self._debian_release = debian_release
+        self._hostname = hostname
         self._template = template
         self._site = site
         self._credentials = credentials
@@ -430,6 +465,7 @@ class PendingVMNode:
 
     def preflight(self, ctx: RunContext) -> None:
         self._site.platform.validate_create_release(self._debian_release)
+        self._site.platform.validate_create_hostname(self._hostname)
 
     def runup(self, ctx: RunContext) -> None: ...
 
@@ -455,6 +491,10 @@ class PendingVMNode:
                 entity_kind="vm",
                 entity_name=self._name,
             ) from exc
+        # The store file goes with the row, as at delete. Create reset it
+        # for this name (``trust.begin_enrollment``), so it holds nothing
+        # that predates this create, and a store error names the file.
+        trust.remove(self._name)
 
 
 # -- Factories: the translation rule applied to real declared resources ----
@@ -484,8 +524,7 @@ def live_vm_node(
     row: VMRow,
     *,
     site_nodes: dict[str, VMSiteNode] | None = None,
-    held_native_guard: NativeMutationGuard | None = None,
-    repair_auth_key_name: str | None = None,
+    held: NativeLockSet | None = None,
 ) -> LiveVMNode:
     """Build the ``vm/<name>`` node from its DB row. The row's ``site``
     field translates to the live edge (row fields become edges): the
@@ -501,9 +540,6 @@ def live_vm_node(
     instance per site (the by-site dedup the imperative batch bind
     performed). ``None`` builds a fresh site node, the single-VM
     composition's shape.
-
-    ``repair_auth_key_name`` selects an operation-local rejoin key, as when
-    rekey supplies a replacement instead of the VM template's usual key.
     """
     if site_nodes is None:
         site = vm_site_node(registry, row.site)
@@ -513,15 +549,7 @@ def live_vm_node(
             memoized = vm_site_node(registry, row.site)
             site_nodes[row.site] = memoized
         site = memoized
-    return LiveVMNode(
-        db,
-        config,
-        registry,
-        row,
-        site,
-        held_native_guard=held_native_guard,
-        repair_auth_key_name=repair_auth_key_name,
-    )
+    return LiveVMNode(db, config, registry, row, site, held=held)
 
 
 def vm_template_node(tmpl: ResolvedVMTemplate) -> VMTemplateNode:
@@ -535,6 +563,7 @@ def pending_vm_node(
     db: Database,
     name: str,
     debian_release: DebianRelease,
+    hostname: str,
     template: VMTemplateNode,
     site: VMSiteNode,
     credentials: tuple[GitCredentialNode, ...],
@@ -544,4 +573,15 @@ def pending_vm_node(
     with (the resolved template, the chosen site, the admin template's
     declared credentials), and every edge holder shares those same
     objects (one object per node)."""
-    return PendingVMNode(db, name, debian_release, template, site, credentials)
+    return PendingVMNode(db, name, debian_release, hostname, template, site, credentials)
+
+
+def lock_through(node: LiveVMNode | None, database_path: Path, request: LockRequest) -> AbstractContextManager[object]:
+    """Take ``request`` through ``node`` (:meth:`LiveVMNode.locked`), or directly when there is no node.
+
+    A command whose VM has no node (its site could not be bound, or its row
+    is gone) still locks; with a node, nested operations handed it reuse the set.
+    """
+    from agentworks.native_locks import native_locks
+
+    return native_locks(database_path, request) if node is None else node.locked(request)

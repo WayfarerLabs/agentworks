@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-from functools import partial
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as _mgr
@@ -15,7 +14,7 @@ from agentworks.errors import (
     ValidationError,
 )
 from agentworks.name_filters import validate_name_filters
-from agentworks.vms.manager import gated_vm_boundary
+from agentworks.vms.manager import gated_vm_boundary, operation_log
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -23,12 +22,11 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow, VMRow, WorkspaceRow
-    from agentworks.harness_setup.locking import NativeMutationGuard
+    from agentworks.execution.access import VMAccess
     from agentworks.resources import Registry
     from agentworks.secrets.policy import TtyInteractionPolicy
-    from agentworks.sessions.tmux import RunCommand
-    from agentworks.ssh import SSHLogger
-    from agentworks.transports import Transport
+    from agentworks.vms.initializer.steps import InitLog
+    from agentworks.vms.nodes import LiveVMNode
 
 
 def _require_workspace(db: Database, name: str) -> WorkspaceRow:
@@ -81,23 +79,20 @@ def _prepare_vm(
     config: Config,
     session: SessionRow,
     *,
-    operation: str | None = None,
-    held_native_guard: NativeMutationGuard | None = None,
+    operation: str,
     interaction: TtyInteractionPolicy,
-) -> Iterator[tuple[WorkspaceRow, VMRow, RunCommand, RunCommand, Transport]]:
-    """The singular session ops' composition root (stop / delete /
-    describe / attach / logs): validate the session's workspace and VM
-    rows, then yield ``(ws, vm, run_command, run_as_root, target)``
-    INSIDE ``gated_vm_boundary``'s held-active span, which replaces
-    the imperative bind + point gate and the callers' own ``vm_active``
-    holds. The scope is SESSION-level, built here from the session row
-    once the vm/workspace rows it names are resolved: the ops are
-    about the session, not the VM they walk. If ``operation`` is set,
-    an SSHLogger attaches to the Transport so all calls log
-    automatically.
+) -> Iterator[tuple[WorkspaceRow, LiveVMNode, VMAccess, InitLog]]:
+    """The singular session ops' composition root (delete / attach /
+    logs): validate the session's workspace and VM rows, then yield
+    ``(ws, vm_node, admin, log)`` INSIDE ``gated_vm_boundary``'s held-active
+    span, which replaces the imperative bind + point gate and the
+    callers' own ``vm_active`` holds. ``admin`` is the admin's access,
+    logging to ``log``, the ``operation``'s own log, which redacts what the
+    boundary resolved. The scope is SESSION-level, built here from the
+    session row once the vm/workspace rows it names are resolved: the
+    ops are about the session, not the VM they walk.
     """
     from agentworks.bootstrap import load_request_registry
-    from agentworks.ssh import SSHLogger
 
     ws = _mgr._require_workspace(db, session.workspace_name)
     vm = _require_vm_for_workspace(db, ws)
@@ -105,12 +100,8 @@ def _prepare_vm(
     # Cheap row validation stays pre-gate: a VM with no Tailscale
     # address can never serve a session op, so it must fail with zero
     # prompts and zero VM starts. (The imperative body checked this
-    # after its gate; the gate cannot populate the address on the
-    # already-loaded row, so the command's outcome is identical. The
-    # hoist does forgo one accidental heal: the post-gate order could
-    # start a stopped VM whose rejoin repopulated the row's address,
-    # letting a RETRY succeed; now the retry keeps failing until an
-    # explicit vm start or reinit.)
+    # after its gate; the gate never changes the row's address, so the
+    # command's outcome is identical.)
     if vm.tailscale_host is None:
         raise StateError(
             f"VM '{vm.name}' has no Tailscale address",
@@ -126,13 +117,10 @@ def _prepare_vm(
         vm,
         scope=_session_scope(db, session, ws, vm),
         interaction=interaction,
-        held_native_guard=held_native_guard,
-    ):
-        logger = SSHLogger(vm.name, operation) if operation else None
-        target = _mgr.transport(vm, config, logger=logger)
-        run_command: RunCommand = target.run
-        run_as_root: RunCommand = partial(target.run, sudo=True)
-        yield ws, vm, run_command, run_as_root, target
+    ) as (vm_node, resolver, _context):
+        redactions = tuple(value for value in resolver.values.values() if value)
+        with operation_log(vm.name, operation, redactions=redactions) as log:
+            yield ws, vm_node, _mgr._identity_access(vm_node.row, config, None, logger=log), log
 
 
 def _require_session(db: Database, name: str) -> SessionRow:
@@ -144,32 +132,6 @@ def _require_session(db: Database, name: str) -> SessionRow:
             entity_name=name,
         )
     return session
-
-
-def _regenerate_tmuxinator(
-    db: Database,
-    config: Config,
-    vm: VMRow,
-    ws: WorkspaceRow,
-    *,
-    logger: SSHLogger | None = None,
-) -> None:
-    """Regenerate the workspace tmuxinator config from current session state."""
-    from agentworks.bootstrap import load_request_registry
-    from agentworks.workspaces.templates import resolve_live_tmuxinator
-    from agentworks.workspaces.tmuxinator import generate_config, remove_config
-
-    registry = load_request_registry(config, live_database=db)
-    target = _mgr.transport(vm, config, logger=logger)
-    if not resolve_live_tmuxinator(db, registry, ws.name, ws.template):
-        remove_config(target, ws.name, ws.workspace_path)
-        return
-
-    sessions = db.list_sessions(workspace_name=ws.name)
-    # Build socket paths for tmuxinator (admin sessions have NULL, agent sessions always set)
-    socket_paths = {s.name: s.socket_path for s in sessions}
-    config_text = generate_config(ws.name, ws.workspace_path, sessions=sessions, socket_paths=socket_paths)
-    target.write_file(f"{ws.workspace_path}/.tmuxinator.yml", config_text)
 
 
 def filter_sessions(

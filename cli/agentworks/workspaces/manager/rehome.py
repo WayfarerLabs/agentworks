@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shlex
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from agentworks import output
@@ -14,17 +14,38 @@ from agentworks.errors import (
     UserAbort,
     ValidationError,
 )
+from agentworks.execution.files import guest_path
+from agentworks.execution.requests import Command
 from agentworks.path_rendering import format_host_path
+from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
+from agentworks.remote_presence import TEST_FALSE_STATUS, probe_presence
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
+from agentworks.vms.initializer.steps import describe_failure
 from agentworks.vms.manager import gated_vm_boundary
+from agentworks.workspaces.guest import (
+    FIND_DEADLINE,
+    PROBE_DEADLINE,
+    REQUEST_FAILURES,
+    open_parent_traversal,
+    path_occupied,
+    script,
+    stored_workspace_path,
+)
 from agentworks.workspaces.manager._common import _guard_vm_status, _workspace_scope
 from agentworks.workspaces.manager.repair import _rehome_partial_state_hint
 
 if TYPE_CHECKING:
     from agentworks.config import Config
-    from agentworks.db import Database, WorkspaceRow
-    from agentworks.harness_setup.locking import NativeMutationGuard
+    from agentworks.db import Database, SessionRow, WorkspaceRow
+    from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
+
+
+COPY_DEADLINE = 600
+"""Seconds the copy of the tree to its new path may take."""
+
+REMOVE_OLD_DEADLINE = 60
+"""Seconds the removal of the old directory may take."""
 
 
 def rehome_workspace(
@@ -39,10 +60,9 @@ def rehome_workspace(
 ) -> None:
     """Move a workspace to a new directory path.
 
-    ``interaction`` is checked first, ahead of the session-status guard:
-    the guard opens SSH transports and repairs stored PIDs, and the
-    boundary that would otherwise reject the policy is past all of it, so
-    a rejected rehome would already have touched the VM and the rows.
+    ``interaction`` is checked first, ahead of the activation gate and the
+    sessions check, which reach the VM: a policy the boundary would reject
+    refuses before anything is touched.
     """
     require_exact_tty_interaction_policy(interaction)
     ws = db.get_workspace(name)
@@ -56,66 +76,91 @@ def rehome_workspace(
     # Determine target path
     from agentworks.workspaces.backends.vm import default_workspace_path
 
-    new_path = target_path if target_path is not None else default_workspace_path(config, name)
-
-    old_path = ws.workspace_path
+    new_path = _target_directory(
+        target_path if target_path is not None else default_workspace_path(config, name), ws_name=name
+    )
+    # Compared normalized: a stored path can be spelled `/data//ws` or `/data/ws/`; one that
+    # is not absolute is refused here, before anything runs.
+    old_path = stored_workspace_path(ws.workspace_path)
 
     if old_path == new_path:
         output.info(f"Workspace '{name}' is already at {new_path}")
         return
 
-    # Safety: detect overlapping paths
-    old_norm = old_path.rstrip("/") + "/"
-    new_norm = new_path.rstrip("/") + "/"
-    if new_norm.startswith(old_norm) or old_norm.startswith(new_norm):
-        raise ValidationError(
-            "source and target paths overlap",
+    # As spelled here, before anything runs; as the guest resolves them, inside the span.
+    _refuse_overlap(old_path, new_path, ws_name=name)
+
+    _rehome_vm(db, config, ws, new_path, remove_old=remove_old, yes=yes, interaction=interaction)
+
+
+def _refuse_unstopped_sessions(db: Database, config: Config, ws_name: str, sessions: list[SessionRow]) -> None:
+    """Refuse a rehome while any of ``sessions``, the workspace's, is not stopped.
+
+    It only observes, persisting nothing. Before the lock set the caller passes
+    only the sessions whose status can be decided without repairing their PID
+    evidence; under it, every session once ``ensure_pids_batch`` has repaired
+    that evidence.
+    """
+    from agentworks.db import PID_STOPPED, SessionStatus
+    from agentworks.sessions.manager import observe_session_statuses
+
+    if not sessions:
+        return
+    try:
+        status_map = observe_session_statuses(sessions, db=db, config=config)
+    except Exception as exc:
+        raise ExternalError(
+            f"cannot verify session status for workspace '{ws_name}' (VM may be unreachable): {exc}",
             entity_kind="workspace",
-            entity_name=name,
+            entity_name=ws_name,
+        ) from exc
+    not_stopped = [
+        s
+        for s in sessions
+        if s.pid != PID_STOPPED and status_map.get(s.name, SessionStatus.UNKNOWN) != SessionStatus.STOPPED
+    ]
+    if not_stopped:
+        names = ", ".join(s.name for s in not_stopped)
+        raise StateError(
+            f"workspace '{ws_name}' has {len(not_stopped)} non-stopped session(s) ({names}).",
+            entity_kind="workspace",
+            entity_name=ws_name,
+            hint="Stop or delete the listed sessions first.",
         )
 
-    from agentworks.harness_setup.locking import native_mutation_guard
 
-    with native_mutation_guard(db.path, ws.vm_name) as guard:
-        # Block unless all sessions are STOPPED
-        from agentworks.db import PID_STOPPED, SessionStatus
-        from agentworks.sessions.manager import ensure_pids_batch, observe_session_statuses
-
-        sessions = db.list_sessions(workspace_name=name)
-        if sessions:
-            try:
-                sessions = ensure_pids_batch(sessions, db=db, config=config)
-                status_map = observe_session_statuses(sessions, db=db, config=config)
-            except Exception as exc:
-                raise ExternalError(
-                    f"cannot verify session status for workspace '{name}' (VM may be unreachable): {exc}",
-                    entity_kind="workspace",
-                    entity_name=name,
-                ) from exc
-            not_stopped = [
-                s
-                for s in sessions
-                if s.pid != PID_STOPPED and status_map.get(s.name, SessionStatus.UNKNOWN) != SessionStatus.STOPPED
-            ]
-            if not_stopped:
-                names = ", ".join(s.name for s in not_stopped)
-                raise StateError(
-                    f"workspace '{name}' has {len(not_stopped)} non-stopped session(s) ({names}).",
-                    entity_kind="workspace",
-                    entity_name=name,
-                    hint="Stop or delete the listed sessions first.",
-                )
-
-        _rehome_vm(
-            db,
-            config,
-            ws,
-            new_path,
-            remove_old=remove_old,
-            yes=yes,
-            interaction=interaction,
-            held_native_guard=guard,
+def _refuse_unusable_paths(probe: VMAccess, old_path: str, new_path: str, *, ws_name: str) -> None:
+    """Refuse a missing source, an occupied target, or paths the guest resolves into each other."""
+    if not _is_directory(probe, old_path):
+        raise StateError(
+            f"source directory {old_path} does not exist on VM",
+            entity_kind="workspace",
+            entity_name=ws_name,
         )
+    # Anything at the target, a dangling link included, refuses it, as create and copy refuse theirs.
+    if probe_presence(probe, path_occupied(new_path), absent_status=TEST_FALSE_STATUS) is not None:
+        raise StateError(
+            f"target path {new_path} is occupied on VM",
+            entity_kind="workspace",
+            entity_name=ws_name,
+        )
+    # A link can make different spellings one directory, and the copy would
+    # then write into its own source before --remove-old removes it. The
+    # lock planning names trees lexically, so a source reached through a
+    # link to '/' is refused here, from the same resolution; the target's
+    # final entry is absent after the check above, so it cannot resolve to '/'.
+    resolved_old, resolved_new = _resolved_paths(probe, old_path, new_path)
+    if resolved_old == "/":
+        raise StateError(
+            f"source directory {old_path} resolves to '/' on VM '{probe.vm_name}'",
+            entity_kind="workspace",
+            entity_name=ws_name,
+            hint=(
+                f"On VM '{probe.vm_name}', change the symbolic link in {old_path} so the path names the "
+                "workspace's own directory, then run the command again."
+            ),
+        )
+    _refuse_overlap(resolved_old, resolved_new, ws_name=ws_name)
 
 
 def _rehome_vm(
@@ -127,7 +172,6 @@ def _rehome_vm(
     remove_old: bool,
     yes: bool,
     interaction: TtyInteractionPolicy,
-    held_native_guard: NativeMutationGuard,
 ) -> None:
     """Rehome a VM workspace.
 
@@ -135,18 +179,20 @@ def _rehome_vm(
     the graph is the live VM alone, the activation gate replaces this
     command's ``keep_active``, and the whole move runs inside the
     held-active span. The not-found check and the VM-status guard stay
-    pre-boundary; the source / target directory existence checks and
-    the confirm prompt stay INSIDE the span exactly where they were:
-    the checks need SSH (inherently post-gate) and the confirm renders
-    their results, so they cannot move earlier without changing what
-    the operator confirms.
+    pre-boundary. Inside the span and before the lock set, the command
+    only observes: the sessions check persists nothing and leaves a
+    session whose PID evidence needs repair undecided, the source / target
+    directory checks need SSH, and the confirm renders the stored and new
+    paths. The set holds the workspace and both trees exclusive. Under it
+    the workspace row is read again, PID evidence is repaired, and the
+    sessions check and the directory checks run again, since a session can
+    start or a path can change between the confirmation and the lock.
     """
-
     from agentworks.bootstrap import load_request_registry
-    from agentworks.ssh import SSHError, SSHLogger
-    from agentworks.transports import transport
+    from agentworks.sessions.manager import _needs_repair, ensure_pids_batch
+    from agentworks.vms.manager import operation_log
     from agentworks.workspaces.acls import apply_workspace_acls
-    from agentworks.workspaces.backends.vm import generate_vscode_workspace
+    from agentworks.workspaces.backends.vm import admin_access, generate_vscode_workspace
 
     ws_name = ws.name
     old_path = ws.workspace_path
@@ -161,10 +207,12 @@ def _rehome_vm(
         )
 
     _guard_vm_status(vm)
-    registry = load_request_registry(config, live_database=db)
-    from agentworks.workspaces.templates import resolve_live_tmuxinator
+    from agentworks.native_locks import probe_locks
+    from agentworks.workspaces.locks import workspace_rehome_request
 
-    tmuxinator_enabled = resolve_live_tmuxinator(db, registry, ws_name, ws.template)
+    request = workspace_rehome_request(ws, new_path)
+    probe_locks(db.path, request)
+    registry = load_request_registry(config, live_database=db)
     with gated_vm_boundary(
         db,
         config,
@@ -172,27 +220,13 @@ def _rehome_vm(
         vm,
         scope=_workspace_scope(db, vm, ws_name),
         interaction=interaction,
-        held_native_guard=held_native_guard,
-    ):
-        target = transport(vm, config)
-
-        # Verify source exists
-        src_check = target.run(f"test -d {shlex.quote(old_path)}", check=False, timeout=10)
-        if not src_check.ok:
-            raise StateError(
-                f"source directory {old_path} does not exist on VM",
-                entity_kind="workspace",
-                entity_name=ws_name,
-            )
-
-        # Verify target does not exist
-        dst_check = target.run(f"test -d {shlex.quote(new_path)}", check=False, timeout=10)
-        if dst_check.ok:
-            raise StateError(
-                f"target directory {new_path} already exists on VM",
-                entity_kind="workspace",
-                entity_name=ws_name,
-            )
+    ) as (vm_node, _resolver, _ctx):
+        vm = vm_node.row
+        probe = admin_access(vm, config, None)
+        # A session whose PID evidence needs repair is undecided until the set is held.
+        decidable = [s for s in db.list_sessions(workspace_name=ws_name) if not _needs_repair(s)]
+        _refuse_unstopped_sessions(db, config, ws_name, decidable)
+        _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name)
 
         if not yes:
             output.info(f"Rehome workspace '{ws_name}':")
@@ -205,53 +239,70 @@ def _rehome_vm(
             if not output.confirm("Proceed?"):
                 raise UserAbort("rehome cancelled")
 
-        ssh_logger = SSHLogger(vm.name, "workspace-rehome")
-        target = transport(vm, config, logger=ssh_logger)
-        ws_group = ws.linux_group
-
-        # Shell-quote paths once up front; both are interpolated into many shell
-        # commands below. Without this, any space or shell-special character in
-        # a workspace path breaks the command (and exposes an injection surface
-        # if a path is ever supplied by an attacker-controlled source).
-        np = shlex.quote(new_path)
-        op = shlex.quote(old_path)
-
-        # Outer try/finally ensures the SSH logger is closed exactly once. Earlier
-        # versions called close() in every except branch AND on the success path,
-        # which double-wrote the "Finished" footer when an inner raise re-entered
-        # an outer except.
-        try:
+        # The log closes exactly once, however the move ends.
+        with vm_node.locked(request), operation_log(vm.name, "workspace-rehome") as log:
+            require_vm_unchanged(db, vm)
+            require_unchanged("workspace", ws_name, workspace_fields(ws), workspace_fields(db.get_workspace(ws_name)))
+            sessions = ensure_pids_batch(db.list_sessions(workspace_name=ws_name), db=db, config=config)
+            _refuse_unstopped_sessions(db, config, ws_name, sessions)
+            _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name)
+            admin = admin_access(vm, config, log)
+            # Reserve exclusively: a preflight check cannot rule out a raced-in
+            # target, and an unanswered mkdir does not establish ownership.
+            parent = str(PurePosixPath(new_path).parent)
+            admin.run(Command(("mkdir", "-p", "--", parent), elevated=True), check=True)
             try:
-                # Create target directory as root and chown to admin so rsync can write
-                target.run(f"mkdir -p {np}", sudo=True)
-                target.run(f"chown {vm.admin_username} {np}", sudo=True)
+                admin.run(Command(("mkdir", "--", new_path), elevated=True), check=True)
+            except BaseException:
+                output.warn(
+                    f"Rehome target reservation at {new_path} was not confirmed. "
+                    "Any remaining path was left untouched; inspect and preserve its contents before retrying. "
+                    f"Operation log: {log.display_path}"
+                )
+                raise
 
-                # Copy with rsync (fall back to cp -a). Trailing slash matters for
-                # rsync semantics ("contents of source into target"); putting it
-                # AFTER the quoted path works because adjacent quoted/unquoted
-                # tokens concatenate in shell.
+            try:
+                # Let the admin write into the confirmed new target.
+                admin.run(Command(("chown", vm.admin_username, new_path), elevated=True), check=True)
+
+                # Copy with rsync (fall back to cp -a). The trailing slash
+                # matters for rsync: the contents of the source into the target.
                 output.info("Copying workspace...")
-                has_rsync = target.run("which rsync", check=False, timeout=10)
-                if has_rsync.ok:
-                    target.run(f"rsync -a {op}/ {np}/", timeout=600)
+                has_rsync = admin.run(Command(("which", "rsync"), deadline=PROBE_DEADLINE))
+                if has_rsync.require_completed(vm.name) == 0:
+                    admin.run(
+                        Command(("rsync", "-a", "--", f"{old_path}/", f"{new_path}/"), deadline=COPY_DEADLINE),
+                        check=True,
+                    )
                 else:
-                    target.run(f"cp -a {op}/. {np}/", sudo=True, timeout=600)
+                    admin.run(
+                        Command(
+                            ("cp", "-a", "--", f"{old_path}/.", f"{new_path}/"), elevated=True, deadline=COPY_DEADLINE
+                        ),
+                        check=True,
+                    )
 
-                # Verify copy succeeded
-                verify = target.run(f"test -d {np}", check=False, timeout=10)
-                if not verify.ok:
+                if not _is_directory(admin, new_path):
                     raise ExternalError(
                         "copy verification failed, target directory not found",
                         entity_kind="workspace",
                         entity_name=ws_name,
-                        hint=f"SSH log: {ssh_logger.display_path}",
                     )
 
                 # Fix ownership, permissions, and ACLs on the new path
                 output.info("Setting permissions...")
-                target.run(f"chown {vm.admin_username}:{ws_group} {np}", sudo=True)
-                target.run(f"chmod 2770 {np}", sudo=True)
-                target.run(f"find {np} -type d -exec chmod g+s {{}} +", sudo=True, timeout=120)
+                admin.run(
+                    Command(("chown", f"{vm.admin_username}:{ws.linux_group}", new_path), elevated=True), check=True
+                )
+                admin.run(Command(("chmod", "2770", new_path), elevated=True), check=True)
+                admin.run(
+                    Command(
+                        ("find", new_path, "-type", "d", "-exec", "chmod", "g+s", "{}", "+"),
+                        elevated=True,
+                        deadline=FIND_DEADLINE,
+                    ),
+                    check=True,
+                )
                 # Canonical workspace ACL, the same shared spec workspace create
                 # and repair apply, so a rehomed workspace lands in the canonical
                 # state (its first repair is an ACL no-op). Per #254 this now also
@@ -260,51 +311,19 @@ def _rehome_vm(
                 # (warn and continue, exactly as before): the rsync copy already
                 # succeeded, so a later repair converges the tree.
                 try:
-                    apply_workspace_acls(target, new_path)
-                except SSHError as e:
-                    output.warn(f"ACL setup failed: {e}")
+                    apply_workspace_acls(admin.files(), new_path)
+                except REQUEST_FAILURES as e:
+                    output.warn(f"ACL setup failed: {describe_failure(e, log.sanitize)}")
 
-                # Fix parent directory traversal. Seed the walk from the PARENT
-                # of the new path (`dirname {np}`), never the workspace dir
-                # itself: its own mode was just set to the canonical 2770 above
-                # (no world bits by design), and an a+x on it would flip 2770 to
-                # 2771. Only true ancestors need a+x. sudo=True already wraps the
-                # command in `sudo -n bash -c '<quoted>'`, so the script runs in
-                # a single bash context. No extra `sh -c '...'` indirection is
-                # needed (and the explicit wrapper made path quoting impossible
-                # to do safely).
-                target.run(
-                    f'p=$(dirname {np}); while [ "$p" != "/" ]; do chmod a+x "$p"; p=$(dirname "$p"); done',
-                    sudo=True,
-                )
-
-                # Regenerate tmuxinator config at new path. write_file passes
-                # remote_path to scp as a subprocess arg (not interpolated into a
-                # local shell), so f-string concatenation is safe on the client
-                # side. The remote scp/sftp handler may still interpret the path
-                # per its own rules; if a future change funnels untrusted paths
-                # through here, revisit.
-                from agentworks.workspaces.tmuxinator import console_session_name, generate_config, remove_config
-
-                if tmuxinator_enabled:
-                    tmux_config = generate_config(ws_name, new_path)
-                    target.write_file(f"{new_path}/.tmuxinator.yml", tmux_config)
-                    session = console_session_name(ws_name)
-                    target.run("mkdir -p ~/.config/tmuxinator", timeout=10)
-                    # Keep ~/.config/tmuxinator/ literal so tilde expansion still
-                    # happens; quote just the filename for layered defense.
-                    target.run(
-                        f"ln -sf {np}/.tmuxinator.yml ~/.config/tmuxinator/{shlex.quote(session)}.yml",
-                        timeout=10,
-                    )
-                else:
-                    remove_config(target, ws_name, new_path)
+                # Only true ancestors of the new path get a+x; its own mode is
+                # the canonical 2770 set above.
+                admin.run(open_parent_traversal(new_path), check=True)
 
                 # Retire old-location and copied Git pairs while the old row
                 # still authorizes their source, then establish the new pairs.
                 from agentworks.harness_setup.cleanup import rehome_workspace_artifacts
 
-                rehome_workspace_artifacts(db, ws, new_path, target)
+                rehome_workspace_artifacts(db, ws, new_path, admin, redactions=log.redactions)
 
                 # Update database
                 db.update_workspace_path(ws_name, new_path)
@@ -317,7 +336,9 @@ def _rehome_vm(
                 # Handle old directory
                 if remove_old:
                     output.info(f"Removing old directory {old_path}...")
-                    target.run(f"rm -rf {op}", sudo=True, timeout=60)
+                    admin.run(
+                        Command(("rm", "-rf", "--", old_path), elevated=True, deadline=REMOVE_OLD_DEADLINE), check=True
+                    )
                     output.detail("Old directory removed")
                 else:
                     output.info(f"Old directory left in place at {old_path}")
@@ -327,10 +348,13 @@ def _rehome_vm(
                 output.warn(
                     f"Cancelling workspace rehome '{ws_name}'. "
                     f"{_rehome_partial_state_hint(db, ws_name, old_path, new_path)} "
-                    f"SSH log: {ssh_logger.display_path}"
+                    f"Operation log: {log.display_path}"
                 )
                 raise
-            except AgentworksError:
+            except AgentworksError as e:
+                e.add_hint(
+                    f"Operation log: {log.display_path}. {_rehome_partial_state_hint(db, ws_name, old_path, new_path)}"
+                )
                 raise
             except Exception as e:
                 raise ExternalError(
@@ -338,11 +362,78 @@ def _rehome_vm(
                     entity_kind="workspace",
                     entity_name=ws_name,
                     hint=(
-                        f"SSH log: {ssh_logger.display_path}. "
+                        f"Operation log: {log.display_path}. "
                         f"{_rehome_partial_state_hint(db, ws_name, old_path, new_path)}"
                     ),
                 ) from e
-        finally:
-            ssh_logger.close()
 
         output.result(f"Workspace '{ws_name}' rehomed to {new_path}")
+
+
+def _refuse_overlap(old_path: str, new_path: str, *, ws_name: str) -> None:
+    """Refuse a target that is the source, inside it, or contains it; ``/`` contains every path."""
+    if _within(new_path, old_path) or _within(old_path, new_path):
+        raise ValidationError(
+            "source and target paths overlap",
+            entity_kind="workspace",
+            entity_name=ws_name,
+        )
+
+
+def _within(path: str, directory: str) -> bool:
+    """Whether absolute ``path`` is ``directory`` or below it, ``/`` included as a directory."""
+    return path == directory or path.startswith(directory.rstrip("/") + "/")
+
+
+def _resolved_paths(access: VMAccess, old_path: str, new_path: str) -> tuple[str, str]:
+    """The source and the target as the guest resolves them, every link followed.
+
+    The source exists (``realpath -e``); the target need not yet (``realpath
+    -m``). It runs as root, as the target's creation does (``mkdir``):
+    ``realpath -m`` prints a component it cannot search unresolved, and still
+    succeeds. Boundary: the paths are a guest process's output, so anything
+    but two absolute paths is a ``StateError``.
+    """
+    result = access.run(
+        script(
+            'realpath -z -e -- "$1" && realpath -z -m -- "$2"',
+            old_path,
+            new_path,
+            elevated=True,
+            deadline=PROBE_DEADLINE,
+        ),
+        check=True,
+    )
+    resolved = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    if len(resolved) != 3 or resolved[2] or not all(path.startswith("/") for path in resolved[:2]):
+        raise StateError(
+            f"cannot resolve {old_path} and {new_path} on VM '{access.vm_name}'",
+            entity_kind="vm",
+            entity_name=access.vm_name,
+        )
+    return resolved[0], resolved[1]
+
+
+def _is_directory(access: VMAccess, path: str) -> bool:
+    """Whether a directory is at ``path``, as the admin sees it; a probe that does not answer raises."""
+    probe = Command(("test", "-d", path), deadline=PROBE_DEADLINE)
+    return probe_presence(access, probe, absent_status=TEST_FALSE_STATUS) is not None
+
+
+def _target_directory(path: str, *, ws_name: str) -> str:
+    """``path`` as a rehome target: the boundary of the operator's ``--target``.
+
+    A trailing ``/`` names the same directory, so it is dropped. Anything
+    else that is not an absolute, normalized path (a relative path, an empty,
+    ``.`` or ``..`` component, the root) is refused before anything runs:
+    the copy would read ``host:path`` as a remote, and the guest steps need
+    the directory's own absolute spelling.
+    """
+    try:
+        return guest_path(path.rstrip("/"))
+    except StateError:
+        raise ValidationError(
+            f"rehome target must be an absolute directory path with no empty, '.' or '..' component, not {path!r}",
+            entity_kind="workspace",
+            entity_name=ws_name,
+        ) from None

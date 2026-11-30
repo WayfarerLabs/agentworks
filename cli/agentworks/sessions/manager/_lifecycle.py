@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow
+    from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
-    from agentworks.transports import Transport
 
 
 @contextmanager
@@ -81,6 +81,33 @@ def _confirm_running_restart(
         raise UserAbort("restart cancelled")
 
 
+def probe_restart_target(db: Database, session: SessionRow) -> None:
+    """Probe the session's lock set before a restart consent asks about it, refusing one that is held."""
+    from agentworks.native_locks import probe_locks
+
+    from ._intent import session_request
+
+    probe_locks(db.path, session_request(db, session))
+
+
+def _free_restart_targets(db: Database, sessions: Iterable[SessionRow]) -> list[SessionRow]:
+    """The sessions a batch restart's consent asks about: those whose lock set is free.
+
+    The batch probes again and reports a busy one blocked, so the operator
+    is never asked about a session another operation holds.
+    """
+    from agentworks.native_locks import NativeLockBusyError
+
+    free = []
+    for session in sessions:
+        try:
+            probe_restart_target(db, session)
+        except NativeLockBusyError:
+            continue
+        free.append(session)
+    return free
+
+
 def _require_selected_session(db: Database, name: str, session_uuid: str) -> SessionRow:
     """Re-fetch one selected session and refuse a same-name replacement."""
     session = _mgr._require_session(db, name)
@@ -108,21 +135,23 @@ def _mark_runtime_unknown(db: Database, session: SessionRow, *, socket_path: str
 def _teardown_legacy_session(
     session: SessionRow,
     *,
-    target: Transport,
-    target_owns_session: bool,
+    access: VMAccess,
     db: Database,
     running_authorized: bool,
 ) -> None:
-    """Destroy one exact session on a reachable legacy shared tmux server."""
+    """Destroy one exact session on a reachable legacy shared tmux server, the admin's own, on ``access``, the admin's.
+
+    A legacy row is always an admin session (see ``observe_session_runtime``).
+    """
     from agentworks.sessions.tmux import (
         ProbeStatus,
+        access_run_command,
         kill_session,
         probe_tmux_session,
         probe_tmux_session_after_teardown,
     )
 
-    def run_runtime(command: str, *, check: bool = True, env: dict[str, str] | None = None) -> object:
-        return target.run(command, sudo=not target_owns_session, check=check, env=env)
+    run_runtime = access_run_command(access, deadline=None, elevated=False)
 
     expected = SessionRuntimeSnapshot.from_session(session)
     presence = probe_tmux_session(session.name, run_command=run_runtime, socket_path=None)
@@ -154,20 +183,24 @@ def _teardown_legacy_session(
 def _teardown_session(
     session: SessionRow,
     *,
-    target: Transport,
+    access: VMAccess,
     target_owns_session: bool,
     db: Database,
     force: bool,
     legacy_running_authorized: bool,
 ) -> None:
-    """Destroy one managed session runtime and verify its absence."""
+    """Destroy one managed session runtime and verify its absence.
+
+    ``access`` is the session owner's, or the admin's with
+    ``target_owns_session=False``, whose requests then elevate only to switch
+    to the owner: root is never a client of the session's tmux server.
+    """
     if session.socket_path is None:
         if session.pid == PID_STOPPED:
             return
         _teardown_legacy_session(
             session,
-            target=target,
-            target_owns_session=target_owns_session,
+            access=access,
             db=db,
             running_authorized=legacy_running_authorized,
         )
@@ -176,7 +209,7 @@ def _teardown_session(
 
     teardown_dedicated_session(
         session,
-        target=target,
+        access=access,
         target_owns_session=target_owns_session,
         db=db,
         force=force,
@@ -297,15 +330,16 @@ def _launch_all_sessions(
         return
 
     authorized_running_names: set[str] = set()
-    if replace_running:
+    consentable = _free_restart_targets(db, sessions) if replace_running else []
+    if consentable:
         consent_status_map = _mgr.observe_session_statuses(
-            sessions,
+            consentable,
             db=db,
             config=config,
             include_legacy=True,
         )
         running_names = sorted(
-            session.name for session in sessions if consent_status_map.get(session.name) is SessionStatus.RUNNING
+            session.name for session in consentable if consent_status_map.get(session.name) is SessionStatus.RUNNING
         )
         _confirm_running_restart(running_names, yes=yes, interaction=interaction)
         authorized_running_names.update(running_names)
@@ -332,9 +366,25 @@ def start_session(
     force: bool = False,
     force_new: bool = False,
     resume_only: bool = False,
+    spec: str | None = None,
     interaction: TtyInteractionPolicy,
 ) -> None:
     intent = _requested_launch_intent(force_new=force_new, resume_only=resume_only)
+    if spec is not None:
+        from ._spec import launch_with_spec
+
+        launch_with_spec(
+            db,
+            config,
+            name=name,
+            spec=spec,
+            operation="start",
+            force=force,
+            intent=intent,
+            yes=False,
+            interaction=interaction,
+        )
+        return
     from agentworks.runtime_state import run_session_batch
 
     run_session_batch(
@@ -357,12 +407,29 @@ def restart_session(
     force: bool = False,
     force_new: bool = False,
     resume_only: bool = False,
+    spec: str | None = None,
     yes: bool = False,
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Restart a session, confirming first when its runtime is live."""
     intent = _requested_launch_intent(force_new=force_new, resume_only=resume_only)
+    if spec is not None:
+        from ._spec import launch_with_spec
+
+        launch_with_spec(
+            db,
+            config,
+            name=name,
+            spec=spec,
+            operation="restart",
+            force=force,
+            intent=intent,
+            yes=yes,
+            interaction=interaction,
+        )
+        return
     session = _mgr._require_session(db, name)
+    probe_restart_target(db, session)
     consent_status = _mgr.observe_session_statuses(
         [session],
         db=db,

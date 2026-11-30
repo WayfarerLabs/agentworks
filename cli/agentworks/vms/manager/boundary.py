@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
-    from agentworks.harness_setup.locking import NativeMutationGuard
     from agentworks.resources import Registry
     from agentworks.secrets import SecretTarget
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -37,9 +36,10 @@ def _platform_ops_ctx(
     secret names (the declare/receive contract), under the command's
     scope.
 
-    The ONE definition of that shape: both composition roots below use
-    it, and so does ``rekey_vm``, which assembles its own boundary
-    inline (its gate opens after the resolve, so it fits neither root).
+    The ONE definition of that shape: the composition roots below use
+    it, including :func:`_auth_key_boundary`, which ``rekey_vm`` and
+    ``recover_vm`` share (rekey's gate opens after the resolve, and
+    recover opens none).
     Every platform op in the VM manager is therefore handed a context
     built here, and they cannot drift.
     """
@@ -50,6 +50,27 @@ def _platform_ops_ctx(
         operation_scope=scope,
         secrets=ScopedSecrets(resolver.values, vm_node.site.secret_refs()),
     )
+
+
+def require_tailscale_auth_key(value: str, *, secret_name: str) -> str:
+    """Return ``value`` as a usable Tailscale auth key, or raise naming ``secret_name``.
+
+    The key must be one line, and must not be blank: a guest's join with an
+    empty key waits for an interactive login nobody sees.
+    """
+    from agentworks.errors import ValidationError
+    from agentworks.secrets.line_safety import LineOrientedSecretUse, require_line_safe_secret
+
+    key = require_line_safe_secret(value, use=LineOrientedSecretUse.TAILSCALE, secret_name=secret_name)
+    if not key.strip():
+        raise ValidationError(
+            f"secret {secret_name!r} is empty or blank, so it cannot be used for "
+            f"{LineOrientedSecretUse.TAILSCALE.value}",
+            entity_kind="secret",
+            entity_name=secret_name,
+            hint="Set the secret to a Tailscale auth key.",
+        )
+    return key
 
 
 def _warn_legacy_release(vm: VMRow) -> None:
@@ -93,7 +114,6 @@ def _gated_vm_boundary(
     targets: Sequence[SecretTarget] = (),
     scope: OperationScope | None = None,
     interaction: TtyInteractionPolicy,
-    held_native_guard: NativeMutationGuard | None = None,
 ) -> Iterator[tuple[LiveVMNode, Resolver, RunContext]]:
     """Compose a gated VM span after its caller selects SSH policy.
 
@@ -133,9 +153,16 @@ def _gated_vm_boundary(
     ordering (gate, then preflight, then resolve, all inside the span)
     changes the composition's shape rather than adding a flag to it.
 
+    Every command through here holds at least the vm shared, so the vm's
+    admission is probed before the gate: an access command, whose admission
+    is its whole lock, refuses a VM-wide operation before anything resolves.
+    The admission itself is the gate's keepalive hold
+    (``LiveVMNode.hold_active``), under a brief vm shared.
     """
     _warn_legacy_release(vm)
 
+    from agentworks.native_locks import probe_locks
+    from agentworks.native_locks.rows import admission
     from agentworks.orchestration.activation import (
         activation_gate,
         gate_secret_resolver,
@@ -146,8 +173,9 @@ def _gated_vm_boundary(
     from agentworks.secrets.resolver import Resolver
     from agentworks.vms.nodes import live_vm_node
 
+    probe_locks(db.path, admission(vm.name))
     resolver = Resolver(config, registry, interaction=interaction)
-    vm_node = live_vm_node(db, config, registry, vm, held_native_guard=held_native_guard)
+    vm_node = live_vm_node(db, config, registry, vm)
     nodes = walk(vm_node)
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
@@ -176,7 +204,6 @@ def gated_vm_boundary(
     targets: Sequence[SecretTarget] = (),
     scope: OperationScope | None = None,
     interaction: TtyInteractionPolicy,
-    held_native_guard: NativeMutationGuard | None = None,
 ) -> Iterator[tuple[LiveVMNode, Resolver, RunContext]]:
     """Compose an ordinary VM gate after proving its canonical SSH identity."""
     require_vm_ssh_boundary(db, config, vm)
@@ -188,34 +215,26 @@ def gated_vm_boundary(
         targets=targets,
         scope=scope,
         interaction=interaction,
-        held_native_guard=held_native_guard,
     ) as boundary:
         yield boundary
 
 
 @contextlib.contextmanager
-def gated_vm_platform_recovery_boundary(
+def gated_vm_platform_channel_boundary(
     db: Database,
     config: Config,
     registry: Registry,
     vm: VMRow,
     *,
-    targets: Sequence[SecretTarget] = (),
-    scope: OperationScope | None = None,
     interaction: TtyInteractionPolicy,
-    held_native_guard: NativeMutationGuard | None = None,
 ) -> Iterator[tuple[LiveVMNode, Resolver, RunContext]]:
-    """Compose the explicit platform-native recovery gate without SSH proof."""
-    with _gated_vm_boundary(
-        db,
-        config,
-        registry,
-        vm,
-        targets=targets,
-        scope=scope,
-        interaction=interaction,
-        held_native_guard=held_native_guard,
-    ) as boundary:
+    """Compose the VM gate for a command that reaches the VM through its platform's own channel.
+
+    It proves no SSH identity, since that channel does not use the
+    operator's key (``vm shell --platform`` is the command), and composes no
+    environment targets under the VM-level scope.
+    """
+    with _gated_vm_boundary(db, config, registry, vm, interaction=interaction) as boundary:
         yield boundary
 
 
@@ -226,7 +245,6 @@ def _live_vm_boundary(
     *,
     registry: Registry | None = None,
     interaction: TtyInteractionPolicy,
-    held_native_guard: NativeMutationGuard | None = None,
 ) -> tuple[LiveVMNode, RunContext]:
     """The no-gate commands' shared composition root (``start_vm`` /
     ``stop_vm`` / ``delete_vm`` / ``describe_vm``, whose graphs are
@@ -260,7 +278,7 @@ def _live_vm_boundary(
     if registry is None:
         registry = load_request_registry(config, live_database=db)
     resolver = Resolver(config, registry, interaction=interaction)
-    vm_node = live_vm_node(db, config, registry, vm, held_native_guard=held_native_guard)
+    vm_node = live_vm_node(db, config, registry, vm)
     nodes = walk(vm_node)
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
@@ -273,3 +291,78 @@ def _live_vm_boundary(
     )
     resolver.resolve()
     return vm_node, _platform_ops_ctx(config, scope, vm_node, resolver)
+
+
+def _auth_key_boundary(
+    db: Database,
+    config: Config,
+    vm: VMRow,
+    *,
+    secret: str | None = None,
+    prompt: bool = False,
+    interaction: TtyInteractionPolicy,
+) -> tuple[LiveVMNode, Resolver, RunContext, str]:
+    """The composition root of a command whose planned op spends a Tailscale auth
+    key (``vm rekey``, ``agw vm recover``).
+
+    The walk roots the VM-template node beside the live VM node, so the auth
+    key is in the union: the sweep predicts it can resolve over the template's
+    declaration, and it resolves in the ONE boundary pass with the site's
+    secrets (proxmox's API token), in a single prompt session. The template
+    node roots first, so template readiness precedes the platform preflight.
+    ``secret`` names a declared secret that replaces the template's key for
+    this call only (the persisted template is untouched); ``prompt`` routes the
+    key alone to terminal entry, bypassing its configured sources, while every
+    other secret resolves normally. The caller rejects the two together.
+    Every prompt here runs unlocked; the caller takes its lock set
+    afterwards through ``vm_node.locked``. Returns the live
+    node, the resolver (whose cache a later gate serves, and which the caller
+    closes), the op-start context and the line-safe auth key; a failure here
+    closes the resolver itself.
+    """
+    from dataclasses import replace
+
+    from agentworks.bootstrap import load_request_registry
+    from agentworks.errors import NotFoundError
+    from agentworks.orchestration.readiness import preflight_all
+    from agentworks.orchestration.secrets import secret_union
+    from agentworks.orchestration.walk import walk
+    from agentworks.secrets.resolver import Resolver
+    from agentworks.vms.nodes import live_vm_node, vm_template_node
+    from agentworks.vms.templates import resolve_live_template
+
+    registry = load_request_registry(config, live_database=db)
+    template = resolve_live_template(db, registry, vm.name, vm.template)
+    if secret is not None:
+        try:
+            registry.lookup("secret", secret)
+        except KeyError:
+            raise NotFoundError(
+                f"secret {secret!r} is not in the resource registry",
+                entity_kind="secret",
+                entity_name=secret,
+                hint="check `agw secret list` for declared and auto-declared names",
+            ) from None
+        template = replace(template, tailscale_auth_key=secret)
+    auth_key_name = template.tailscale_auth_key
+    prompt_names = frozenset((auth_key_name,)) if prompt else frozenset()
+    resolver = Resolver(config, registry, interaction=interaction, prompt_names=prompt_names)
+    try:
+        vm_node = live_vm_node(db, config, registry, vm)
+        nodes = walk(vm_template_node(template), vm_node)
+        for secret_name in secret_union(nodes):
+            resolver.register_name(secret_name)
+        scope = _vm_scope(db, vm.name)
+        preflight_all(
+            nodes,
+            RunContext(config=config, operation_scope=scope),
+            registry=registry,
+            interaction=interaction,
+            prompt_names=prompt_names,
+        )
+        resolver.resolve()
+        auth_key = require_tailscale_auth_key(resolver.get(auth_key_name), secret_name=auth_key_name)
+    except BaseException:
+        resolver.close()
+        raise
+    return vm_node, resolver, _platform_ops_ctx(config, scope, vm_node, resolver), auth_key

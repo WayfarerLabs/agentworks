@@ -28,8 +28,9 @@ def _reconfigure_std_streams() -> None:
     stdout additionally gets bare-LF newlines: machine-readable listings are
     iterated by shells and agents, and Windows text-mode CRLF rides a stray
     carriage return into the consumer's next argument. The same trap on the
-    way into a child process is handled in ``agentworks/subprocess_io.py``. stderr keeps platform
-    newline translation; it is human-facing only.
+    way into a child process is avoided by writing its stdin as bytes
+    (``execution.pump`` and ``lima_host``). stderr keeps platform newline
+    translation; it is human-facing only.
 
     The isinstance guard skips StringIO-like stand-ins without reconfigure()
     that tests and embedders install.
@@ -48,6 +49,7 @@ def main() -> None:
     # (or any other module-level import of `app`) would bind the name to the
     # original Typer instance and silently ignore the monkeypatch.
     from agentworks import cli as _cli
+    from agentworks.capabilities.secret_backend.env_var import withhold_carriers
     from agentworks.errors import (
         AgentworksError,
         AlreadyExistsError,
@@ -62,6 +64,8 @@ def main() -> None:
     )
     from agentworks.output import error, set_handler
 
+    # Before anything can start a child process: none inherits a secret carrier.
+    withhold_carriers()
     _reconfigure_std_streams()
     set_handler(TyperHandler())
 
@@ -99,10 +103,11 @@ def main() -> None:
     except (ConnectivityError, ExternalError) as e:
         # External-system failures: render the one-liner AND persist the
         # full traceback to the error log so postmortem diagnosis can see
-        # the underlying SSH command, platform API response, etc. Type-qualify
-        # the message (Error: SSHError: ...) since these often have messages
-        # that don't carry the failure category in their text. The handler
-        # owns the `Error:` prefix, so the rendered line is `Error: SSHError: ...`.
+        # the underlying request, platform API response, etc. Type-qualify the
+        # message (Error: ExecutionIncomplete: ...) since these often have
+        # messages that don't carry the failure category in their text. The
+        # handler owns the `Error:` prefix, so the rendered line is
+        # `Error: ExecutionIncomplete: ...`.
         error(f"{type(e).__name__}: {e}")
         echo_hint(e)
         if debug_enabled():
@@ -183,3 +188,21 @@ def main() -> None:
                 err=True,
             )
         raise SystemExit(1) from None
+    finally:
+        _flush_quietly()
+
+
+def _flush_quietly() -> None:
+    """Flush both standard streams now, so the interpreter's own flush at exit has nothing left to fail on.
+
+    A stream whose reader has gone is pointed at the null device instead
+    (:func:`agentworks.output.tolerating_dead_sink`): unflushed bytes would
+    otherwise fail again at shutdown, print an ignored-exception traceback and
+    turn the exit status into 120.
+    """
+    from agentworks.output import tolerating_dead_sink
+
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None:
+            with tolerating_dead_sink(stream):
+                stream.flush()

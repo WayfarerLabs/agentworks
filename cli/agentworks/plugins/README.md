@@ -151,13 +151,12 @@ failing far from the mistake. The checks:
 
 Each failure is a `PluginError` naming the plugin, the kind, the impl, and what is missing.
 
-The complete version-1 secret-backend authoring contract, including exact result variants, reason
+The complete version-3 secret-backend authoring contract, including exact result variants, reason
 ownership, core flow, lifecycle, TTY broker rules, value containment, and a conforming example,
 lives in the [secret-backend capability README](../capabilities/secret_backend/README.md).
-Secret-backend version `2` shipped in Agentworks 0.14.0 and 0.14.1, when plugins could already
-contribute this capability, but every implementation was bundled. Agentworks 0.15 intentionally
-renumbers the incompatible complete contract to exact version `1`, with no adapter. Bundled backends
-must migrate the complete client and tagged-result API before registration.
+Secret-backend version `2` shipped in Agentworks 0.14.0 and 0.14.1 with an incompatible contract,
+when plugins could already contribute this capability, but every implementation was bundled. The
+number is skipped, so no implementation written for it can register.
 
 ## Declaring config
 
@@ -199,27 +198,35 @@ class ExampleCloudConfig(AgwModel):
 class ExampleCloudPlatform(VMPlatform):
     name: ClassVar[str] = "example-cloud"
     description: ClassVar[str] = "Example Cloud VMs (region-scoped)"
-    contract_version: ClassVar[int] = 1
+    contract_version: ClassVar[int] = 2
     config_model: ClassVar[type[AgwModel]] = ExampleCloudConfig
 ```
 
-For vm-platform contract version 1, `create()` receives a concrete core-selected Debian release, a
+For vm-platform contract version 2, `create()` receives a concrete core-selected Debian release, a
 required Tailscale auth key, and a value-free bootstrap-progress sink in `ProvisionRequest`. The
 platform resolves the release through a local artifact map before mutation, with no default or
-fallback. It must finish the Tailscale join and return a transport through which core probes
-`/etc/os-release`. Core persists its own observation rather than trusting a platform result field. A
-missing code-owned map entry says that Agentworks is out of date; an operator-owned catalog miss
-names the exact vm-site field. A successful result may omit the Tailscale IP only when join
-succeeded but IP discovery did not; the manager then performs IP-only rediscovery and Tailscale SSH
-verification.
+fallback. A missing code-owned map entry says that Agentworks is out of date; an operator-owned
+catalog miss names the exact vm-site field. Every platform also implements
+`run_as_root(vm, ctx, script, deadline) -> RawRun` and declares `recovery_needs_guest_sshd`, and may
+override `native_shell` to offer `vm shell --platform`; the vm-platform README states that contract.
+A cloud whose root channel is SSH to a public address subclasses `public_ssh.PublicAddressPlatform`,
+as the AWS, Azure and GCP plugins do, and supplies its route. `create()` joins Tailscale and reads
+the node's address over that channel with the `tailscale_join` helpers, and returns the address as
+the required `tailnet_address`, with no transport. Core validates the address again before recording
+it, then reaches the VM over SSH there: its first connection enrolls the host key, and the VM
+contract follows, with `/etc/os-release` first. Core persists its own observation rather than
+trusting a platform result field.
+
+A platform whose backend rewrites some hostnames overrides the pure
+`validate_create_hostname(hostname)` hook to refuse them before secrets resolve; its default accepts
+every hostname.
 
 An operator-owned release catalog also overrides the pure `validate_create_release(release)` hook.
 Core calls it with the concrete selection before resolving secrets or running authenticated platform
 readiness, while `create()` repeats the lookup before mutation. Do not turn that operation-specific
 requirement into load-time rejection when the same site can still operate existing VMs. When the
-artifact is operator owned, core applies the same returned-transport probe after platform creation.
-A mismatch retains an addressable failed VM for explicit deletion. The verification has no operator
-bypass.
+artifact is operator owned, core applies the same release check after platform creation. A mismatch
+retains an addressable failed VM for explicit deletion. The verification has no operator bypass.
 
 A site then writes `platform: {name: example-cloud, region: us-west-2}`, and `api_token` resolves to
 the `example-cloud-token` secret because the field was omitted. An OMITTED reference field and an
@@ -252,7 +259,7 @@ source config is tagged, while its per-secret mapping is selected by its outer m
 tag, and extends `AgwRootModel` rather than `AgwModel` because a mapping may be a bare string.
 Conformance checks both backend models against their separate contracts.
 
-Git credential providers use contract version 3. Each provider owns its entire config model,
+Git credential providers use contract version 4. Each provider owns its entire config model,
 including any acquisition discriminator and every `SecretRef`, and implements `credential_scopes()`
 to declare generic HTTPS routing plus `credential_material(ctx)` to return either a stored
 credential or a provider-authored runtime helper. It may override the default no-op

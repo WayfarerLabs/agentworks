@@ -53,6 +53,10 @@ def _seed_vm(db: Database) -> None:
     db.update_vm_platform_metadata("box", {"node": "pve1", "vmid": "101", "opaque": "PLATFORM_SECRET"})
 
 
+_SOCKET = "/run/agentworks/admin-tmux-sockets/agentworks/session-a.sock"
+"""``session-a``'s socket, which no machine output names."""
+
+
 def _seed_session(db: Database) -> None:
     _seed_vm(db)
     db.insert_workspace("ws", "/srv/ws", "box", "ws-ws")
@@ -61,12 +65,12 @@ def _seed_session(db: Database) -> None:
         "ws",
         "default",
         SessionMode.ADMIN,
-        socket_path="/tmp/SECRET_SOCKET",
+        socket_path=_SOCKET,
         harness_integration_state={"SECRET_HARNESS_STATE": True},
     )
     db.update_session_runtime(
         "session-a",
-        socket_path="/tmp/SECRET_SOCKET",
+        socket_path=_SOCKET,
         pid=PID_STOPPED,
         boot_id=None,
         tmux_server_start_ticks=None,
@@ -209,7 +213,7 @@ def test_session_describe_bypasses_activation_for_both_formats(
     _assert_json_envelope_only(machine, "session.describe")
     assert machine.stderr_bytes == b""
     assert chain == []
-    for excluded in (b"SECRET_HARNESS_STATE", b"SECRET_SOCKET"):
+    for excluded in (b"SECRET_HARNESS_STATE", _SOCKET.encode()):
         assert excluded not in machine.stdout_bytes
 
 
@@ -224,7 +228,11 @@ def test_session_list_status_bypasses_provider_resolution_and_activation(
     config = make_config()
     _seed_session(db)
     db.update_session_runtime(
-        "session-a", socket_path="/tmp/SECRET_SOCKET", pid=None, boot_id=None, tmux_server_start_ticks=None
+        "session-a",
+        socket_path=_SOCKET,
+        pid=None,
+        boot_id=None,
+        tmux_server_start_ticks=None,
     )
     _wire_cli(monkeypatch, db, config)
     calls = _resolution_spy(monkeypatch)
@@ -250,7 +258,11 @@ def test_session_list_status_bypasses_provider_resolution_and_activation(
 
     calls.clear()
     db.update_session_runtime(
-        "session-a", socket_path="/tmp/SECRET_SOCKET", pid=None, boot_id=None, tmux_server_start_ticks=None
+        "session-a",
+        socket_path=_SOCKET,
+        pid=None,
+        boot_id=None,
+        tmux_server_start_ticks=None,
     )
     human = CliRunner().invoke(app, ["session", "list", "--status", "--output", "human"])
     assert human.exit_code == 0, human.output
@@ -268,15 +280,13 @@ def test_session_json_never_enters_activation_around_the_envelope(
     from agentworks import output
     from agentworks.plugins.proxmox.platform import ProxmoxPlatform
     from agentworks.sessions import manager as sessions
-    from agentworks.vms import manager as vms
 
     config = make_config()
     _seed_session(db)
     _wire_cli(monkeypatch, db, config)
-    monkeypatch.setattr(vms, "_tailscale_rejoin_required", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda self, row, ctx: VMStatus.STOPPED)
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda self, row, ctx: output.info("ACTIVATION_OUTPUT_SENTINEL"))
-    monkeypatch.setattr(vms, "_ensure_tailscale", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("agentworks.vms.manager._await_tailnet", lambda *_args, **_kwargs: None)
     monkeypatch.setattr("agentworks.vms.manager.require_vm_ssh_boundary", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(sessions, "check_session_status", lambda *_args, **_kwargs: SessionStatus.STOPPED)
 

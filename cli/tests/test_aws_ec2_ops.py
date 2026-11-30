@@ -7,6 +7,8 @@ interrupt), status mapping, and strict idempotent delete.
 from __future__ import annotations
 
 import gzip
+import signal
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
@@ -15,15 +17,21 @@ import pytest
 
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.vm_platform import ProvisionRequest, RetainedProvisioningError
-from agentworks.capabilities.vm_platform.tailscale_join import EphemeralTailscaleBootstrap
 from agentworks.db import VMStatus
 from agentworks.debian import DebianRelease
-from agentworks.errors import AgentworksError, AuthorizationError, ConfigError, StateError, TokenRejectedError
+from agentworks.errors import (
+    AgentworksError,
+    AuthorizationError,
+    ConfigError,
+    ConnectivityError,
+    ProvisioningError,
+    StateError,
+    TokenRejectedError,
+)
 from agentworks.plugins.aws.network import EC2Error, poke_ssh_allow, remove_ssh_allow
 from agentworks.plugins.aws.platform import EC2Platform
-from agentworks.ssh import SSHError
-from agentworks.transports import SSHTransport
-from tests._aws_fakes import Controls, client_error, install_fakes, stub_egress, unreachable
+from tests._aws_fakes import Controls, _FakeEC2, client_error, install_fakes, stub_egress, unreachable
+from tests._root_channel_fakes import Answer, FakeGuest, install_at_run_process
 from tests.conftest import provisioning_trust_for_tests
 
 if TYPE_CHECKING:
@@ -55,12 +63,13 @@ def _stub_egress_detection(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test runs with the shared operator egress detection stubbed (never
     a live probe) and a clean per-process cache."""
     stub_egress(monkeypatch, _DETECTED)
+    install_at_run_process(monkeypatch, FakeGuest())
 
-    def _successful_bootstrap(self: SSHTransport, command: str, **kwargs: object) -> object:
-        del self, kwargs
-        return SimpleNamespace(stdout="100.64.0.5\n" if command == "tailscale ip -4" else "", returncode=0)
 
-    monkeypatch.setattr(SSHTransport, "run", _successful_bootstrap)
+def _guest_failing(monkeypatch: pytest.MonkeyPatch, payload: str, failure: BaseException) -> FakeGuest:
+    """The VM behind the root channel, raising ``failure`` for every ``payload``."""
+    guest = FakeGuest(lambda seen_payload, seen: Answer(raises=failure) if seen_payload == payload else Answer())
+    return install_at_run_process(monkeypatch, guest)
 
 
 def _platform(**extra: object) -> EC2Platform:
@@ -88,7 +97,7 @@ def _request(
         system_slug=None,
         admin_username="agw",
         ssh_public_key=ssh_key,
-        ssh_private_key=None,
+        ssh_private_key=Path("/dev/null"),
         provisioning_trust=provisioning_trust_for_tests("dev"),
         tailscale_auth_key=tailscale,
         progress=MagicMock(),
@@ -119,10 +128,21 @@ def _vm(*, legacy: bool = False, **metadata: str) -> Any:
     return SimpleNamespace(name="dev", admin_username="agw", platform_metadata={**base, **metadata})
 
 
+def _ingress_clients(rec: Recorder) -> dict[tuple[str, bool], set[int | None]]:
+    """For each ingress call kind (authorize or revoke, and whether a DryRun), the
+    ``total_max_attempts`` of the clients it went through."""
+    clients: dict[tuple[str, bool], set[int | None]] = {}
+    for method, dry_run, attempts in rec.ec2_clients:
+        if method.endswith("_security_group_ingress"):
+            clients.setdefault((method.split("_", 1)[0], dry_run), set()).add(attempts)
+    return clients
+
+
 def _ec2(platform: EC2Platform) -> Any:
-    """The cached fake EC2 client for the platform's region, whose ``ingress``
-    dict is the live per-SG ingress state the exposure tests read."""
-    return platform._client("ec2", "us-east-1", RunContext())
+    """The fake EC2 state behind every client the platform builds for its region, whose ``ingress``
+    dict is the live per-SG ingress state the exposure tests read; a method patched on it is
+    patched for each of those clients."""
+    return platform._client("ec2", "us-east-1", RunContext()).fake
 
 
 class TestCreate:
@@ -196,6 +216,12 @@ class TestCreate:
             ("authorize_security_group_ingress", False, "198.51.100.0/24"),
         ]
 
+    def test_bootstrap_authorizes_through_a_single_send_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        rec = install_fakes(monkeypatch)
+        _platform().create(_request(), RunContext(config=_config(["198.51.100.0/24"])))
+
+        assert _ingress_clients(rec) == {("authorize", False): {1}, ("revoke", True): {None}}
+
     def test_launch_pins_a_permanent_auto_public_ip(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The primary network interface pins AssociatePublicIpAddress=True (a
         permanent auto-assigned IP; exposure is the SG's job), with the security
@@ -241,12 +267,11 @@ class TestCreate:
         """The user-data is gzipped (cloud-init decompresses natively) and stays
         under EC2's 16 KiB raw cap even with an RSA-4096-sized key on the
         Tailscale path (the largest payload). The resolved key is absent from
-        this payload and crosses the later stdin boundary instead."""
+        this payload and reaches the VM only in the later join script."""
         rec = install_fakes(monkeypatch)
         monkeypatch.setattr(
-            EphemeralTailscaleBootstrap,
-            "complete",
-            lambda self, auth_key: "100.64.0.5",
+            "agentworks.plugins.aws.platform.complete_cloud_bootstrap",
+            lambda run_as_root, auth_key, **kwargs: "100.64.0.5",
         )
         rsa_key = "ssh-rsa " + ("A" * 716) + " agw@host"
         _platform().create(_request(tailscale="tskey-abc", ssh_key=rsa_key), RunContext(config=_config()))
@@ -339,13 +364,16 @@ class TestCreate:
 
     def test_tailscale_path_waits_for_bootstrap(self, monkeypatch: pytest.MonkeyPatch) -> None:
         install_fakes(monkeypatch)
+        bootstrap: dict[str, object] = {}
         monkeypatch.setattr(
-            EphemeralTailscaleBootstrap,
-            "complete",
-            lambda self, auth_key: "100.64.0.5",
+            "agentworks.plugins.aws.platform.complete_cloud_bootstrap",
+            lambda run_as_root, auth_key, **kwargs: bootstrap.update(kwargs) or "100.64.0.5",
         )
-        result = _platform().create(_request(tailscale="tskey-abc"), RunContext(config=_config()))
-        assert result.tailscale_ip == "100.64.0.5"
+        request = _request(tailscale="tskey-abc")
+        result = _platform().create(request, RunContext(config=_config()))
+        assert result.tailnet_address == "100.64.0.5"
+        # The join and the address read are recorded in the create's operation log.
+        assert bootstrap["log"] == request.progress.record
 
 
 class TestCreateRollback:
@@ -366,16 +394,15 @@ class TestCreateRollback:
         assert "terminate_instances" in methods
         assert "delete_security_group" in methods
 
-    def test_non_ssherror_after_launch_rolls_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """A non-SSHError escaping the post-launch region (here a raw OSError
+    def test_an_untyped_error_after_launch_rolls_back(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An untyped error escaping the post-launch region (here a raw OSError
         from the inline bootstrap wait, e.g. a missing ssh binary) is inside the
         guarded region now, so it sweeps the partial instance + SG instead of
         leaking them past both rollback arms."""
         rec = install_fakes(monkeypatch)
         monkeypatch.setattr(
-            EphemeralTailscaleBootstrap,
-            "complete",
-            lambda self, auth_key: (_ for _ in ()).throw(OSError("ssh: command not found")),
+            "agentworks.plugins.aws.platform.complete_cloud_bootstrap",
+            lambda run_as_root, auth_key, **kwargs: (_ for _ in ()).throw(OSError("ssh: command not found")),
         )
         with pytest.raises(EC2Error):
             _platform().create(_request(tailscale="tskey-abc"), RunContext(config=_config()))
@@ -390,9 +417,8 @@ class TestCreateRollback:
             Controls(terminate_errors=[client_error("InvalidInstanceID.NotFound", "propagating", "Terminate")]),
         )
         monkeypatch.setattr(
-            EphemeralTailscaleBootstrap,
-            "complete",
-            lambda self, auth_key: (_ for _ in ()).throw(OSError("bootstrap failed")),
+            "agentworks.plugins.aws.platform.complete_cloud_bootstrap",
+            lambda run_as_root, auth_key, **kwargs: (_ for _ in ()).throw(OSError("bootstrap failed")),
         )
 
         with pytest.raises(EC2Error):
@@ -405,9 +431,8 @@ class TestCreateRollback:
         not_found = client_error("InvalidInstanceID.NotFound", "propagating", "Terminate")
         rec = install_fakes(monkeypatch, Controls(terminate_errors=[not_found] * 6))
         monkeypatch.setattr(
-            EphemeralTailscaleBootstrap,
-            "complete",
-            lambda self, auth_key: (_ for _ in ()).throw(OSError("bootstrap failed")),
+            "agentworks.plugins.aws.platform.complete_cloud_bootstrap",
+            lambda run_as_root, auth_key, **kwargs: (_ for _ in ()).throw(OSError("bootstrap failed")),
         )
         platform = _platform()
 
@@ -458,11 +483,11 @@ class TestCreateRollback:
     @pytest.mark.parametrize(
         ("failure_command", "message", "expected_commands"),
         [
-            ("echo ok", "SSH did not become ready", ["echo ok"] * 30),
+            ("true", "did not answer over SSH", None),
             (
-                "cloud-init status --wait",
+                "cloud-init status --wait --long",
                 "cloud-init did not complete",
-                ["echo ok", "cloud-init status --wait"],
+                ["true", "cloud-init status --wait --long"],
             ),
         ],
         ids=("ssh-readiness-exhaustion", "cloud-init-wait-failure"),
@@ -473,32 +498,38 @@ class TestCreateRollback:
         captured_output: CapturedOutput,
         failure_command: str,
         message: str,
-        expected_commands: list[str],
+        expected_commands: list[str] | None,
     ) -> None:
         """Provider-retained user-data stays credential-free and readiness
         failures remove the instance and security group without stdin join or
         generated-script staging."""
         rec = install_fakes(monkeypatch)
-        calls: list[tuple[str, dict[str, object]]] = []
-
-        def _readiness_failure(self: SSHTransport, command: str, **kwargs: object) -> object:
-            calls.append((command, kwargs))
-            if command == failure_command:
-                raise SSHError(f"safe failure for {command}")
-            return SimpleNamespace(stdout="", returncode=0)
-
-        monkeypatch.setattr(SSHTransport, "run", _readiness_failure)
-        monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda _seconds: None)
+        if failure_command == "true":
+            # A VM that never answers: the wait runs out on a clock that moves only when it sleeps.
+            guest = install_at_run_process(
+                monkeypatch, FakeGuest(lambda payload, seen: Answer(status=None) if payload == "true" else Answer())
+            )
+            now = [0.0]
+            monkeypatch.setattr("agentworks.capabilities.vm_platform.public_ssh.time.monotonic", lambda: now[0])
+            monkeypatch.setattr(
+                "agentworks.capabilities.vm_platform.public_ssh.time.sleep",
+                lambda seconds: now.__setitem__(0, now[0] + seconds),
+            )
+        else:
+            guest = _guest_failing(
+                monkeypatch, failure_command, ConnectivityError(f"safe failure for {failure_command}")
+            )
 
         with pytest.raises(EC2Error, match=message) as caught:
             _platform().create(_request(tailscale=_SENTINEL), RunContext(config=_config()))
 
-        assert [command for command, _kwargs in calls] == expected_commands
-        assert all("input_text" not in kwargs for _command, kwargs in calls)
-        assert not any("agentworks-bootstrap" in command for command, _kwargs in calls)
+        if expected_commands is None:
+            assert set(guest.payloads) == {"true"}
+        else:
+            assert guest.payloads == expected_commands
+        assert not any(b"AGW_SECRET" in script for script in guest.scripts)
         retained_user_data = gzip.decompress(rec.kwargs_for("run_instances")["UserData"]).decode()
         assert _SENTINEL not in retained_user_data
-        assert _SENTINEL not in repr(calls)
         methods = rec.methods("ec2")
         assert "terminate_instances" in methods
         assert "delete_security_group" in methods
@@ -508,8 +539,8 @@ class TestCreateRollback:
     @pytest.mark.parametrize(
         ("failure_command", "expected_commands"),
         [
-            ("echo ok", ["echo ok"]),
-            ("cloud-init status --wait", ["echo ok", "cloud-init status --wait"]),
+            ("true", ["true"]),
+            ("cloud-init status --wait --long", ["true", "cloud-init status --wait --long"]),
         ],
         ids=("ssh-readiness", "cloud-init-wait"),
     )
@@ -522,25 +553,16 @@ class TestCreateRollback:
     ) -> None:
         rec = install_fakes(monkeypatch)
         interrupt = KeyboardInterrupt(f"interrupted during {failure_command}")
-        calls: list[tuple[str, dict[str, object]]] = []
+        guest = _guest_failing(monkeypatch, failure_command, interrupt)
 
-        def _interrupt_readiness(self: SSHTransport, command: str, **kwargs: object) -> object:
-            calls.append((command, kwargs))
-            if command == failure_command:
-                raise interrupt
-            return SimpleNamespace(stdout="", returncode=0)
-
-        monkeypatch.setattr(SSHTransport, "run", _interrupt_readiness)
         with pytest.raises(KeyboardInterrupt) as caught:
             _platform().create(_request(tailscale=_SENTINEL), RunContext(config=_config()))
 
         assert caught.value is interrupt
-        assert [command for command, _kwargs in calls] == expected_commands
-        assert all("input_text" not in kwargs for _command, kwargs in calls)
-        assert not any("agentworks-bootstrap" in command for command, _kwargs in calls)
+        assert guest.payloads == expected_commands
+        assert not any(b"AGW_SECRET" in script for script in guest.scripts)
         retained_user_data = gzip.decompress(rec.kwargs_for("run_instances")["UserData"]).decode()
         assert _SENTINEL not in retained_user_data
-        assert _SENTINEL not in repr(calls)
         assert _SENTINEL not in repr(captured_output.lines)
         assert rec.kwargs_for("terminate_instances") == {"InstanceIds": ["i-123"]}
         assert rec.kwargs_for("delete_security_group") == {"GroupId": "sg-123"}
@@ -552,12 +574,8 @@ class TestCreateRollback:
         rec = install_fakes(monkeypatch)
 
         interrupt = KeyboardInterrupt("first")
+        _guest_failing(monkeypatch, "true", interrupt)
 
-        def _interrupt(self: SSHTransport, command: str, **kwargs: object) -> object:
-            del self, command, kwargs
-            raise interrupt
-
-        monkeypatch.setattr(SSHTransport, "run", _interrupt)
         with pytest.raises(KeyboardInterrupt) as caught:
             _platform().create(_request(tailscale="tskey-abc"), RunContext(config=_config()))
         assert caught.value is interrupt
@@ -567,8 +585,8 @@ class TestCreateRollback:
     @pytest.mark.parametrize(
         ("failure_command", "expected_commands"),
         [
-            ("echo ok", ["echo ok"]),
-            ("cloud-init status --wait", ["echo ok", "cloud-init status --wait"]),
+            ("true", ["true"]),
+            ("cloud-init status --wait --long", ["true", "cloud-init status --wait --long"]),
         ],
         ids=("ssh-readiness", "cloud-init-wait"),
     )
@@ -581,13 +599,7 @@ class TestCreateRollback:
         """A second Ctrl-C leaves an addressable failed-create result."""
         install_fakes(monkeypatch)
         interrupt = KeyboardInterrupt(f"interrupted during {failure_command}")
-        calls: list[tuple[str, dict[str, object]]] = []
-
-        def _interrupt_readiness(self: SSHTransport, command: str, **kwargs: object) -> object:
-            calls.append((command, kwargs))
-            if command == failure_command:
-                raise interrupt
-            return SimpleNamespace(stdout="", returncode=0)
+        guest = _guest_failing(monkeypatch, failure_command, interrupt)
 
         cleanup_calls: list[dict[str, object]] = []
 
@@ -596,7 +608,6 @@ class TestCreateRollback:
             cleanup_calls.append(kwargs)
             raise KeyboardInterrupt("second")
 
-        monkeypatch.setattr(SSHTransport, "run", _interrupt_readiness)
         monkeypatch.setattr("tests._aws_fakes._FakeEC2.terminate_instances", _interrupt_cleanup)
         with pytest.raises(RetainedProvisioningError) as caught:
             _platform().create(_request(tailscale="tskey-abc"), RunContext(config=_config()))
@@ -610,29 +621,44 @@ class TestCreateRollback:
             "security_group_id": "sg-123",
             "create_incomplete": "true",
         }
-        assert [command for command, _kwargs in calls] == expected_commands
-        assert all("input_text" not in kwargs for _command, kwargs in calls)
+        assert guest.payloads == expected_commands
         assert cleanup_calls == [{"InstanceIds": ["i-123"]}]
+
+    def test_a_second_interrupt_during_the_rollbacks_revoke_abandons_the_rollback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every other revoke holds Ctrl-C until it is done; create's rollback is the one a second Ctrl-C abandons."""
+        rec = install_fakes(monkeypatch)
+        _guest_failing(monkeypatch, "true", KeyboardInterrupt("first"))
+        real_revoke = _FakeEC2.revoke_security_group_ingress
+        groups: list[_FakeEC2] = []
+
+        def _interrupted_revoke(self: _FakeEC2, **kwargs: Any) -> object:
+            if not kwargs.get("DryRun"):  # not the poke's permission check
+                groups.append(self)
+                signal.raise_signal(signal.SIGINT)
+            return real_revoke(self, **kwargs)
+
+        monkeypatch.setattr(_FakeEC2, "revoke_security_group_ingress", _interrupted_revoke)
+        with pytest.raises(RetainedProvisioningError) as caught:
+            _platform().create(_request(tailscale="tskey-abc"), RunContext(config=_config()))
+
+        assert isinstance(caught.value.__cause__, KeyboardInterrupt)
+        # The interrupt cut the revoke short instead of waiting for it, and nothing after it ran.
+        assert groups[0].ingress["sg-123"]
+        assert "terminate_instances" not in rec.methods()
 
 
 class TestCloseProvisioningHooks:
-    def test_post_tailscale_ready_revokes_the_bootstrap_tuples(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Once Tailscale is up the bootstrap hole closes: exactly the recorded
+    def test_the_close_revokes_the_bootstrap_tuples(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """When Phase A ends the bootstrap hole closes: exactly the recorded
         bootstrap prefixes are revoked, restoring the deny baseline."""
         install_fakes(monkeypatch)
         platform = _platform()
         platform.create(_request(), RunContext(config=_config()))
         assert _ec2(platform).ingress["sg-123"] == {_DETECTED_PREFIX: "sgr-1"}
 
-        platform.post_tailscale_ready(_vm(), RunContext())
-        assert _ec2(platform).ingress["sg-123"] == {}
-
-    def test_secure_failed_vm_revokes_the_bootstrap_tuples(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        install_fakes(monkeypatch)
-        platform = _platform()
-        platform.create(_request(), RunContext(config=_config()))
-
-        platform.secure_failed_vm(_vm(), RunContext())
+        platform.close_provisioning_access(_vm(), RunContext())
         assert _ec2(platform).ingress["sg-123"] == {}
 
     def test_close_leaves_a_distinct_concurrent_route_intact(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -644,18 +670,62 @@ class TestCloseProvisioningHooks:
         platform.create(_request(), RunContext(config=_config()))  # pokes the bootstrap tuple
         ec2 = _ec2(platform)
         # A concurrent native route from a DIFFERENT egress pokes a distinct tuple.
-        poke_ssh_allow(ec2, "sg-123", ["198.51.100.7/32"])
+        poke_ssh_allow(ec2, "sg-123", ["198.51.100.7/32"], authorize=ec2)
         assert set(ec2.ingress["sg-123"]) == {_DETECTED_PREFIX, "198.51.100.7/32"}
 
-        platform.post_tailscale_ready(_vm(), RunContext())
+        platform.close_provisioning_access(_vm(), RunContext())
         assert set(ec2.ingress["sg-123"]) == {"198.51.100.7/32"}
+
+    def test_a_close_with_nothing_left_to_revoke_reports_nothing_closed(
+        self, monkeypatch: pytest.MonkeyPatch, captured_output: Any
+    ) -> None:
+        """Every root-channel route closes the provisioning access again, silently once the close has worked."""
+        install_fakes(monkeypatch)
+        platform = _platform()
+        platform.create(_request(), RunContext(config=_config()))
+        platform.close_provisioning_access(_vm(), RunContext())
+        captured_output.info.clear()
+
+        platform.close_provisioning_access(_vm(), RunContext())
+
+        assert captured_output.info == []
+        assert captured_output.warnings == []
+
+    def test_a_revoke_that_lists_the_rule_as_unknown_reports_nothing_closed(
+        self, monkeypatch: pytest.MonkeyPatch, captured_output: Any
+    ) -> None:
+        """EC2 can answer a revoke of a missing rule with success and ``UnknownIpPermissions``: nothing closed."""
+        install_fakes(monkeypatch, Controls(missing_revoke_succeeds=True))
+        platform = _platform()
+        platform.create(_request(), RunContext(config=_config()))
+        platform.close_provisioning_access(_vm(), RunContext())
+        assert _ec2(platform).ingress["sg-123"] == {}
+        captured_output.info.clear()
+
+        platform.close_provisioning_access(_vm(), RunContext())
+
+        assert captured_output.info == []
+        assert captured_output.warnings == []
+
+    def test_a_close_that_cannot_reach_ec2_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The caller warns with what it raises, so the tuples left open are named there, not lost."""
+        install_fakes(monkeypatch)
+        platform = _platform()
+
+        def no_client(*_args: object, **_kwargs: object) -> None:
+            raise ConfigError("the site's access key secret is unset")
+
+        monkeypatch.setattr(platform, "_client", no_client)
+
+        with pytest.raises(ProvisioningError):
+            platform.close_provisioning_access(_vm(), RunContext())
 
     def test_hook_tolerates_missing_security_group(self, monkeypatch: pytest.MonkeyPatch, captured_output: Any) -> None:
         """A row with no recorded security group is warned and skipped, not an
-        error (the hooks are best-effort)."""
+        error (the hook is best effort)."""
         install_fakes(monkeypatch)
         vm = SimpleNamespace(name="dev", admin_username="agw", platform_metadata={"instance_id": "i-123"})
-        _platform().post_tailscale_ready(vm, RunContext())  # no raise
+        _platform().close_provisioning_access(vm, RunContext())  # no raise
         assert any("no EC2 security_group_id" in w for w in captured_output.warnings)
 
 
@@ -663,7 +733,7 @@ class TestTransientRoute:
     def test_pokes_on_enter_and_removes_on_exit(self, monkeypatch: pytest.MonkeyPatch) -> None:
         rec = install_fakes(monkeypatch)
         platform = _platform()
-        with platform.transient_route(_vm(), RunContext(), config=_config(["198.51.100.0/24"])):
+        with platform._transient_route(_vm(), RunContext(config=_config(["198.51.100.0/24"]))):
             assert _ec2(platform).ingress["sg-123"] == {_DETECTED_PREFIX: "sgr-1", "198.51.100.0/24": "sgr-2"}
         # Exit revoked exactly what it poked.
         assert _ec2(platform).ingress["sg-123"] == {}
@@ -681,6 +751,17 @@ class TestTransientRoute:
             ("revoke_security_group_ingress", False),
         ]
 
+    def test_the_route_authorizes_through_a_single_send_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        rec = install_fakes(monkeypatch)
+        with _platform()._transient_route(_vm(), RunContext(config=_config(["198.51.100.0/24"]))):
+            pass
+
+        assert _ingress_clients(rec) == {
+            ("authorize", False): {1},
+            ("revoke", True): {None},
+            ("revoke", False): {None},
+        }
+
     def test_revoke_denial_happens_before_route_mutation(self, monkeypatch: pytest.MonkeyPatch) -> None:
         controls = Controls(
             dry_run_outcomes=[
@@ -691,7 +772,7 @@ class TestTransientRoute:
         rec = install_fakes(monkeypatch, controls)
         platform = _platform()
 
-        route = platform.transient_route(_vm(), RunContext(), config=_config(["198.51.100.0/24"]))
+        route = platform._transient_route(_vm(), RunContext(config=_config(["198.51.100.0/24"])))
         with pytest.raises(AuthorizationError), route:
             pass
 
@@ -732,7 +813,7 @@ class TestTransientRoute:
         rec = install_fakes(monkeypatch, Controls(dry_run_outcomes=[outcome]))
         platform = _platform()
 
-        route = platform.transient_route(_vm(), RunContext(), config=_config())
+        route = platform._transient_route(_vm(), RunContext(config=_config()))
         with pytest.raises(error_type), route:
             pass
 
@@ -742,9 +823,30 @@ class TestTransientRoute:
     def test_removes_on_body_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
         install_fakes(monkeypatch)
         platform = _platform()
-        with pytest.raises(RuntimeError), platform.transient_route(_vm(), RunContext(), config=_config()):
+        with pytest.raises(RuntimeError), platform._transient_route(_vm(), RunContext(config=_config())):
             raise RuntimeError("boom")
         assert _ec2(platform).ingress["sg-123"] == {}
+
+    def test_an_interrupt_during_the_routes_revoke_waits_for_it(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Ctrl-C the moment the script ends: the revoke still reaches EC2, then the interrupt raises."""
+        install_fakes(monkeypatch)
+        platform = _platform()
+        ec2 = _ec2(platform)
+        revoke = ec2.revoke_security_group_ingress
+
+        armed = False
+
+        def interrupted_revoke(**kwargs: Any) -> Any:
+            if armed:
+                signal.raise_signal(signal.SIGINT)
+            return revoke(**kwargs)
+
+        monkeypatch.setattr(ec2, "revoke_security_group_ingress", interrupted_revoke)
+
+        with pytest.raises(KeyboardInterrupt), platform._transient_route(_vm(), RunContext(config=_config())):
+            armed = True
+
+        assert ec2.ingress["sg-123"] == {}
 
     def test_partial_poke_failure_is_still_swept(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A poke that fails on the second prefix still has the first prefix
@@ -752,7 +854,7 @@ class TestTransientRoute:
         install_fakes(monkeypatch)
         platform = _platform()
 
-        real_authorize = platform._client("ec2", "us-east-1", RunContext()).authorize_security_group_ingress
+        real_authorize = _ec2(platform).authorize_security_group_ingress
 
         def _authorize(**kw: Any) -> Any:
             cidr = kw["IpPermissions"][0]["IpRanges"][0]["CidrIp"]
@@ -761,16 +863,48 @@ class TestTransientRoute:
             return real_authorize(**kw)
 
         monkeypatch.setattr(_ec2(platform), "authorize_security_group_ingress", _authorize)
-        route = platform.transient_route(_vm(), RunContext(), config=_config(["198.51.100.0/24"]))
+        route = platform._transient_route(_vm(), RunContext(config=_config(["198.51.100.0/24"])))
         with pytest.raises(EC2Error), route:
             pass
         # The detected prefix that WAS authorized got revoked on the way out.
         assert _ec2(platform).ingress["sg-123"] == {}
 
+    def test_a_second_interrupt_during_a_failed_pokes_revoke_waits_for_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The route's exit never runs for a poke that failed, so the poke's own revoke must hold a Ctrl-C."""
+        install_fakes(monkeypatch)
+        platform = _platform()
+        ec2 = _ec2(platform)
+        real_authorize = ec2.authorize_security_group_ingress
+        revoke = ec2.revoke_security_group_ingress
+
+        authorized: list[object] = []
+
+        def _authorize(**kw: Any) -> Any:
+            # The first prefix is authorized, then Ctrl-C lands on the second.
+            if authorized:
+                raise KeyboardInterrupt
+            authorized.append(kw)
+            return real_authorize(**kw)
+
+        def interrupted_revoke(**kwargs: Any) -> Any:
+            if not kwargs.get("DryRun"):
+                signal.raise_signal(signal.SIGINT)
+            return revoke(**kwargs)
+
+        monkeypatch.setattr(ec2, "authorize_security_group_ingress", _authorize)
+        monkeypatch.setattr(ec2, "revoke_security_group_ingress", interrupted_revoke)
+        route = platform._transient_route(_vm(), RunContext(config=_config(["198.51.100.0/24"])))
+        with pytest.raises(KeyboardInterrupt), route:
+            pytest.fail("the body must not run when the poke fails")
+        assert authorized
+        assert ec2.ingress["sg-123"] == {}
+
     def test_requires_a_security_group_id(self, monkeypatch: pytest.MonkeyPatch) -> None:
         install_fakes(monkeypatch)
         vm = SimpleNamespace(name="dev", admin_username="agw", platform_metadata={"instance_id": "i-123"})
-        route = _platform().transient_route(vm, RunContext(), config=_config())
+        route = _platform()._transient_route(vm, RunContext(config=_config()))
         with pytest.raises(StateError, match="security_group_id"), route:
             pass
 
@@ -785,17 +919,34 @@ class TestSharedTupleConcurrency:
         install_fakes(monkeypatch)
         platform = _platform()
         ec2 = _ec2(platform)
-        poke_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX])
-        poke_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX])  # duplicate: no error
+        poke_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX], authorize=ec2)
+        poke_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX], authorize=ec2)  # duplicate: no error
         assert ec2.ingress["sg-123"] == {_DETECTED_PREFIX: "sgr-1"}
 
     def test_remove_tolerates_an_already_gone_tuple(self, monkeypatch: pytest.MonkeyPatch) -> None:
         install_fakes(monkeypatch)
         platform = _platform()
         ec2 = _ec2(platform)
-        poke_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX])
+        poke_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX], authorize=ec2)
         remove_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX])
         remove_ssh_allow(ec2, "sg-123", [_DETECTED_PREFIX])  # already gone: no error
+        assert ec2.ingress["sg-123"] == {}
+
+    def test_an_interrupt_during_a_remove_waits_for_every_revoke(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        install_fakes(monkeypatch)
+        ec2 = _ec2(_platform())
+        prefixes = [_DETECTED_PREFIX, "198.51.100.0/24"]
+        poke_ssh_allow(ec2, "sg-123", prefixes, authorize=ec2)
+        revoke = ec2.revoke_security_group_ingress
+
+        def interrupted_revoke(**kwargs: Any) -> Any:
+            signal.raise_signal(signal.SIGINT)
+            return revoke(**kwargs)
+
+        monkeypatch.setattr(ec2, "revoke_security_group_ingress", interrupted_revoke)
+        with pytest.raises(KeyboardInterrupt):
+            remove_ssh_allow(ec2, "sg-123", prefixes)
+
         assert ec2.ingress["sg-123"] == {}
 
 
@@ -903,11 +1054,9 @@ class TestPowerOps:
     def test_display_backend_name_is_instance_at_region(self) -> None:
         assert _platform().display_backend_name(_vm()) == "i-123@us-east-1"  # type: ignore[arg-type]
 
-    def test_native_transport_reads_public_ip_live(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_the_public_address_is_read_live(self, monkeypatch: pytest.MonkeyPatch) -> None:
         install_fakes(monkeypatch, Controls(instance_public_ip="203.0.113.55"))
-        transport = _platform().native_transport(_vm(), RunContext())  # type: ignore[arg-type]
-        assert transport is not None
-        assert getattr(transport, "host", None) == "203.0.113.55"
+        assert _platform()._public_address(_vm(), RunContext()) == "203.0.113.55"  # type: ignore[arg-type]
 
 
 class TestDelete:

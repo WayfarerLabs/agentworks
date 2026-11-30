@@ -16,9 +16,12 @@ authentication may request approval and wait for the configured source timeout.
 An instance spec is an inline JSON object applied as the final layer after a selected template. Use
 `--spec JSON` on `vm create`, `workspace create`, `agent create`, and `session create`. A VM has two
 declarations: `--template` and `--spec` shape the VM, while `--admin-template` and `--admin-spec`
-shape its admin user. `agent reinit` also accepts `--spec JSON` because it is the existing-instance
-command that can change the bound template. No other reinit, repair, start, restart, or copy command
-accepts an instance spec.
+shape its admin user. `agent reinit`, `vm reinit`, and named `session start`/`session restart` can
+replace an existing instance layer: `agent reinit` and the session commands accept `--spec JSON`,
+and `vm reinit` accepts `--admin-spec JSON`, because those reinit commands can change the bound
+template (`--update-template` and `--admin-template`). Other reinit, repair, start, restart, or copy
+commands do not accept an instance spec, session bulk operations reject `--spec`, and a VM's own
+`--spec` layer cannot change after create.
 
 The JSON must be one object written directly on the command line. It cannot be a file path, `null`,
 an array, or multiple JSON values. Duplicate keys, non-finite numbers, unknown fields, and the
@@ -35,11 +38,23 @@ agw vm create build-01 --template dev --spec '{"cpus":8,"memory":16}' \
 agw agent create coder-01 --spec '{"shell":"/bin/bash","mise_activate":true}'
 ```
 
-An omitted `--spec` on `agent reinit` retains the stored instance layer. A supplied object replaces
-the complete prior layer, and `{}` or an empty value clears it. The empty-value shorthand applies
-only to `agent reinit`; create commands still require a JSON object. Template changes and
-instance-spec changes are validated and persisted together before remote convergence. If that remote
-work fails, the new desired state remains stored so a plain `agent reinit NAME` can retry it.
+An omitted `--spec` on `agent reinit`, or `--admin-spec` on `vm reinit`, retains the stored layer. A
+supplied object replaces the complete prior layer, and `{}` or an empty value clears it. The
+empty-value shorthand applies only to these reinit options; create commands and session
+start/restart require a JSON object. A stored layer this release can no longer use, such as one
+holding a refused source reference, can be replaced or cleared this way, while a plain reinit
+refuses it. Template changes and instance-spec changes are validated and persisted together before
+remote convergence. If that remote work fails, the new desired state remains stored so a plain
+`agent reinit NAME` or `vm reinit NAME` can retry it.
+
+On named `session start` and `session restart`, omitted `--spec` retains the stored layer, supplied
+JSON replaces the complete layer, and `{}` clears it. An empty or whitespace-only argument is
+invalid JSON. Inspect `agw session describe NAME --output json` and preserve any desired fields in
+the replacement. Candidate validation precedes runtime observation and restart consent. Accepted
+desired state is saved with the session's intent, under a brief lock of the session, and remains if
+subsequent runtime work fails; invalid input or cancelled consent leaves the old layer unchanged.
+`start` on a running session can save a replacement without replacing its runtime; use `restart` to
+apply it immediately.
 
 For compound `session create`, `--spec` applies to the new session. `--workspace-spec` is accepted
 only with `--new-workspace`, and `--agent-spec` only with `--new-agent`; each applies to that
@@ -297,16 +312,19 @@ object. Current producers always include it; older JSON v1 producers may omit th
 ```
 
 `instance_spec` is tagged `absent`; `present` with `recorded_at` and the canonical partial `spec`;
-or `unavailable` with reason `malformed` or `unsupported-version`. `current` is the resolved shape
-documented for `resource show`, or `{status: "unresolved", selection: {kind, name}, reason}` where
-reason is `missing-selection`, `instance-spec-unavailable`, or `registry-unavailable`. A fact is
+or `unavailable` with reason `malformed`, `unsupported-version`, `migration-pending`, or
+`replacement-required`, the last for a stored spec this release uses only once it is explicitly
+replaced or cleared (see [Instance specs](#instance-specs)), such as one holding a refused source
+reference or a retired harness activation list. `current` is the resolved shape documented for
+`resource show`, or `{status: "unresolved", selection: {kind, name}, reason}` where reason is
+`missing-selection`, `instance-spec-unavailable`, or `registry-unavailable`. A fact is
 `{key, status}` with status `not-recorded` or `unavailable`, or status `recorded` plus
 `recorded_at`, `operation`, and a typed `value` object. Each entry is a successful lifecycle
 operation's configuration-snapshot slice and may include evidence that its corresponding work
 succeeded. Comparisons are `{key, state, differences?}`; differences are
 `{field, recorded, current}`. Unconsumed records carry only safe type, key, version, and timestamp
-metadata. An issue contains a closed `code` plus optional `slot` or `record_key`; malformed future
-record types use `record-malformed` rather than an applied-state issue code. These explicit
+metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`; malformed
+future record types use `record-malformed` rather than an applied-state issue code. These explicit
 inspection commands can show authored plaintext declaration values, but never resolved secret
 values; handle their human and JSON output as sensitive. Human describe renders instance specs,
 complete current specs, and lifecycle-evidence value objects as block YAML without the exhaustive
@@ -508,8 +526,16 @@ normal stderr message and nonzero exit status. Doctor is the exception: it conve
 failures into its complete report, emits that JSON document, then exits 1.
 
 JSON v1 is additive. New optional fields may be added while preserving existing meanings and types.
-Removing a field, changing a type, changing a value's meaning, changing collection order, or
-changing an enum spelling requires a new schema version and an explicit compatibility period.
+Enumerated values come in two kinds. A frozen vocabulary is one this reference calls frozen or
+closes with an `unknown` sentinel: the VM list's provisioning and initialization statuses, the
+session mode, and the VM event names. It gains no values, and no case moves between its values.
+Every other enumerated value, including those this reference calls closed or lists as exactly a set,
+such as reasons, issue codes and doctor's check statuses, may gain values under the same schema
+version, and a release may move a case from one such value to another; a release that moves a case
+says so in a `BREAKING CHANGE:` footer and in its upgrade guide. Consumers must accept values they
+do not recognize. Changing the document's shape (removing a field, changing a type, changing
+collection order, or renaming a field or a value) requires a new schema version and an explicit
+compatibility period.
 
 ### Top-Level
 
@@ -604,7 +630,7 @@ a definitive answer. The opt-in is valid with global `--non-interactive`: termin
 disabled while out-of-band provider work is permitted. Verification deduplicates names in request
 order, prints one row per name, and exits nonzero for every result other than `available`. An
 available row proves current provider presence under the requested impact, not that a narrower
-line-oriented environment, credential, header, or stdin consumer accepts the value.
+line-oriented credential, header, or stdin consumer accepts the value.
 
 Actual resolution is separate. It performs one bounded source-first pass, preserves multiline
 strings, rejects NUL, falls through ordinary missing and blocked sources, and hard-stops a secret on
@@ -650,21 +676,46 @@ attach, status, reinit, and membership changes do not independently change targe
 
 Reconciliation and batch session start/restart collect the complete eligible workload-secret union
 before any deferred runtime changes, including VM stops and console staging cleanup. A required
-workload secret failure prevents that entire deferred batch. Required VM activation and conditional
-Tailscale repair may already have happened and are not rolled back. An infrastructure credential
-failure blocks dependent families while independent families continue; if an eligible workload also
-requires that credential, the global workload-secret barrier still fails. Execution and final
-observation use supplied values without later secret prompts. Cancellation stops further work and
-reports completed effects honestly. Results distinguish unchanged, changed, failed, and blocked;
-selected failed or blocked targets produce a nonzero exit. Bounded final observations are not an
-uptime or useful-work guarantee.
+workload secret failure prevents that entire deferred batch. Required VM activation may already have
+happened and is not rolled back. An infrastructure credential failure blocks dependent families
+while independent families continue; if an eligible workload also requires that credential, the
+global workload-secret barrier still fails. Execution and final observation use supplied values
+without later secret prompts. Cancellation stops further work and reports completed effects
+honestly. Results distinguish unchanged, changed, failed, and blocked; selected failed or blocked
+targets produce a nonzero exit. Bounded final observations are not an uptime or useful-work
+guarantee.
 
 Dry run performs no activation, repair, workload-secret preview/resolution, PID-evidence write,
-staging change, target write, or mutation-guard creation. Provider observation may need its ordinary
-credentials. Off-guest checks remain conditional on later activation. Mutating operations share a
-VM-family guard: secret prompts and console delete confirmation can keep a family busy, and brief
-hold admission can report busy even for live diagnostic access. A newly acquired admission guard
-does not span the interactive body.
+staging change, target write, or native lock. Provider observation may need its ordinary
+credentials. Off-guest checks remain conditional on later activation.
+
+Mutating operations lock what they change, at four levels: the VM, each workspace and account (an
+agent's or the admin's), and each session below its workspace and account, with consoles and
+workspace directory trees locked too. An operation holds exclusive what it changes and shared
+everything above it, so it is refused by an operation that changes something it depends on (above,
+at or below it), while operations in unrelated workspaces, agents and sessions on one VM run
+together. A directory tree is locked by its path as stored, so two paths a symbolic link makes one
+directory do not refuse each other. A grant or revoke of named workspaces holds them and the agent's
+account shared, so two of them for one agent and workspace can run together; if they leave the
+workspace group out of line with the recorded grants, `agw workspace repair` brings it back. With
+`--all` they hold the agent's account exclusive, so they refuse each other. A refused command fails
+at once, naming the operation that holds the lock, the entity it holds and for how long, for example
+``Error: session/build on VM 'dev' is blocked: `agw workspace rehome` has held workspace/api for 3m12s``;
+retry when that operation finishes. A 0.19 `agw` still running during an upgrade locks the whole VM
+for most changes it makes and is reported without a name. A 0.20.0 or 0.20.1 `agw` has only the
+VM-wide lock in common with this release, so the two can change the same workspace, account or
+session at once: let its commands finish before upgrading.
+
+Commands ask their confirmations and resolve their secrets before locking, then read again under the
+lock what they showed or used and refuse, asking you to run the command again, when it changed.
+Three keep a question under their lock, because it is about what the locked operation is doing:
+`vm recover`'s host-key confirmation, `vm rekey --wait-for-share`, and the workload and pane secrets
+of the runtime commands (the `reconcile` commands and `session` and `console` `start`, `restart` and
+`stop`), which hold only their targets. Each prints one line naming what it holds before it asks.
+Access commands (`vm shell`, `vm exec`, `agent shell`, `session attach`, `session logs`,
+`vm port-forward` and the like) take the VM shared only to admit their hold, never for their
+interactive body, so only a VM-wide operation (`vm stop`, `delete`, `rekey`, `recover`, `reinit`)
+refuses them; starting a stopped VM first still needs the VM briefly to itself.
 
 See [Desired runtime state and recovery](../docs/guides/desired-runtime-state.md) for adoption,
 worked recovery and retry, migration, and WSL2 stopped-intent access limits. Migration 39 preserves
@@ -701,26 +752,28 @@ just a vm-site.
 > workflows. Use a site on a different platform that provides true long-lived VMs (e.g. Lima, Azure,
 > Proxmox, etc.) if you need a VM that survives independent of your workstation.
 
-| Command                                             | Description                                                    |
-| --------------------------------------------------- | -------------------------------------------------------------- |
-| `agw vm create <name>`                              | Create a new VM (provision + initialize)                       |
-| `agw vm list`                                       | List configured VMs                                            |
-| `agw vm describe <name>`                            | Show VM details, workspaces, and event log                     |
-| `agw vm verify-connection <name>`                   | Test the canonical admin connection without starting the VM    |
-| `agw vm shell <name> [--workspace <ws>]`            | Admin shell on a VM (optionally rooted in a workspace)         |
-| `agw vm exec <name> [--workspace <ws>] -- <cmd...>` | Run a one-shot command as admin (optionally from a workspace)  |
-| `agw vm start <name>`                               | Record running intent and start or repair the VM               |
-| `agw vm set-desired-state <name> <state>`           | Record running, stopped, or on-demand without runtime work     |
-| `agw vm reconcile [<name>] [--all] [--dry-run]`     | Apply the named VM scope or explicitly selected fleet          |
-| `agw vm stop <name>`                                | Stop a VM and keep it stopped (no auto-start)                  |
-| `agw vm reinit <name>`                              | Re-run initialization on a provisioned VM                      |
-| `agw vm confirm-release <name>`                     | Observe and explicitly record the live Debian release          |
-| `agw vm delete <name>`                              | Delete a VM (with confirmation)                                |
-| `agw vm backup <name>`                              | Back up a VM: metadata, agents, workspaces, and files          |
-| `agw vm rekey <name>`                               | Assign a new Tailscale auth key to a VM (logout + rejoin)      |
-| `agw vm port-forward <name> <ports...>`             | Forward local port(s) to a VM (like kubectl port-forward)      |
-| `agw vm logs <name>`                                | Show SSH logs for a VM                                         |
-| `agw vm import-host-keys (--all \| <name>...)`      | Import VM host keys from `known_hosts` into the host-key store |
+| Command                                                              | Description                                                    |
+| -------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `agw vm create <name>`                                               | Create a new VM (provision + initialize)                       |
+| `agw vm list`                                                        | List configured VMs                                            |
+| `agw vm describe <name>`                                             | Show VM details, workspaces, and event log                     |
+| `agw vm verify-connection <name>`                                    | Test the canonical admin connection without starting the VM    |
+| `agw vm shell <name> [--workspace <ws>]`                             | Admin shell on a VM (optionally rooted in a workspace)         |
+| `agw vm shell <name> --platform`                                     | A shell through the platform's own channel, without Tailscale  |
+| `agw vm exec <name> [--workspace <ws>] -- <cmd...>`                  | Run a one-shot command as admin (optionally from a workspace)  |
+| `agw vm start <name>`                                                | Record running intent, start the VM, and wait for it to answer |
+| `agw vm set-desired-state <name> <state>`                            | Record running, stopped, or on-demand without runtime work     |
+| `agw vm reconcile [<name>] [--all] [--dry-run]`                      | Apply the named VM scope or explicitly selected fleet          |
+| `agw vm stop <name>`                                                 | Stop a VM and keep it stopped (no auto-start)                  |
+| `agw vm reinit <name> [--admin-template <tmpl>] [--admin-spec JSON]` | Re-run initialization on a provisioned VM                      |
+| `agw vm confirm-release <name>`                                      | Observe and explicitly record the live Debian release          |
+| `agw vm delete <name>`                                               | Delete a VM (with confirmation)                                |
+| `agw vm backup <name>`                                               | Back up a VM: metadata, agents, workspaces, and files          |
+| `agw vm rekey <name>`                                                | Assign a new Tailscale auth key to a VM (logout + rejoin)      |
+| `agw vm recover <name>`                                              | Repair a VM's SSH access, python3 and Tailscale node           |
+| `agw vm port-forward <name> <ports...>`                              | Forward local port(s) to a VM (like kubectl port-forward)      |
+| `agw vm logs <name> [--all]`                                         | Show a VM's latest operation log, or every one with `--all`    |
+| `agw vm import-host-keys (--all \| <name>...)`                       | Import VM host keys from `known_hosts` into the host-key store |
 
 `vm rekey <name>` resolves the template's auth-key secret by default. Use `--secret <name>` to
 select another declared secret for this operation, or `--prompt` to enter the replacement key
@@ -736,29 +789,61 @@ running; `vm stop` records stopped. Use the pure setter to select another target
 operation. Describe and `list --status` show target and observation independently: an off VM shows
 `manual` for stopped intent, `idle` for on-demand, and no disposition for running intent.
 
+`vm start`, and the automatic start, start the VM and wait up to about four minutes for it to answer
+over SSH at its tailnet address. A VM that does not answer fails with a hint to run
+`agw vm recover <name>`; the VM is left running. Neither rejoins Tailscale, so a VM whose node was
+removed in the admin console, or whose ephemeral key's node expired while it was offline, fails this
+way, and `agw vm recover` rejoins it. `vm start` refuses a VM with no recorded host key before it
+starts it, naming recover, which starts a stopped VM and records the keys.
+
 Plain `vm list` is a local inventory read. Add `--status` to query each selected VM platform for
 current power state; this never starts a VM. The human table adds `STATUS` only for that request,
 and the command reports progress before provider work. `--status` cannot be combined with
 `--names-only`.
 
-`vm create <name>` takes the VM name as a required positional. Optional flags: `--template` (a
-declared vm-template), `--admin-template` (a declared admin-template; defaults to the reserved
-`default` admin-template, which always exists), `--spec` (an inline final VM layer), `--admin-spec`
-(an inline final admin layer), and `--site` (a declared vm-site; falls back to `defaults.site`, else
-the one ENABLED site is inferred when there is exactly one, several prompt interactively, and
-non-interactive runs error naming the options). The selected admin-template is stored on the VM row
-(NULL = `default`) and drives its admin user on every later `vm reinit`, `vm shell`, and admin-mode
-session. An unknown `--admin-template` name fails before any provisioning or DB work. Hardware
-(`cpus`, `memory`, `disk`, `swap`) starts with the vm-template and the admin username comes from the
-admin-template. `--spec` may supply a typed final VM layer for hardware or other VM-template fields,
-while `--admin-spec` may supply a typed final admin layer. The removed individual override flags do
-not return. On Azure, `cpus` + `memory` select the smallest fitting VM size from the site's catalog
-(built-in B-series, or the site's `vm_sizes` platform key); an off-ratio request rounds up and
-warns. These are immutable provisioning parameters stored in the database. All initialization
-follows the effective VM and admin declarations, with config and registry resources backing
-referenced packages, credentials, secrets, and install commands. Both final layers are stored in one
-desired VM record and reapplied by `vm reinit`. Templates carry no `site`: placement is per-host, so
-it never travels inside a shared template.
+`vm create <name>` takes the VM name as a required positional. The name becomes the VM's hostname
+(`{slug}-{name}`, below), so unlike other resource names it cannot hold an underscore, which no DNS
+hostname allows. Optional flags: `--template` (a declared vm-template), `--admin-template` (a
+declared admin-template; defaults to the reserved `default` admin-template, which always exists),
+`--spec` (an inline final VM layer), `--admin-spec` (an inline final admin layer), and `--site` (a
+declared vm-site; falls back to `defaults.site`, else the one ENABLED site is inferred when there is
+exactly one, several prompt interactively, and non-interactive runs error naming the options). The
+selected admin-template is stored on the VM row (NULL = `default`) and drives its admin user on
+every later `vm reinit`, `vm shell`, and admin-mode session. An unknown `--admin-template` name
+fails before the VM row is created or anything is provisioned. Hardware (`cpus`, `memory`, `disk`,
+`swap`) starts with the vm-template and the admin username comes from the admin-template. `--spec`
+may supply a typed final VM layer for hardware or other VM-template fields, while `--admin-spec` may
+supply a typed final admin layer. The removed individual override flags do not return. On Azure,
+`cpus` + `memory` select the smallest fitting VM size from the site's catalog (built-in B-series, or
+the site's `vm_sizes` platform key); an off-ratio request rounds up and warns. These are immutable
+provisioning parameters stored in the database. All initialization follows the effective VM and
+admin declarations, with config and registry resources backing referenced packages, credentials,
+secrets, and install commands. Both final layers are stored in one desired VM record and reapplied
+by `vm reinit`. Templates carry no `site`: placement is per-host, so it never travels inside a
+shared template.
+
+During provisioning, the platform joins the VM to the tailnet once, through its own channel, and
+then reads the VM's Tailscale address. If the address cannot be read, create logs the node out of
+the tailnet and fails, removing the partial VM; the error says whether the logout worked, and names
+the node for removal in the Tailscale admin console when it did not. The join has spent the auth key
+by then, so before running create again, replace a single-use key with a fresh one; a reusable key
+works as is. When create cannot remove the partial VM it made (on AWS, Proxmox, Lima or WSL2), it
+names what may remain and keeps the VM in a failed state, so `agw vm delete <name>` can retry the
+removal.
+
+Agentworks then reaches the VM over SSH at that address. Its first connection records the VM's host
+key, and the VM contract's base checks follow on verified connections: the Debian release first,
+then systemd, passwordless `sudo` for the admin, and the base tools Agentworks runs (`install`,
+`flock`, `setsid`, `tar`). The VM's provisioning is complete only once they pass. If any of this
+fails, the VM is kept in a failed state; if create is interrupted first (Ctrl-C, on macOS and Linux
+`SIGTERM` or `SIGHUP`, or on Windows Ctrl-Break), it is kept with its provisioning incomplete.
+Either way its temporary provisioning access is closed, and `vm start`, `vm stop`, `vm rekey`,
+`vm recover`, `vm reinit`, `vm exec`, `vm shell` (with `--platform` too), `vm port-forward`,
+`vm backup` and `vm confirm-release` refuse it, as they do a VM a killed create left in progress;
+`vm describe`, `vm list` and `vm verify-connection` still run. `agw vm delete <name>` removes it. A
+create killed before its platform finished (`SIGKILL`, or any kill on Windows) leaves a row that
+records nothing addressing the backend, so `vm delete` refuses it; `vm delete --force` then removes
+the row and its host-key record, as it does for any VM whose backend cannot be deleted.
 
 The first interactive `vm create` asks once for an optional **system slug** (3-20 chars, lowercase
 alphanumeric plus dash, no leading/trailing dash): a short identifier for this Agentworks
@@ -769,44 +854,129 @@ ask again. Non-interactive runs never prompt (a later interactive create still a
 
 `vm reinit` re-runs the initialization phase using the current config without reprovisioning the VM.
 Changes to config (new packages, different install commands, etc.) are picked up automatically. It
-consumes both stored VM and admin instance specs but cannot change or clear either one. It warns,
-without failing, when `/etc/environment`, `/etc/security/pam_env.conf` or the admin's
-`~/.pam_environment` (only where sshd reads it, as on Debian 12) holds settings, because Agentworks
-does not apply pam_env settings to the commands it runs.
+consumes both stored VM and admin instance specs. `--admin-template <tmpl>` re-points the admin user
+to a different declared admin-template (an unknown name fails before anything is stored), and
+`--admin-spec JSON` replaces the stored admin layer or, as `'{}'` or `''`, clears it; see
+[Instance specs](#instance-specs). Without them both are retained, and the stored VM layer is always
+kept.
+
+Reinit starts with the VM contract's base checks, before it changes anything. A live Debian release
+that differs from the recorded one refuses first, naming `vm confirm-release`. A VM without systemd,
+without passwordless `sudo` for the admin, or missing a base tool fails the contract: initialization
+cannot repair it, so the error lists every failure and names recreation. Two findings only warn:
+pam_env settings in `/etc/environment`, `/etc/security/pam_env.conf` or the admin's
+`~/.pam_environment` (only where sshd reads it, as on Debian 12), because Agentworks does not apply
+pam_env settings to the commands it runs; and an admin or agent account whose login shell is not
+`sh`, `dash`, `bash` or `zsh`, naming `agw vm reinit <vm>` for the admin and
+`agw agent reinit <agent>` for an agent. The checks run through Agentworks' SSH path, so a VM
+without `python3` cannot be reinitialized until `agw vm recover <name>` installs it.
 
 VMs created before SSH lifecycle-evidence tracking have no synthesized identity evidence. Ordinary
-canonical SSH commands refuse that unknown state until one successful `agw vm reinit <name>` proves
-and records the configured identity. After upgrading Agentworks, run that reinit while the installed
-key still works. If it no longer works, try `agw vm shell <name> --platform` where supported,
-restore the configured public key, and rerun reinit. A platform-native transport can itself depend
-on the configured key, so use provider-native recovery tooling or recreate the VM if it cannot
-connect.
+canonical SSH commands refuse that unknown state until one successful `agw vm reinit <name>` or
+`agw vm recover <name>` proves and records the configured identity. After upgrading Agentworks, run
+that reinit while the installed key still works. If it no longer works, or you changed
+`operator.ssh_private_key` so that the VM's recorded identity no longer matches,
+`agw vm recover <name>` restores the configured public key through the platform's own channel and
+records it as the VM's identity once the VM answers over SSH with it. Recover rewrites only the
+admin's `authorized_keys`: the VM's agent accounts keep the previous key until
+`agw agent reinit <agent>` runs for each, and recover names them when the VM has any. On a cloud
+that channel is SSH with the same key, so use the provider's console or recreate the VM when the VM
+refuses it.
 
-`vm confirm-release` reads `/etc/os-release` through the named VM's canonical live transport and
-shows the recorded and live Debian releases. A changed or previously unknown value requires a
-default-negative confirmation unless `--yes`/`-y` is supplied. On consent, Agentworks atomically
+`vm confirm-release` reads `/etc/os-release` over SSH at the VM's tailnet address, through the same
+path as `vm exec` (so the VM needs `python3`), and shows the recorded and live Debian releases. It
+runs only that read, not the rest of the VM contract. A changed or previously unknown value requires
+a default-negative confirmation unless `--yes`/`-y` is supplied. On consent, Agentworks atomically
 records the recognized live release and marks initialization pending. The command does not run
 `vm reinit`; run that separately to converge release-aware resources. A matching observation only
 refreshes its timestamp and leaves initialization state unchanged. See
 [Upgrading a Debian VM](../docs/guides/debian-vm-upgrades.md) for the operator-led upgrade and
 provider-recovery boundary.
 
+`vm recover` repairs what a start cannot, through the platform's own channel (`limactl shell`,
+`wsl.exe`, the Proxmox guest agent, or SSH to a cloud VM's public address), which works without the
+VM's Tailscale. It refuses a VM whose provisioning did not complete (delete and recreate it) and a
+VM whose power state the platform could not report. A stopped VM is started first, with no wait for
+SSH, and recover says so; like `vm start`, that clears a manual stop. The Tailscale auth key
+resolves up front, with the site's secrets. In one run it:
+
+1. Reads the VM's host keys through that channel when no record exists, shows each key's fingerprint
+   to compare with the VM's console, and records them only once you confirm. Without a terminal to
+   confirm on, recover refuses such a VM before resolving anything; import its keys from a verified
+   file with `agw vm import-host-keys <name> --known-hosts FILE` instead.
+2. Runs one repair script as root, in this order: it rewrites the admin's `authorized_keys` as
+   `vm reinit` does, with your SSH public key and `operator.extra_ssh_public_keys`, so a key they no
+   longer list (one you replaced, say) stops working; checks the SSH server's configuration (a
+   failed check stops the repair), then unmasks and enables it, clears a failed state left by a
+   crash loop, and restarts it, which ends no open session, so a stopped or masked server is
+   repaired even where the channel goes through it, as Lima's persistent connection can; installs
+   `python3` when it is missing or lacks its standard library; starts `tailscaled` if it is not
+   running and waits up to about 30 seconds for its state to settle; and rejoins Tailscale only when
+   the node needs a login. A missing Tailscale is reported, not installed.
+3. Reads the VM's tailnet address and records it, then rebuilds the SSH config, whose aliases name
+   that address and your configured key. After a rejoin, an address that cannot be read logs the
+   node out again, as create does.
+4. Waits once for the VM to answer over SSH.
+5. Records the configured SSH identity as the VM's, since the VM has just accepted it. A key file
+   replaced while recover ran is not recorded, and recover fails asking for a rerun.
+
+When the VM has agents, recover's output names them: their accounts' `authorized_keys` are not
+repaired, so after a change to `operator.ssh_private_key` they accept only the previous key until
+`agw agent reinit <agent>` runs for each.
+
+A failed step stops there and names the script; its output, such as the reason a configuration test
+failed, is in the operation log (`agw vm logs <name>`). A script that ran and failed went through a
+channel that works, so the hint names `agw vm shell --platform <name>`, which uses the same channel,
+for fixing it by hand (Proxmox has no native shell, so its hint names the web UI's console). On
+Lima, Remote Lima and the clouds the channel itself goes through the VM's SSH server, so when the
+outcome is unknown there, a broken server needs a way in that does not use it (a cloud provider's
+serial console) or recreation.
+
+`vm rekey` restarts `tailscaled`, logs the node out, joins with the new key and restarts it again,
+in one script through the platform's own channel, then reads and records the new address and waits
+for the VM to answer there. If the new address cannot be read, the node is logged out and the error
+names `agw vm recover`, which rejoins it. When the platform's channel cannot reach the VM at all
+(after its own wait of about two minutes), rekey stops at that first call and does not try a logout;
+the error says what gets the VM answering again (on a cloud, a restart with `agw vm stop` and
+`agw vm start`, or the provider's serial console) and to run the rekey again after that. A rekeyed
+VM that does not answer at its new address fails naming `agw vm recover`, as `vm start` does; the
+new address is recorded either way.
+
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
-message shows what will be deleted. Pass `--yes` to skip the prompt. If backend binding fails, the
-command warns and removes local state without attempting remote deletion. A bound platform's delete
-exception aborts local removal. Check the provider's cleanup result; local removal alone does not
-prove the remote VM is gone. Whole-VM deletion does not first stop individual workloads or log out
-of Tailscale, so an external tailnet entry can remain for separate removal in the Tailscale admin
-console.
+message shows what will be deleted. Pass `--yes` to skip the prompt.
+
+Without `--force`, delete removes the VM's row and its host-key record only once its backend VM is
+deleted, since a backend that may still run needs the row to find it. A VM whose site cannot be
+bound (an unset token, a removed site or plugin), or whose backend delete fails (a locked Proxmox
+VM, an unreachable Lima host, a provider refusal), is kept, and the error names the backend
+identifiers the row holds: its hostname and platform metadata, such as a Proxmox VM ID, a cloud
+instance ID or a Lima instance name. Fix the cause and run `vm delete` again, or remove the backend
+yourself and run `vm delete --force`. `--force` deletes the VM as far as it can, also deleting its
+children, and removes the row and the host-key record whatever kept the backend delete from
+completing; it then warns with those identifiers and reports that the backend was not deleted. An
+operator abort keeps the row either way.
+
+Once the site binds, delete logs the VM's node out of the tailnet through the platform's own
+channel, then deletes the backend VM; it does not stop individual workloads first, since deleting
+the VM ends them. The logout is best effort: when it does not run or fails, delete goes on and, once
+the row is gone, names the node to remove in the Tailscale admin console. A VM that is stopped or
+deallocated is not logged out, since nothing reaches it (a stopped WSL2 distro is usually booted by
+the hold delete keeps on it, and is then logged out, unless the VM's intent is stopped, which admits
+no hold), and neither is a cloud VM whose host key was never recorded, since nothing could verify
+the VM that answered. When the node was logged out before a backend delete failed, the error says
+so, and `agw vm rekey <name>` puts the VM back on Tailscale if you would rather keep it.
 
 `vm backup` exports the VM row and exact owner tree of agents, workspaces, sessions, events, grants,
 desired instance specs, and workspace files. It does not create or copy a provider VM snapshot,
-disk, export, or other recovery artifact. On POSIX, its local timestamp directory is created with
-mode 0700 and its JSON files with mode 0600. Native Windows refuses backups containing instance
-specs until private access-control export is supported. Instance specs can contain plaintext
-environment values, so keep the configured backup path on a trusted local filesystem and protect any
-copies of the archive with equivalent access controls. Current archives use manifest version 5;
-their VM and session rows include the nullable latest-start observations.
+disk, export, or other recovery artifact. The workspace archive is built on the VM in a root-only
+directory under `/var/lib/agentworks/detached`, which the backup removes when it ends; it keeps
+running across a dropped connection, and the backup waits for it. On POSIX, the backup's local
+timestamp directory is created with mode 0700 and its JSON files with mode 0600. Native Windows
+refuses backups containing instance specs until private access-control export is supported. Instance
+specs can contain plaintext environment values, so keep the configured backup path on a trusted
+local filesystem and protect any copies of the archive with equivalent access controls. Current
+archives use manifest version 5; their VM and session rows include the nullable latest-start
+observations.
 
 `agw vm shell` is the Agentworks-wrapped entry point; for raw SSH (VS Code Remote-SSH, `scp`, etc.),
 use the `awvm--<vm>` alias documented under [Direct SSH aliases](#direct-ssh-aliases).
@@ -817,52 +987,78 @@ directory on this VM. The workspace's template env joins the env chain (between 
 into the workspace; the exec variant runs the command from the workspace directory. A workspace that
 lives on a different VM is rejected with a `ValidationError` before any SSH work.
 
-`vm shell`, `vm exec`, `vm verify-connection`, `vm port-forward`, `agent shell` and `agent exec`
-connect with the OpenSSH client on the workstation, version 8.5 or newer (`vm shell --platform` uses
-the platform's own path instead, and needs neither the client nor `python3`). Agentworks uses the
-first `ssh` on `PATH`; on Windows it uses only the native Win32-OpenSSH under `System32\OpenSSH` or
-`Program Files\OpenSSH`, never the `ssh` bundled with Git for Windows. `agw doctor` shows which
-client was resolved, and an unsupported one is refused before anything else runs. These commands run
-`ssh -F none` in batch mode, so `~/.ssh/config` does not apply and an encrypted private key must be
-loaded in the SSH agent. The VM needs `python3`; a VM without it is reported as unable to run
-Agentworks requests, and `agw vm reinit <name>` installs it. A command that is not found exits 127,
-one that cannot run exits 126, and a missing workspace directory exits 125.
+Every command that reaches a VM over SSH (the `vm`, `agent`, `workspace`, `session` and `console`
+commands, create's checks of a new VM, initialization, the waits of `vm start`, the automatic start,
+`vm rekey` and `vm recover`, and `vm describe`'s live resources) connects with the OpenSSH client on
+the workstation, version 8.5 or newer (`vm shell --platform` uses the platform's own path instead
+and needs no `python3`; Remote Lima and the clouds need the client, and check it only once they
+connect, a cloud inside its temporary network route). Agentworks uses the first `ssh` on `PATH`; on
+Windows it uses only the native Win32-OpenSSH under `System32\OpenSSH` or `Program Files\OpenSSH`,
+never the `ssh` bundled with Git for Windows. `agw doctor` shows which client was resolved.
+`vm create`, `vm start`, `vm rekey`, `vm recover`, `vm reinit`, `vm confirm-release`,
+`vm verify-connection`, `vm backup`, `vm exec`, `vm shell` (but not `vm shell --platform`),
+`vm port-forward`, `agent shell` and `agent exec` refuse an unsupported client before anything else
+runs; `vm describe` warns and leaves its live resources out instead. Session status reads
+(`session list --status`, `session describe`) warn and report that VM's sessions as unknown. Every
+other command that reaches a VM, and the automatic start, fails at its first request to the VM,
+after any VM start and secret prompt. These commands run `ssh -F none` in batch mode, so
+`~/.ssh/config` does not apply and an encrypted private key must be loaded in the SSH agent. The VM
+needs `python3`; a VM without it is reported as unable to run Agentworks requests, and
+`agw vm recover <name>` installs it. A command that is not found exits 127, one that cannot run
+exits 126, and a missing workspace directory exits 125.
 
-`vm port-forward` runs until interrupted and exits 0 when stopped with Ctrl-C or `SIGTERM`. It exits
-non-zero when a forward cannot be set up, such as a busy local port.
+`vm port-forward` runs until interrupted and exits 0 when stopped with Ctrl-C, on macOS and Linux
+also with `SIGTERM` or `SIGHUP` (a closed terminal), and on Windows also with Ctrl-Break; started
+under `nohup`, it keeps running after its terminal closes. It exits non-zero when a forward cannot
+be set up, such as a busy local port.
 
 In both exec commands the `--` separator is only required when the remote command's first token
 starts with `-` (it stops Agentworks from reading the token as its own option); without it, a
 dash-led first token is rejected with a hint naming the recoveries. Bare commands need no `--`.
 
-Combining `--workspace` with `--platform` works (the shell still `cd`s into the workspace) but the
-workspace's template env and the `AGENTWORKS_WORKSPACE` identity vars are not delivered: the
-platform-native transports (`limactl shell`, `wsl.exe`) drop the `env=` kwarg by design. Treat
-`--platform` as a transport-repair escape hatch, not a routine combination.
+`agw vm shell --platform` opens a shell through the platform's own channel instead of Tailscale:
+`limactl shell` for Lima and Remote Lima (as Lima's own guest user), `wsl.exe` for WSL2, and SSH to
+the VM's public address for AWS, Azure and GCP. Use it when Tailscale itself is what you need to
+reach the VM to fix (the issue #117 latched DNS state is the canonical case: its heal restarts
+`tailscaled`, which would end a shell over the tailnet mid-sequence); `agw vm recover <name>`
+repairs the common cases without a shell. The shell gets the account's own login environment: no
+environment from the VM template or the admin settings, and no secret, is resolved for it. It takes
+no `--workspace`; combining the two is refused, so `cd` into the workspace directory inside the
+shell instead. A platform without a native shell is refused before anything is resolved: Proxmox's
+QEMU Guest Agent runs commands but provides no terminal, so use the Proxmox web UI's serial console
+(`VM > Console` in the Proxmox VE web UI) there.
 
-`agw vm shell --platform` opens the same shell over the platform-native transport (`limactl shell`
-for Lima, `wsl.exe` for WSL2, SSH via the VM's public IP for Azure) instead of Tailscale. Useful
-when Tailscale itself is the thing you need to reach the VM to fix (the issue #117 latched DNS state
-is the canonical case: its heal involves restarting tailscaled, which would terminate a
-Tailscale-SSH session mid-sequence). On Azure, the VM's firewall denies all inbound traffic at
-baseline; for the duration of the session an ephemeral SSH allow rule scoped to your detected public
-IP is created (one per session, so concurrent sessions never tear down each other's access), and
-removed again on exit (the public IP itself is permanent). If your SSH traffic egresses through a
-different address than the detection sees (VPN split tunnel, proxy, CGNAT), set `ssh_allow_cidrs` in
-the config's `[operator]` section to a list of IPv4 addresses and/or CIDRs to allow additionally; if
-detection fails entirely, those entries are used alone. Proxmox QGA supplies native non-interactive
-execution, but it does not provide the interactive terminal required by this flag. Use the Proxmox
-web UI's serial console (`VM > Console` in the Proxmox VE web UI) as the equivalent escape hatch.
+On a cloud VM the shell connects as every VM connection does (`ssh -F none`, your configured key,
+the VM's recorded host key), so it refuses a VM with no recorded host key before opening anything,
+and an encrypted key must be loaded in the SSH agent. Before the shell it checks that the VM answers
+by running `true` through `sudo -n`, so an admin without passwordless sudo is reported as such
+rather than as a VM that does not answer. The VM's firewall denies all inbound traffic at baseline;
+for the duration of the session a temporary SSH allow rule scoped to your detected public IP is
+created (one per session, so concurrent sessions never tear down each other's access) and removed
+again on exit, including when the session is ended by `SIGTERM` or a closed terminal on macOS and
+Linux, or by Ctrl-Break on Windows. The same holds for the routes `vm create`, `vm recover`,
+`vm rekey` and `vm delete` open on a cloud VM. On Windows, killing `agw` runs no cleanup, and
+closing the console window may start it, but Windows ends the process within seconds, so it cannot
+be relied on to finish. Either can leave the rule in place until you delete it from the VM's
+firewall in the provider's console, so end the session by exiting the shell. A VM whose address
+refuses the connection has no SSH server listening; that error names a restart (`agw vm stop`, then
+`agw vm start`) or the provider's serial console. If your SSH traffic egresses through a different
+address than the detection sees (VPN split tunnel, proxy, CGNAT), set `ssh_allow_cidrs` in the
+config's `[operator]` section to a list of IPv4 addresses and/or CIDRs to allow additionally; if
+detection fails entirely, those entries are used alone. A shell that ends with status 255 gets a
+notice that the connection may have dropped.
 
 #### Host keys
 
 Agentworks verifies every connection to a VM against a per-VM host-key store, never against your
 `~/.ssh/known_hosts`. The store is one file per VM under `~/.config/agentworks/known_hosts/`, keyed
-by VM name, so a VM keeps its trust across tailnet address changes. `vm create` records the key on
-its first connection and nowhere else; `vm delete` removes the file. A command that reaches a VM
-over SSH refuses a VM with no recorded key, with a hint naming the import, rather than trusting it
-on first use; describe and listing commands warn per VM and carry on. `vm delete` works without a
-record.
+by VM name, so a VM keeps its trust across tailnet address changes. `vm create` records a new VM's
+key on its first connection, writing it to the store only; an existing VM's key enters the store
+only through `vm import-host-keys` or `vm recover`. `vm delete` removes the file, and so does a
+`vm create` that fails and removes the VM's row. A command that reaches a VM over SSH refuses a VM
+with no recorded key, with a hint naming the import, rather than trusting it on first use; describe
+and listing commands warn per VM and carry on. `vm delete` still works without a record, but on a
+cloud VM it cannot then log the node out of Tailscale.
 
 `agw vm import-host-keys (--all | <name>...) [--known-hosts <path>]` copies keys you already trust
 into the store. It asks OpenSSH's own `ssh-keygen -F` which keys `~/.ssh/known_hosts` (or the file
@@ -875,12 +1071,22 @@ already has a record is never changed; the report says `already current` or
 for that VM (`trust marker present`).
 
 Each VM gets one report line: `imported (N keys)`, `already current`, `no matching entry`,
-`trust marker present`, `conflicts with the stored key`, or `no tailnet address`. The command exits
-non-zero while any selected VM ends without a record, with `--all` as well.
+`trust marker present`, `conflicts with the stored key`, `no tailnet address`,
+`malformed host key, nothing recorded`, or `busy` with the refusal naming what holds the VM. Each VM
+is imported under its exclusive lock, so a VM another command holds is reported busy and left as it
+was while the others carry on; run the import again for it once that command finishes. The command
+exits non-zero while any selected VM ends without a record, with `--all` as well. Every run then
+rewrites the managed SSH config entries, whatever it imported.
 
 For a VM with no matching entry, verify its host key fingerprints against its console or provider,
 gather the keys with `ssh-keyscan` into a file, and pass that file with `--known-hosts`. The scanned
 file is trusted as given, so check the fingerprints first.
+
+A VM that presents a key other than its recorded one fails with `host key verification failed`, and
+neither the import nor `vm recover` replaces an existing record. If the VM was rebuilt or its keys
+were regenerated, verify the new key through the platform console or provider, remove the VM's file
+under `~/.config/agentworks/known_hosts/`, and import a verified file with
+`agw vm import-host-keys <name> --known-hosts FILE`. If you did not expect a change, do not connect.
 
 ### Workspaces
 
@@ -897,17 +1103,30 @@ Manage workspaces on VMs.
 | `agw workspace delete <name>`        | Delete a workspace                  |
 
 `workspace create <name>` takes the workspace name as a required positional. Optional flags: `--vm`,
-`--template`, `--spec`, and `--open-vscode`.
+`--template`, `--spec`, and `--open-vscode`. `--open-vscode` opens the new workspace's VS Code
+workspace file with VS Code's `code` command; on Windows `agw` does not start VS Code and instead
+names the file to open.
 
 `workspace copy <source> <name>` copies a workspace to a new VM workspace. Accepts `--vm`. Source
-and destination can be the same VM (a clone) or different VMs.
+and destination can be the same VM (a clone) or different VMs. The tree travels through the
+workstation as a compressed tar stream that is never unpacked there, so modes and links survive any
+workstation, and nothing is staged on either VM. The destination extracts it as root without the
+source's owners and then gives it to the admin and the workspace group; an extraction that fails or
+is interrupted leaves the partial tree in the new directory and no workspace row, so remove the
+directory before retrying.
+
+`workspace rehome <name>` moves the workspace to `--target`, an absolute path on the VM (a trailing
+`/` is dropped), or to the configured workspace directory without it.
 
 `workspace list` accepts `--vm` to narrow the result set to one VM's workspaces. An unknown name in
 the filter is an error, not an empty result.
 
 `workspace delete` requires `--force` if the workspace has sessions. Running sessions are killed
 during deletion. Its confirmation warns that workspace files, uncommitted changes, stashes and
-commits not pushed elsewhere will be lost. Pass `--yes` to skip the confirmation prompt.
+commits not pushed elsewhere will be lost. Pass `--yes` to skip the confirmation prompt. When the
+workspace's directory or its Linux group cannot be removed from the VM (a group already gone counts
+as removed), the delete fails with the workspace still recorded, so rerunning `workspace delete`
+retries the removal; `agw vm logs <vm>` has the failed command's output.
 
 There is deliberately no `workspace shell`: a shell rooted in a workspace is always _somebody's_
 shell. Use `agw vm shell <vm> --workspace <ws>` for an admin shell or
@@ -956,8 +1175,20 @@ exec variant runs the command from the workspace directory. A workspace on a dif
 rejected with a `ValidationError`; a workspace the agent lacks access to raises `AuthorizationError`
 with a hint to run `agent grant-workspaces`.
 
+An agent's access to a workspace is a grant in the database plus membership in the workspace's Linux
+group. A command that drops the agent's last grant on a workspace (`agent revoke-workspaces`, or
+`session delete` of the agent's last session there) removes the membership first and drops the grant
+only once that succeeds. When the removal fails, the command fails with the grant (and the session)
+still recorded, and rerunning it retries the removal.
+
 `agent delete` requires `--force` if the agent has running sessions. Pass `--yes` to skip the
-confirmation prompt.
+confirmation prompt. It signals the agent's processes and waits up to 5 seconds for them to end
+before it removes the Linux user and its home with `userdel -r`. A process that is still running, or
+a removal that fails (a `userdel` hook that vetoes it, or a home that cannot be removed), fails the
+delete with the agent still recorded, so rerunning `agent delete` retries the removal; the error
+names the tool, and `agw vm logs <vm>` has its output. An account already gone from the VM counts as
+removed. When its home is still there (an earlier removal that failed on the home), the delete warns
+and names it: an agent of the same name cannot be created until you remove it.
 
 `agw agent shell` / `agw agent exec` are Agentworks-wrapped entry points; for raw SSH access to an
 agent (e.g. from VS Code Remote-SSH or `scp`), use the `awagent--<agent>` alias documented under
@@ -978,15 +1209,40 @@ The agent alias is keyed on the agent's operator-facing name (the same name you 
 prefixes are configurable via `operator.ssh_host_prefix` (default `awvm--`) and
 `operator.ssh_agent_host_prefix` (default `awagent--`).
 
-Entries are rebuilt declaratively from the database on every agent / VM lifecycle operation, so a
-fresh `agw agent create` or `agw vm delete` keeps the file in sync without manual intervention. Run
-`agw config sync-ssh-config` to force a rebuild.
+Entries are rebuilt declaratively from the database by `vm create`, `vm reinit`, `vm recover`,
+`vm rekey`, `vm delete`, `agent create`, `agent reinit`, `agent delete`, `session create` or
+`session delete` when it creates or deletes an agent, and every `vm import-host-keys` run, so those
+commands keep the file in sync without manual intervention. Each entry's `IdentityFile` is
+`operator.ssh_private_key`, so after changing that key, `agw vm recover` or `agw vm reinit` (which
+install the new key on the VM) rebuild the file too. Run `agw config sync-ssh-config` to force a
+rebuild. Rebuilds by commands running at once take turns, each reading the database after the one
+before it wrote. A rebuild that fails, one that waited more than 10 seconds for its turn included,
+only warns once the command's own changes are recorded; `agent create`, `agent reinit`,
+`session create` when it creates an agent, and `config sync-ssh-config` itself fail instead. Either
+way `agw config sync-ssh-config` brings the file up to date.
 
-Entries for a VM that has a host-key record also carry `HostKeyAlias`, `UserKnownHostsFile` (the
-VM's store file) and `StrictHostKeyChecking yes`, plus `UpdateHostKeys no` and `HashKnownHosts no`
-so your own `ssh` neither writes to the store nor hashes it. Entries for a VM without a record are
-unchanged, so your own `ssh` keeps working until you run `agw vm import-host-keys`. See
-[Host keys](#host-keys).
+Every entry also carries `HostKeyAlias`, `StrictHostKeyChecking yes`, `GlobalKnownHostsFile` (the
+VM's store file) and `UserKnownHostsFile` set to the null device, plus `UpdateHostKeys no` and
+`HashKnownHosts no`. Your own `ssh` reads the store and never writes to it, because the store is its
+global known-hosts file and `ssh` writes known hosts only to the user file. With the entries' own
+settings, your own `ssh` therefore trusts exactly the keys Agentworks has recorded. It refuses a VM
+with no record (`Host key verification failed`) until `agw vm import-host-keys NAME` or
+`agw vm recover NAME` records one, and that VM's entries carry a comment naming both. A host-key
+checking setting of your own (`StrictHostKeyChecking accept-new` or `no`, in an earlier `Host *`
+block or on the command line) can let `ssh` connect without verifying, to a VM with no record or,
+under `no`, past a key the store does not hold. Neither that nor an update setting
+(`UpdateHostKeys`) ever records a key in the store. A known-hosts file setting of your own
+(`UserKnownHostsFile` or `GlobalKnownHostsFile`) read before the entry takes precedence over it:
+keys then go into your file rather than nowhere, and later connections trust them, or the store is
+skipped and the VM fails closed. See [Host keys](#host-keys).
+
+The entries name the key and the host-key store by the absolute paths Agentworks itself uses. When
+the store's path cannot be written into an entry, no VM gets entries, with one warning, rather than
+entries that would trust whatever answers; a key path that cannot be written is left out with a
+warning, so your own `ssh` offers its default keys. On Windows, where the `ssh` shipped with Git for
+Windows may read the entries and accepts no form of a path with an apostrophe and no whitespace,
+such a path is refused the same way. The store is under your profile, so a profile named with an
+apostrophe and no whitespace gets no managed entries, with one warning that names the profile.
 
 ### Sessions
 
@@ -1029,13 +1285,18 @@ guest call for it, and still observes structurally complete peers. Named describ
 commands remain strict. Relationship-based filters select only rows reachable through the requested
 existing relationship; unfiltered inventory is the broad recovery view.
 
+Named `session start NAME --spec JSON` and `session restart NAME --spec JSON` replace the complete
+stored instance layer before runtime work. Omit the option to retain the layer, or pass `{}` to
+clear every instance override. This option cannot be combined with `--all`; see
+[Instance specs](#instance-specs) for validation, persistence and field-preservation rules.
+
 `session stop`, `session start`, and `session restart` operate on a single session by default. Pass
 `--all` to batch over matching sessions. Ordinary batch start adopts running intent for every
 accepted match, including already-running no-ops; stopped and domain-safe residual runtimes can be
 started without replacing healthy peers. Batch stop adopts accepted absent no-ops too. Known
 read-only policy refusals leave targets unchanged. Start/restart gathers the complete eligible
 workload-secret union before any selected runtime changes. A required workload secret failure
-prevents the whole deferred batch; earlier infrastructure activation/repair may remain. Stop uses
+prevents the whole deferred batch; earlier infrastructure activation may remain. Stop uses
 non-activating parent observation and does not boot an off VM solely for cleanup. The batch form
 accepts `--vm <vm>`, `--workspace <ws>`, `--agent <agent>`, `--harness-integration <integration>`,
 `--console <console>`, and `--admin` to narrow the set; filters compose with AND and require
@@ -1235,12 +1496,16 @@ name. The user's `~/.tmux.conf` (customizable via dotfiles) is loaded first so t
 keybindings (prefix, detach, copy mode, scroll) work for direct `session attach`. Window/pane
 creation, session management, and the command prompt are selectively unbound.
 
-Agent-mode sessions each get their own tmux socket, so every session runs as its own tmux server
-rather than as a window in a shared one. The sockets are grouped in a per-agent directory whose
-ownership keeps one agent from reaching another's (cross-agent isolation), and giving each session
-its own server means it inherits the environment delivered over its own SSH connection instead of
-leaking env across sessions through a shared server. The agent's shell attaches directly to the tmux
-pane PTY, and each socket path is persisted in the database.
+Every session runs as its own tmux server, on a socket of its own, rather than as a window in a
+shared one. An agent session's socket is in that agent's directory under
+`/run/agentworks/agent-tmux-sockets`, which only the agent and root can enter, so one agent cannot
+reach another's servers; its server runs as the agent, with the agent's shells directly on the
+panes' terminals. An admin session's socket is in the VM admin's directory under
+`/run/agentworks/admin-tmux-sockets`. A session's environment, secrets included, travels in its
+launch request, and its server takes it as the global environment every pane inherits, so one
+session's environment never leaks into another's. Each socket path is persisted in the database;
+[Session status internals](../docs/guides/session-status.md) says which account each tmux client
+Agentworks starts runs as.
 
 #### Named Console
 
@@ -1262,15 +1527,6 @@ Membership and per-session shell layout are stored in the database; see
 is the VM-boot behavior: the mutation commands (`add-sessions`, `remove-sessions`,
 `reorder-sessions`, `add-shell`) never auto-boot the VM, whereas the explicit attach/repair commands
 (`attach`, `restore-session`) do start a stopped VM, since their job is to bring live state up.
-
-#### Workspace tmuxinator Config
-
-Workspaces with tmuxinator enabled in their template (the default) carry a tmuxinator config
-(`.tmuxinator.yml` in the workspace root, symlinked as `~/.config/tmuxinator/ws-<name>-console.yml`)
-describing a `ws-<name>-console` session: an admin-shell window plus one window per session. It is
-regenerated whenever sessions change. The `agw workspace console` command that attached to it was
-removed (superseded by named consoles); the config remains usable directly on the VM via
-`tmuxinator start ws-<name>-console` (e.g. inside VS Code's integrated terminal).
 
 #### Shells
 
@@ -1298,10 +1554,11 @@ via `--workspace <ws>`). Use these when you just need a terminal without the con
   have recovered, such as a slow Wi-Fi handoff or a tunnel renegotiation. Nothing on the VM is
   affected either way, so reattaching picks the console back up where you left it. A tab killed
   outright, before the command can return, runs no cleanup at all. The next attach sanitizes on the
-  way in, which clears the leftover emulator modes (the mouse codes, the alternate screen), but it
-  cannot recover a lost line discipline: there is no record of what echo and line-editing looked
-  like before the attach that died, so a tab left not echoing stays that way. Open a fresh tab for
-  that case.
+  way in, which clears the leftover emulator modes (the mouse codes, the alternate screen). On a tab
+  not left on the alternate screen it leaves your cursor where it is, so output continues below your
+  scrollback rather than over it. It cannot recover a lost line discipline: there is no record of
+  what echo and line-editing looked like before the attach that died, so a tab left not echoing
+  stays that way. Open a fresh tab for that case.
 - **A dropped connection says so.** When ssh exits 255 (its transport-failure code, as opposed to
   the remote command simply exiting non-zero) you get a one-line notice that the connection dropped
   and the terminal was restored. Without it the failure is silent: ssh writes its own diagnostic
@@ -1336,9 +1593,9 @@ spec:
 strings support context substitution such as `${agw:session_name}`, `${agw:workspace_name}`, and
 `${agw:user_home_dir}`. The namespaced syntax keeps shell variables and Go templates available to
 their own consumers. For existing Shell configurations, `{{session_name}}` and `{{workspace_name}}`
-remain accepted in `command` and `resume_command` throughout CLI 1.x, with removal planned for
-2.0.0. They also remain accepted in winning session-scope plaintext env values for every
-integration. Replace them with `${agw:session_name}` and `${agw:workspace_name}`. Affected
+remain accepted in `command` and `resume_command` through CLI 0.20.x and 0.21.x, with removal
+planned for 0.22.0. They also remain accepted in winning session-scope plaintext env values for
+every integration. Replace them with `${agw:session_name}` and `${agw:workspace_name}`. Affected
 operations emit one suppressible deprecation notice; `agw doctor` also identifies affected effective
 templates and stored session overrides. Other brace text remains literal. The executables an
 integration requires are checked on the session's launch target before state mutation, so a missing
@@ -1350,18 +1607,24 @@ vocabulary, literal escaping, env precedence, and command quoting rules.
 Those config keys live only inside the `harness_integration` table; spelling any of them at the
 `spec` top level is a load error that points you at the nested shape.
 
-The `claude-code` integration runs Claude Code as the session. Session creation and `--force-new`
-start a new Claude conversation; ordinary `session start` and `session restart` continue the same
-conversation when its transcript still exists on disk (launching fresh when Claude never wrote one).
-It ships as the opt-in `claude` system plugin (see [System Plugins](README.md#system-plugins)),
-disabled by default: a session-template naming it still lists ready, but creating a session on it is
-refused with an "enable plugin `claude`" hint until you add `claude` to `[plugins].system`. (The
-built-in `shell` integration stays the default and needs no opt-in.) Once enabled, it needs only
-that `claude` is installed on the launch target, and announces the chosen action (resume vs new
-session) in the pane, so the decision is never silent. Its config is all optional and documented by
-`agw resource explain harness-integration/claude-code`. The fields that forward a value to `claude`
-are not validated here, because the choice sets are Claude's and they move between its releases; and
-each `extra_args` element is one argv token (shell-quoted, never re-split).
+The `claude-code` integration runs Claude Code as the session. Creation starts a new conversation by
+default, and `--force-new` explicitly requests a new one. Ordinary start/restart resume the stored
+transcript when present, or ordinarily launch fresh when absent. Explicit continuation or parked-job
+evidence naming another UUID refuses launch and supplies recovery settings; missing transcripts
+after a prior start warn. The instance-only `force_uuid` setting adopts an exact existing transcript
+or verifiable live background conversation, including on creation, and suppresses detection while
+set. It conflicts with `--force-new`. Use named start/restart `--spec` to set or remove it,
+preserving any other instance fields; see the
+[Claude recovery guide](../docs/guides/resources.md#harness-integrations). It ships as the opt-in
+`claude` system plugin (see [System Plugins](README.md#system-plugins)), disabled by default: a
+session-template naming it still lists ready, but creating a session on it is refused with an
+"enable plugin `claude`" hint until you add `claude` to `[plugins].system`. (The built-in `shell`
+integration stays the default and needs no opt-in.) Once enabled, it needs only that `claude` is
+installed on the launch target, and announces the chosen action (resume vs new session) in the pane,
+so the decision is never silent. Its config is all optional and documented by
+`agw resource explain harness-integration/claude-code`. The `permission_mode`, `model` and
+`reasoning_effort` choice sets belong to Claude and are forwarded without mirroring them here; each
+`extra_args` element is one argv token (shell-quoted, never re-split).
 
 ```yaml
 apiVersion: agentworks/v1
@@ -1381,13 +1644,15 @@ Codex conversation, while ordinary start/restart continue it once Codex has reco
 mints its own session ids, so the integration learns which conversation is this session's from Codex
 itself: every launch installs a small recorder script that Codex runs after each completed turn
 (through Codex's `notify` hook, so nothing is added to the conversation), and the next ordinary
-start/restart resumes what it recorded (a session archived with `codex archive` is deliberately
-treated as not resumable: the binding is dropped and the fallback below decides what happens
-instead, which is not always a fresh session). With nothing recorded yet, an ordinary start falls
-back to a single interactive Codex conversation recorded in this workspace directory, and on several
-it opens Codex's own session picker in the pane instead of guessing: picking one binds this session
-to it from its next turn, and esc starts a fresh conversation. `session create` and `--force-new`
-always launch a brand-new conversation and adopt nothing, so reusing a deleted session's name cannot
+start/restart resumes what it recorded when that rollout exists. If the recorded rollout is missing
+but the previously stored conversation is resumable, it keeps that stored binding. A session
+archived with `codex archive` is deliberately treated as not resumable. When neither binding is
+resumable, the binding is dropped and the fallback below decides what happens instead, which is not
+always a fresh session. With nothing recorded or stored yet, an ordinary start falls back to a
+single interactive Codex conversation recorded in this workspace directory, and on several it opens
+Codex's own session picker in the pane instead of guessing: picking one binds this session to it
+from its next turn, and esc starts a fresh conversation. `session create` and `--force-new` always
+launch a brand-new conversation and adopt nothing, so reusing a deleted session's name cannot
 silently pick its conversation back up; the fallback remains a heuristic, though, so if that
 conversation is the only one recorded in the workspace a later ordinary start can still adopt it,
 announced with the id it chose. It ships as the opt-in `codex` system plugin, disabled by default

@@ -4,7 +4,7 @@ shape), the banner and failure parity with the imperative commands, and
 the grant-all reconciliation riding the realization body.
 
 Real config, registry, resolver, and backend loop (env-var backend);
-the platform's backend ops, the reachability probe, the transports,
+the platform's backend ops, the reachability probe, the VM access,
 and the on-VM mutation (``create_agent_on_vm``) are the fakes.
 """
 
@@ -30,6 +30,7 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
+from tests.vm_access_support import answer_destination_identity, install_access_recorder
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -155,8 +156,7 @@ def _stop_the_vm(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
         lambda self, row, ctx: events.append("status") or _VMStatus.STOPPED,
     )
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda self, row, ctx: events.append("start"))
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", lambda *a, **k: events.append("tailscale"))
+    monkeypatch.setattr("agentworks.vms.manager._await_tailnet", lambda *a, **k: events.append("tailscale"))
 
 
 @pytest.mark.parametrize("operation", ["create", "reinit"])
@@ -224,7 +224,7 @@ def test_create_and_reinit_loggers_receive_all_git_credential_inputs(
     config = make_config()
     _seed_vm(db)
     _reachable(monkeypatch, True)
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _LoggerSpy)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
 
     agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
@@ -493,15 +493,15 @@ def test_create_logger_close_failure_retains_owner_and_reports_once(
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
+    from agentworks.execution.oplog import OperationLogFile
     from agentworks.instance_specs import OverlayDisposition, OverlayOutcome
-    from agentworks.ssh import SSHLogger
 
     config = make_config()
     _seed_vm(db)
     _reachable(monkeypatch, True)
     outcomes: list[OverlayOutcome] = []
     monkeypatch.setattr("agentworks.instance_specs.render_overlay_outcome", outcomes.append)
-    monkeypatch.setattr(SSHLogger, "close", lambda self: (_ for _ in ()).throw(RuntimeError("close failed")))
+    monkeypatch.setattr(OperationLogFile, "close", lambda self: (_ for _ in ()).throw(RuntimeError("close failed")))
 
     with pytest.raises(RuntimeError, match="close failed"):
         agent_manager.create_agent(
@@ -1031,6 +1031,16 @@ def test_agent_scope_reaches_node_readiness(
 # -- grant-all rides the realization body -------------------------------------
 
 
+def _record_joins(monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, str]], *, present: bool = True) -> None:
+    """Stand in for the group join: record each ``(linux_user, workspace)`` and report whether the group is present."""
+
+    def join(admin: object, held: object, workspace: Any, agent_name: str, linux_user: str) -> bool:
+        calls.append((linux_user, workspace.name))
+        return present
+
+    monkeypatch.setattr(agent_grants, "join_workspace_group", join)
+
+
 def test_create_grant_all_reconciles_between_insert_and_sync(
     db: Database,
     make_config,  # noqa: ANN001
@@ -1050,11 +1060,7 @@ def test_create_grant_all_reconciles_between_insert_and_sync(
     db._conn.commit()
     _reachable(monkeypatch, True)
     group_adds: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: group_adds.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, group_adds)
 
     agent_manager.create_agent(
         db, config, name="dev", vm_name="box", grant_all_workspaces=True, interaction=TtyInteractionPolicy.REFUSE
@@ -1076,7 +1082,7 @@ def test_create_grant_all_reconciles_between_insert_and_sync(
 # therefore pin the reconcile itself (that it runs, over which workspaces,
 # without re-inserting rows), NOT that the recreate branch specifically was
 # taken. Driving the two user-step outcomes would require exercising the real
-# ``create_agent_on_vm`` against a fake transport, which is out of scope here.
+# ``create_agent_on_vm`` against a fake access, which is out of scope here.
 
 
 def _add_workspace(db: Database, name: str) -> None:
@@ -1124,23 +1130,69 @@ def test_reinit_reconciles_recorded_grants_onto_the_vm(
     grants were never reconciled onto the VM after reinit (which silently
     lost workspace access when the user step had recreated a gone user).
     This asserts the reconcile runs and adds the agent to its granted
-    workspace's group. Fails without the fix, because reinit never called
-    ``add_to_workspace_group``. (See the section note: this pins the
+    workspace's group. Fails without the fix, because reinit never joined
+    the agent to a group. (See the section note: this pins the
     reconcile, not which user-step branch ran.)"""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
     group_adds: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: group_adds.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, group_adds)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
     assert group_adds == [("agt-dev", "ws1")]
+
+
+def test_reinit_joins_through_its_lock_set(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """The replay runs under the set reinit holds, which covers each workspace it
+    compared, so those groups may be ensured and a lost one is restored."""
+    from agentworks.native_locks import LockMode, workspace_entity
+
+    config = make_config()
+    _seed_vm(db)
+    _seed_granted_agent(db, ["ws1"])
+    _reachable(monkeypatch, True)
+    covered: list[bool] = []
+
+    def join(admin: object, held: Any, workspace: Any, agent_name: str, linux_user: str) -> bool:
+        covered.append(held.covers(workspace_entity("box", workspace.name), LockMode.SHARED))
+        return True
+
+    monkeypatch.setattr(agent_grants, "join_workspace_group", join)
+
+    agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert covered == [True]
+
+
+def test_reinit_skips_a_grant_whose_group_is_gone(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """A group found absent means its workspace is being deleted: reinit skips it,
+    finishes, and leaves the grant row for that delete to remove."""
+    config = make_config()
+    _seed_vm(db)
+    _seed_granted_agent(db, ["ws1"])
+    _reachable(monkeypatch, True)
+    joined: list[tuple[str, str]] = []
+    _record_joins(monkeypatch, joined, present=False)
+
+    agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert joined == [("agt-dev", "ws1")]
+    assert db.list_granted_workspaces("dev") == ["ws1"]
 
 
 def test_reinit_reconcile_does_not_reinsert_grant_rows(
@@ -1152,13 +1204,13 @@ def test_reinit_reconcile_does_not_reinsert_grant_rows(
 ) -> None:
     """The reconcile touches ON-VM state only. The grant rows already exist
     on reinit (unlike create's initial grant_all materialization), so reinit
-    must NOT re-insert or duplicate them: only ``add_to_workspace_group``
+    must NOT re-insert or duplicate them: only ``join_workspace_group``
     runs, never ``insert_agent_grant``."""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
-    monkeypatch.setattr(agent_grants, "add_to_workspace_group", lambda *a, **k: None)
+    _record_joins(monkeypatch, [])
 
     before = len(db.list_agent_grants("dev"))
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
@@ -1175,19 +1227,15 @@ def test_reinit_reconcile_is_idempotent_across_repeated_reinits(
     captured_output,  # noqa: ANN001
 ) -> None:
     """The reconcile runs on every reinit and is safe to repeat because it is
-    idempotent: ``add_to_workspace_group`` is ``getent || groupadd`` then
-    ``usermod -aG``, a no-op once membership holds. A second reinit still
+    idempotent: ``join_workspace_group`` is ``usermod -aG``, after
+    ``groupadd -f`` for a workspace the set holds, a no-op once membership holds. A second reinit still
     invokes it, completes cleanly, and duplicates no grant rows."""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
     calls: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: calls.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, calls)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
@@ -1206,27 +1254,24 @@ def test_reinit_skips_stale_grant_and_reconciles_the_rest(
 ) -> None:
     """A grant row pointing at a since-deleted workspace is an invariant
     violation (workspace delete should sweep its grants), but reinit is a
-    repair command and must not crash on stale DB state. ``_resolve_ws_group``
-    raises NotFoundError, which reinit catches per workspace: it warns, skips
-    that workspace, and reconciles the rest. Simulated by making
-    ``add_to_workspace_group`` raise NotFoundError for the stale workspace
-    while the healthy one succeeds. Reinit completes without raising."""
+    repair command and must not crash on stale DB state: it warns, skips
+    that workspace, and reconciles the rest. The stale row is made by
+    deleting its workspace with foreign keys off. Reinit completes without
+    raising."""
     config = make_config()
     _seed_vm(db)
     _seed_granted_agent(db, ["good", "stale"])
+    db._conn.execute("PRAGMA foreign_keys = OFF")
+    db._conn.execute("DELETE FROM workspaces WHERE name = 'stale'")
+    db._conn.commit()
+    db._conn.execute("PRAGMA foreign_keys = ON")
     _reachable(monkeypatch, True)
-    done: list[str] = []
-
-    def _fake(vm: Any, config_: Any, db_: Any, linux_user: str, ws: str, **k: Any) -> None:
-        if ws == "stale":
-            raise NotFoundError("workspace 'stale' not found", entity_kind="workspace", entity_name="stale")
-        done.append(ws)
-
-    monkeypatch.setattr(agent_grants, "add_to_workspace_group", _fake)
+    joined: list[tuple[str, str]] = []
+    _record_joins(monkeypatch, joined)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)  # must not raise
 
-    assert done == ["good"]  # the healthy grant was still reconciled
+    assert joined == [("agt-dev", "good")]  # the healthy grant was still reconciled
     assert any("stale" in w and "skipping stale grant" in w for w in captured_output.warnings)
     assert (Role.RESULT, 0, "Agent 'dev' reinitialized") in captured_output.lines
 
@@ -1241,7 +1286,7 @@ def test_reinit_reconciles_grant_all_agent_via_materialized_rows(
     """A grant_all agent IS reconciled on reinit, from the recorded grant rows
     (``db.list_granted_workspaces``). This seeds a real grant_all agent (flag
     set, one 'explicit' row per workspace, the shape grant_all materializes) and
-    asserts the reconcile invoked ``add_to_workspace_group`` for that workspace.
+    asserts the reconcile joined the agent to that workspace's group.
     Fails without the reconcile (same discriminator as the explicit-grant
     regression test). Also asserts the success summary line names the reconciled
     count (issue #280 item 5).
@@ -1257,11 +1302,7 @@ def test_reinit_reconciles_grant_all_agent_via_materialized_rows(
     _seed_grant_all_agent(db, ["ws1"])
     _reachable(monkeypatch, True)
     group_adds: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        agent_grants,
-        "add_to_workspace_group",
-        lambda vm, config_, db_, linux_user, ws, **k: group_adds.append((linux_user, ws)),
-    )
+    _record_joins(monkeypatch, group_adds)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
@@ -1282,9 +1323,9 @@ def test_active_user_setup_joins_eager_env_and_runs_after_core(
     resolve_counter,
 ):
     from agentworks.capabilities.harness_integration.shell import ShellIntegration
-    from agentworks.harness_setup.locking import NativeSetupBusyError, native_mutation_guard
     from agentworks.harness_setup.state import read_native_setup
-    from agentworks.transports import Transport
+    from agentworks.native_locks import NativeLockBusyError, native_locks
+    from agentworks.native_locks.rows import vm_exclusive
 
     config = make_config()
     _seed_vm(db)
@@ -1292,10 +1333,7 @@ def test_active_user_setup_joins_eager_env_and_runs_after_core(
     monkeypatch.setenv("AW_SECRET_SETUP_TOKEN", "setup-private")
     if operation == "reinit":
         db.insert_agent("dev", "box", "agt-dev", template="default")
-    target = MagicMock(spec=Transport)
-    target.logger = None
-    target.run.return_value.stdout = "\nAGW_NATIVE_ID=native-identity\n"
-    monkeypatch.setattr("agentworks.transports.transport_for_user", lambda *a, **k: target)
+    install_access_recorder(monkeypatch).answer = answer_destination_identity
     calls = []
 
     def setup(self, invocation):
@@ -1303,7 +1341,7 @@ def test_active_user_setup_joins_eager_env_and_runs_after_core(
         assert invocation.environment["SETUP_TOKEN"] == "setup-private"
         assert invocation.environment["AGENTWORKS_AGENT"] == "dev"
         assert "AGENTWORKS_WORKSPACE" not in invocation.environment
-        with pytest.raises(NativeSetupBusyError), native_mutation_guard(db.path, "box"):
+        with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive("box")):
             pass
         calls.append(invocation)
         return ArtifactApplication()
@@ -1329,7 +1367,6 @@ def test_legacy_overlay_conversion_waits_for_successful_native_reinit(
     from dataclasses import replace
 
     from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
-    from agentworks.transports import Transport
 
     manifests = [
         *AGENT_MANIFESTS[:2],
@@ -1350,10 +1387,7 @@ def test_legacy_overlay_conversion_waits_for_successful_native_reinit(
     db.instance_state.put_desired_overlay("agent", "dev", payload)
     original = db.instance_state.get_desired_overlay("agent", "dev")
     _reachable(monkeypatch, True)
-    target = MagicMock(spec=Transport)
-    target.logger = None
-    target.run.return_value.stdout = "\nAGW_NATIVE_ID=native-identity\n"
-    monkeypatch.setattr("agentworks.transports.transport_for_user", lambda *a, **k: target)
+    install_access_recorder(monkeypatch).answer = answer_destination_identity
 
     def setup(self, invocation):
         assert db.instance_state.get_desired_overlay("agent", "dev") == original
@@ -1404,7 +1438,6 @@ def test_native_failure_preserves_agent_and_continues_sibling_grants_and_ssh(
     from agentworks.capabilities.harness_integration.shell import ShellIntegration
     from agentworks.harness_setup.state import read_native_setup
     from agentworks.plugins.codex.harness_integration import CodexIntegration
-    from agentworks.transports import Transport
 
     config = make_config()
     config = replace(config, enabled_system_plugins=(*config.enabled_system_plugins, "codex"))
@@ -1414,10 +1447,7 @@ def test_native_failure_preserves_agent_and_continues_sibling_grants_and_ssh(
     if operation == "reinit":
         db.insert_agent("dev", "box", "agt-dev", template="default")
         db.insert_agent_grant("dev", "project", "explicit")
-    target = MagicMock(spec=Transport)
-    target.logger = None
-    target.run.return_value.stdout = "\nAGW_NATIVE_ID=native-identity\n"
-    monkeypatch.setattr("agentworks.transports.transport_for_user", lambda *a, **k: target)
+    install_access_recorder(monkeypatch).answer = answer_destination_identity
     events = []
 
     def fail_setup(self, invocation):
@@ -1430,7 +1460,12 @@ def test_native_failure_preserves_agent_and_continues_sibling_grants_and_ssh(
 
     monkeypatch.setattr(ShellIntegration, "user_init", fail_setup)
     monkeypatch.setattr(CodexIntegration, "user_init", sibling_setup)
-    monkeypatch.setattr(agent_grants, "add_to_workspace_group", lambda *a, **k: events.append("grant"))
+
+    def join(*args: object) -> bool:
+        events.append("grant")
+        return True
+
+    monkeypatch.setattr(agent_grants, "join_workspace_group", join)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: events.append("ssh"))
     monkeypatch.setattr(agent_initializer, "delete_agent_on_vm", lambda *a, **k: pytest.fail("agent unwound"))
     spec = '{"harness_integrations": {"shell": {}, "codex": {}}}'
@@ -1455,3 +1490,143 @@ def test_native_failure_preserves_agent_and_continues_sibling_grants_and_ssh(
     assert not records["shell"].complete
     assert records["codex"].complete
     assert db.instance_state.get_desired_overlay("agent", "dev") is not None
+
+
+def test_reinit_binding_line_appears_only_when_the_effective_template_changes(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    mutation: dict[str, Any],
+    captured_output,  # noqa: ANN001
+) -> None:
+    """Leaving a NULL template names it as the reserved ``default``; re-pointing to the current one says nothing."""
+    config = make_config()
+    _seed_vm(db)
+    db.insert_agent("dev", "box", "agt-dev")
+    _reachable(monkeypatch, True)
+
+    agent_manager.reinit_agent(db, config, name="dev", update_template="other", interaction=TtyInteractionPolicy.REFUSE)
+    changed = list(captured_output.info)
+    captured_output.info.clear()
+    agent_manager.reinit_agent(db, config, name="dev", update_template="other", interaction=TtyInteractionPolicy.REFUSE)
+    unchanged = list(captured_output.info)
+
+    (binding,) = [line for line in changed if repr("other") in line]
+    assert repr("default") in binding
+    assert not any(repr("other") in line for line in unchanged)
+
+
+@pytest.mark.parametrize("change", ["template", "overlay"])
+def test_reinit_refuses_a_declaration_changed_after_its_early_save(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    from agentworks.errors import StateConflictError
+    from agentworks.instance_specs import parse_instance_spec
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed_vm(db)
+    db.insert_agent("dev", "box", "agt-dev", template="default")
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def resolve_while_another_reinit_saves(self: Resolver) -> None:
+        # After this reinit saved its declaration and before its final set, another one saves its own.
+        resolve(self)
+        if change == "template":
+            db.update_agent_template("dev", "other")
+        else:
+            db.instance_state.put_desired_overlay(
+                "agent", "dev", parse_instance_spec("agent", '{"shell":"zsh"}').payload
+            )
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_while_another_reinit_saves)
+
+    with pytest.raises(StateConflictError):
+        agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert "agent_name" not in mutation
+
+
+def test_reinit_refuses_a_grant_added_between_its_probe_and_its_lock(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentworks.errors import StateConflictError
+    from tests.conftest import change_after_probe
+
+    config = make_config()
+    _seed_vm(db)
+    _seed_granted_agent(db, ["ws1"])
+    _add_workspace(db, "ws2")
+    _reachable(monkeypatch, True)
+    ran = change_after_probe(monkeypatch, lambda: db.insert_agent_grant("dev", "ws2", "explicit"))
+
+    with pytest.raises(StateConflictError):
+        agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert ran
+    assert mutation == {}
+
+
+def test_reinit_refuses_a_vm_layer_replaced_while_its_secrets_resolved(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A VM overlay write finishing during the gate's prompt: setup was prepared from the record as it was."""
+    from agentworks.errors import StateConflictError
+    from agentworks.instance_specs import parse_instance_spec
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed_vm(db)
+    _seed_granted_agent(db, [])
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def resolve_then_the_vm_layer_is_replaced(self: Resolver) -> None:
+        resolve(self)
+        db.instance_state.put_desired_overlay("vm", "box", parse_instance_spec("vm", '{"env":{"LATER":"y"}}').payload)
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_the_vm_layer_is_replaced)
+
+    with pytest.raises(StateConflictError):
+        agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert mutation == {}
+
+
+def test_create_refuses_a_vm_layer_replaced_while_its_secrets_resolved(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentworks.errors import StateConflictError
+    from agentworks.instance_specs import parse_instance_spec
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def resolve_then_the_vm_layer_is_replaced(self: Resolver) -> None:
+        resolve(self)
+        db.instance_state.put_desired_overlay("vm", "box", parse_instance_spec("vm", '{"env":{"LATER":"y"}}').payload)
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_the_vm_layer_is_replaced)
+
+    with pytest.raises(StateConflictError):
+        agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert db.get_agent("dev") is None
+    assert mutation == {}

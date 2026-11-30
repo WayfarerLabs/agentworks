@@ -32,7 +32,9 @@ from agentworks.vms.initializer.ssh_keys import (
     AuthorizedKeysUnproven,
     _reconcile_authorized_keys,
 )
+from tests.nested_locks_support import holding_vm
 from tests.ssh_fixtures import write_test_ssh_keypair
+from tests.vm_access_support import Admin, RecordingVMAccess
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -93,24 +95,26 @@ def _run(
     monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", lambda *args, **kwargs: None)
     monkeypatch.setattr("agentworks.vms.initializer.driver._reconcile_authorized_keys", run_phase_b)
     active_logger = logger or _Logger()
-    run_initialization(
-        db,
-        config,
-        MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        "box",
-        MagicMock(),
-        (),
-        "/home/agentworks",
-        "agentworks",
-        active_logger,
-        debian_release=DebianRelease.TRIXIE,
-        operation=operation,
-        setup_failures=[] if setup_failures is None else setup_failures,
-        setup_inputs=setup_inputs,
-        legacy_conversion=legacy_conversion,
-    )
+    with holding_vm(db, "box") as held:
+        run_initialization(
+            db,
+            config,
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            "box",
+            MagicMock(),
+            (),
+            "/home/agentworks",
+            "agentworks",
+            active_logger,
+            debian_release=DebianRelease.TRIXIE,
+            operation=operation,
+            setup_failures=[] if setup_failures is None else setup_failures,
+            setup_inputs=setup_inputs,
+            legacy_conversion=legacy_conversion,
+            held=held,
+        )
     return active_logger
 
 
@@ -179,7 +183,7 @@ def test_password_protected_native_key_is_checkpointed_for_create_and_reinit(
             extra_ssh_public_keys=[],
         )
     )
-    outcome = _reconcile_authorized_keys(MagicMock(), config, "/home/agentworks", _Logger())
+    outcome = _reconcile_authorized_keys(RecordingVMAccess([], Admin()).files(), config, "/home/agentworks", _Logger())
     assert isinstance(outcome, AuthorizedKeysApplied)
     if operation is VMInitializationOperation.VM_REINIT:
         db.instance_state.replace_applied_slices(
@@ -455,13 +459,12 @@ def test_public_private_mismatch_refuses_before_any_remote_write(
             extra_ssh_public_keys=[],
         )
     )
-    target = MagicMock()
+    access = RecordingVMAccess([], Admin())
 
     with pytest.raises(ConfigError):
-        _reconcile_authorized_keys(target, config, "/home/agentworks", _Logger())
+        _reconcile_authorized_keys(access.files(), config, "/home/agentworks", _Logger())
 
-    target.write_file.assert_not_called()
-    target.run.assert_not_called()
+    assert access.calls == []
 
 
 def test_same_path_post_write_instability_clears_prior_ssh_evidence(

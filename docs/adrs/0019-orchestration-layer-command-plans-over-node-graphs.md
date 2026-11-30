@@ -8,6 +8,17 @@ Accepted. Builds on the capability/declarable resource split of
 [ADR 0016](0016-yaml-resource-manifests.md); the capability lifecycle contract this layer drives
 (validate/construct/preflight/runup/ops) is documented in `cli/agentworks/capabilities/README.md`.
 
+Amended: the Tailscale rejoin key's conditional late acquisition (Decision, the gate's ordering) is
+gone with the rejoin itself. `vm start` and the gate's auto-start only wait for the VM to answer and
+name `agw vm recover`, whose own boundary resolves the auth key with the site's secrets, so no gate
+resolves anything after its boundary and the batch gate serves only the boundary's cache. The gate's
+description below reflects the amended behavior; the decision stands.
+
+Amended: the run context's execution accessors are `ctx.admin_access()` and `ctx.agent_access()`,
+each returning that identity's `VMAccess` from `agentworks.execution`, in place of the transports
+`ctx.admin_target()` and `ctx.agent_target()` returned. They stay pass-through accessor methods, so
+the decision stands; the layer description below names the current accessors.
+
 ## Context
 
 Every service-layer command used to hand-wire its own world. Each command bound its VM platform
@@ -76,8 +87,8 @@ object, so the pending-to-realized flip is observed everywhere without rewiring.
   node reads the LEVEL (the skip/defer/probe/error fork; a SYSTEM-scoped doctor scan legitimately
   skips session-only checks) and treats the names as error framing. A node addresses through its own
   layer-1 identity, never through scope names.
-- The power-granting world (execution targets, resolved secrets) is reached through plain accessor
-  methods on the run context (`ctx.admin_target()`, `ctx.agent_target()`, `ctx.secret(name)`),
+- The power-granting world (execution accesses, resolved secrets) is reached through plain accessor
+  methods on the run context (`ctx.admin_access()`, `ctx.agent_access()`, `ctx.secret(name)`),
   pass-through today, shaped so a later permission model can gate them without changing the
   node-facing signature.
 
@@ -99,11 +110,11 @@ read-only inspection (`vm describe`) never gate: they compose without one and dr
 directly. Compositions whose boundary resolve runs before their gate (`vm rekey`; the batch session
 ops, which run one boundary over the whole batch and then per-VM gates) hand the gate a callback
 that **serves the already-cached boundary values** instead of resolving, so the no-double-resolve
-property holds from the other direction. The Tailscale rejoin key keeps its conditional-need late
-acquisition (whether a rejoin is needed is only knowable after a start fails to reconnect). An
-explicit `vm start` owns one standalone resolution inside its active hold; gate-driven auto-start
-passes the unchanged gate reader inside its hold. The ensure helper accepts only that explicit
-reader and auth-key name and never resolves or consults ambient policy itself.
+property holds from the other direction. No start resolves the Tailscale auth key: an explicit
+`vm start` and gate-driven auto-start both start the VM and wait inside its active hold for it to
+answer, failing with a hint to run `agw vm recover`, whose own boundary resolves the key. The ensure
+helper resolves only the target's gate secrets, through the callback its caller hands it, and never
+consults ambient policy itself.
 
 ### Secrets: declare, union, predict centrally, resolve once, deliver scoped
 

@@ -6,7 +6,7 @@ from typing import Annotated
 
 import typer
 
-from agentworks.cli._app import app
+from agentworks.cli._app import CommandPathGroup, app
 from agentworks.cli._helpers import (
     get_db,
     ordinary_tty_interaction_policy,
@@ -17,6 +17,7 @@ from agentworks.cli._helpers import (
 from agentworks.machine_output import OutputFormat
 
 workspace_app = typer.Typer(
+    cls=CommandPathGroup,
     name="workspace",
     help="Manage workspaces.",
     no_args_is_help=True,
@@ -33,7 +34,7 @@ def workspace_create(
         str | None,
         typer.Option("--spec", help="Inline JSON instance spec applied after the selected template"),
     ] = None,
-    open_vscode: Annotated[bool, typer.Option("--open-vscode", help="Open in VS Code")] = False,
+    open_vscode: Annotated[bool, typer.Option("--open-vscode", help="Open in VS Code (not on Windows)")] = False,
 ) -> None:
     """Create a workspace on a VM."""
     interaction = ordinary_tty_interaction_policy()
@@ -133,7 +134,7 @@ def workspace_describe(
 def workspace_rehome(
     name: Annotated[str, typer.Argument(help="Workspace name")],
     target: Annotated[
-        str | None, typer.Option("--target", help="Target path (default: configured workspace dir)")
+        str | None, typer.Option("--target", help="Absolute target path on the VM (default: configured workspace dir)")
     ] = None,
     remove_old: Annotated[
         bool, typer.Option("--remove-old", help="Remove the old directory after verified copy")

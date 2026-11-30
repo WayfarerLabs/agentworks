@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from agentworks.capabilities.descriptor import ConfigContract, ModelInputDomain
 from agentworks.schema import (
     RefMarker,
+    interpolation_marker_error,
     merge_contract_error,
     model_is_complete,
     reference_marker_error,
@@ -52,6 +53,7 @@ def conformance_error(descriptor: CapabilityKindDescriptor, impl: type) -> str |
         or _constructibility_error(impl)
         or _config_hook_error(impl)
         or _attributes_error(descriptor, impl)
+        or _retired_error(descriptor, impl)
         or _operations_error(descriptor, impl)
         or _focused_operation_error(descriptor, impl)
         or _version_error(descriptor, impl)
@@ -155,6 +157,16 @@ def _attributes_error(descriptor: CapabilityKindDescriptor, impl: type) -> str |
     return None
 
 
+def _retired_error(descriptor: CapabilityKindDescriptor, impl: type) -> str | None:
+    for retired, replacement in descriptor.retired_members:
+        if getattr(impl, retired, _MISSING) is not _MISSING:
+            return (
+                f"it defines {retired}, which {descriptor.kind} contract version "
+                f"{descriptor.contract_version} no longer calls; implement {replacement} instead"
+            )
+    return None
+
+
 def _operations_error(descriptor: CapabilityKindDescriptor, impl: type) -> str | None:
     missing = sorted(op for op in descriptor.required_operations if not callable(getattr(impl, op, None)))
     if missing:
@@ -205,6 +217,9 @@ def _model_error(
     placement = reference_marker_error(model)
     if placement is not None:
         return f"its {attribute_name} declares a reference marker nothing can honor: {placement}"
+    interpolation = interpolation_marker_error(model)
+    if interpolation is not None:
+        return f"its {attribute_name} declares interpolation nothing can honor: {interpolation}"
     shorthand = union_scalar_shorthand_error(model)
     if shorthand is not None:
         return f"its {attribute_name} declares an inconsistent union scalar shorthand: {shorthand}"

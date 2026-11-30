@@ -3,7 +3,7 @@ derived graph, the unwind parity oracle (``create_vm``'s rollback), and
 the reinit gate.
 
 Real config, registry, resolver, and backend loop; the platform's
-backend ops, the initializer, and the transports are the fakes, same
+backend ops, the initializer, and the VM access are the fakes, same
 surfaces the imperative oracle tests use.
 """
 
@@ -22,17 +22,27 @@ from agentworks.config import load_config
 from agentworks.db import DesiredRuntimeState as Target
 from agentworks.db import VersionedPayload, VMStatus
 from agentworks.debian import DebianRelease
-from agentworks.errors import ConfigError, ExternalError, StateError, ValidationError
+from agentworks.errors import ConfigError, ExternalError, ProvisioningError, StateError, UserAbort, ValidationError
+from agentworks.execution.errors import TrustMissing, VMNotReady
+from agentworks.execution.requests import Script
+from agentworks.execution.results import Completed, NotDelivered, NotDeliveredReason, Result
 from agentworks.output import Role
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from agentworks.vms.admin import AdminConfig
+from agentworks.vms.contract import ACCOUNTS_VARIABLE
 from agentworks.vms.templates import ResolvedVMTemplate
-from tests.conftest import ManifestDoc, pin_wsl2_unsupported, seed_vm_trust, ssh_enrolls_on_first_use, write_manifests
+from tests.conftest import (
+    ManifestDoc,
+    fake_installed_programs,
+    isolate_home,
+    pin_wsl2_unsupported,
+    seed_vm_trust,
+    write_manifests,
+)
 from tests.orchestrated_fixtures import proxmox_site
 from tests.ssh_fixtures import write_test_ssh_keypair
-
-pytestmark = pytest.mark.usefixtures("verified_debian_release")
+from tests.vm_access_support import AccessRecorder, Admin, install_access_recorder
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -55,12 +65,14 @@ GIT_CRED_GH = ManifestDoc("git-credential", "gh", {"provider": {"name": "github"
 
 @pytest.fixture
 def make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # A create or reinit that completes syncs the operator's SSH config, which defaults to ~/.ssh/config.
+    isolate_home(monkeypatch, tmp_path / "home")
     key = tmp_path / "id_ed25519"
     write_test_ssh_keypair(key)
     monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "tskey-test")
     monkeypatch.setenv("AW_SECRET_GIT_TOKEN_GH", "ghtok")
     monkeypatch.setenv("AW_SECRET_PROXMOX_TOKEN", "pve-token")
-    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    fake_installed_programs(monkeypatch, lambda name: f"/usr/bin/{name}")
     pin_wsl2_unsupported(monkeypatch)
 
     def _make(extra: str = "", *, manifests: Sequence[ManifestDoc | str] = ()):
@@ -78,6 +90,17 @@ def make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 @pytest.fixture(autouse=True)
 def _no_tailscale_check(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(vm_manager, "verify_tailscale_available", lambda: None)
+
+
+def _completed_phase_a(
+    db_: Database, config_: object, vm_name: str, *args: object, **kwargs: object
+) -> tuple[object, str, DebianRelease]:
+    """Stands in for a Phase A that passed: provisioning complete and the requested release attested."""
+    from agentworks.db import ProvisioningStatus
+
+    db_.update_vm_provisioning_status(vm_name, ProvisioningStatus.COMPLETE)
+    release = cast("DebianRelease", kwargs["expected_release"])
+    return SimpleNamespace(), "/home/agentworks", release
 
 
 # -- vm create: the derived graph --------------------------------------------
@@ -205,7 +228,7 @@ def test_create_graph_derives_from_declared_resources(make_config, db: Database)
     creds = tuple(git_credential_node(registry, name) for name in admin.git_credentials)
     template = vm_template_node(resolve_template(registry, None))
     site = vm_site_node(registry, "proxmox")
-    pending = pending_vm_node(db, "nvm", DebianRelease.TRIXIE, template, site, creds)
+    pending = pending_vm_node(db, "nvm", DebianRelease.TRIXIE, "nvm", template, site, creds)
     nodes = walk(pending)
 
     assert [n.key for n in nodes] == [
@@ -253,22 +276,21 @@ def test_create_admin_spec_credential_joins_graph_and_logger_redactions(
         def close(self) -> None:
             events.append("close")
 
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _LoggerSpy)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
 
     def _create(self: LimaPlatform, request: ProvisionRequest, ctx: object) -> ProvisionResult:
         events.append("create")
         assert request.progress is loggers[0]
-        return ProvisionResult(  # type: ignore[arg-type]
-            native_transport=SimpleNamespace(),
-            tailscale_ip="100.64.0.7",
+        return ProvisionResult(
+            tailnet_address="100.64.0.7",
         )
 
     monkeypatch.setattr(LimaPlatform, "create", _create)
 
-    def _phase_a(*args: object, **kwargs: object) -> tuple[object, str]:
+    def _phase_a(*args: object, **kwargs: object) -> tuple[object, str, DebianRelease]:
         events.append("phase-a")
-        assert args[6] is loggers[0]
-        return SimpleNamespace(), "/home/agentworks"
+        assert args[5] is loggers[0]
+        return _completed_phase_a(*args, **kwargs)
 
     monkeypatch.setattr(vm_manager, "bootstrap_vm", _phase_a)
 
@@ -314,7 +336,7 @@ def test_logger_construction_failure_never_dispatches_and_unwinds_row(
         raise failure
 
     create = MagicMock()
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _logger_failure)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _logger_failure)
     monkeypatch.setattr(LimaPlatform, "create", create)
 
     if isinstance(failure, KeyboardInterrupt):
@@ -360,7 +382,7 @@ def test_create_failure_closes_logger_once_without_replacing_primary(
             closes.append("close")
             raise close_interrupt
 
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _LoggerSpy)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
 
     def _fail(self: LimaPlatform, request: object, ctx: object) -> ProvisionResult:
         raise failure
@@ -411,19 +433,18 @@ def test_successful_create_propagates_fresh_logger_close_interrupt(
             closes.append("close")
             raise close_interrupt
 
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _LoggerSpy)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
     monkeypatch.setattr(
         LimaPlatform,
         "create",
         lambda self, request, ctx: ProvisionResult(  # noqa: ARG005
-            native_transport=SimpleNamespace(),  # type: ignore[arg-type]
-            tailscale_ip="100.64.0.7",
+            tailnet_address="100.64.0.7",
         ),
     )
     monkeypatch.setattr(
         vm_manager,
         "bootstrap_vm",
-        lambda *args, **kwargs: (SimpleNamespace(), "/home/agentworks"),
+        _completed_phase_a,
     )
     monkeypatch.setattr(vm_manager, "run_initialization", lambda *args, **kwargs: None)
 
@@ -462,7 +483,7 @@ def test_logger_close_warning_failure_does_not_replace_primary(
             closes.append("close")
             raise close_interrupt
 
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _LoggerSpy)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
 
     def _fail_create(self: LimaPlatform, request: object, ctx: object) -> ProvisionResult:
         raise primary
@@ -600,23 +621,18 @@ def test_create_init_failure_keeps_the_row(
         def close(self) -> None:
             closes.append("close")
 
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _LoggerSpy)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
 
     def _fake_create(self: LimaPlatform, request: object, ctx: object) -> ProvisionResult:
         return ProvisionResult(
-            native_transport=SimpleNamespace(),  # type: ignore[arg-type]
             platform_metadata={},
-            tailscale_ip="100.64.0.7",
+            tailnet_address="100.64.0.7",
         )
 
     monkeypatch.setattr(LimaPlatform, "create", _fake_create)
     monkeypatch.setattr(LimaPlatform, "vm_active", _noop_hold)
     # Phase A succeeds (its steps are exercised elsewhere); Phase B explodes.
-    monkeypatch.setattr(
-        vm_manager,
-        "bootstrap_vm",
-        lambda *a, **k: (SimpleNamespace(), "/home/agentworks"),
-    )
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", _completed_phase_a)
 
     def _init_boom(*a: object, **k: object) -> None:
         raise RuntimeError("init exploded")
@@ -644,9 +660,8 @@ def test_create_phase_a_failure_maps_to_provisioning_error(
 
     def _fake_create(self: LimaPlatform, request: object, ctx: object) -> ProvisionResult:
         return ProvisionResult(
-            native_transport=SimpleNamespace(),  # type: ignore[arg-type]
             platform_metadata={},
-            tailscale_ip="100.64.0.7",
+            tailnet_address="100.64.0.7",
         )
 
     monkeypatch.setattr(LimaPlatform, "create", _fake_create)
@@ -673,6 +688,151 @@ def test_create_phase_a_failure_maps_to_provisioning_error(
     assert row.provisioning_status == ProvisioningStatus.FAILED.value
 
 
+@pytest.mark.parametrize(
+    "cause",
+    [TrustMissing("fvm"), VMNotReady("fvm", NotDeliveredReason.PYTHON_MISSING)],
+    ids=["trust-missing", "python-missing"],
+)
+def test_a_phase_a_failure_that_would_hint_at_recover_gets_only_the_delete_guidance(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,
+    cause: Exception,
+) -> None:
+    """Recover refuses a VM that never completed, so its hint must not reach the operator."""
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+    from agentworks.db import ProvisioningStatus
+    from agentworks.errors import ProvisioningError
+
+    monkeypatch.setattr(
+        LimaPlatform,
+        "create",
+        lambda self, request, ctx: ProvisionResult(platform_metadata={}, tailnet_address="100.64.0.7"),  # noqa: ARG005
+    )
+    monkeypatch.setattr(LimaPlatform, "vm_active", _noop_hold)
+
+    def _failing_bootstrap(db_: Database, config_: object, vm_name: str, *a: object, **k: object) -> None:
+        db_.update_vm_provisioning_status(vm_name, ProvisioningStatus.FAILED)
+        raise cause
+
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", _failing_bootstrap)
+
+    with pytest.raises(ProvisioningError) as caught:
+        vm_manager.create_vm(db, make_config(), name="fvm", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize(
+    ("failure", "raised"),
+    [
+        (KeyboardInterrupt(), KeyboardInterrupt),
+        (UserAbort("stop"), UserAbort),
+        (RuntimeError("hold failed"), ProvisioningError),
+    ],
+    ids=["interrupt", "user-abort", "failure"],
+)
+def test_create_keeps_a_vm_whose_phase_a_did_not_complete_out_of_every_command(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,
+    failure: BaseException,
+    raised: type[BaseException],
+) -> None:
+    """The availability hold is entered before Phase A, with the row still pending: a VM stopped
+    there was never attested, so it is kept for delete and every ordinary command refuses it."""
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+    from agentworks.db import ProvisioningStatus
+
+    monkeypatch.setattr(
+        LimaPlatform,
+        "create",
+        lambda self, request, ctx: ProvisionResult(  # noqa: ARG005
+            platform_metadata={},
+            tailnet_address="100.64.0.7",
+        ),
+    )
+
+    @contextlib.contextmanager
+    def _hold_fails(self: LimaPlatform, vm: object, *, config: object | None = None):
+        raise failure
+        yield
+
+    monkeypatch.setattr(LimaPlatform, "vm_active", _hold_fails)
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *a, **k: pytest.fail("Phase A reached"))
+
+    with pytest.raises(raised) as caught:
+        vm_manager.create_vm(db, make_config(), name="hvm", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert isinstance(caught.value, raised)
+    row = db.get_vm("hvm")
+    assert row is not None
+    assert row.provisioning_status != ProvisioningStatus.COMPLETE.value
+    with pytest.raises(StateError):
+        vm_manager._guard_incomplete_vm(row)
+
+
+def test_a_failure_after_phase_a_completed_maps_to_reinit_advice(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, captured_output
+) -> None:
+    """A post-ready wait that raises comes after COMPLETE: an initialization failure, not a provisioning one."""
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+    from agentworks.db import ProvisioningStatus
+
+    monkeypatch.setattr(
+        LimaPlatform,
+        "create",
+        lambda self, request, ctx: ProvisionResult(platform_metadata={}, tailnet_address="100.64.0.7"),  # noqa: ARG005
+    )
+    monkeypatch.setattr(LimaPlatform, "vm_active", _noop_hold)
+
+    def _completed_then_raises(*args: object, **kwargs: object) -> None:
+        _completed_phase_a(*args, **kwargs)  # type: ignore[arg-type]
+        raise RuntimeError("the VM stopped answering after the post-ready hook")
+
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", _completed_then_raises)
+
+    with pytest.raises(ExternalError) as caught:
+        vm_manager.create_vm(db, make_config(), name="rvm2", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert not isinstance(caught.value, ProvisioningError)
+    row = db.get_vm("rvm2")
+    assert row is not None
+    assert row.provisioning_status == ProvisioningStatus.COMPLETE.value
+
+
+def test_an_interrupt_after_phase_a_completed_leaves_the_vm_complete(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, captured_output
+) -> None:
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+    from agentworks.db import ProvisioningStatus
+
+    monkeypatch.setattr(
+        LimaPlatform,
+        "create",
+        lambda self, request, ctx: ProvisionResult(  # noqa: ARG005
+            platform_metadata={},
+            tailnet_address="100.64.0.7",
+        ),
+    )
+    monkeypatch.setattr(LimaPlatform, "vm_active", _noop_hold)
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", _completed_phase_a)
+
+    def _interrupt(*a: object, **k: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(vm_manager, "run_initialization", _interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        vm_manager.create_vm(db, make_config(), name="cvm", interaction=TtyInteractionPolicy.REFUSE)
+
+    row = db.get_vm("cvm")
+    assert row is not None
+    assert row.provisioning_status == ProvisioningStatus.COMPLETE.value
+
+
 def _stub_create_with_trust_probes(
     monkeypatch: pytest.MonkeyPatch,
     db: Database,
@@ -691,15 +851,16 @@ def _stub_create_with_trust_probes(
         seen["row_at_create"] = db.get_vm(request.vm_name) is not None
         seen["record_at_create"] = trust.has_record(request.vm_name)
         seen["file_at_create"] = binding.provisioning_file.is_file()
-        return ProvisionResult(native_transport=SimpleNamespace(), platform_metadata={}, tailscale_ip="100.64.0.7")  # type: ignore[arg-type]
+        return ProvisionResult(platform_metadata={}, tailnet_address="100.64.0.7")
 
-    def _bootstrap(db_: Database, config_: object, vm_name: str, *a: object, **k: object) -> tuple[object, str]:
-        # Core keeps using the create-time transport here (release probe,
-        # Phase A's fallback), so the file must still exist.
+    def _bootstrap(
+        db_: Database, config_: object, vm_name: str, *a: object, **k: object
+    ) -> tuple[object, str, DebianRelease]:
+        # Nothing after the platform's create reaches the VM at its public address.
         seen["file_at_bootstrap"] = seen["binding"].provisioning_file.is_file()  # type: ignore[attr-defined]
         if bootstrap_fails:
             raise RuntimeError("bootstrap exploded")
-        return SimpleNamespace(), "/home/agentworks"
+        return _completed_phase_a(db_, config_, vm_name, *a, **k)
 
     monkeypatch.setattr(LimaPlatform, "create", _fake_create)
     monkeypatch.setattr(LimaPlatform, "vm_active", _noop_hold)
@@ -728,7 +889,7 @@ def test_create_resets_the_store_once_the_row_exists_and_hands_cloud_create_an_u
     assert isinstance(binding, trust.TrustBinding)
     assert binding.mode is trust.TrustMode.UNVERIFIED
     assert seen["file_at_create"] is True
-    assert seen["file_at_bootstrap"] is True
+    assert seen["file_at_bootstrap"] is False
     assert binding.provisioning_file is not None
     assert not binding.provisioning_file.exists()
 
@@ -786,7 +947,6 @@ def test_create_phase_a_sync_failure_is_non_fatal(
     reinit-able), Phase B still runs, and create completes with a warning
     rather than raising. Only the bootstrap/verify is fatal to provisioning."""
     import agentworks.ssh_config as ssh_config_mod
-    import agentworks.vms.initializer.driver as driver
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
     from agentworks.db import ProvisioningStatus
 
@@ -794,25 +954,14 @@ def test_create_phase_a_sync_failure_is_non_fatal(
 
     def _fake_create(self: LimaPlatform, request: object, ctx: object) -> ProvisionResult:
         return ProvisionResult(
-            native_transport=SimpleNamespace(describe=lambda: "lima:vm", logger=None),  # type: ignore[arg-type]
             platform_metadata={},
-            tailscale_ip="100.64.0.7",
+            tailnet_address="100.64.0.7",
         )
 
     monkeypatch.setattr(LimaPlatform, "create", _fake_create)
     monkeypatch.setattr(LimaPlatform, "vm_active", _noop_hold)
 
-    class _FakeTS:
-        def __init__(self, **kwargs: object) -> None:
-            self.host = kwargs.get("host")
-            self.logger = kwargs.get("logger")
-            self.trust = kwargs.get("trust")
-
-        def run(self, cmd: str, timeout: int | None = None) -> object:
-            ssh_enrolls_on_first_use(self.trust)
-            return SimpleNamespace(ok=True, stdout="ok", returncode=0)
-
-    monkeypatch.setattr(driver, "SSHTransport", _FakeTS)
+    # Phase A runs for real over the recording access (the module's contract fixture).
 
     # The SSH-config sync fails (e.g. read-only home) at the end of Phase A
     # (and again on the post-init re-sync); both sites handle it non-fatally.
@@ -843,7 +992,6 @@ def test_create_provisioning_section_has_explicit_closing_body_line(
     captured_output,
 ) -> None:
     """Provisioning closes explicitly after Phase A and before Phase B."""
-    import agentworks.vms.initializer.driver as driver
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
 
     # Contain the real SSH-config write inside the test's tmp dir.
@@ -851,28 +999,14 @@ def test_create_provisioning_section_has_explicit_closing_body_line(
 
     def _fake_create(self: LimaPlatform, request: object, ctx: object) -> ProvisionResult:
         return ProvisionResult(
-            native_transport=SimpleNamespace(describe=lambda: "lima:vm", logger=None),  # type: ignore[arg-type]
             platform_metadata={},
-            tailscale_ip="100.64.0.7",
+            tailnet_address="100.64.0.7",
         )
 
     monkeypatch.setattr(LimaPlatform, "create", _fake_create)
     monkeypatch.setattr(LimaPlatform, "vm_active", _noop_hold)
 
-    class _FakeTS:
-        """Stand-in for the Tailscale SSHTransport: the verify and the
-        reconnect wait both call ``run`` and it just succeeds."""
-
-        def __init__(self, **kwargs: object) -> None:
-            self.host = kwargs.get("host")
-            self.logger = kwargs.get("logger")
-            self.trust = kwargs.get("trust")
-
-        def run(self, cmd: str, timeout: int | None = None) -> object:
-            ssh_enrolls_on_first_use(self.trust)
-            return SimpleNamespace(ok=True, stdout="ok", returncode=0)
-
-    monkeypatch.setattr(driver, "SSHTransport", _FakeTS)
+    # Phase A runs for real over the recording access (the module's contract fixture).
     monkeypatch.setattr(vm_manager, "run_initialization", lambda *a, **k: None)
 
     vm_manager.create_vm(db, config, name="pvm", interaction=TtyInteractionPolicy.REFUSE)
@@ -901,20 +1035,24 @@ def _seed_provisioned_vm(db: Database) -> None:
     db.update_vm_provisioning_status("rvm", ProvisioningStatus.COMPLETE)
 
 
-def _reinit_transport(*, stdout: str = "", returncode: int = 0) -> SimpleNamespace:
-    """A reinit transport whose only call is the pam_env probe."""
-    return SimpleNamespace(run=lambda command, **kwargs: SimpleNamespace(stdout=stdout, returncode=returncode))
+TRIXIE_OS_RELEASE = b'ID=debian\nVERSION_ID="13"\nVERSION_CODENAME=trixie\n'
+BOOKWORM_OS_RELEASE = b'ID=debian\nVERSION_ID="12"\nVERSION_CODENAME=bookworm\n'
+CLEAN_SCRIPT = b"AGW-CHECK-END\n"
+
+
+def _contract_outcomes(
+    *, os_release: bytes = TRIXIE_OS_RELEASE, script: bytes = CLEAN_SCRIPT, sudo: bytes = b"0\n"
+) -> list[Result | BaseException]:
+    """What the VM answers to the base checks: the release, the script, then the elevated sudo check."""
+    return [Result(Completed(0), os_release), Result(Completed(0), script), Result(Completed(0), sudo)]
 
 
 @pytest.fixture(autouse=True)
-def _verified_reinit_release(monkeypatch: pytest.MonkeyPatch) -> None:
+def _contract_passes(vm_access_recorder: AccessRecorder) -> AccessRecorder:
+    """Reinit's base checks run over the recording access, and pass unless a test scripts otherwise."""
     seed_vm_trust("rvm")
-    monkeypatch.setattr(
-        vm_manager,
-        "verified_vm_release",
-        lambda db, vm, target: DebianRelease.TRIXIE,
-        raising=False,
-    )
+    vm_access_recorder.access(vm_name="rvm").run_outcomes = _contract_outcomes()
+    return vm_access_recorder
 
 
 def test_reinit_runs_initialization_through_the_gate(
@@ -922,6 +1060,7 @@ def test_reinit_runs_initialization_through_the_gate(
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,
+    _contract_passes: AccessRecorder,
 ) -> None:
     """Reinit end to end on a reachable VM: one boundary pass covering
     the union (git token; the lima site has no config secrets), scoped
@@ -933,7 +1072,7 @@ def test_reinit_runs_initialization_through_the_gate(
     _seed_provisioned_vm(db)
     legacy_checked: list[str] = []
     monkeypatch.setattr(
-        "agentworks.vms.manager.lifecycle._warn_legacy_release",
+        "agentworks.vms.manager.reinit._warn_legacy_release",
         lambda vm: legacy_checked.append(vm.name),
     )
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
@@ -960,34 +1099,36 @@ def test_reinit_runs_initialization_through_the_gate(
         def __init__(self, vm_name: str, command_stem: str, *, redactions: tuple[str, ...] = ()) -> None:
             logger_redactions.append(redactions)
 
+        def step(self, name: str) -> None:
+            pass
+
+        def record(self, request: object, result: object) -> None:
+            pass
+
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", _LoggerSpy)
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
+    _contract_passes.access(vm_name="rvm").run_outcomes = _contract_outcomes(os_release=BOOKWORM_OS_RELEASE)
 
-    observed_targets: list[object] = []
-
-    def _verified_release(db_: object, vm: object, target: object) -> DebianRelease:
-        del db_, vm
-        observed_targets.append(target)
-        return DebianRelease.BOOKWORM
-
-    monkeypatch.setattr(vm_manager, "verified_vm_release", _verified_release)
+    steps: list[str] = []
 
     def _fake_init(*args: object, **kwargs: object) -> None:
         captured["providers"] = args[7]
         captured["held"] = list(holds)
         captured["debian_release"] = kwargs["debian_release"]
+        steps.append("init")
 
     monkeypatch.setattr(vm_manager, "run_initialization", _fake_init)
-    import agentworks.transports as transports
-
-    monkeypatch.setattr(transports, "transport", lambda vm, config, **kw: _reinit_transport())
+    monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: steps.append("sync"))
 
     vm_manager.reinit_vm(db, config, "rvm", interaction=TtyInteractionPolicy.REFUSE)
 
     assert captured["debian_release"] is DebianRelease.BOOKWORM
-    assert len(observed_targets) == 1
+    # The aliases name the configured key, which the initialization installs: a changed key reaches them.
+    assert steps == ["init", "sync"]
+    # The base checks, release first, over the admin's access, and nothing else on the new stack.
+    assert _contract_passes.operations == [("admin", "run")] * 3
     assert legacy_checked == ["rvm"]
     assert logger_redactions == [("ghtok",)]
     requests = cast("tuple[CredentialRequest, ...]", captured["providers"])
@@ -1000,7 +1141,7 @@ def test_reinit_runs_initialization_through_the_gate(
     assert any(role is Role.RESULT and level == 0 and "rvm" in text for role, level, text in captured_output.lines)
 
 
-def test_reinit_refuses_invalid_configured_identity_before_activation_or_transport(
+def test_reinit_refuses_invalid_configured_identity_before_activation_or_access(
     make_config,
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
@@ -1010,13 +1151,12 @@ def test_reinit_refuses_invalid_configured_identity_before_activation_or_transpo
     failure = ConfigError("invalid test identity")
     prepare = MagicMock(side_effect=failure)
     activate = MagicMock()
-    make_transport = MagicMock()
+    recorder = install_access_recorder(monkeypatch)
     monkeypatch.setattr(
         "agentworks.vms.applied_state.prepare_configured_ssh_identity",
         prepare,
     )
     monkeypatch.setattr("agentworks.orchestration.activation.activation_gate", activate)
-    monkeypatch.setattr("agentworks.transports.transport", make_transport)
 
     with pytest.raises(ConfigError) as caught:
         vm_manager.reinit_vm(db, config, "rvm", interaction=TtyInteractionPolicy.REFUSE)
@@ -1027,7 +1167,7 @@ def test_reinit_refuses_invalid_configured_identity_before_activation_or_transpo
         config.operator.ssh_private_key,
     )
     activate.assert_not_called()
-    make_transport.assert_not_called()
+    assert recorder.built == []
 
 
 def test_reinit_resolves_the_stored_admin_template(
@@ -1079,9 +1219,6 @@ def test_reinit_resolves_the_stored_admin_template(
         captured["admin"] = args[4]
 
     monkeypatch.setattr(vm_manager, "run_initialization", _fake_init)
-    import agentworks.transports as transports
-
-    monkeypatch.setattr(transports, "transport", lambda vm, config, **kw: _reinit_transport())
 
     vm_manager.reinit_vm(db, config, "rvm", interaction=TtyInteractionPolicy.REFUSE)
 
@@ -1115,7 +1252,6 @@ def test_reinit_applies_a_legacy_flat_vm_payload(
         captured["vm_template"] = args[3]
 
     monkeypatch.setattr(vm_manager, "run_initialization", _fake_init)
-    monkeypatch.setattr("agentworks.transports.transport", lambda vm, config, **kw: _reinit_transport())
 
     vm_manager.reinit_vm(db, config, "rvm", interaction=TtyInteractionPolicy.REFUSE)
 
@@ -1124,23 +1260,19 @@ def test_reinit_applies_a_legacy_flat_vm_payload(
     assert vm_template.cpus == 11
 
 
-@pytest.mark.parametrize(
-    "transport",
-    [_reinit_transport(stdout="/etc/environment\n"), _reinit_transport(returncode=127)],
-    ids=["settings", "probe-exits-non-zero"],
-)
-def test_reinit_warns_about_pam_env_settings_and_still_initializes(
+def _reinit_with_faked_initializer(
     make_config,
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
-    captured_output,
-    transport: SimpleNamespace,
-) -> None:
-    """A VM with pam_env settings (or a probe that did not run to its end) costs a warning, never the reinit."""
+    recorder: AccessRecorder,
+    *,
+    outcomes: list[Result | BaseException],
+    initialized: list[bool] | None = None,
+) -> list[bool]:
+    """Reinit ``rvm`` with the base checks answered by ``outcomes``; ``initialized`` records each initialization."""
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
 
     config = make_config()
-    _seed_provisioned_vm(db)
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
 
     @contextlib.contextmanager
@@ -1148,14 +1280,102 @@ def test_reinit_warns_about_pam_env_settings_and_still_initializes(
         yield
 
     monkeypatch.setattr(LimaPlatform, "vm_active", _hold)
-    initialized: list[bool] = []
-    monkeypatch.setattr(vm_manager, "run_initialization", lambda *a, **k: initialized.append(True))
-    monkeypatch.setattr("agentworks.transports.transport", lambda vm, config, **kw: transport)
-
+    ran = [] if initialized is None else initialized
+    monkeypatch.setattr(vm_manager, "run_initialization", lambda *a, **k: ran.append(True))
+    recorder.access(vm_name="rvm").run_outcomes = outcomes
     vm_manager.reinit_vm(db, config, "rvm", interaction=TtyInteractionPolicy.REFUSE)
+    return ran
+
+
+@pytest.mark.parametrize(
+    "script",
+    [b"AGW-CHECK pam-env /etc/environment\nAGW-CHECK-END\n", b"AGW-CHECK login-shells agentworks\nAGW-CHECK-END\n"],
+    ids=["pam-env", "admin-login-shell"],
+)
+def test_reinit_warns_for_a_contract_warning_and_still_initializes(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,
+    _contract_passes: AccessRecorder,
+    script: bytes,
+) -> None:
+    _seed_provisioned_vm(db)
+
+    initialized = _reinit_with_faked_initializer(
+        make_config, db, monkeypatch, _contract_passes, outcomes=_contract_outcomes(script=script)
+    )
 
     assert initialized == [True]
     assert len(captured_output.warnings) == 1
+
+
+@pytest.mark.parametrize(
+    "outcomes",
+    [
+        _contract_outcomes(script=b"AGW-CHECK base-tools flock\nAGW-CHECK-END\n"),
+        _contract_outcomes(script=b"AGW-CHECK pam-env /etc/environment\n"),
+        _contract_outcomes(sudo=b""),
+        [Result(NotDelivered(NotDeliveredReason.PYTHON_MISSING))],
+    ],
+    ids=["base-tools", "script-incomplete", "sudo", "no-python"],
+)
+def test_reinit_stops_before_initialization_when_the_contract_fails(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    _contract_passes: AccessRecorder,
+    outcomes: list[Result | BaseException],
+) -> None:
+    _seed_provisioned_vm(db)
+    initialized: list[bool] = []
+
+    with pytest.raises(StateError):
+        _reinit_with_faked_initializer(
+            make_config, db, monkeypatch, _contract_passes, outcomes=outcomes, initialized=initialized
+        )
+
+    assert initialized == []
+
+
+def test_reinit_refuses_live_release_drift_before_initialization(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, _contract_passes: AccessRecorder
+) -> None:
+    _seed_provisioned_vm(db)
+    db.update_vm_debian_release("rvm", DebianRelease.BOOKWORM)
+    enforced: list[object] = []
+    monkeypatch.setattr("agentworks.vms.contract.enforce", lambda report, name: enforced.append(report))
+
+    with pytest.raises(StateError) as caught:
+        _reinit_with_faked_initializer(
+            make_config,
+            db,
+            monkeypatch,
+            _contract_passes,
+            outcomes=_contract_outcomes(script=b"AGW-CHECK pam-env /etc/environment\nAGW-CHECK-END\n"),
+        )
+
+    assert "confirm-release" in (caught.value.hint or "")
+    # Drift refuses before any other finding is shown.
+    assert enforced == []
+    row = db.get_vm("rvm")
+    assert row is not None
+    assert row.debian_release is DebianRelease.BOOKWORM
+
+
+def test_reinit_checks_the_admin_and_every_agent_on_the_vm(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, _contract_passes: AccessRecorder
+) -> None:
+    _seed_provisioned_vm(db)
+    db.insert_agent("worker", "rvm", "agt-worker")
+
+    _reinit_with_faked_initializer(make_config, db, monkeypatch, _contract_passes, outcomes=_contract_outcomes())
+
+    script = _contract_passes.requests("run")[1]
+    assert isinstance(script, Script)
+    assert script.env[ACCOUNTS_VARIABLE].split() == ["agentworks", "agt-worker"]
+    assert [identity for _vm, identity in _contract_passes.built] == [Admin()]
+    assert _contract_passes.enrolled == []  # reinit never enrolls a host key
 
 
 @pytest.mark.parametrize("admin_template", ["", "work"])
@@ -1215,3 +1435,88 @@ def test_reinit_refuses_an_operator_stopped_vm_at_the_gate(
     with pytest.raises(StateError) as exc:
         vm_manager.reinit_vm(db, config, "rvm", interaction=TtyInteractionPolicy.REFUSE)
     assert "agw vm start rvm" in (exc.value.hint or "")
+
+
+def test_an_unsupported_client_refuses_reinit_before_any_gate_secret_or_platform(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+    from agentworks.execution.errors import ClientUnsupported
+    from agentworks.secrets.resolver import Resolver
+
+    _seed_provisioned_vm(db)
+
+    def _unsupported() -> object:
+        raise ClientUnsupported("no supported OpenSSH client")
+
+    monkeypatch.setattr("agentworks.execution.resolve_ssh", _unsupported)
+    monkeypatch.setattr(
+        "agentworks.orchestration.activation.activation_gate", lambda *a, **k: pytest.fail("the gate opened")
+    )
+    monkeypatch.setattr(Resolver, "resolve", lambda self: pytest.fail("a secret was resolved"))
+    monkeypatch.setattr(LimaPlatform, "status", lambda *a, **k: pytest.fail("the platform was reached"))
+    monkeypatch.setattr(vm_manager, "run_initialization", lambda *a, **k: pytest.fail("initialization ran"))
+
+    with pytest.raises(ClientUnsupported):
+        vm_manager.reinit_vm(db, make_config(), "rvm", interaction=TtyInteractionPolicy.REFUSE)
+
+
+def test_reinit_resolves_its_secrets_with_nothing_locked_and_refuses_a_change_before_the_lock(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    _contract_passes: AccessRecorder,
+) -> None:
+    """Every secret resolves before the VM's lock set is taken; a binding that
+    changed in between is not what reinit resolved, so it refuses before the
+    VM is touched."""
+    from agentworks.errors import StateConflictError
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.secrets.resolver import Resolver
+
+    _seed_provisioned_vm(db)
+    resolve = Resolver.resolve
+    unlocked: list[bool] = []
+
+    def resolve_then_rebind(self: Resolver) -> None:
+        with native_locks(db.path, vm_exclusive("rvm")):
+            unlocked.append(True)
+        resolve(self)
+        db.update_vm_admin_template("rvm", "other")
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_rebind)
+    ran: list[bool] = []
+
+    with pytest.raises(StateConflictError):
+        _reinit_with_faked_initializer(
+            make_config, db, monkeypatch, _contract_passes, outcomes=_contract_outcomes(), initialized=ran
+        )
+
+    assert unlocked == [True]
+    assert ran == []
+    assert _contract_passes.requests("run") == []
+
+
+def test_reinit_refuses_a_binding_saved_before_its_gate_refreshed_the_row(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    _contract_passes: AccessRecorder,
+) -> None:
+    """Another reinit saves a binding after this one resolved its templates but
+    before its gate reloads the VM row; this reinit still holds what it
+    resolved from the old binding, so it refuses before the VM is touched."""
+    from agentworks.errors import StateConflictError
+
+    _seed_provisioned_vm(db)
+    monkeypatch.setattr(vm_manager, "verify_tailscale_available", lambda: db.update_vm_admin_template("rvm", "other"))
+    ran: list[bool] = []
+
+    with pytest.raises(StateConflictError):
+        _reinit_with_faked_initializer(
+            make_config, db, monkeypatch, _contract_passes, outcomes=_contract_outcomes(), initialized=ran
+        )
+
+    assert ran == []
+    assert _contract_passes.requests("run") == []

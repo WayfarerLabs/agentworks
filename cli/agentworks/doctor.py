@@ -6,7 +6,6 @@ Returns structured results. The presentation layer decides rendering.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -524,22 +523,20 @@ def _check_python() -> HealthGroup:
 
 
 def _check_required_tools() -> HealthGroup:
-    """PATH presence rows, then the OpenSSH resolver's verdict.
+    """``tailscale`` on ``PATH``, then the OpenSSH resolver's verdict.
 
-    The ``ssh`` and ``scp`` rows stay until the last legacy path that runs a
-    bare ``ssh`` or ``scp`` goes. The resolver row is what the migrated
-    commands will use: the absolute client path and version, or the refusal
-    with its install guidance.
+    The resolver row is the client every command uses: its absolute path and
+    version, or the refusal with its install guidance.
     """
     from agentworks.execution import resolve_ssh
     from agentworks.execution.errors import ClientUnsupported
+    from agentworks.programs import is_installed
 
     g = HealthGroup("Required tools")
-    for tool in ("ssh", "scp", "tailscale"):
-        if shutil.which(tool):
-            g.ok(tool)
-        else:
-            g.fail(tool, "not found")
+    if is_installed("tailscale"):
+        g.ok("tailscale")
+    else:
+        g.fail("tailscale", "not found")
     try:
         client = resolve_ssh()
     except ClientUnsupported as e:
@@ -706,8 +703,12 @@ def _check_tailscale() -> HealthGroup:
     is an ordinary secret and reports in the Secrets group like any
     other (`agw secret describe tailscale-auth-key` for detail).
     """
+    from agentworks.programs import resolve_program
+
     g = HealthGroup("Tailscale")
-    if not shutil.which("tailscale"):
+    try:
+        tailscale = resolve_program("tailscale")
+    except FileNotFoundError:
         # Required tools already fails the missing binary; nothing to
         # add here without it.
         g.info("Connectivity", "skipped (tailscale not installed)")
@@ -715,7 +716,7 @@ def _check_tailscale() -> HealthGroup:
 
     try:
         result = subprocess.run(
-            ["tailscale", "status"],
+            [tailscale, "status"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -808,6 +809,8 @@ def _check_config() -> tuple[HealthGroup, Config | None, Registry | None]:
     if manifests is not None:
         for issue in manifests.issues:
             g.warn("Manifest", issue)
+        for deprecation in manifests.deprecations:
+            g.warn("Manifest", deprecation)
     if not config.config_issues and manifests is not None and not manifests.issues:
         g.ok("Config is valid")
     # Every settings-side deprecation doctor used to render is retired now,
@@ -830,9 +833,10 @@ def _check_config() -> tuple[HealthGroup, Config | None, Registry | None]:
     if registry is None:
         return g, config, None
 
-    from agentworks.doctor_state import append_session_template_deprecation_checks
+    from agentworks.doctor_state import append_session_template_deprecation_checks, append_workspace_deprecation_checks
 
     append_session_template_deprecation_checks(g, registry)
+    append_workspace_deprecation_checks(g)
 
     # Dotfiles
     from agentworks.resources.access import admin_template
@@ -1097,8 +1101,10 @@ def _shell_available(shell_name: str) -> bool:
     enumeration ever changes to include a static PowerShell path, this
     branch becomes load-bearing.
     """
+    from agentworks.programs import is_installed
+
     candidates = {"powershell": ("pwsh", "powershell")}.get(shell_name, (shell_name,))
-    return any(shutil.which(c) for c in candidates)
+    return any(is_installed(candidate) for candidate in candidates)
 
 
 def _get_completion_paths() -> list[tuple[str, list[Path]]]:

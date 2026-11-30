@@ -7,7 +7,6 @@ from collections import Counter
 from concurrent.futures import Future
 from concurrent.futures import ThreadPoolExecutor as PythonThreadPoolExecutor
 from concurrent.futures import wait as wait_for_futures
-from time import monotonic
 
 import pytest
 
@@ -16,9 +15,8 @@ from agentworks.errors import ExternalError, UserAbort
 from agentworks.runtime_state._models import Outcome, RuntimeInvocation
 from agentworks.sessions import manager
 from agentworks.sessions.manager import _teardown
-from tests.runtime_state.test_composition import REFUSE, seed_vm
-from tests.runtime_state.test_composition import runtime as runtime
-from tests.runtime_state.test_public_stop import _running
+from tests.runtime_state.runtime_support import HANG_GUARD_SECONDS, REFUSE, running_session, seed_vm
+from tests.runtime_state.runtime_support import runtime as runtime
 
 
 @pytest.mark.parametrize("failure_stage", ["native", "cas", "observer"])
@@ -31,7 +29,7 @@ def test_bulk_failure_receipt_survives_notification_cancellation_and_queued_work
     _, statuses, _ = runtime
     seed_vm(db, "box")
     for name in ["bad", "good", "queued"]:
-        _running(db, statuses, name, "box")
+        running_session(db, statuses, name, "box")
     before = {row.name: row for row in db.list_sessions()}
     caller = threading.get_ident()
     ready = threading.Barrier(2)
@@ -55,14 +53,14 @@ def test_bulk_failure_receipt_survives_notification_cancellation_and_queued_work
             return pending if plan.session_name == "queued" else super().submit(*args, **kwargs)
 
     monkeypatch.setattr(_teardown, "ThreadPoolExecutor", Pool)
-    # A broken coordinator must fail instead of waiting forever on the
-    # synthetic queued item. The watchdog runs only on the caller thread.
-    deadline = monotonic() + 5
+    # A broken coordinator must fail instead of waiting forever on the synthetic queued item,
+    # which only cancellation finishes: waiting on it alone is that hang. The watchdog runs only
+    # on the caller thread.
     watchdog_fired = False
 
     def wait(futures, **kwargs):
         nonlocal watchdog_fired
-        if monotonic() >= deadline:
+        if set(futures) == {pending} and not pending.done():
             watchdog_fired = True
             pending.cancel()
         kwargs["timeout"] = min(kwargs["timeout"], 0.1)
@@ -72,7 +70,7 @@ def test_bulk_failure_receipt_survives_notification_cancellation_and_queued_work
 
     def execute(plan):
         native[plan.session_name] += 1
-        ready.wait(timeout=2)
+        ready.wait(timeout=HANG_GUARD_SECONDS)
         if plan.session_name == "bad" and failure_stage == "native":
             raise ExternalError("native stop failed")
 

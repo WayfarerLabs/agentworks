@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path  # noqa: TC003  # Typer resolves the runtime annotation.
 from typing import Annotated
 
 import typer
 
-from agentworks.cli._app import app
+from agentworks.cli._app import CommandPathGroup, app
 from agentworks.cli._helpers import get_db, ordinary_tty_interaction_policy, parse_csv_sort
 from agentworks.db import DesiredRuntimeState  # noqa: TC001 (Typer resolves annotations at runtime)
 from agentworks.machine_output import OutputFormat
 
 vm_app = typer.Typer(
+    cls=CommandPathGroup,
     name="vm",
     help="Manage virtual machines.",
     no_args_is_help=True,
@@ -273,10 +274,10 @@ def vm_import_host_keys(
 
     Matches each VM's tailnet address with OpenSSH's own ssh-keygen, so the
     result is what ssh would have trusted. A VM that already has a record is
-    never changed. Exits non-zero while any selected VM has no record. For a VM
-    with no matching entry, verify its host key fingerprints against its console
-    or provider, gather the keys with ssh-keyscan into a file, and pass it with
-    --known-hosts.
+    never changed. Every run rewrites the managed SSH config entries. Exits
+    non-zero while any selected VM has no record. For a VM with no matching
+    entry, verify its host key fingerprints against its console or provider,
+    gather the keys with ssh-keyscan into a file, and pass it with --known-hosts.
     """
     if all_vms == bool(names):
         raise typer.BadParameter("provide VM names or --all, not both")
@@ -315,7 +316,14 @@ def vm_stop(
 def vm_delete(
     name: Annotated[str, typer.Argument(help="VM name")],
     force: Annotated[
-        bool, typer.Option("--force", help="Also delete dependent workspaces, agents and sessions")
+        bool,
+        typer.Option(
+            "--force",
+            help=(
+                "Also delete dependent workspaces, agents and sessions, and remove the VM's row even when "
+                "its backend could not be deleted"
+            ),
+        ),
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation")] = False,
 ) -> None:
@@ -368,16 +376,61 @@ def vm_rekey(
     )
 
 
+@vm_app.command("recover")
+def vm_recover(
+    name: Annotated[str, typer.Argument(help="VM name")],
+) -> None:
+    """Repair a VM's SSH access, python3 and Tailscale node.
+
+    Starts the VM first if it is stopped. Then, through the platform's own
+    channel, without the VM's Tailscale: records a missing host key once you
+    confirm its fingerprints, restores your SSH key, restarts a broken SSH
+    server, installs python3,
+    starts tailscaled if it is not running, and rejoins Tailscale only when
+    the node needs a login. Then it waits for the VM to answer over SSH, and
+    records your configured SSH identity as the VM's.
+    """
+    interaction = ordinary_tty_interaction_policy()
+    from agentworks.config import load_config
+    from agentworks.vms.manager import recover_vm
+
+    recover_vm(get_db(), load_config(), name, interaction=interaction)
+
+
 @vm_app.command("reinit")
 def vm_reinit(
     name: Annotated[str, typer.Argument(help="VM name")],
+    admin_template: Annotated[
+        str | None,
+        typer.Option(
+            "--admin-template",
+            help="Re-point the VM's admin user to a different declared admin-template, then reinit to apply it",
+        ),
+    ] = None,
+    admin_spec: Annotated[
+        str | None,
+        typer.Option(
+            "--admin-spec",
+            help=(
+                "Inline JSON admin spec applied after the selected admin template, replacing the stored one; "
+                "'{}' or an exact empty string clears it (whitespace is invalid)"
+            ),
+        ),
+    ] = None,
 ) -> None:
-    """Re-run initialization on a provisioned VM."""
+    """Re-run initialization on a provisioned VM using its stored templates and final specs."""
     interaction = ordinary_tty_interaction_policy()
     from agentworks.config import load_config
     from agentworks.vms.manager import reinit_vm
 
-    reinit_vm(get_db(), load_config(), name, interaction=interaction)
+    reinit_vm(
+        get_db(),
+        load_config(),
+        name,
+        admin_template=admin_template,
+        admin_spec=admin_spec,
+        interaction=interaction,
+    )
 
 
 @vm_app.command("exec", context_settings={"allow_extra_args": True, "allow_interspersed_args": False})
@@ -417,16 +470,17 @@ def vm_shell(
         typer.Option(
             "--platform",
             help=(
-                "Use the platform-native interactive transport, when available, to access the VM without Tailscale SSH."
+                "Open the platform's own shell (limactl, wsl.exe, or SSH to a cloud VM's public address), "
+                "which works without the VM's Tailscale."
             ),
         ),
     ] = False,
     workspace: Annotated[
         str | None,
-        typer.Option("--workspace", help="cd into a workspace"),
+        typer.Option("--workspace", help="cd into a workspace (not with --platform)"),
     ] = None,
 ) -> None:
-    """Open a shell on a VM as the admin user."""
+    """Open a shell on a VM as the admin user (as Lima's own guest user under --platform on Lima)."""
     interaction = ordinary_tty_interaction_policy()
     from agentworks.config import load_config
     from agentworks.vms.manager import shell_vm
@@ -436,7 +490,7 @@ def vm_shell(
             get_db(),
             load_config(),
             name,
-            platform_transport=platform,
+            native_shell=platform,
             workspace_name=workspace,
             interaction=interaction,
         )
@@ -473,26 +527,21 @@ def vm_logs(
     name: Annotated[str, typer.Argument(help="VM name")],
     show_all: Annotated[bool, typer.Option("--all", help="Show all logs instead of only the latest")] = False,
 ) -> None:
-    """Show SSH logs for a VM."""
+    """Show operation logs for a VM."""
     from agentworks import output
-    from agentworks.ssh import LOG_DIR
+    from agentworks.execution import oplog
 
-    if not LOG_DIR.exists():
-        output.info("No logs found.")
-        return
-
-    # Collect all logs for this VM -- filename is <vm>-<timestamp>-<cmd>.log
-    all_logs = sorted(LOG_DIR.glob(f"{name}-*.log"), reverse=True)
-    logs = [(str(p), p.name) for p in all_logs]
+    logs = oplog.vm_logs(name)
 
     if not logs:
-        output.info(f"No SSH logs found for VM '{name}'.")
+        output.info(f"No operation logs found for VM '{name}'.")
         return
 
     # Header names the log file (the handler owns any decoration); the raw
     # log body is emitted flush-left so it stays copy-paste faithful.
     display = logs if show_all else logs[:1]
-    for log_path, log_name in display:
-        output.info(log_name)
-        output.info(Path(log_path).read_text().rstrip("\n"))
+    for log in display:
+        output.info(log.name)
+        # The log is written as UTF-8, whatever the workstation's locale.
+        output.info(log.read_text(encoding="utf-8", errors="replace").rstrip("\n"))
         output.info("")

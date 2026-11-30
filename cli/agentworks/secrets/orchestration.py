@@ -35,9 +35,7 @@ Usage at a manager entry point:
     # ... thread `values` down to every compose_env(values=...) site.
 
 The orchestrator is generic: it doesn't know about VMs, workspaces, or
-agents. It just walks env dicts. Future legacy-prompt migrations
-(Tailscale auth key, git credentials) hook in via ``extra_decls`` rather
-than special-casing them in the orchestrator.
+agents. It just walks env dicts.
 
 Plaintext interpolation leaves secret-reference names unchanged, so the secret
 union depends only on the winning entries' secret arms.
@@ -57,11 +55,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from agentworks.env.merge import effective_env
-from agentworks.errors import StateError
+from agentworks.errors import StateConflictError, StateError
 from agentworks.secrets.policy import TtyInteractionPolicy, require_exact_tty_interaction_policy
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
     from agentworks.config import Config
     from agentworks.env.entry import EnvEntry
@@ -134,11 +132,37 @@ class SecretTarget:
         )
 
 
+def require_targets_resolved(
+    targets: Sequence[SecretTarget],
+    values: Mapping[str, str],
+    *,
+    entity_kind: str,
+    entity_name: str,
+    message: str,
+) -> None:
+    """Refuse, with ``message``, targets whose env references a secret missing from ``values``.
+
+    A command that resolves its secrets before taking its lock set and
+    composes its environments under it builds its targets again under the
+    set, from the rows the composition reads, and calls this before its
+    first change.
+    A template or overlay rebound in between may reference a secret no prompt
+    asked for, which composing would otherwise meet only after the change
+    began. A rebinding that needs no new secret passes. It reads only
+    ``values`` and never prompts.
+    """
+    for target in targets:
+        for entry in target.effective_env().values():
+            if entry.secret is not None and entry.secret not in values:
+                raise StateConflictError(
+                    message, entity_kind=entity_kind, entity_name=entity_name, hint="Run the command again."
+                )
+
+
 def compute_needed_secrets(
     targets: Sequence[SecretTarget],
     registry: Registry,
     *,
-    extra_decls: Iterable[SecretDecl] = (),
     allow_transient_auto_declare: bool = False,
 ) -> list[SecretDecl]:
     """Union of ``SecretDecl``s referenced across the candidate target set.
@@ -147,13 +171,10 @@ def compute_needed_secrets(
     (preserving the scope precedence ladder
     ``session > (agent | admin) > workspace > vm``), collects the declared
     secrets those merged env dicts reference, and unions the results
-    across all targets. ``extra_decls`` adds decls that aren't referenced
-    by any target's env chain: a hook for legacy-prompt migrations
-    (e.g. Tailscale auth key, git credentials) that need eager resolution
-    without being modeled as env-table entries today.
+    across all targets.
 
-    The result preserves first-encounter order across targets, then
-    extras, for deterministic prompting order. Referenced names are
+    The result preserves first-encounter order across targets, for
+    deterministic prompting order. Referenced names are
     looked up against the registry's ``secret`` rows, which, after
     finalize, cover operator-declared AND auto-declared secrets, so
     every name a published template's env references has a decl here.
@@ -190,10 +211,6 @@ def compute_needed_secrets(
                     )
             seen.add(name)
             out.append(decl)
-    for decl in extra_decls:
-        if decl.name not in seen:
-            seen.add(decl.name)
-            out.append(decl)
     return out
 
 
@@ -210,51 +227,11 @@ def _transient_auto_declared_secret(name: str) -> SecretDecl:
     return SecretDecl(name=name, description="")
 
 
-def validate_target_values(
-    targets: Sequence[SecretTarget],
-    values: Mapping[str, str],
-) -> None:
-    """Validate delivered values for every line-oriented env target.
-
-    Resolution deliberately preserves opaque CR/LF content. Environment
-    injection is a one-line consumer, so composition roots call this pure
-    guard immediately after delivery, before any operation can mutate state.
-    ``compose_env`` repeats the same check at the final sink.
-    """
-    from agentworks.secrets.line_safety import (
-        LineOrientedSecretUse,
-        require_line_safe_secret,
-    )
-
-    seen: set[str] = set()
-    for target in targets:
-        merged = target.effective_env()
-        for entry in merged.values():
-            name = entry.secret
-            if name is None or name in seen:
-                continue
-            seen.add(name)
-            try:
-                value = values[name]
-            except KeyError:
-                raise StateError(
-                    f"environment target references secret {name!r}, but the completed resolve result omitted it",
-                    entity_kind="secret",
-                    entity_name=name,
-                ) from None
-            require_line_safe_secret(
-                value,
-                use=LineOrientedSecretUse.ENVIRONMENT,
-                secret_name=name,
-            )
-
-
 def resolve_for_command(
     targets: Sequence[SecretTarget],
     config: Config,
     registry: Registry,
     *,
-    extra_decls: Iterable[SecretDecl] = (),
     allow_transient_auto_declare: bool = False,
     interaction: TtyInteractionPolicy,
 ) -> dict[str, str]:
@@ -288,7 +265,6 @@ def resolve_for_command(
     decls = compute_needed_secrets(
         targets,
         registry,
-        extra_decls=extra_decls,
         allow_transient_auto_declare=allow_transient_auto_declare,
     )
     if not decls:
@@ -307,6 +283,4 @@ def resolve_for_command(
         tty_access=tty_access,
         interaction_broker=broker,
     )
-    values = batch.complete_or_raise()
-    validate_target_values(targets, values)
-    return values
+    return batch.complete_or_raise()

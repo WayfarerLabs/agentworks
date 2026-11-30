@@ -114,12 +114,12 @@ agw console delete my-console              # Extra shells are lost but sessions 
 
 ## Global Options
 
-| Flag                | Description                                                                                                                                 |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--version`         | Print the installed CLI version and exit (equivalent to `agw version`)                                                                      |
-| `--non-interactive` | Do not use the TTY for interactions, even if one is present                                                                                 |
-| `--debug`           | Print the full traceback on unhandled errors, and show the Azure SDK's own log lines that are otherwise suppressed (also via `AGW_DEBUG=1`) |
-| `--no-deprecations` | Silence the ambient per-command deprecation banner (`agw doctor` always reports deprecation health)                                         |
+| Flag                | Description                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `--version`         | Print the installed CLI version and exit (equivalent to `agw version`)                                                               |
+| `--non-interactive` | Do not use the TTY for interactions, even if one is present                                                                          |
+| `--debug`           | Print the full traceback on unhandled errors, and show Azure VM SDK log lines that are otherwise suppressed (also via `AGW_DEBUG=1`) |
+| `--no-deprecations` | Silence the ambient per-command deprecation banner (`agw doctor` always reports deprecation health)                                  |
 
 `--non-interactive` is a terminal-input policy: it disables TTY interaction even when a TTY is
 present. A process without usable terminal input is subject to the same TTY limitation. This flag
@@ -133,8 +133,9 @@ Domain errors (SSH timeouts, validation failures, missing resources, etc.) surfa
 line: `Error: <message>`. Truly unexpected failures (internal bugs, OS-level errors, third-party
 library failures) also get a clean single-line message, plus the full traceback appended to
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
-the traceback to stderr instead. Debug mode also restores the Azure SDK's own credential-chain log
-lines, which are otherwise suppressed so a credential failure renders once as the typed error.
+the traceback to stderr instead. Debug mode also restores the Azure VM provider's credential-chain
+log lines, which are otherwise suppressed so a credential failure renders once as the typed error.
+Key Vault lookup diagnostics stay suppressed even in debug mode to keep provider values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),
@@ -156,9 +157,13 @@ the site's placement host for an ssh-placed site); WSL2 the distro plus its inst
 second Ctrl-C abandons that cleanup, printing what to remove manually: the resource group and name
 prefix, the node and VMID, or the exact removal command (`limactl delete --force <name>`, run on the
 placement host for an ssh-placed site, or `wsl --unregister <name>` plus deleting the install
-directory it names). Where rollback isn't possible (`vm reinit`, `agent reinit`, the init phase of
-`vm create`) it prints a recovery hint: the next command to run (`vm reinit`, `vm delete --force`,
-...). Every cancellation exits with the conventional SIGINT exit code (130).
+directory it names). On AWS, Proxmox, Lima and WSL2, a cleanup that is abandoned this way, or that
+fails or cannot show the backend removed, after a failure or a Ctrl-C alike, keeps the VM in a
+failed state with the identifiers of what may remain, so `agw vm delete <name>` can finish the
+removal; that `vm create` exits with status 1, not 130. Where rollback isn't possible (`vm reinit`,
+`agent reinit`, the init phase of `vm create`) it prints a recovery hint: the next command to run
+(`vm reinit`, `vm delete --force`, ...). Every other cancellation exits with the conventional SIGINT
+exit code (130).
 
 ## Commands
 
@@ -203,10 +208,10 @@ running children without clearing their targets. There is no background controll
 
 Batch session start/restart and reconciliation collect eligible workload secrets before any deferred
 runtime changes. A required workload secret failure prevents that complete deferred batch; VM
-activation and conditional repair may already have completed. An infrastructure credential failure
-blocks only dependent families unless an eligible workload also requires that name. Accepted targets
-survive later execution failure or cancellation. Dry run changes no targets or runtimes and does not
-preview or resolve workload secrets, though provider observation may require credentials. Read
+activation may already have completed. An infrastructure credential failure blocks only dependent
+families unless an eligible workload also requires that name. Accepted targets survive later
+execution failure or cancellation. Dry run changes no targets or runtimes and does not preview or
+resolve workload secrets, though provider observation may require credentials. Read
 [Desired runtime state and recovery](../docs/guides/desired-runtime-state.md) for adoption, failure
 boundaries, WSL2 access limits, and rollback.
 
@@ -227,13 +232,13 @@ Configuration splits into two surfaces:
 
 Settings sections (`config.toml`, permanent):
 
-- `[operator]` -- SSH keys (required), additional authorized keys, SSH config management
-- `[paths]` -- VM workspace, VS Code workspace file, and backup directories
+- `[operator]`: SSH keys (required), additional authorized keys, SSH config management
+- `[paths]`: VM workspace, VS Code workspace file, and backup directories
 - `[terminal]`: local screen behavior on detach (`clear_on_detach`: `auto` / `always` / `never`)
 - `[defaults]`: `site`, the default vm-site for `vm create`
 - `[database]`: automatic pre-migration backup policy (safe default: enabled)
-- `[session.config]` -- session defaults (history limit)
-- `[secret_config]` -- active secret source chain; its `sources` key names `secret-source` resources
+- `[session.config]`: session defaults (history limit)
+- `[secret_config]`: active secret source chain; its `sources` key names `secret-source` resources
 - `[plugins]`: the plugin-subsystem namespace; its `system` key is the opt-in list of enabled system
   plugins (see [System Plugins](#system-plugins) below)
 
@@ -282,8 +287,8 @@ Agent artifact declarations and their native placement have a dedicated read-onl
 `agw artifact show --session my-session` includes the session and its actual ancestors;
 `--integration codex` narrows the explanation. It shows capture and application evidence without
 fetching content or exposing bodies. Start with `agw guide show concept-agent-artifacts` or the
-[artifact documentation](agentworks/artifacts/README.md) for bundle sources, explicit facet
-activation, worked manifests, and native delivery limits.
+[artifact documentation](agentworks/artifacts/README.md) for bundle selection, direct declarations,
+sources, explicit facet activation, worked manifests, and native delivery limits.
 
 Bundles include an explicit `mcp_servers` map for portable stdio and Streamable HTTP definitions.
 Workstation/Git JSON(C) sources select a same-named entry from `mcpServers`; only that definition is
@@ -332,12 +337,11 @@ Actual resolution makes one bounded, source-first pass. Each source receives eve
 candidate in the batch. Ordinary missing values and sources blocked by TTY access fall through;
 invalid mappings, authentication errors, provider rejection, transport errors, and timeouts are hard
 failures for that secret and do not fall through. Values remain inside the resolution path and are
-never part of inspection results. Commands resolve their statically planned secrets before mutation,
-except deliberately lazy conditional work such as Tailscale repair. A complete batch that is already
-terminal stops before opening another provider source; other skipped names report the core-only
-`batch-doomed-before-interaction` reason. Static viability never predicts from TTY access; the
-backend receives that exact fact and decides whether it is limiting. Explicit partial reveal
-continues independent names.
+never part of inspection results. Commands resolve their statically planned secrets before mutation.
+A complete batch that is already terminal stops before opening another provider source; other
+skipped names report the core-only `batch-doomed-before-interaction` reason. Static viability never
+predicts from TTY access; the backend receives that exact fact and decides whether it is limiting.
+Explicit partial reveal continues independent names.
 
 Preflight uses the same provider-aware preview contract as the inspection commands, fixed at no
 operator impact. It may read a provider and safely discard a value, but it cannot prompt or perform
@@ -495,19 +499,24 @@ key to one scalar `op://` reference. A direct configured-backend reference such 
 breaks in 0.14 with an exact source declaration and mapping rewrite; no compatibility row is
 created.
 
+The `azure` plugin also supplies the `azure-keyvault` secret backend. Declare a source for the
+vault, add its name to `[secret_config].sources`, and map secrets to that source. See the
+[Key Vault source examples](agentworks/secrets/README.md#configuring-azure-key-vault) and
+`agw resource explain secret-backend/azure-keyvault` for the installed configuration contract.
+
 ### System Plugins
 
 Agentworks ships optional vendor, tool, and installer catalogs as **system plugins**: separable
 bundles that are installed but off by default. The shipped build installs `apt` (five apt sources
 and their five package sets), `install-command` (six user install commands), `azure` (the `azure-vm`
-VM platform, the `azdo` git-credential provider, and the `az-cli` install-command), `proxmox` (the
-`proxmox` VM platform), `aws` (the `aws-ec2` VM platform), `gcp` (the `gcp-gce` VM platform and
-optional guest `gcloud-cli` apt package), `onepassword` (the `onepassword` secret backend), `claude`
-(the `claude-code` harness integration and the `claude` CLI install-command), and `codex` (the
-`codex` harness integration and the `codex` CLI install-command), and `grok` (the `grok-build`
-harness integration and the Grok Build CLI install-command). (This is a different sense of "plugin"
-from [Claude Code Plugins](#claude-code-plugins) below, which installs marketplace plugins into
-Claude Code itself.)
+VM platform, the `azdo` git-credential provider, the `azure-keyvault` secret backend, and the
+`az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the `aws-ec2` VM platform),
+`gcp` (the `gcp-gce` VM platform and optional guest `gcloud-cli` apt package), `onepassword` (the
+`onepassword` secret backend), `claude` (the `claude-code` harness integration and the `claude` CLI
+install-command), and `codex` (the `codex` harness integration and the `codex` CLI install-command),
+and `grok` (the `grok-build` harness integration and the Grok Build CLI install-command). (This is a
+different sense of "plugin" from [Claude Code Plugins](#claude-code-plugins) below, which installs
+marketplace plugins into Claude Code itself.)
 
 Opt in by name in `config.toml`:
 
@@ -606,9 +615,12 @@ work.
 
 VM creation follows a two-phase lifecycle tracked by separate status columns:
 
-1. **Provisioning** (`provisioning_status`): one-time, platform-specific, over the provisioning
-   transport (Lima shell, SSH, or WSL2 exec): create user, install system packages, add SSH key,
-   install and join Tailscale
+1. **Provisioning** (`provisioning_status`): one-time and platform-specific: create user, install
+   system packages, add SSH key, install and join Tailscale. The platform runs these through a
+   provider's boot payload or its own root channel (`limactl shell` for Lima, `wsl.exe` for WSL2,
+   SSH to the public address for AWS, Azure and GCP, the QEMU guest agent for Proxmox), and always
+   joins Tailscale through that channel. Core then connects over Tailscale SSH, records the host key
+   and checks the VM contract; provisioning is complete only once that passes
 
 2. **Initialization** (`init_status`): repeatable via `vm reinit`, over Tailscale SSH: configure apt
    sources, install apt packages, install snap packages, install mise, set shell, reconcile SSH
@@ -619,17 +631,18 @@ VM creation follows a two-phase lifecycle tracked by separate status columns:
 Initialization is fully declarative. `vm create` accepts a name, `--template`, `--spec`,
 `--admin-template`, `--admin-spec`, and `--site`. Immutable hardware starts with the VM template and
 may be refined by `--spec`; the admin user starts with the selected admin template and may be
-refined by `--admin-spec`. `vm reinit` takes only the VM name and re-runs initialization using the
-current config and both stored final layers. See
-[Instance specs](command-reference.md#instance-specs) for the exact create and agent-reinit surface.
+refined by `--admin-spec`. `vm reinit` re-runs initialization using the current config and both
+stored final layers; `--admin-template` and `--admin-spec` re-point the admin template and replace
+or clear the admin layer. See [Instance specs](command-reference.md#instance-specs) for the exact
+create and reinit surface.
 
-Agentworks records the configured SSH identity only after a VM create or reinit proves the admin
-`authorized_keys` result. It does not synthesize evidence for VMs created before this tracking was
-introduced. Such a VM needs one successful `agw vm reinit NAME` before ordinary canonical SSH
-commands will use it. If the configured key no longer works, use `agw vm shell NAME --platform`
-where the platform offers a usable recovery transport, restore the configured public key, and
-reinitialize. Some platform transports also depend on the configured key; use provider-native
-recovery or recreate the VM when that path cannot connect.
+Agentworks records the configured SSH identity only after a VM create, reinit or recover proves the
+VM accepts it. It does not synthesize evidence for VMs created before this tracking was introduced.
+Such a VM needs one successful `agw vm reinit NAME` before ordinary canonical SSH commands will use
+it. If the configured key no longer works, or you changed it, `agw vm recover NAME` restores the
+configured public key through the platform's own channel and records it once the VM answers over SSH
+with it. On a cloud that channel is SSH with the same key, so use the provider's console or recreate
+the VM when the VM refuses it.
 
 Agentworks verifies each VM's SSH host key against its own per-VM store, never trusting a first
 connection. A VM created before the store existed needs a one-time `agw vm import-host-keys --all`;
@@ -645,9 +658,9 @@ Passphrase-protected OpenSSH private keys remain supported: Agentworks reads the
 embedded in the private-key envelope without decrypting it or consulting a sibling public-key file.
 Recognized encrypted legacy key formats that do not expose a public identity are reported as
 unverifiable, not mismatched. SSH-agent identity selection is not part of this comparison contract;
-the configured private-key path remains the identity source. Connections for `vm exec`, `vm shell`,
-`agent exec`, `agent shell`, `vm verify-connection` and `vm port-forward` run in SSH batch mode and
-never prompt for a passphrase, so an encrypted key must be loaded in the SSH agent first.
+the configured private-key path remains the identity source. Every Agentworks connection to a VM
+runs in SSH batch mode and never prompts for a passphrase, so an encrypted key must be loaded in the
+SSH agent first.
 
 Required system packages, including `python3` for guest-side native setup and artifact helpers, are
 installed on every platform during create and reinit regardless of template configuration. Failure
@@ -760,6 +773,13 @@ convention `AW_SECRET_<UPPER_SNAKE_CASE>` derived from the secret's name. The Ta
 credential using its default reference (`git-token-<name>`) reads from `AW_SECRET_GIT_TOKEN_<NAME>`;
 and so on. Override the convention per secret via the secret's `backend_mappings`
 (`env-var: CUSTOM_NAME`).
+
+`agw` takes every `AW_SECRET_` variable out of its own environment as it starts, keeping the values
+for the `env-var` backend, so no program it runs (`ssh`, `limactl` and the host agent Lima leaves
+running, `wsl.exe`, `op`, your editor) inherits one. A variable that a mapping names outside the
+`AW_SECRET_` prefix is your own and is passed on like the rest of your environment. This covers
+children only: the environment `agw` itself started with stays readable, for as long as it runs, to
+your own user and to root (`/proc/<pid>/environ`, `ps eww`).
 
 Use `agw secret list` to see the exact env var name for each declared or auto-declared secret, and
 `agw secret describe <name>` for the full per-secret view (origin, usages, backend mappings,

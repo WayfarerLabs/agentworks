@@ -1,35 +1,43 @@
 """Setup shares core ownership, eager inputs, and the owning row's commit."""
 
-from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from agentworks.agents.initializer import create_new_agent_user
+from agentworks.agents.initializer import create_new_agent_user, passwd_lookup
 from agentworks.agents.realize import realize_agent
 from agentworks.agents.templates import ResolvedAgentTemplate
 from agentworks.artifacts.application import ArtifactApplication
+from agentworks.artifacts.declarations import ArtifactDefinitions, ArtifactsConfig, HintArtifactSpec
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.env.entry import EnvEntry
 from agentworks.errors import ExternalError, StateError
+from agentworks.execution.errors import CommandFailed
+from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
+from agentworks.execution.requests import Command, Script
+from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
-from agentworks.harness_setup.locking import NativeSetupBusyError, native_mutation_guard
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
 from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
+from agentworks.native_locks import NativeLockBusyError, native_locks
+from agentworks.native_locks.rows import vm_exclusive
 from agentworks.origin import Origin
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
-from agentworks.ssh import SSHLogger as _RealSSHLogger
-from agentworks.transports import Transport
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
+from tests.nested_locks_support import holding_vm
+from tests.vm_access_support import answer_destination_identity
+
+# Every access a command builds is the recording fake: these tests run no ssh.
+pytestmark = pytest.mark.usefixtures("vm_access_recorder")
 
 
 def _env(**values: str) -> dict[str, EnvEntry]:
@@ -55,6 +63,30 @@ def test_empty_setup_does_not_resolve_ancestor_env(db, registry, vm, monkeypatch
     assert prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default")) is None
     assert prepare_workspace_setup(db, registry, vm=vm, name="project", template=ResolvedTemplate("default")) is None
     assert prepare_vm_setup(db, registry, name=vm.name, template=resolve_vm({}), admin=AdminConfig()) == ()
+
+
+def test_direct_only_declarations_prepare_every_owning_setup_without_activations(db, registry, vm, monkeypatch):
+    config = ArtifactsConfig(declare=ArtifactDefinitions(hints={"note": HintArtifactSpec(text="direct context")}))
+    parent = resolve_vm({})
+    parent.artifacts = config
+    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: parent)
+    system, admin = prepare_vm_setup(db, registry, name=vm.name, template=parent, admin=AdminConfig(artifacts=config))
+    agent = prepare_agent_setup(
+        db, registry, vm=vm, name="worker", template=ResolvedAgentTemplate("default", artifacts=config)
+    )
+    workspace = prepare_workspace_setup(
+        db, registry, vm=vm, name="project", template=ResolvedTemplate("default", artifacts=config)
+    )
+    assert agent is not None and workspace is not None
+    owners = (system, admin, agent, workspace)
+    assert [owner.component for owner in owners] == ["vm", "admin", "agent", "workspace"]
+    items = []
+    for owner in owners:
+        assert owner.activations == {} and owner.artifact_snapshot is not None
+        item = owner.artifact_snapshot.inputs.hints["note"]
+        assert item.origin.component == owner.component and item.origin.bundle == ""
+        items.append(item)
+    assert len({item.origin_identity for item in items}) == 4
 
 
 def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, monkeypatch):
@@ -101,12 +133,8 @@ def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, m
 
 
 @pytest.fixture
-def native(monkeypatch, tmp_path):
-    target = Mock(spec=Transport)
-    target.logger = None
-    target.run.return_value = SimpleNamespace(stdout="\nAGW_NATIVE_ID=native-identity\n", ok=True)
-    monkeypatch.setattr("agentworks.transports.transport", lambda *a, **k: target)
-    monkeypatch.setattr("agentworks.transports.transport_for_user", lambda *a, **k: target)
+def native(monkeypatch, tmp_path, vm_access_recorder):
+    vm_access_recorder.answer = answer_destination_identity
     monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *a: "fixture")
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", lambda *a, **k: None)
@@ -127,7 +155,7 @@ def native(monkeypatch, tmp_path):
         display_path = "fixture.log"
         closed = False
 
-        def __init__(self, *args, redactions=()):
+        def __init__(self, *args, redactions=(), path=None):
             self.redactions = redactions
             loggers.append(self)
 
@@ -142,17 +170,19 @@ def native(monkeypatch, tmp_path):
         def close(self):
             self.closed = True
 
-    monkeypatch.setattr("agentworks.ssh.SSHLogger", Logger)
-    return SimpleNamespace(target=target, loggers=loggers, removed_agent=removed_agent, removed_project=removed_project)
+        def record(self, request, result):
+            pass
+
+    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", Logger)
+    return SimpleNamespace(loggers=loggers, removed_agent=removed_agent, removed_project=removed_project)
 
 
 @pytest.mark.windows
-@pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("kind", ["agent", "workspace"])
 @pytest.mark.parametrize("fail_insert", [False, True])
 @pytest.mark.parametrize("fail_setup", [False, True])
 def test_fresh_owner_buffers_setup_until_atomic_row_commit(
-    db, registry, vm, native, monkeypatch, kind, fail_insert, fail_setup, nested
+    db, registry, vm, native, monkeypatch, kind, fail_insert, fail_setup
 ):
     name = "agent" if kind == "agent" else "project"
     env = _env(TOKEN={"secret": "setup-token"}, AGENTWORKS_SESSION="forged")
@@ -170,7 +200,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
     def initialize(self, invocation):
         assert db.get_agent(name) is None and db.get_workspace(name) is None
         assert read_native_setup(db, kind, name).records == ()
-        with pytest.raises(NativeSetupBusyError), native_mutation_guard(db.path, vm.name):
+        with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive(vm.name)):
             pass
         assert invocation.environment["TOKEN"] == "private-value"
         assert invocation.environment["VM"] == "parent"
@@ -210,12 +240,12 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 credential_redactions=(),
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
-                held_native_guard=guard,
+                held=held,
             )
         else:
             realize_workspace(
                 db,
-                MagicMock(),
+                MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces")),
                 registry,
                 setup_failures=failures,
                 name=name,
@@ -223,12 +253,12 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 template=ResolvedTemplate("default"),
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
-                held_native_guard=guard,
+                held=held,
             )
 
         raise_setup_failures(failures)
 
-    with native_mutation_guard(db.path, vm.name) if nested else nullcontext(None) as guard:
+    with holding_vm(db, vm.name) as held:
         if fail_insert:
             with pytest.raises(ExternalError):
                 create()
@@ -249,33 +279,36 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
 
 
 @pytest.mark.parametrize("existing", ["user", "home", "race", "absent"])
-def test_exclusive_agent_user_refuses_native_residue_and_races(vm, monkeypatch, existing):
-    target = Mock(spec=Transport)
-    commands = []
+def test_exclusive_agent_user_refuses_native_residue_and_races(vm, existing, vm_access_recorder):
+    useradd = Command(("useradd", "-m", "-U", "-s", "/bin/bash", "agt-a"), elevated=True)
 
-    def run(command, **kwargs):
-        commands.append(command)
-        if command.startswith("getent"):
-            return SimpleNamespace(ok=existing == "user")
-        if command.startswith("test"):
-            return SimpleNamespace(ok=existing == "home")
-        if existing == "race":
-            raise RuntimeError("useradd: name taken")
-        return SimpleNamespace(ok=True)
+    def answer(call):
+        request = call.request
+        if isinstance(request, Command) and request.argv[:2] == ("getent", "passwd"):
+            return Result(Completed(0 if existing == "user" else 2))
+        if isinstance(request, Script):
+            return Result(Completed(0 if existing == "home" else 1))
+        if request == useradd and existing == "race":
+            return CommandFailed(vm.name, 9, Result(Completed(9)), streams_logged=True)
+        return None
 
-    target.run.side_effect = run
-    monkeypatch.setattr("agentworks.agents.initializer.transport", lambda *a, **k: target)
+    vm_access_recorder.answer = answer
     if existing in {"user", "home"}:
         with pytest.raises(StateError):
             create_new_agent_user(vm, MagicMock(), "agt-a", shell="bash", logger=Mock())
-        assert not any(command.startswith("useradd") for command in commands)
+        assert useradd not in vm_access_recorder.requests("run")
     elif existing == "race":
-        with pytest.raises(RuntimeError):
+        with pytest.raises(CommandFailed):
             create_new_agent_user(vm, MagicMock(), "agt-a", shell="bash", logger=Mock())
     else:
         create_new_agent_user(vm, MagicMock(), "agt-a", shell="bash", logger=Mock())
-        assert commands[-1] == "useradd -m -U -s /bin/bash agt-a"
-    assert not any(command.startswith("userdel") for command in commands)
+        assert vm_access_recorder.requests("run")[-1] == useradd
+    requests = vm_access_recorder.requests("run")
+    assert passwd_lookup("agt-a") in requests and not passwd_lookup("agt-a").elevated
+    assert all(request.elevated for request in requests if request != passwd_lookup("agt-a"))
+    assert not any(
+        isinstance(request, Command) and request.argv[0] == "userdel" for request in vm_access_recorder.requests("run")
+    )
 
 
 def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm, native, monkeypatch):
@@ -283,7 +316,7 @@ def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm
         raise RuntimeError("competing useradd")
 
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", race)
-    with pytest.raises(RuntimeError):
+    with holding_vm(db, vm.name) as held, pytest.raises(RuntimeError):
         realize_agent(
             db,
             MagicMock(),
@@ -294,6 +327,7 @@ def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm
             template=ResolvedAgentTemplate("default"),
             credential_requests=(),
             credential_redactions=(),
+            held=held,
         )
     native.removed_agent.assert_not_called()
     assert db.get_agent("a") is None and native.loggers[0].closed
@@ -355,7 +389,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
             for decl in compute_needed_secrets(registered_targets, registry, allow_transient_auto_declare=True)
         ] == ["env-secret"]
         resolver.register_name.assert_called_once_with("config-secret")
-        with native_mutation_guard(db.path, vm.name) as guard:
+        with holding_vm(db, vm.name) as held:
             apply_agent_setup(
                 db,
                 MagicMock(),
@@ -368,8 +402,8 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
                     "env-secret": "env-private",
                     "other-secret": "other-private",
                 },
-                logger=Mock(),
-                held=guard,
+                logger=Mock(redactions=()),
+                held=held,
                 operation="agent-create",
                 failures=[],
                 buffered=True,
@@ -387,7 +421,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
     write_native_setup(db, "agent", "a", later, operation="agent-create")
     exclusive = Mock()
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", exclusive)
-    with pytest.raises(StateError):
+    with holding_vm(db, vm.name) as held, pytest.raises(StateError):
         realize_agent(
             db,
             MagicMock(),
@@ -399,6 +433,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
             credential_requests=(),
             credential_redactions=(),
             setup_inputs=prepared,
+            held=held,
         )
     exclusive.assert_not_called()
     native.removed_agent.assert_not_called()
@@ -407,7 +442,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
 
 @pytest.mark.parametrize("failed_components", [(), ("vm",), ("admin",), ("vm", "admin")])
 def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
-    db, registry, vm, native, monkeypatch, failed_components
+    db, registry, vm, native, monkeypatch, failed_components, vm_access_recorder
 ):
     from agentworks.db import InitStatus
     from agentworks.debian import DebianRelease
@@ -424,13 +459,16 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
     events = []
 
     def core(*args, **kwargs):
-        with pytest.raises(NativeSetupBusyError), native_mutation_guard(db.path, vm.name):
+        with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive(vm.name)):
             pass
         events.append("core")
         return AuthorizedKeysUnproven()
 
     def vm_setup(self, invocation):
         assert events == ["core"]
+        # Setup runs on Phase B's own access and bound.
+        assert invocation.access is vm_access_recorder.access(vm_name=vm.name)
+        assert invocation.files.deadline == 60
         assert invocation.environment["TOKEN"] == "vm-private"
         assert "ADMIN_ONLY" not in invocation.environment
         assert "AGENTWORKS_AGENT" not in invocation.environment
@@ -459,8 +497,8 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
     monkeypatch.setattr("agentworks.vms.initializer.driver._reconcile_authorized_keys", final_keys)
     monkeypatch.setattr(ShellIntegration, "vm_init", vm_setup)
     monkeypatch.setattr(ShellIntegration, "user_init", user_setup)
-    monkeypatch.setattr("agentworks.ssh.LOG_DIR", db.path.parent / "logs")
-    logger = _RealSSHLogger(vm.name, "setup-fixture", redactions=("vm-private",))
+    monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", db.path.parent / "logs")
+    logger = _RealOperationLogFile(vm.name, "setup-fixture", redactions=("vm-private",))
 
     failures: list[SetupFailure] = []
 
@@ -472,7 +510,7 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
             template,
             admin,
             vm.name,
-            native.target,
+            vm_access_recorder.access(vm_name=vm.name),
             (),
             "/home/admin",
             "admin",
@@ -482,9 +520,11 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
             setup_inputs=inputs,
             setup_values={"vm-token": "vm-private"},
             setup_failures=failures,
+            held=held,
         )
 
-    run()
+    with holding_vm(db, vm.name) as held:
+        run()
     assert len(failures) == len(failed_components)
     assert events == ["core", "vm", "admin", "keys"]
     logger.close()

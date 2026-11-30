@@ -5,15 +5,27 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.errors import NotFoundError, StateError, UserAbort
-from agentworks.vms.manager import gated_vm_boundary
-from agentworks.workspaces.manager._common import _workspace_scope
+from agentworks.db import SessionMode
+from agentworks.errors import (
+    AgentworksError,
+    NotFoundError,
+    StateConflictError,
+    StateError,
+    UserAbort,
+    ValidationError,
+)
+from agentworks.vms.home_layout import AGENTWORKS_ARTIFACTS
+from agentworks.vms.manager import gated_vm_boundary, operation_log
+from agentworks.workspaces.guest import stored_workspace_path
+from agentworks.workspaces.manager._common import _workspace_scope, workspace_external_explicit_granters
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from agentworks.config import Config
     from agentworks.db import Database
+    from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
-    from agentworks.transports import Transport
     from agentworks.vms.nodes import LiveVMNode
 
 
@@ -24,10 +36,18 @@ def delete_workspace(
     *,
     force: bool = False,
     yes: bool = False,
+    only_with_granters: Sequence[str] | None = None,
     vm_node: LiveVMNode | None = None,
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Delete a workspace.
+
+    With ``only_with_granters`` it refuses a workspace whose explicit
+    granters (:func:`workspace_external_explicit_granters`) are not exactly
+    those, for the offer to delete a workspace a session delete left empty:
+    the offer named the grants the delete revokes. It checks when it reads
+    its rows and again under its lock set, since its lock set names no
+    grant.
 
     Orchestrated on the standalone path (``vm_node=None``, the command
     root and ``delete_session``'s workspace-cleanup call):
@@ -58,9 +78,23 @@ def delete_workspace(
             entity_kind="workspace",
             entity_name=name,
         )
+    # A stored path that names no one directory (a '~' row the state migration
+    # left relative) is never acted on: the row, its sessions, grants and group
+    # still go, so the name can be reused, and the VM's files are left for the
+    # operator to check. The removal takes the normalized path, never the raw
+    # spelling: a stored trailing slash would make ``rm`` follow a final link
+    # and empty its target instead of removing the link.
+    try:
+        stored_path: str | None = stored_workspace_path(ws.workspace_path)
+    except ValidationError:
+        stored_path = None
+    path_known = stored_path is not None
+
+    _require_offered_granters(db, name, only_with_granters)
 
     # Check for sessions
-    session_count = len(db.list_sessions(workspace_name=name))
+    session_names = [s.name for s in db.list_sessions(workspace_name=name)]
+    session_count = len(session_names)
     if session_count > 0 and not force:
         raise StateError(
             f"workspace '{name}' has {session_count} session(s).",
@@ -69,168 +103,214 @@ def delete_workspace(
             hint="Delete the sessions first, or pass --force to also delete them.",
         )
 
-    if not yes:
-        msg = (
-            f"Delete workspace '{name}' and its files? "
-            "Uncommitted changes, untracked files, stashes and commits not pushed elsewhere will be lost."
+    if not path_known:
+        output.warn(
+            f"Workspace '{name}' has the stored path {ws.workspace_path!r}, which names no one directory on the VM, "
+            "so its directory is not touched. Check the VM for it by hand."
         )
+
+    from agentworks.native_locks import probe_locks
+    from agentworks.workspaces.locks import workspace_delete_request
+
+    request = workspace_delete_request(db, ws, stored_path)
+    if vm_node is None:
+        # A conflict refuses before the confirmation; a nested teardown's caller holds the set.
+        probe_locks(db.path, request)
+
+    if not yes:
+        if path_known:
+            msg = (
+                f"Delete workspace '{name}' and its files? "
+                "Uncommitted changes, untracked files, stashes and commits not pushed elsewhere will be lost."
+            )
+        else:
+            msg = f"Delete workspace '{name}'? Its files on the VM are kept."
         if session_count > 0:
             msg += f" ({session_count} session(s) will also be deleted)"
         if not output.confirm(msg):
             raise UserAbort("delete cancelled")
 
-    from agentworks.harness_setup.locking import native_mutation_guard
+    import contextlib
 
-    with native_mutation_guard(
-        db.path, ws.vm_name, held=None if vm_node is None else vm_node.held_native_guard
-    ) as guard:
-        # Create SSH logger for VM operations
-        import contextlib
+    from agentworks.recheck import require_request_unchanged, require_unchanged, require_vm_unchanged, workspace_fields
+    from agentworks.vms.nodes import lock_through
 
-        from agentworks.ssh import SSHLogger
+    vm = db.get_vm(ws.vm_name)
+    if vm is not None:
+        # Refuse a session row the owner rule rejects before any VM work.
+        from agentworks.sessions.manager import resolve_session_tmux_server
 
-        ssh_logger = SSHLogger(ws.vm_name, "workspace-delete")
-        try:
-            output.info(f"Deleting workspace '{name}' on VM '{ws.vm_name}'...")
+        for session in db.list_sessions(workspace_name=name):
+            resolve_session_tmux_server(db, session)
+    with contextlib.ExitStack() as _keepalive_stack:
+        node = vm_node
+        if vm is not None:
+            if vm_node is None:
+                # The standalone composition root: build the boundary here.
+                # Its secrets resolve before the lock set below.
+                from agentworks.bootstrap import load_request_registry
 
-            # Kill running sessions (status-aware) and delete session records
-            vm = db.get_vm(ws.vm_name)
-            # console_pairs is populated only when we have live SSH access; the
-            # post-delete cleanup is best-effort and skips when target is None.
-            target: Transport | None = None
-            console_pairs: list[tuple[str, str]] = []
-            with contextlib.ExitStack() as _keepalive_stack:
-                if vm is not None:
-                    if vm_node is None:
-                        # The standalone composition root: build the boundary here.
-                        from agentworks.bootstrap import load_request_registry
-
-                        registry = load_request_registry(config, live_database=db)
-                        _keepalive_stack.enter_context(
-                            gated_vm_boundary(
-                                db,
-                                config,
-                                registry,
-                                vm,
-                                scope=_workspace_scope(db, vm, name),
-                                interaction=interaction,
-                                held_native_guard=guard,
-                            )
-                        )
-                    else:
-                        # The nested-teardown path: the caller's composition
-                        # already converged the VM and holds its activation gate
-                        # open across this unwind, so we compose no second
-                        # boundary and resolve nothing; we re-enter only the
-                        # keepalive hold, reaching the platform through the
-                        # node's own site edge.
-                        #
-                        # That hold keeps the NODE's VM active, but the delete
-                        # body issues its SSH + DB work against the workspace's
-                        # own VM (``ws.vm_name``). Enforce that they are the same
-                        # VM: a mismatched node would silently hold one VM active
-                        # while operating on another. Unreachable today (the
-                        # pending nodes always pass their own ``self._vm``), so
-                        # this is a loud guard on a teardown-wiring bug, not a
-                        # runtime branch we expect to take.
-                        if vm_node.row.name != ws.vm_name:
-                            raise StateError(
-                                f"nested teardown of workspace '{name}' was "
-                                f"handed a VM node for '{vm_node.row.name}', but "
-                                f"the workspace is on '{ws.vm_name}'; the node "
-                                f"handed to a teardown must be the entity's own "
-                                f"VM node (teardown-wiring bug).",
-                                entity_kind="workspace",
-                                entity_name=name,
-                            )
-                        _keepalive_stack.enter_context(vm_node.hold_active(held_native_guard=guard))
-
-                if vm is not None and vm.tailscale_host is not None:
-                    from agentworks.sessions.manager import (
-                        _teardown_session,
-                        ensure_pids_batch,
+                registry = load_request_registry(config, live_database=db)
+                node, _resolver, _ctx = _keepalive_stack.enter_context(
+                    gated_vm_boundary(
+                        db,
+                        config,
+                        registry,
+                        vm,
+                        scope=_workspace_scope(db, vm, name),
+                        interaction=interaction,
                     )
-                    from agentworks.transports import transport
+                )
+                vm = node.row
+            else:
+                # The nested-teardown path: the caller's composition
+                # already converged the VM and holds its activation gate
+                # open across this unwind, so we compose no second
+                # boundary and resolve nothing; we re-enter only the
+                # keepalive hold, reaching the platform through the
+                # node's own site edge.
+                #
+                # That hold keeps the NODE's VM active, but the delete
+                # body issues its SSH + DB work against the workspace's
+                # own VM (``ws.vm_name``). Enforce that they are the same
+                # VM: a mismatched node would silently hold one VM active
+                # while operating on another. Unreachable today (the
+                # pending nodes always pass their own ``self._vm``), so
+                # this is a loud guard on a teardown-wiring bug, not a
+                # runtime branch we expect to take.
+                if vm_node.row.name != ws.vm_name:
+                    raise StateError(
+                        f"nested teardown of workspace '{name}' was "
+                        f"handed a VM node for '{vm_node.row.name}', but "
+                        f"the workspace is on '{ws.vm_name}'; the node "
+                        f"handed to a teardown must be the entity's own "
+                        f"VM node (teardown-wiring bug).",
+                        entity_kind="workspace",
+                        entity_name=name,
+                    )
+                _keepalive_stack.enter_context(vm_node.hold_active())
+                vm = vm_node.row
+        # A workspace whose VM row is gone, outside a nested teardown, has no
+        # node to lock through.
+        _keepalive_stack.enter_context(lock_through(node, db.path, request))
+        # What the confirmation showed: the workspace and the sessions it counted,
+        # and the lock set as its sessions and consoles build it now.
+        if vm is not None:
+            require_vm_unchanged(db, vm)
+        require_unchanged("workspace", name, workspace_fields(ws), workspace_fields(db.get_workspace(name)))
+        require_unchanged("workspace", name, session_names, [s.name for s in db.list_sessions(workspace_name=name)])
+        require_request_unchanged("workspace", name, request, workspace_delete_request(db, ws, stored_path))
+        _require_offered_granters(db, name, only_with_granters)
+        log = _keepalive_stack.enter_context(operation_log(ws.vm_name, "workspace-delete"))
+        output.info(f"Deleting workspace '{name}' on VM '{ws.vm_name}'...")
+        # console_pairs is populated only when we reach the VM; the
+        # post-delete cleanup is best-effort and skips when admin is None.
+        admin: VMAccess | None = None
+        console_pairs: list[tuple[str, str]] = []
+        if vm is not None and vm.tailscale_host is not None:
+            from agentworks.sessions.manager import (
+                _identity_access,
+                _teardown_session,
+                ensure_pids_batch,
+            )
 
-                    target = transport(vm, config, logger=ssh_logger)
-                    sessions = db.list_sessions(workspace_name=name)
-                    sessions = ensure_pids_batch(sessions, db=db, config=config)
-                    # Snapshot console memberships before the FK cascade clears them.
-                    console_pairs = [(c.name, s.name) for s in sessions for c in db.list_consoles_for_session(s.name)]
-                    unstoppable: list[str] = []
-                    for session in sessions:
-                        try:
-                            _teardown_session(
-                                session,
-                                target=target,
-                                target_owns_session=session.agent_name is None,
-                                db=db,
-                                force=True,
-                                legacy_running_authorized=True,
-                            )
-                        except Exception:
-                            unstoppable.append(session.name)
-                    if unstoppable:
-                        raise StateError(
-                            f"cannot delete workspace '{name}': {len(unstoppable)} session(s) could not be stopped "
-                            f"({', '.join(unstoppable)}).",
-                            entity_kind="workspace",
-                            entity_name=name,
-                            hint="Resolve the stuck sessions manually before retrying.",
-                        )
-                if vm is not None:
-                    from agentworks.harness_setup.cleanup import cleanup_workspace_excludes
-                    from agentworks.transports import transport
+            # The admin tears an agent's session down as that agent and owns the console windows.
+            admin = _identity_access(vm, config, None, logger=log)
+            sessions = db.list_sessions(workspace_name=name)
+            sessions = ensure_pids_batch(sessions, db=db, config=config)
+            # Snapshot console memberships before the FK cascade clears them.
+            console_pairs = [(c.name, s.name) for s in sessions for c in db.list_consoles_for_session(s.name)]
+            unstoppable: list[str] = []
+            for session in sessions:
+                try:
+                    _teardown_session(
+                        session,
+                        access=admin,
+                        target_owns_session=session.mode == SessionMode.ADMIN.value,
+                        db=db,
+                        force=True,
+                        legacy_running_authorized=True,
+                    )
+                except Exception:
+                    unstoppable.append(session.name)
+            if unstoppable:
+                raise StateError(
+                    f"cannot delete workspace '{name}': {len(unstoppable)} session(s) could not be stopped "
+                    f"({', '.join(unstoppable)}).",
+                    entity_kind="workspace",
+                    entity_name=name,
+                    hint="Resolve the stuck sessions manually before retrying.",
+                )
+        if vm is not None and path_known:
+            from agentworks.harness_setup.cleanup import cleanup_workspace_excludes
+            from agentworks.sessions.manager import _identity_access
 
-                    cleanup_workspace_excludes(db, ws, lambda: target or transport(vm, config, logger=ssh_logger))
-                if vm is not None and target is not None:
-                    from agentworks.artifacts.session import cleanup_session_artifacts
-                    from agentworks.harness_setup.state import read_native_setup
-                    from agentworks.sessions.manager import _build_session_target
+            cleanup_workspace_excludes(
+                db,
+                ws,
+                lambda: _identity_access(vm, config, None, logger=log),
+                redactions=log.redactions,
+            )
+        if vm is not None and admin is not None:
+            from agentworks.artifacts.session import cleanup_session_artifacts
+            from agentworks.harness_setup.state import read_native_setup
+            from agentworks.sessions.manager import _session_access
 
-                    for session in db.list_sessions(workspace_name=name):
-                        try:
-                            if not any(
-                                record.artifact_files
-                                for record in read_native_setup(db, "session", session.name).records
-                            ):
-                                continue
-                            session_target = _build_session_target(
-                                session, vm=vm, config=config, db=db, admin_target=target
-                            )
-                            cleanup_session_artifacts(db, session, session_target)
-                        except Exception:
-                            output.warn(
-                                f"Private artifact cleanup for session '{session.name}' could not finish. "
-                                f"Check ~/.agentworks-artifacts/session/{session.session_uuid} in that session user's "
-                                "home; remaining files will no longer have managed cleanup evidence after deletion."
-                            )
-                db.delete_sessions_for_workspace(name)
+            for session in db.list_sessions(workspace_name=name):
+                try:
+                    if not any(
+                        record.artifact_files for record in read_native_setup(db, "session", session.name).records
+                    ):
+                        continue
+                    cleanup_session_artifacts(
+                        db, session, _session_access(session, vm=vm, config=config, db=db, logger=log)
+                    )
+                except Exception:
+                    output.warn(
+                        f"Private artifact cleanup for session '{session.name}' could not finish. "
+                        f"Check ~/{AGENTWORKS_ARTIFACTS}/session/{session.session_uuid} in that session user's "
+                        "home; remaining files will no longer have managed cleanup evidence after deletion."
+                    )
+        db.delete_sessions_for_workspace(name)
 
-                # Best-effort: take down dangling 'Waiting for session...' windows in any
-                # console that listed one of these sessions. Skips when we have no live
-                # target (VM down or never had a tailnet host).
-                if target is not None and console_pairs:
-                    from agentworks.sessions.multi_console import kill_session_windows
+        # Best-effort: take down dangling 'Waiting for session...' windows in any
+        # console that listed one of these sessions. Skips when the VM was
+        # not reached (VM down or never had a tailnet host).
+        if admin is not None and console_pairs:
+            from agentworks.sessions.multi_console import kill_session_windows
 
-                    kill_session_windows(target, pairs=console_pairs)
+            kill_session_windows(admin, pairs=console_pairs)
 
-                # Revoke agent workspace grants (agents are VM-scoped, not deleted with workspaces)
-                if vm is not None:
-                    from agentworks.agents.grants import revoke_workspace_grants
+        # Revoke agent workspace grants (agents are VM-scoped, not deleted with
+        # workspaces), then remove the workspace from the VM. A removal that
+        # fails raises with the workspace's row kept, so a rerun retries it.
+        if vm is not None:
+            from agentworks.agents.grants import revoke_workspace_grants
+            from agentworks.workspaces.backends.vm import delete_vm_workspace, delete_vm_workspace_keeping_files
 
-                    revoke_workspace_grants(db, config, name, vm)
+            try:
+                revoke_workspace_grants(db, config, name, vm)
+                if stored_path is not None:
+                    delete_vm_workspace(vm, config, stored_path, ws.linux_group, logger=log)
+                else:
+                    delete_vm_workspace_keeping_files(vm, config, ws.linux_group, logger=log)
+            except AgentworksError as error:
+                error.add_hint(f"The workspace's row was kept; run 'agw workspace delete {name}' again.")
+                raise
 
-                if vm is not None:
-                    from agentworks.workspaces.backends.vm import delete_vm_workspace
+        # Remove .code-workspace file
+        vscode_path = config.paths.vscode_workspaces / f"{name}.code-workspace"
+        vscode_path.unlink(missing_ok=True)
 
-                    delete_vm_workspace(vm, config, name, ws.workspace_path, ws.linux_group, logger=ssh_logger)
+        db.delete_workspace(name)
+        output.info(f"Workspace '{name}' deleted")
 
-                # Remove .code-workspace file
-                vscode_path = config.paths.vscode_workspaces / f"{name}.code-workspace"
-                vscode_path.unlink(missing_ok=True)
 
-                db.delete_workspace(name)
-                output.info(f"Workspace '{name}' deleted")
-        finally:
-            ssh_logger.close()
+def _require_offered_granters(db: Database, name: str, offered: Sequence[str] | None) -> None:
+    """Refuse, for a cleanup offer, a workspace whose explicit granters are no longer the ``offered`` ones."""
+    if offered is not None and list(offered) != workspace_external_explicit_granters(db, name):
+        raise StateConflictError(
+            f"the agents holding explicit grants on workspace '{name}' changed since it was offered for deletion",
+            entity_kind="workspace",
+            entity_name=name,
+        )

@@ -4,15 +4,14 @@ Each subclasses the ``agentworks.errors`` kind the failure belongs to. No
 message, ``repr`` or hint holds a stream, an environment value or script text:
 the only transcript an error may show is the last lines of ssh's own
 diagnostics, which the client keeps apart from the payload's output.
-
-This module imports nothing from the legacy transport stack.
 """
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from agentworks.errors import ConfigError, ConnectivityError, ExternalError, StateError
+from agentworks.errors import AuthorizationError, ConfigError, ConnectivityError, ExternalError, StateError
 
 if TYPE_CHECKING:
     from agentworks.execution.results import NotDeliveredReason, Result
@@ -35,9 +34,46 @@ class TrustMissing(StateError):
             entity_kind="vm",
             entity_name=vm_name,
             hint=(
-                f"Run 'agw vm import-host-keys {vm_name}' (see its --help for --known-hosts), "
-                "or delete and recreate a VM whose create never enrolled."
+                f"Run 'agw vm import-host-keys {vm_name}' (see its --help for --known-hosts), or "
+                f"'agw vm recover {vm_name}' to read the keys through the platform and confirm them; "
+                "delete and recreate a VM whose create never enrolled."
             ),
+        )
+
+
+class FeatureUnavailable(StateError):
+    """A VM's platform does not offer what the command needs, such as a native shell.
+
+    Raised before the operation boundary resolves anything. ``hint`` is the
+    platform's own guidance, when it gives any.
+    """
+
+    def __init__(self, vm_name: str, platform_name: str, feature: str, hint: str | None) -> None:
+        super().__init__(
+            f"VM platform '{platform_name}' does not offer {feature}",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint=hint,
+        )
+
+
+class PermissionDenied(AuthorizationError):
+    """An agent-bound access was asked for an elevated request, which an agent never gets.
+
+    Raised before anything is resolved or spawned. Names the VM and the
+    account, never the request. The guest's ``sudo -n`` is the second layer,
+    so an agent placed in a sudo group by hand still gains nothing through
+    Agentworks.
+    """
+
+    def __init__(self, vm_name: str, account: str) -> None:
+        self.vm_name = vm_name
+        self.account = account
+        super().__init__(
+            f"an elevated request was refused for agent account '{account}' on VM '{vm_name}': "
+            "agents never run as root through Agentworks",
+            entity_kind="vm",
+            entity_name=vm_name,
         )
 
 
@@ -56,8 +92,8 @@ def _with_tail(message: str, client_log_tail: str) -> str:
 class VMNotReady(StateError):
     """The VM cannot run agw-launch: no python3, or one without its standard library.
 
-    PR A's hint names ``agw vm reinit``, whose release probe and Phase A still
-    run on the legacy stack and so reach a VM without python3.
+    The hint names ``agw vm recover``, whose repair script installs python3
+    through the platform's own channel, which needs no python3 on the VM.
     """
 
     def __init__(self, vm_name: str, reason: NotDeliveredReason) -> None:
@@ -74,7 +110,7 @@ class VMNotReady(StateError):
             f"VM '{vm_name}' cannot run Agentworks requests: {what}",
             entity_kind="vm",
             entity_name=vm_name,
-            hint=f"Run 'agw vm reinit {vm_name}' to install python3.",
+            hint=f"Run 'agw vm recover {vm_name}' to install python3.",
         )
 
 
@@ -96,9 +132,9 @@ class TrustMismatch(StateError):
             entity_kind="vm",
             entity_name=vm_name,
             hint=(
-                "If the VM was rebuilt or rekeyed, verify its new host key through the platform console or "
-                f"provider, remove {store} and run 'agw vm import-host-keys {vm_name} --known-hosts FILE' with a "
-                "verified file. If you did not expect a change, do not connect."
+                "If the VM was rebuilt or its host keys were regenerated, verify its new host key through the "
+                f"platform console or provider, remove {store} and run 'agw vm import-host-keys {vm_name} "
+                "--known-hosts FILE' with a verified file. If you did not expect a change, do not connect."
             ),
         )
 
@@ -106,9 +142,11 @@ class TrustMismatch(StateError):
 class RequestRefused(StateError):
     """The guest could not start the payload: a command, interpreter or directory it cannot use.
 
-    Raised for a ``refused`` trailer under ``run`` and for a refused terminal
-    handover. ``code`` is the guest's refusal, already checked against the
-    refusal grammar by the classifier.
+    Raised for a ``refused`` trailer under ``run``, for a refused terminal
+    handover, and for a detached launch whose command the guest could not
+    execute. ``code`` is the guest's refusal, already checked against the
+    refusal grammar (``results.REFUSAL_CODE``, or its ``exec`` part for a
+    detached launch).
     """
 
     def __init__(self, vm_name: str, code: str, result: Result) -> None:
@@ -151,7 +189,8 @@ class ExecutionIncomplete(ConnectivityError):
 
     Carries the whole ``Result`` and names which case it is, so that fact is
     held once. A ``NotDelivered`` command did not start; an ``Unknown`` one may
-    have run. ``attaching`` is for the parking connection of a terminal attach,
+    have run, except ``AUTH_FAILED``: the VM refused the key, so nothing ran.
+    ``attaching`` is for the parking connection of a terminal attach,
     where an unknown outcome still means no shell started: the message says so
     instead of that the command may have run.
     """
@@ -175,10 +214,26 @@ class ExecutionIncomplete(ConnectivityError):
         elif isinstance(completion, NotDelivered):
             summary = f"the command did not start on VM '{vm_name}' ({completion.reason.value})"
             hint = "The command did not start, so running it again is safe."
+        elif getattr(completion, "reason", None) is UnknownReason.AUTH_FAILED:
+            summary = f"VM '{vm_name}' did not accept the configured SSH key, so nothing ran"
+            hint = (
+                "Check that operator.ssh_private_key is the key authorized for this account on the VM. "
+                f"If the admin account refused it, 'agw vm recover {vm_name}' restores the admin's key through "
+                "the platform's own channel; on a cloud that channel uses the same key and sshd, so use the "
+                "provider's console there."
+            )
         else:
             reason = getattr(completion, "reason", None)
             summary = f"the outcome of the command on VM '{vm_name}' is unknown ({getattr(reason, 'value', reason)})"
             hint = "The command may have run; check its effects before running it again."
+            if reason is UnknownReason.CONNECTION:
+                # No start marker says nothing ran: one written after the payload started can be lost
+                # with the connection, so only the repair is named.
+                hint += (
+                    f" If the VM does not answer, 'agw vm recover {vm_name}' repairs its SSH server and"
+                    " Tailscale node through the platform's own channel; on a cloud that channel uses the"
+                    " same key and sshd, so if they are what fails, use the provider's console."
+                )
         super().__init__(
             _with_tail(summary, result.client_log_tail),
             entity_kind="vm",
@@ -188,14 +243,119 @@ class ExecutionIncomplete(ConnectivityError):
 
 
 class CommandFailed(ExternalError):
-    """``check=True`` and the command exited non-zero. Names the status, never stream text."""
+    """A command that had to succeed exited non-zero. Names the status, never stream text.
 
-    def __init__(self, vm_name: str, status: int, result: Result) -> None:
+    ``streams_logged`` is the failed request's ``log_streams``: a caller that
+    shows any of ``result``'s streams (an initialization warning's stderr
+    tail) shows them only when it is true, so a request that kept its streams
+    out of the log keeps them out of a warning too.
+    """
+
+    def __init__(self, vm_name: str, status: int, result: Result, *, streams_logged: bool) -> None:
         self.vm_name = vm_name
         self.status = status
         self.result = result
+        self.streams_logged = streams_logged
         super().__init__(
             f"command on VM '{vm_name}' failed with exit status {status}",
             entity_kind="vm",
             entity_name=vm_name,
         )
+
+
+class FileContentMismatch(ExternalError):
+    """``write_if``'s content reached the VM with a size or SHA-256 other than what was sent. Nothing changed."""
+
+    def __init__(self, vm_name: str, path: str) -> None:
+        self.vm_name = vm_name
+        self.path = path
+        super().__init__(
+            f"the content written to '{path}' on VM '{vm_name}' did not arrive as sent, so nothing was written",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint="Retry the operation; if it recurs, check the connection to the VM.",
+        )
+
+
+class FileConflict(StateError):
+    """A conditional file operation found the destination changed since its caller observed it.
+
+    Nothing was written or removed. Names the VM, the operation and the path,
+    never content. A caller that knows what rerunning does passes its own ``hint``.
+    """
+
+    def __init__(self, vm_name: str, operation: str, path: str, *, hint: str | None = None) -> None:
+        self.vm_name = vm_name
+        self.operation = operation
+        self.path = path
+        super().__init__(
+            f"'{path}' on VM '{vm_name}' changed since it was read, so {operation} left it as it is",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint=hint or "Inspect the file, then retry the operation against its current content.",
+        )
+
+
+class PathRefusal(StrEnum):
+    """Why the file program would not use a path."""
+
+    UNSUITABLE = "unsuitable"
+    """A symbolic link, or the wrong type of file, at the path or one of its parents."""
+    DENIED = "denied"
+    """The account may not use the path: ``EACCES``, ``EPERM`` or ``EROFS``."""
+
+
+class PathRefused(StateError):
+    """The file program refused a path: a link or wrong type at it or a parent, or a permission denial."""
+
+    def __init__(self, vm_name: str, operation: str, path: str, reason: PathRefusal) -> None:
+        self.vm_name = vm_name
+        self.operation = operation
+        self.path = path
+        self.reason = reason
+        if reason is PathRefusal.UNSUITABLE:
+            message = (
+                f"{operation} refused '{path}' on VM '{vm_name}': a link or another file type is at it or a parent"
+            )
+            hint = (
+                "Agentworks never reads or writes through a link. Inspect the path and whatever created it "
+                "(a dotfile installer is the usual cause), then put a regular file or directory there."
+            )
+        else:
+            message = f"{operation} was denied access to '{path}' on VM '{vm_name}'"
+            hint = "Check the ownership and mode of the path and each of its parent directories, then retry."
+        super().__init__(message, entity_kind="vm", entity_name=vm_name, hint=hint)
+
+
+class FileLockTimeout(StateError):
+    """A mutating file operation could not take the VM's file lock within its wait. Nothing changed."""
+
+    def __init__(self, vm_name: str, operation: str, path: str) -> None:
+        self.vm_name = vm_name
+        self.operation = operation
+        self.path = path
+        super().__init__(
+            f"{operation} of '{path}' on VM '{vm_name}' timed out waiting for the VM's file lock",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint="Another Agentworks operation is writing files on this VM; retry once it has finished.",
+        )
+
+
+class DetachedRefused(StateError):
+    """The detached program refused a launch: its id already exists at ``launch``, or it is running at ``discard``.
+
+    Nothing was changed on the VM.
+    """
+
+    def __init__(self, vm_name: str, launch_id: str, *, running: bool) -> None:
+        self.vm_name = vm_name
+        self.launch_id = launch_id
+        self.running = running
+        if running:
+            message = f"detached launch {launch_id} on VM '{vm_name}' is still running, so it was not discarded"
+            hint = "Wait for it to end, or stop it, then run the command again."
+        else:
+            message = f"detached launch {launch_id} already exists on VM '{vm_name}', so nothing was started"
+            hint = "Run the command again: it starts its work under a new id."
+        super().__init__(message, entity_kind="vm", entity_name=vm_name, hint=hint)

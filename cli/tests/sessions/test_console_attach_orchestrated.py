@@ -8,29 +8,36 @@ with the imperative hold), the pre-gate no-Tailscale bail, and the VM
 scope reaching node readiness.
 
 Real config, registry, resolver, and backend loop (env-var backend);
-the platform's backend power ops, the reachability probe, and the SSH
-transport are the fakes.
+the platform's backend power ops, the reachability probe, and the VM's
+accesses (recording accesses) are the fakes.
 """
 
 from __future__ import annotations
 
 import contextlib
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
-from agentworks.db import DesiredRuntimeState, SessionMode, VMStatus
-from agentworks.errors import StateError, ValidationError
+from agentworks.db import DesiredRuntimeState, ProvisioningStatus, SessionMode, VMStatus
+from agentworks.errors import StateError
+from agentworks.execution.access import Admin
+from agentworks.execution.requests import TerminalCommand
+from agentworks.execution.results import Completed, Result
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import multi_console
 from agentworks.sessions.tmux import ProbeStatus
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
+from tests.vm_access_support import AccessRecorder, Call, RecordingVMAccess, command_line, install_access_recorder
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from agentworks.db import Database
+
+ATTACH = TerminalCommand(("tmux", "attach", "-t", "=aw-console-c1"))
 
 
 @pytest.fixture(autouse=True)
@@ -41,6 +48,7 @@ def _outside_tmux(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _seed_vm(db: Database) -> None:
     db.insert_vm("box", site="proxmox", hostname="box")
+    db.update_vm_provisioning_status("box", ProvisioningStatus.COMPLETE)
     db.update_vm_tailscale("box", "100.64.0.9")
     seed_vm_trust("box")
 
@@ -56,45 +64,40 @@ def _reachable(monkeypatch: pytest.MonkeyPatch, value: bool) -> None:
 
 def _stop_the_vm(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
     _reachable(monkeypatch, False)
-    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "repair-key")
     monkeypatch.setattr(
         ProxmoxPlatform,
         "status",
         lambda self, row, ctx: events.append("status") or VMStatus.STOPPED,
     )
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda self, row, ctx: events.append("start"))
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", lambda *a, **k: events.append("tailscale"))
+    monkeypatch.setattr("agentworks.vms.manager._await_tailnet", lambda *a, **k: events.append("tailscale"))
 
 
-class _FakeTarget:
-    """Transport double: ``run`` reports the console tmux session as
-    already existing (the plain-attach path), ``interactive`` records
-    the attach command."""
+class _Guest:
+    """The VM's recording accesses: the console tmux session already exists (the plain-attach path)."""
 
-    def __init__(self) -> None:
-        self.interactive_calls: list[str] = []
+    def __init__(self, recorder: AccessRecorder) -> None:
+        self.recorder = recorder
 
-    def run(self, cmd: str, **kwargs: object) -> SimpleNamespace:
-        if "aw-console-build+c1" in cmd:
-            return SimpleNamespace(
-                ok=False,
-                returncode=1,
-                stdout="",
-                stderr="can't find session: aw-console-build+c1",
-            )
-        return SimpleNamespace(ok=True, returncode=0, stdout="", stderr="")
+    @property
+    def admin(self) -> RecordingVMAccess:
+        return self.recorder.access(Admin())
 
-    def interactive(self, cmd: str, **kwargs: object) -> int:
-        self.interactive_calls.append(cmd)
-        return 0
+    def attaches(self) -> list[object]:
+        return [(call.identity, call.request) for call in self.recorder.calls if call.operation == "attach"]
+
+
+def _console_running(call: Call) -> Result:
+    if "aw-console-build+c1" in (command_line(call.request) or ""):
+        return Result(Completed(1), b"", b"can't find session: aw-console-build+c1")
+    return Result(Completed(0))
 
 
 @pytest.fixture
-def target(monkeypatch: pytest.MonkeyPatch) -> _FakeTarget:
-    fake = _FakeTarget()
-    monkeypatch.setattr("agentworks.transports.transport", lambda vm, config, **kwargs: fake)
-    return fake
+def target(monkeypatch: pytest.MonkeyPatch) -> _Guest:
+    recorder = install_access_recorder(monkeypatch)
+    recorder.answer = _console_running
+    return _Guest(recorder)
 
 
 # -- the derived graph (the console-node ruling) ------------------------------
@@ -127,7 +130,7 @@ def test_attach_graph_is_the_live_vm_alone(
 def test_named_console_attach_holds_across_the_interactive_attach(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeTarget,
+    target: _Guest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -139,7 +142,7 @@ def test_named_console_attach_holds_across_the_interactive_attach(
     _seed_named_console(db)
     _reachable(monkeypatch, True)
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda self, row, ctx: VMStatus.RUNNING)
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **kw: False)
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **kw: None)
     events: list[str] = []
 
     @contextlib.contextmanager
@@ -151,24 +154,25 @@ def test_named_console_attach_holds_across_the_interactive_attach(
             events.append("hold-close")
 
     monkeypatch.setattr(ProxmoxPlatform, "vm_active", _recording_hold)
-    interactive = target.interactive
+    admin = target.admin
+    attach = admin.attach
 
-    def _tracking(cmd: str, **kwargs: object) -> int:
+    def _tracking(request: TerminalCommand, **kwargs: bool) -> int:
         events.append("interactive")
-        return interactive(cmd, **kwargs)
+        return attach(request, **kwargs)
 
-    target.interactive = _tracking  # type: ignore[method-assign]
+    admin.attach = _tracking  # type: ignore[method-assign,assignment]
 
     multi_console.attach_console(db, config, name="c1", interaction=TtyInteractionPolicy.REFUSE)
 
     assert events == ["hold-open", "hold-close", "hold-open", "interactive", "hold-close"]
-    assert target.interactive_calls == ["tmux attach -t '=aw-console-c1'"]
+    assert target.attaches() == [(Admin(), ATTACH)]
 
 
-def test_console_restart_multiline_environment_secret_refuses_before_rebuild(
+def test_console_restart_hands_a_multiline_environment_secret_to_the_rebuild(
     db: Database,
     make_config,  # noqa: ANN001
-    target: _FakeTarget,
+    target: _Guest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     environment_value = "console-restart-sentinel\nsecond\n"
@@ -187,35 +191,30 @@ def test_console_restart_multiline_environment_secret_refuses_before_rebuild(
     db.insert_console("c1", "box", admin_shell=True)
     _reachable(monkeypatch, True)
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda self, row, ctx: VMStatus.RUNNING)
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **kw: False)
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **kw: None)
     monkeypatch.setattr(multi_console, "_console_tmux_presence", lambda *args: ProbeStatus.PRESENT)
-    rebuilds: list[str] = []
+    rebuilds: list[dict[str, str]] = []
+    monkeypatch.setattr("agentworks.sessions.multi_console._teardown_console_tmux", lambda *args: None)
     monkeypatch.setattr(
         "agentworks.sessions.multi_console._build_console_tmux",
-        lambda *args, **kwargs: rebuilds.append("rebuild"),
+        lambda *args, **kwargs: rebuilds.append(dict(kwargs["values"])),
     )
 
-    with pytest.raises(ValidationError) as caught:
-        multi_console.restart_console(
-            db,
-            config,
-            name="c1",
-            interaction=TtyInteractionPolicy.REFUSE,
-        )
+    multi_console.restart_console(
+        db,
+        config,
+        name="c1",
+        interaction=TtyInteractionPolicy.REFUSE,
+    )
 
-    assert rebuilds == []
-    assert target.interactive_calls == []
-    assert db.get_console("c1") is not None
-    assert "console-restart-sentinel" not in repr((caught.value.args, vars(caught.value)))
-    assert caught.value.__cause__ is None
-    assert caught.value.__context__ is None
+    assert [values["console-env"] for values in rebuilds] == [environment_value]
 
 
 def test_named_console_stopped_vm_gate_burst_seeds_the_boundary(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],
-    target: _FakeTarget,
+    target: _Guest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
@@ -227,9 +226,10 @@ def test_named_console_stopped_vm_gate_burst_seeds_the_boundary(
 
     assert multi_console.attach_console(db, config, name="c1", interaction=TtyInteractionPolicy.REFUSE) == 0
 
-    assert events == ["status", "status", "start", "tailscale"]
-    assert resolve_counter == [["proxmox-token"], ["tailscale-auth-key"]]
-    assert target.interactive_calls == ["tmux attach -t '=aw-console-c1'"]
+    # The last observation is the boot's own, under its brief vm exclusive.
+    assert events == ["status", "status", "status", "start", "tailscale"]
+    assert resolve_counter == [["proxmox-token"]]
+    assert target.attaches() == [(Admin(), ATTACH)]
 
 
 def test_named_console_no_tailscale_fails_with_zero_resolves_and_zero_gate(
@@ -240,6 +240,7 @@ def test_named_console_no_tailscale_fails_with_zero_resolves_and_zero_gate(
 ) -> None:
     config = make_config()
     db.insert_vm("box", site="proxmox", hostname="box")  # no tailscale host
+    db.update_vm_provisioning_status("box", ProvisioningStatus.COMPLETE)
     _seed_named_console(db)
     _reachable(monkeypatch, False)
 
@@ -254,25 +255,23 @@ def test_named_console_no_tailscale_fails_with_zero_resolves_and_zero_gate(
     assert resolve_counter == []
 
 
-class _FakeRestoreTarget:
-    """Transport double for the restore path: the console tmux session
-    exists, the session window is present, and the window carries only
-    its session pane (no shell panes), so a zero-shell member is
-    already intact."""
+def _restore_guest(commands: list[str]) -> Callable[[Call], Result]:
+    """The restore path's guest: the console tmux session exists, the session window is present, and
+    the window carries only its session pane (no shell panes), so a zero-shell member is already intact."""
 
-    def __init__(self) -> None:
-        self.commands: list[str] = []
-
-    def run(self, cmd: str, **kwargs: object) -> SimpleNamespace:
-        self.commands.append(cmd)
+    def answer(call: Call) -> Result:
+        cmd = command_line(call.request) or ""
+        commands.append(cmd)
         if "window_index" in cmd and "window_name" in cmd:
-            return SimpleNamespace(ok=True, returncode=0, stdout="0|s1\n", stderr="")
+            return Result(Completed(0), b"0|s1\n")
         if "list-windows" in cmd:
-            return SimpleNamespace(ok=True, returncode=0, stdout="s1\n", stderr="")
+            return Result(Completed(0), b"s1\n")
         if "list-panes" in cmd:
             # Pane 0 is the session pane; no tagged shell panes.
-            return SimpleNamespace(ok=True, returncode=0, stdout="%0|0|\n", stderr="")
-        return SimpleNamespace(ok=True, returncode=0, stdout="", stderr="")
+            return Result(Completed(0), b"%0|0|\n")
+        return Result(Completed(0))
+
+    return answer
 
 
 def test_restore_session_stopped_vm_drives_the_real_gated_composition(
@@ -302,19 +301,20 @@ def test_restore_session_stopped_vm_drives_the_real_gated_composition(
     db._conn.commit()
     events: list[str] = []
     _stop_the_vm(monkeypatch, events)
-    fake = _FakeRestoreTarget()
-    monkeypatch.setattr("agentworks.transports.transport", lambda vm, config, **kwargs: fake)
+    commands: list[str] = []
+    install_access_recorder(monkeypatch).answer = _restore_guest(commands)
 
     multi_console.restore_session(
         db, config, console_name="c1", session_name="s1", interaction=TtyInteractionPolicy.REFUSE
     )
 
-    assert events == ["status", "status", "start", "tailscale"]  # the gate ran
-    assert resolve_counter == [["proxmox-token"], ["tailscale-auth-key"]]
-    assert any("has-session -t '=aw-console-c1'" in c for c in fake.commands)
-    assert any("list-windows -t '=aw-console-c1'" in c for c in fake.commands)
+    # The gate ran; the last observation is the boot's own, under its brief vm exclusive.
+    assert events == ["status", "status", "status", "start", "tailscale"]
+    assert resolve_counter == [["proxmox-token"]]
+    assert any("has-session -t '=aw-console-c1'" in c for c in commands)
+    assert any("list-windows -t '=aw-console-c1'" in c for c in commands)
     # The no-op landing focus still fires (post-restore focus parity).
-    assert any("select-pane -t '=aw-console-c1':s1.0" in c for c in fake.commands)
+    assert any("select-pane -t '=aw-console-c1':s1.0" in c for c in commands)
     assert any("already matches config" in m for m in captured_output.info)
 
 
@@ -323,7 +323,8 @@ def test_restore_session_stopped_vm_drives_the_real_gated_composition(
 def test_console_attach_with_stopped_parent_intent_is_live_diagnostics_only(
     db, make_config, target, monkeypatch, resolve_counter, status
 ):
-    from agentworks.harness_setup.locking import native_mutation_guard
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
 
     config = make_config()
     _seed_vm(db)
@@ -336,24 +337,97 @@ def test_console_attach_with_stopped_parent_intent_is_live_diagnostics_only(
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda *a: status)
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda *a: pytest.fail("diagnostic attach started its parent"))
     monkeypatch.setattr(ProxmoxPlatform, "vm_active", lambda *a, **k: pytest.fail("stopped intent acquired idle hold"))
-    monkeypatch.setattr(
-        vm_manager, "_tailscale_rejoin_required", lambda *a, **k: pytest.fail("diagnostic attach repaired")
-    )
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", lambda *a, **k: pytest.fail("diagnostic attach rejoined"))
-    attach = target.interactive
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: pytest.fail("diagnostic attach waited"))
+    admin = target.admin
+    attach = admin.attach
 
-    def unlocked_attach(command, **kwargs):
-        with native_mutation_guard(db.path, "box"):
-            return attach(command, **kwargs)
+    def unlocked_attach(request, **kwargs):
+        with native_locks(db.path, vm_exclusive("box")):
+            return attach(request, **kwargs)
 
-    target.interactive = unlocked_attach
+    admin.attach = unlocked_attach
     if status is VMStatus.RUNNING:
         assert multi_console.attach_console(db, config, name="c1", interaction=TtyInteractionPolicy.REFUSE) == 0
-        assert len(target.interactive_calls) == 1
+        assert len(target.attaches()) == 1
     else:
         with pytest.raises(StateError):
             multi_console.attach_console(db, config, name="c1", interaction=TtyInteractionPolicy.REFUSE)
-        assert target.interactive_calls == []
+        assert target.attaches() == []
     assert resolve_counter == [["proxmox-token"]]
     assert db.get_vm("box") == before_vm
     assert db.get_console("c1") == before_console
+
+
+def test_named_console_attach_resolves_its_gate_secret_with_nothing_locked(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _Guest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate secret resolves before any lock; the start that needs it runs under a brief vm exclusive."""
+    from agentworks.native_locks import NativeLockBusyError, native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed_vm(db)
+    _seed_named_console(db)
+    events: list[str] = []
+    _stop_the_vm(monkeypatch, events)
+    resolve_gate = Resolver.resolve_gate
+    locked: list[bool] = []
+
+    def held() -> bool:
+        try:
+            with native_locks(db.path, vm_exclusive("box")):
+                return False
+        except NativeLockBusyError:
+            return True
+
+    def resolve_checking(self: Resolver, name: str) -> str:
+        locked.append(held())
+        return resolve_gate(self, name)
+
+    monkeypatch.setattr(Resolver, "resolve_gate", resolve_checking)
+    monkeypatch.setattr(ProxmoxPlatform, "start", lambda self, row, ctx: locked.append(held()))
+
+    assert multi_console.attach_console(db, config, name="c1", interaction=TtyInteractionPolicy.REFUSE) == 0
+
+    assert locked == [False, True]
+
+
+def test_named_console_attach_reaches_the_address_the_hold_admitted(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _Guest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rekey or recover that re-addresses the VM while the gate secret resolves is the address attach uses."""
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed_vm(db)
+    _seed_named_console(db)
+    _reachable(monkeypatch, True)
+    monkeypatch.setattr(ProxmoxPlatform, "status", lambda self, row, ctx: VMStatus.RUNNING)
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **kw: None)
+    resolve_gate = Resolver.resolve_gate
+
+    def resolve_then_readdress(self: Resolver, name: str) -> str:
+        value = resolve_gate(self, name)
+        db.update_vm_tailscale("box", "100.64.0.77")
+        return value
+
+    monkeypatch.setattr(Resolver, "resolve_gate", resolve_then_readdress)
+    record = target.recorder.vm_access
+    reached: list[str | None] = []
+
+    def vm_access(vm: object, *args: object, **kwargs: object) -> object:
+        reached.append(getattr(vm, "tailscale_host", None))
+        return record(vm, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("agentworks.execution.vm_access", vm_access)
+
+    assert multi_console.attach_console(db, config, name="c1", interaction=TtyInteractionPolicy.REFUSE) == 0
+
+    assert reached[-1:] == ["100.64.0.77"]

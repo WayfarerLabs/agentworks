@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import os
+import re
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from agentworks.capabilities.vm_platform.bootstrap_script import (
     REBOOT_SENTINEL_PATH,
     generate_bootstrap_script,
-    parse_bootstrap_output,
+    parse_bootstrap_steps,
+    run_once_marker,
+    run_once_script,
 )
-from agentworks.errors import ValidationError
+from agentworks.execution import root_script
 from tests.conftest import requires_posix_shell
 
 
@@ -19,7 +26,6 @@ def test_generate_bootstrap_script_all_steps() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl", "git"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
@@ -33,52 +39,8 @@ def test_generate_bootstrap_script_all_steps() -> None:
     assert "##STEP## Hostname" in script
     assert "##STEP## Mask SVE" in script
     assert "##STEP## Tailscale install" in script
-    assert "##STEP## Tailscale join" in script
-    assert "tskey-auth-test123" in script
     assert "SWAP_GB=4" in script
     assert "lima--myvm" in script
-
-
-def test_generate_bootstrap_script_can_omit_join_from_retained_payload() -> None:
-    """Lima's retained bootstrap shape installs Tailscale but omits the key."""
-    sentinel = "tskey-persistence-sentinel"
-    keyed_script = generate_bootstrap_script(
-        admin_username="testuser",
-        ssh_public_key="ssh-ed25519 AAAA testkey",
-        provisioning_packages=["curl", "git"],
-        tailscale_auth_key=sentinel,
-        hostname="lima--myvm",
-        swap=4,
-    )
-    script = generate_bootstrap_script(
-        admin_username="testuser",
-        ssh_public_key="ssh-ed25519 AAAA testkey",
-        provisioning_packages=["curl", "git"],
-        tailscale_auth_key=None,
-        hostname="lima--myvm",
-        swap=4,
-    )
-
-    assert sentinel in keyed_script
-    assert "TAILSCALE_AUTH_KEY=''" in script
-    assert "Tailscale join deferred to platform" in script
-    assert "tailscale up --auth-key" in script
-    assert sentinel not in script
-
-
-def test_generate_bootstrap_script_rejects_line_unsafe_tailscale_key() -> None:
-    auth_key = "prefix\nsuffix"
-    with pytest.raises(ValidationError) as caught:
-        generate_bootstrap_script(
-            admin_username="testuser",
-            ssh_public_key="ssh-ed25519 AAAA testkey",
-            provisioning_packages=["curl", "git"],
-            tailscale_auth_key=auth_key,
-            hostname="lima--myvm",
-            swap=4,
-        )
-
-    assert auth_key not in repr((caught.value.args, vars(caught.value)))
 
 
 def test_generate_bootstrap_script_masks_sve_gated_on_apple() -> None:
@@ -88,7 +50,6 @@ def test_generate_bootstrap_script_masks_sve_gated_on_apple() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
@@ -121,7 +82,6 @@ def test_sve_gate_matches_sve_and_sve2_as_whole_words() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
@@ -159,7 +119,6 @@ def test_generate_bootstrap_script_preserves_ssh_host_keys() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
@@ -176,7 +135,6 @@ def test_generate_bootstrap_script_swap_disabled() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl", "git"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="azure--myvm",
         swap=0,
     )
@@ -201,7 +159,6 @@ def test_generate_bootstrap_script_writes_shell_rc_seeds() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
@@ -220,17 +177,16 @@ def test_generate_bootstrap_script_writes_shell_rc_seeds() -> None:
 def test_authorized_keys_install_is_idempotent() -> None:
     """The operator key install must not append a duplicate on re-run.
 
-    This bootstrap is a Lima provision.system provisioner, which Lima
-    re-executes on every guest boot. A bare ``echo ... >> authorized_keys``
-    would append a byte-identical duplicate on every stop/start (unbounded
-    managed-file growth). The install must instead be guarded so the append
-    only happens when the exact key line is absent.
+    A first run that failed part way runs again on the next boot under
+    ``run_once_script`` (Lima, GCE). A bare ``echo ... >> authorized_keys``
+    would append a byte-identical duplicate on that rerun. The install must
+    instead be guarded so the append only happens when the exact key line is
+    absent.
     """
     script = generate_bootstrap_script(
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
@@ -256,7 +212,6 @@ def test_ssh_key_install_is_skipped_when_the_key_is_empty() -> None:
         admin_username="testuser",
         ssh_public_key="",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
@@ -272,42 +227,200 @@ def test_ssh_key_install_is_skipped_when_the_key_is_empty() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=4,
     )
     assert "ssh-ed25519 AAAA testkey" in with_key
 
 
-def test_swap_fstab_append_is_guarded_against_re_execution() -> None:
-    """The fstab swap entry must not duplicate when the bootstrap re-runs.
+_SWAP_STUBS = {
+    # fallocate -l SIZE PATH; refuses a path that exists, so a build passes only by starting from nothing
+    # rather than on whatever fallocate would make of a leftover (it follows a link, and keeps a file's bytes)
+    "fallocate": '[ ! -e "$3" ] && [ ! -L "$3" ] || exit 1\necho "$1 $2" > "$3"\n',
+    # mkswap PATH; fails while $STUBS/interrupt exists, as a run cut short after fallocate would stop
+    "mkswap": '[ ! -e "$STUBS/interrupt" ] || exit 130\necho swap-area >> "$1"\n',
+    # swapon PATH; refuses a file that is not a swap area, and records an activation as /proc/swaps would
+    "swapon": 'grep -q swap-area "$1" || exit 1\necho "$1 file 1048572 0 -2" >> "$ROOT/swaps"\n',
+    # blkid -p -s TYPE -o value PATH
+    "blkid": 'grep -q swap-area "$6" || exit 2\necho swap\n',
+    "sync": "",
+}
 
-    ``/swapfile`` is a persistent on-disk file, so the surrounding
-    ``if [ -f /swapfile ]`` guard sends every re-run down the "already exists"
-    branch, skipping both swap creation and the fstab append. Assert that the
-    single ``>> /etc/fstab`` append lives under that guard rather than at the
-    top level of the step.
-    """
-    script = generate_bootstrap_script(
-        admin_username="testuser",
-        ssh_public_key="ssh-ed25519 AAAA testkey",
-        provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
-        hostname="lima--myvm",
-        swap=4,
-    )
 
-    assert "if [ -f /swapfile ]; then" in script
-    # Exactly one fstab append, and it is the swap line under the guard.
-    assert script.count(">> /etc/fstab") == 1
-    assert "echo '/swapfile none swap sw 0 0' >> /etc/fstab" in script
+class _SwapStep:
+    """The bootstrap's swap step as generated, with its system paths moved under ``root`` and its tools stubbed."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        script = generate_bootstrap_script(
+            admin_username="testuser",
+            ssh_public_key="ssh-ed25519 AAAA testkey",
+            provisioning_packages=["curl"],
+            hostname="lima--myvm",
+            swap=1,
+        )
+        self.root, self.stubs = tmp_path / "root", tmp_path / "stubs"
+        self.root.mkdir()
+        self.stubs.mkdir()
+        for name, body in _SWAP_STUBS.items():
+            (self.stubs / name).write_text(f"#!/bin/sh\n{body}")
+            (self.stubs / name).chmod(0o755)
+        step = script[script.index("# -- Step 4: Swap file --") : script.index("# -- Step 5:")]
+        for path, moved in (("/swapfile", self.swapfile), ("/etc/fstab", self.fstab), ("/proc/swaps", self.swaps)):
+            step = step.replace(path, str(moved))
+        self.step = step
+        self.fstab.write_text("")
+        self.swaps.write_text("Filename Type Size Used Priority\n")
+        self.fstab_line = f"{self.swapfile} none swap sw 0 0"
+
+    @property
+    def swapfile(self) -> Path:
+        return self.root / "swapfile"
+
+    @property
+    def fstab(self) -> Path:
+        return self.root / "fstab"
+
+    @property
+    def swaps(self) -> Path:
+        return self.root / "swaps"
+
+    @property
+    def partial(self) -> Path:
+        return self.root / "swapfile.agentworks-partial"
+
+    def siblings(self) -> list[str]:
+        """The names beside the swap file, the build's staging name among them."""
+        return sorted(path.name for path in self.root.iterdir() if path.name.startswith("swapfile."))
+
+    def run(self) -> subprocess.CompletedProcess[str]:
+        env = {
+            **os.environ,
+            "PATH": f"{self.stubs}{os.pathsep}{os.environ['PATH']}",
+            "ROOT": str(self.root),
+            "STUBS": str(self.stubs),
+        }
+        return subprocess.run(
+            ["bash", "-c", f"set -euo pipefail\nSWAP_GB=1\n{self.step}"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+
+@requires_posix_shell
+def test_the_swap_step_finishes_on_the_next_run_after_an_interruption(tmp_path: Path) -> None:
+    """A run cut short between ``fallocate`` and the fstab line leaves nothing the next run skips or repeats."""
+    swap = _SwapStep(tmp_path)
+
+    (swap.stubs / "interrupt").write_text("")
+    assert swap.run().returncode != 0
+    assert not swap.swapfile.exists()
+    assert swap.siblings() == [swap.partial.name]
+
+    (swap.stubs / "interrupt").unlink()
+    assert swap.run().returncode == 0
+    assert "swap-area" in swap.swapfile.read_text()
+    assert swap.siblings() == []
+    assert swap.fstab.read_text().splitlines() == [swap.fstab_line]
+    assert len(swap.swaps.read_text().splitlines()) == 2
+
+    # A run cut short after the activation, before the fstab line, adds only the line.
+    swap.fstab.write_text("")
+    assert swap.run().returncode == 0
+    assert swap.fstab.read_text().splitlines() == [swap.fstab_line]
+    assert len(swap.swaps.read_text().splitlines()) == 2
+
+    # A run after a complete one changes nothing.
+    before = (swap.swapfile.read_text(), swap.fstab.read_text(), swap.swaps.read_text())
+    assert swap.run().returncode == 0
+    assert (swap.swapfile.read_text(), swap.fstab.read_text(), swap.swaps.read_text()) == before
+
+
+@requires_posix_shell
+def test_an_existing_swapfile_that_is_not_a_swap_area_stops_the_step_untouched(tmp_path: Path) -> None:
+    swap = _SwapStep(tmp_path)
+    swap.swapfile.write_text("someone else's data\n")
+
+    result = swap.run()
+
+    assert result.returncode != 0
+    assert any(line.startswith("##ERROR## ") for line in result.stdout.splitlines())
+    assert swap.swapfile.read_text() == "someone else's data\n"
+    assert swap.fstab.read_text() == ""
+    assert len(swap.swaps.read_text().splitlines()) == 1
+
+
+@requires_posix_shell
+def test_a_leftover_partial_build_is_reclaimed_and_the_step_completes(tmp_path: Path) -> None:
+    swap = _SwapStep(tmp_path)
+    swap.partial.write_text("a build killed outright\n")
+
+    assert swap.run().returncode == 0
+
+    assert swap.swapfile.read_text() == "-l 1024M\nswap-area\n"
+    assert swap.siblings() == []
+    assert swap.fstab.read_text().splitlines() == [swap.fstab_line]
+
+
+@requires_posix_shell
+def test_siblings_that_are_not_the_build_s_staging_name_are_left_alone(tmp_path: Path) -> None:
+    swap = _SwapStep(tmp_path)
+    for name in ("swapfile.partial", "swapfile.bak"):
+        (swap.root / name).write_text(f"someone else's {name}\n")
+
+    assert swap.run().returncode == 0
+
+    assert "swap-area" in swap.swapfile.read_text()
+    assert swap.siblings() == ["swapfile.bak", "swapfile.partial"]
+    for name in swap.siblings():
+        assert (swap.root / name).read_text() == f"someone else's {name}\n"
+
+
+@requires_posix_shell
+def test_a_dangling_link_at_the_swapfile_stops_the_step_untouched(tmp_path: Path) -> None:
+    swap = _SwapStep(tmp_path)
+    swap.swapfile.symlink_to(swap.root / "nowhere")
+
+    result = swap.run()
+
+    assert result.returncode != 0
+    assert any(line.startswith("##ERROR## ") for line in result.stdout.splitlines())
+    assert swap.swapfile.is_symlink() and swap.swapfile.readlink() == swap.root / "nowhere"
+    assert not (swap.root / "nowhere").exists()
+    assert swap.siblings() == []
+    assert swap.fstab.read_text() == ""
+
+
+@requires_posix_shell
+def test_an_existing_inactive_swap_area_is_turned_on_and_not_rebuilt(tmp_path: Path) -> None:
+    swap = _SwapStep(tmp_path)
+    swap.swapfile.write_text("an earlier swap-area\n")
+
+    assert swap.run().returncode == 0
+
+    assert swap.swapfile.read_text() == "an earlier swap-area\n"
+    assert swap.siblings() == []
+    assert len(swap.swaps.read_text().splitlines()) == 2
+    assert swap.fstab.read_text().splitlines() == [swap.fstab_line]
+
+
+@requires_posix_shell
+def test_an_existing_fstab_line_for_the_swapfile_is_not_added_again(tmp_path: Path) -> None:
+    swap = _SwapStep(tmp_path)
+    swap.fstab.write_text(f"{swap.swapfile}\tnone\tswap\tdefaults\t0\t0\n")
+
+    assert swap.run().returncode == 0
+
+    assert len(swap.fstab.read_text().splitlines()) == 1
 
 
 @requires_posix_shell
 def test_generate_bootstrap_script_passes_bash_syntax_check() -> None:
-    """End-to-end: the generated script must syntactically parse as
-    bash. Catches any future template change that leaks an unescaped
-    brace, an unterminated heredoc, etc.
+    """End-to-end: the generated script, inside the root-script wrapper that
+    WSL2 and Proxmox run it in, must syntactically parse as bash. Catches any
+    future template change that leaks an unescaped brace, an unterminated
+    heredoc, or a parenthesis the wrapper's subshell cannot hold.
 
     Skips on Windows: the script targets the Linux VM guest, and the
     Git-for-Windows ``bash -n`` used on the Windows controller parses these
@@ -320,15 +433,15 @@ def test_generate_bootstrap_script_passes_bash_syntax_check() -> None:
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl", "tmux"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="lima--myvm",
         swap=2,
     )
+    wrapped = root_script.wrap(script, nonce="0" * 32, secret=None).decode()
     # Pass the script as a real file rather than /dev/stdin, which does not
     # resolve under the git-bash used on Windows. newline="\n" keeps it LF so
     # bash never sees a stray carriage return.
     with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, newline="\n") as handle:
-        handle.write(script)
+        handle.write(wrapped)
         script_path = handle.name
     try:
         result = subprocess.run(
@@ -357,7 +470,6 @@ def test_generate_bootstrap_script_no_platform_specific_tailscale_config() -> No
         admin_username="testuser",
         ssh_public_key="ssh-ed25519 AAAA testkey",
         provisioning_packages=["curl"],
-        tailscale_auth_key="tskey-auth-test123",
         hostname="wsl2--myvm",
         swap=4,
     )
@@ -367,36 +479,72 @@ def test_generate_bootstrap_script_no_platform_specific_tailscale_config() -> No
     # bug). A comment mentioning the path is fine; an output redirect is not.
     assert "> /etc/default/tailscaled" not in script
     assert ">> /etc/default/tailscaled" not in script
-    assert "tailscale up --auth-key" in script
 
 
-def test_parse_bootstrap_output_success() -> None:
-    """Parse output from a successful bootstrap."""
+def test_parse_bootstrap_steps_reads_each_step_and_its_markers() -> None:
     output = (
+        "noise before any step\n"
+        "##SUCCESS## orphaned\n"
+        "##STEP## Hostname\n"
+        "##SUCCESS## hostname set to vm1\n"
         "##STEP## Tailscale install\n"
-        "##SUCCESS## tailscale installed\n"
-        "##STEP## Tailscale join\n"
-        "##SUCCESS## tailscale-ip=100.64.0.5\n"
+        "##WARN## slow mirror\n"
+        "##ERROR## curl failed\n"
     )
 
-    result = parse_bootstrap_output(output, 0)
+    steps = parse_bootstrap_steps(output)
 
-    assert result.ok
-    assert result.tailscale_ip == "100.64.0.5"
-    assert len(result.steps) == 2
-    assert result.steps[0].name == "Tailscale install"
-    assert result.steps[0].success_msg == "tailscale installed"
-    assert result.steps[1].name == "Tailscale join"
-    assert result.steps[1].success_msg == "tailscale-ip=100.64.0.5"
+    assert [(step.name, step.success_msg, step.warnings, step.error) for step in steps] == [
+        ("Hostname", "hostname set to vm1", [], None),
+        ("Tailscale install", None, ["slow mirror"], "curl failed"),
+    ]
 
 
-def test_parse_bootstrap_output_failure() -> None:
-    """Parse output from a failed bootstrap."""
-    output = "##STEP## Tailscale install\n##ERROR## curl failed\n"
+def _boot(wrapper: Path, ledger: Path) -> int:
+    """Run the wrapper as a backend's boot would; the toy bootstrap records each run in ``ledger``."""
+    env = {**os.environ, "LEDGER": str(ledger)}
+    return subprocess.run(["bash", str(wrapper)], env=env, capture_output=True, check=False).returncode
 
-    result = parse_bootstrap_output(output, 1)
 
-    assert not result.ok
-    assert result.tailscale_ip is None
-    assert len(result.steps) == 1
-    assert result.steps[0].error == "curl failed"
+@requires_posix_shell
+def test_run_once_script_runs_the_bootstrap_on_the_first_boot_only(tmp_path: Path) -> None:
+    """A boot after a successful one runs nothing: the operator's changes since then stand."""
+    ledger = tmp_path / "ledger"
+    wrapper = tmp_path / "wrapper.sh"
+    wrapper.write_text(
+        run_once_script(
+            '#!/bin/bash\necho ran >> "$LEDGER"\n',
+            stem=str(tmp_path / "state" / "bootstrap"),
+        ),
+        newline="\n",
+    )
+
+    assert [_boot(wrapper, ledger) for _ in range(3)] == [0, 0, 0]
+    assert ledger.read_text().splitlines() == ["ran"]
+
+
+@requires_posix_shell
+def test_run_once_script_runs_a_failed_bootstrap_again(tmp_path: Path) -> None:
+    """A first run that fails leaves no marker, so the next boot runs the bootstrap again."""
+    ledger = tmp_path / "ledger"
+    marker = Path(run_once_marker(str(tmp_path / "state" / "bootstrap")))
+    wrapper = tmp_path / "wrapper.sh"
+    wrapper.write_text(
+        run_once_script(
+            '#!/bin/bash\necho ran >> "$LEDGER"\nexit 3\n',
+            stem=str(tmp_path / "state" / "bootstrap"),
+        ),
+        newline="\n",
+    )
+
+    assert [_boot(wrapper, ledger) for _ in range(2)] == [3, 3]
+    assert ledger.read_text().splitlines() == ["ran", "ran"]
+    assert not marker.exists()
+
+
+def test_run_once_script_refuses_a_bootstrap_holding_its_delimiter() -> None:
+    """A line equal to the heredoc delimiter would end the copy early and run the rest as the wrapper."""
+    delimiter = re.search(r"<<'(\w+)'", run_once_script("", stem="/x"))
+    assert delimiter is not None
+    with pytest.raises(ValueError):
+        run_once_script(f"echo before\n{delimiter[1]}\necho after\n", stem="/x")

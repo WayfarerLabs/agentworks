@@ -146,7 +146,7 @@ def test_focused_admin_dotfiles_matches_bulk_and_empty_source_has_no_check(
     configured_path.mkdir()
     config_path = _write_config(
         configured_path,
-        admin_fields={"dotfiles_source": "github:operator/dotfiles"},
+        admin_fields={"dotfiles_source": "git::git@github.com:operator/dotfiles.git"},
     )
     monkeypatch.setattr(config_module, "CONFIG_PATH", config_path)
     bulk_group, config, registry = _check_config()
@@ -160,6 +160,25 @@ def test_focused_admin_dotfiles_matches_bulk_and_empty_source_has_no_check(
     )
     assert len(focused) == 1
     assert focused[0] in bulk_group.checks
+
+
+def test_doctor_reports_a_dotfiles_source_with_a_credential_without_raising_or_echoing_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentworks import config as config_module
+
+    secret = "ghp-doctor-secret"
+    config_path = _write_config(
+        tmp_path, admin_fields={"dotfiles_source": f"git::https://u:{secret}@example.com/dots.git"}
+    )
+    monkeypatch.setattr(config_module, "CONFIG_PATH", config_path)
+
+    group, _config, registry = _check_config()
+
+    assert registry is None
+    assert any(check.status is Status.FAIL for check in group.checks)
+    assert not any(secret in f"{check.message} {check.hint}" for check in group.checks)
 
 
 @pytest.mark.parametrize(
@@ -421,7 +440,7 @@ def test_secret_backends_group_reports_readiness(tmp_path: Path, monkeypatch: py
     ``not ready: op CLI not installed``."""
     from agentworks.doctor import _check_secret_backends
 
-    monkeypatch.setattr("shutil.which", lambda name: None)  # op absent
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))  # op absent
     config = load_config(
         _write_config(tmp_path, settings='[plugins]\nsystem = ["onepassword"]\n'),
         warn_issues=False,
@@ -447,7 +466,7 @@ def test_secret_backends_group_skips_disabled_plugin_backend(tmp_path: Path, mon
     """
     from agentworks.doctor import _check_plugins, _check_secret_backends
 
-    monkeypatch.setattr("shutil.which", lambda name: None)  # op absent
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))  # op absent
     config = load_config(_write_config(tmp_path), warn_issues=False)  # no [plugins] system
     registry = build_registry(config)
 
@@ -478,7 +497,7 @@ def test_check_secrets_flags_a_not_ready_only_source(tmp_path: Path, monkeypatch
     """R9.6: a secret whose only attempting source selects a not-ready backend
     is at-risk. ``_check_secrets`` warns rather than falsely predicting
     resolution through that source (lockstep with the resolution skip)."""
-    monkeypatch.setattr("shutil.which", lambda name: None)  # op absent
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))  # op absent
     cfg = _write_config(
         tmp_path,
         settings="""

@@ -67,18 +67,11 @@ def test_compose_env_renders_secrets_from_values() -> None:
     assert out["API_KEY"] == "resolved-value"
 
 
-@pytest.mark.parametrize("value", ["line-one\nline-two", "line-one\rline-two", "line-one\0line-two"])
-def test_compose_env_rejects_line_unsafe_secret_before_return(value: str) -> None:
-    with pytest.raises(ValidationError) as caught:
-        compose_env(
-            values={"shared": value},
-            ctx=_ctx(),
-            vm={"API_KEY": EnvEntry({"secret": "shared"})},
-        )
+@pytest.mark.parametrize("value", ["line-one\nline-two\n", "line-one\r\nline-two\r\n"])
+def test_compose_env_keeps_a_secret_with_line_breaks_whole(value: str) -> None:
+    out = compose_env(values={"shared": value}, ctx=_ctx(), vm={"API_KEY": EnvEntry({"secret": "shared"})})
 
-    assert value not in repr((caught.value.args, vars(caught.value)))
-    assert caught.value.__cause__ is None
-    assert caught.value.__context__ is None
+    assert out["API_KEY"] == value
 
 
 def test_compose_env_raises_loudly_on_uncovered_secret() -> None:
@@ -135,13 +128,29 @@ def test_secrets_bypass_substitution_and_escaping() -> None:
         assert out["TOKEN"] == secret_value
 
 
-@pytest.mark.parametrize("value", ["/srv/line\nbreak", "/srv/carriage\rreturn", "/srv/nul\0value"])
-def test_rendered_plaintext_is_checked_for_environment_delivery(value: str) -> None:
+@pytest.mark.parametrize("value", ["/srv/line\nbreak", "/srv/carriage\rreturn"])
+@pytest.mark.parametrize("scope", ["vm", "session"])
+def test_rendered_plaintext_keeps_its_line_breaks(value: str, scope: str) -> None:
+    source = {"CONFIG": EnvEntry("${agw:workspace_dir}")}
+    out = compose_env(
+        values={},
+        ctx=_ctx(workspace_dir=value),
+        vm=source if scope == "vm" else {},
+        session=source if scope == "session" else None,
+    )
+    assert out["CONFIG"] == value
+
+
+@pytest.mark.parametrize("scope", ["vm", "session"])
+def test_rendered_plaintext_with_a_nul_is_refused(scope: str) -> None:
+    value = "/srv/nul\0value"
+    source = {"CONFIG": EnvEntry("${agw:workspace_dir}")}
     with pytest.raises(ValidationError) as caught:
         compose_env(
             values={},
             ctx=_ctx(workspace_dir=value),
-            vm={"CONFIG": EnvEntry("${agw:workspace_dir}")},
+            vm=source if scope == "vm" else {},
+            session=source if scope == "session" else None,
         )
     assert caught.value.entity_name == "env.CONFIG"
     assert value not in repr((caught.value.args, vars(caught.value)))
@@ -198,19 +207,6 @@ def test_legacy_placeholders_apply_only_to_session_scope(scope: str, warnings: l
     assert len(warnings) == (1 if scope == "session" else 0)
 
 
-def test_session_legacy_and_namespaced_values_render_once_with_dollar_adjacency(warnings: list[str]) -> None:
-    workspace = "{{session_name}}${agw:session_name}"
-    out = compose_env(
-        values={},
-        ctx=_ctx(workspace_name=workspace, session_name="work"),
-        vm={},
-        session={"LABEL": EnvEntry("{{workspace_name}}|${agw:workspace_name}|${{session_name}}|$${agw:session_name}")},
-    )
-
-    assert out["LABEL"] == f"{workspace}|{workspace}|$work|${{agw:session_name}}"
-    assert len(warnings) == 1
-
-
 def test_discarded_session_aliases_and_secret_values_do_not_warn(warnings: list[str]) -> None:
     secret = "{{session_name}}/${agw:session_name}/$${agw:unknown}"
     out = compose_env(
@@ -232,19 +228,4 @@ def test_discarded_session_aliases_and_secret_values_do_not_warn(warnings: list[
     assert out["OVERRIDDEN"] == "literal"
     assert out["VM_ONLY"] == "{{workspace_name}}"
     assert out["AGENTWORKS_SESSION"] == "work"
-    assert warnings == []
-
-
-@pytest.mark.parametrize("value", ["line\nbreak", "carriage\rreturn", "nul\0value"])
-def test_session_legacy_replacements_retain_env_line_safety(value: str, warnings: list[str]) -> None:
-    with pytest.raises(ValidationError) as caught:
-        compose_env(
-            values={},
-            ctx=_ctx(workspace_name=value),
-            vm={},
-            session={"PATH": EnvEntry("{{workspace_name}}")},
-        )
-
-    assert caught.value.entity_name == "env.PATH"
-    assert value not in repr((caught.value.args, vars(caught.value)))
     assert warnings == []

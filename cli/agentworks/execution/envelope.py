@@ -6,7 +6,9 @@ ASCII decimal digits, zero padded, then that many bytes.
 
 The envelope is one JSON object, ASCII-only whatever the workstation's locale.
 ``encode`` is the one function that turns a request into bytes, so it is where
-operator-authored input is validated. Everything the guest prints for the
+operator-authored input is validated; ``Detached.launch`` applies the same
+``checked_argv`` and ``checked_env`` to the spec it sends on stdin, which no
+envelope carries. Everything the guest prints for the
 client is a marker line: ``0x1E``, the request's nonce, a space, a word and a
 newline. A :class:`StreamFilter` per stream finds the start marker, passes
 payload bytes through and stops at the closing line; :func:`classify` combines
@@ -25,7 +27,7 @@ from typing import TYPE_CHECKING
 
 from agentworks.errors import ValidationError
 from agentworks.execution.agw_launch import STDLIB_MISSING_STATUS
-from agentworks.execution.requests import Command, LoginShell, Script
+from agentworks.execution.requests import Command, LoginShell, PythonProgram, Script, TerminalCommand
 from agentworks.execution.results import (
     REFUSAL_CODE,
     Completed,
@@ -50,12 +52,15 @@ MAX_STRING_BYTES = 131_071
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _EXIT_LINE = re.compile(r"exit (\d{1,3})")
 _MAX_CLOSING_LINE = 4096
-DEFAULT_TERM = "xterm-256color"
+
+
+_NONCE_BYTES = 16
+_ANY_START_LINE = re.compile(rb"\x1e[0-9a-f]{%d} start\n" % (2 * _NONCE_BYTES))
 
 
 def new_nonce() -> str:
     """A fresh per-request nonce: 32 lowercase hex characters, never in the payload's argv or environment."""
-    return secrets.token_hex(16)
+    return secrets.token_hex(_NONCE_BYTES)
 
 
 def new_handover_token() -> str:
@@ -83,38 +88,56 @@ def _text(value: str, what: str) -> bytes:
     try:
         return value.encode("utf-8", "surrogateescape")
     except UnicodeEncodeError:
-        raise ValidationError(f"{what} cannot be encoded as bytes") from None
+        pass
+    # Raised clear of the except block: ``from None`` would still leave the
+    # codec error, which holds the whole value, on ``__context__``.
+    raise ValidationError(f"{what} cannot be encoded as bytes")
 
 
 def encode(request: Request, *, nonce: str, term: str | None = None, handover: str | None = None) -> bytes:
     """The envelope for ``request``, unframed.
 
-    A :class:`LoginShell` is the one request that travels as a handover, so it
-    needs the ``handover`` token and the operator's ``term``; every other
-    request runs in ``run`` mode and takes neither.
+    A :class:`LoginShell` or a :class:`TerminalCommand` travels as a handover,
+    so it needs the ``handover`` token. An attach sends the operator's
+    ``term``; a pane's handover (``VMAccess.park``) sends none, and the
+    launcher then takes ``TERM`` from the environment the pane's owner gave
+    it. Every other request runs in ``run`` mode and takes neither.
     """
-    if isinstance(request, LoginShell):
-        if handover is None or term is None:
-            raise ValueError("a login shell travels as a handover and needs its token and TERM")
-        mode, kind = "park", "shell"
+    if isinstance(request, LoginShell | TerminalCommand):
+        if handover is None:
+            raise ValueError("a terminal request travels as a handover and needs its token")
+        mode, kind = "park", "shell" if isinstance(request, LoginShell) else "argv"
     else:
-        mode, kind = "run", "argv" if isinstance(request, Command) else "script"
+        mode, kind = (
+            "run",
+            "argv" if isinstance(request, Command) else "python" if isinstance(request, PythonProgram) else "script",
+        )
         if handover is not None or term is not None:
-            raise ValueError("only a login shell takes a handover or TERM")
+            raise ValueError("only a terminal request takes a handover or TERM")
     body: dict[str, object] = {
         "nonce": nonce,
         "mode": mode,
         "kind": kind,
         "cwd": _checked_cwd(request.cwd),
-        "env": _checked_env(request.env),
+        "env": checked_env(request.env),
         "term": None if term is None else _checked_term(term),
         "handover": handover,
     }
-    if isinstance(request, Command):
-        body["argv"] = _checked_argv(request.argv)
+    if isinstance(request, Command | TerminalCommand):
+        body["argv"] = checked_argv(request.argv)
     elif isinstance(request, Script):
         _text(request.source, "script source")
-        body.update(shell=request.shell.value, source=request.source, login=request.login)
+        body.update(
+            shell=request.shell.value, source=request.source, login=request.login, interactive=request.interactive
+        )
+    elif isinstance(request, PythonProgram):
+        _text(request.source, "program source")
+        body.update(
+            source=request.source,
+            args=_checked_arguments(request.args),
+            login=request.login,
+            interactive=request.interactive,
+        )
     return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode("ascii")
 
 
@@ -137,16 +160,26 @@ def _checked_term(term: str) -> str:
     return term
 
 
-def _checked_argv(argv: tuple[str, ...]) -> list[str]:
+def checked_argv(argv: tuple[str, ...]) -> list[str]:
+    """``argv`` as a list, once it has a program name and every argument is one an ``exec`` can take.
+
+    The envelope's rule for a ``Command``; detached work applies it to the
+    argv it sends on stdin, which no envelope encodes.
+    """
     if not argv or not argv[0]:
         raise ValidationError("a command needs a non-empty program name")
-    for position, argument in enumerate(argv):
+    return _checked_arguments(argv)
+
+
+def _checked_arguments(arguments: tuple[str, ...]) -> list[str]:
+    for position, argument in enumerate(arguments):
         if len(_text(argument, f"argument {position}")) > MAX_STRING_BYTES:
             raise ValidationError(f"argument {position} is longer than {MAX_STRING_BYTES} bytes")
-    return list(argv)
+    return list(arguments)
 
 
-def _checked_env(env: Mapping[str, str]) -> dict[str, str]:
+def checked_env(env: Mapping[str, str]) -> dict[str, str]:
+    """``env`` as a dict, once every name is a shell name and every entry one an ``exec`` can take."""
     checked: dict[str, str] = {}
     for name, value in env.items():
         if not _ENV_NAME.fullmatch(name):
@@ -171,6 +204,11 @@ def marker_prefix(nonce: str) -> bytes:
     return b"\x1e" + nonce.encode("ascii") + b" "
 
 
+def holds_a_start_line(data: bytes) -> bool:
+    """Whether ``data`` holds the start marker line of a request, whatever its nonce."""
+    return _ANY_START_LINE.search(data) is not None
+
+
 class _Phase(enum.Enum):
     SEEKING = enum.auto()
     PASSING = enum.auto()
@@ -187,12 +225,16 @@ class StreamFilter:
       suffix that is a proper prefix of the closing prefix. No timer is
       involved. A ``parked`` line is removed from the stream and recorded.
     - Done: after the closing line, drop everything.
+
+    With no nonce there are no markers to find: the filter passes every byte
+    through and never closes, for a stream whose end the process's own exit
+    decides.
     """
 
-    def __init__(self, nonce: str) -> None:
-        self._prefix = marker_prefix(nonce)
-        self._start = self._prefix + b"start\n"
-        self._phase = _Phase.SEEKING
+    def __init__(self, nonce: str | None) -> None:
+        self._prefix = None if nonce is None else marker_prefix(nonce)
+        self._start = None if self._prefix is None else self._prefix + b"start\n"
+        self._phase = _Phase.SEEKING if nonce is not None else _Phase.PASSING
         self._held = b""
         self._line: bytearray | None = None
         self._parked = False
@@ -218,7 +260,11 @@ class StreamFilter:
         buffer = self._held + data
         self._held = b""
         while buffer and self._phase is not _Phase.DONE:
+            if self._prefix is None:
+                out += buffer
+                break
             if self._phase is _Phase.SEEKING:
+                assert self._start is not None
                 found = buffer.find(self._start)
                 if found < 0:
                     self._held = buffer[-(len(self._start) - 1) :]
@@ -268,6 +314,7 @@ class StreamFilter:
         self._line = None
 
     def _partial_prefix_length(self, buffer: bytes) -> int:
+        assert self._prefix is not None
         for length in range(min(len(self._prefix) - 1, len(buffer)), 0, -1):
             if buffer.endswith(self._prefix[:length]):
                 return length
@@ -280,6 +327,7 @@ def classify(
     ssh_status: int | None,
     *,
     host_key_failed: bool = False,
+    auth_failed: bool = False,
     stdout_abandoned: bool = False,
     stderr_abandoned: bool = False,
 ) -> Completion:
@@ -288,6 +336,8 @@ def classify(
     ``ssh_status`` is ssh's own status when it exited by itself, and ``None``
     when it was still running or was killed (a signal's negative status is not
     evidence either). A deadline or an output limit is the caller's to report.
+    ``host_key_failed`` and ``auth_failed`` say what ssh's own log holds; they
+    type only ssh's 255 with no start marker, the host key first.
 
     An abandoned stream is one whose consumer left, so the client discards
     it. An abandoned stdout stands in for the ``end`` line; the stderr
@@ -312,4 +362,8 @@ def classify(
         return NotDelivered(NotDeliveredReason.STDLIB_MISSING)
     if ssh_status is not None and 0 <= ssh_status <= 254:
         return NotDelivered(NotDeliveredReason.LAUNCHER_FAILED)
-    return Unknown(UnknownReason.HOST_KEY if host_key_failed and ssh_status == 255 else UnknownReason.CONNECTION)
+    if ssh_status == 255 and host_key_failed:
+        return Unknown(UnknownReason.HOST_KEY)
+    if ssh_status == 255 and auth_failed:
+        return Unknown(UnknownReason.AUTH_FAILED)
+    return Unknown(UnknownReason.CONNECTION)

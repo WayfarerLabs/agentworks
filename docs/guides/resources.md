@@ -385,7 +385,7 @@ creating a session on it is refused with an "enable plugin `claude`" hint until 
 `[plugins] system = ["claude"]`. It selects the launch-and-resume conventions in one table instead
 of restating command strings: `session create` starts a new Claude conversation, while
 `session start` and `session restart` resume the bound conversation when its transcript still exists
-(and launch fresh when Claude never wrote one):
+(and ordinarily launch fresh when no transcript exists):
 
 ```yaml
 apiVersion: agentworks/v1
@@ -431,32 +431,80 @@ spec:
   flags, startup parser behavior, and `/goal` composition were checked locally with Claude Code
   2.1.231; Claude still owns agent discovery and validation.
 
+Claude can background a conversation under another UUID, including after the left-arrow agents
+shortcut is pressed while a tool is running. Agentworks checks explicit `continued-in` records and
+`parkedJobId` links before launching Claude. If a full candidate UUID is known, start or restart
+refuses and prints the pinned UUID, candidates, and a recovery setting. It never selects a branch by
+recency or follows a continuation automatically. An explicit `--force-new` still requests a new
+conversation without inspecting the old pin.
+
+To adopt a known conversation on an existing session, replace its instance spec with the recovery
+setting. `--spec` takes inline JSON and is supported only for one named session:
+
+```sh
+agw session restart work --spec \
+  '{"harness_integration":{"name":"claude-code","force_uuid":"af0980f9-1111-4222-8333-444444444444"}}'
+```
+
+Supplied `--spec` replaces the **complete instance spec**, rather than merging into its previous
+values. Inspect `agw session describe work --output json` and retain any other desired instance
+fields in the replacement. The selected session template continues to supply inherited defaults. Do
+not set `force_uuid` on a template: the shared instance-only rule rejects it there.
+
+After adoption, remove `force_uuid` by supplying the complete instance spec without that field. If
+recovery was the only instance override, clear the entire instance spec on the next restart:
+
+```sh
+agw session restart work --spec '{}'
+```
+
+`{}` clears all instance overrides, including any environment or artifact selections. To keep those
+overrides, include them in the replacement instead. Omitting `--spec` retains the stored instance
+spec; `session start work --spec ...` supports the same replacement and clearing rules. A new
+session can adopt an existing conversation through `session create ... --spec ...` as well.
+
+Use a UUID from the refusal or inspect `claude agents --json` on the launch target as the launch
+user. `force_uuid` requires an existing transcript or a live background record for that exact UUID.
+Without a transcript, the Linux process start token and PID namespace must match the native record;
+missing or stale identity evidence fails explicit adoption. It also works when creating a session
+onto an existing conversation. It suppresses detachment checks while set, warns on every use, and
+persists the adopted UUID after verification, before launching the workload. Remove the field after
+adoption to restore detection. It conflicts with an explicit `--force-new`. No conversation is
+stopped or deleted; unselected branches remain available through Claude.
+
+When a previously started session has no transcript, or a parked job's short ID cannot be resolved
+to a full UUID, Agentworks warns and retains its ordinary launch policy. An unused Claude session
+may have no transcript before its first prompt; missing history alone does not establish detachment.
+If history was expected, inspect Claude's agents before choosing a recovery UUID. Unreadable
+optional detection evidence preserves existing behavior; failures to establish transcript existence
+still refuse to guess. `--resume-only` continues to require a resumable conversation.
+
 The `codex` integration runs Codex the same way and ships as the opt-in `codex` system plugin.
 
 Codex mints its own session ids, so instead of assigning one the integration learns the id from
 Codex itself: every launch installs a small recorder script that Codex runs after each completed
 turn (via Codex's `notify` hook, so nothing is ever added to your conversation), which writes down
-which conversation the pane is in. Ordinary `session start` and `session restart` then resume
-exactly that conversation whenever its session file still exists. A session archived with
-`codex archive` is deliberately treated as not resumable, since un-archiving it behind your back
-would undo a decision you made: the binding is dropped, and the fallback below then decides, so the
-next start may adopt a different conversation in the workspace or open the picker rather than simply
-starting fresh (`codex unarchive` brings the archived one back). When nothing has been recorded yet,
-an ordinary start falls back to looking for a single interactive Codex conversation recorded in this
-workspace directory; if it finds several, it opens Codex's own session picker in the pane rather
-than guessing, so pick the conversation you want (the session binds to it from its next turn) or
-press esc to start a fresh one. `session create` does none of that: a new session always starts a
-brand-new conversation and adopts nothing, so reusing a deleted session's name can never silently
-pick that session's conversation back up. Note the limit of that, because the fallback is still a
-heuristic: if the deleted session's conversation is the only Codex conversation recorded in the
-workspace, the new session's first `session start` can still adopt it. Whichever way it went is
-announced in the command's output and as the pane's first line: `session create` always reports a
-brand-new conversation, while the adoption and picker outcomes belong to ordinary start or restart,
-and an adoption names the Codex conversation id it chose, so you can see it happen and fix it (pick
-the right conversation from the picker, or archive the stale one) rather than discovering it later.
-Overriding `notify` yourself through `extra_args` turns the recording off (yours wins, because
-`extra_args` follows generated options), which leaves later resume attempts relying on that
-fallback.
+which conversation the pane is in. Ordinary `session start` and `session restart` then resume that
+recorded conversation when its session file exists. If the recorded file is missing but the
+previously stored conversation is resumable, Agentworks keeps that stored binding. A resumable
+recorded conversation still takes precedence. A session archived with `codex archive` is
+deliberately treated as not resumable, since un-archiving it behind your back would undo a decision
+you made (`codex unarchive` brings the archived one back). When neither the recorded nor stored
+binding is resumable, the binding is dropped. An ordinary start then looks for a single interactive
+Codex conversation recorded in this workspace directory; if it finds several, it opens Codex's own
+session picker in the pane rather than guessing, so pick the conversation you want (the session
+binds to it from its next turn) or press esc to start a fresh one. `session create` does none of
+that: a new session always starts a brand-new conversation and adopts nothing, so reusing a deleted
+session's name can never silently pick that session's conversation back up. Note the limit of that,
+because the fallback is still a heuristic: if the deleted session's conversation is the only Codex
+conversation recorded in the workspace, the new session's first `session start` can still adopt it.
+Whichever way it went is announced in the command's output and as the pane's first line:
+`session create` always reports a brand-new conversation, while the adoption and picker outcomes
+belong to ordinary start or restart, and an adoption names the Codex conversation id it chose, so
+you can see it happen and fix it (pick the right conversation from the picker, or archive the stale
+one) rather than discovering it later. Overriding `notify` yourself through `extra_args` turns the
+recording off (yours wins, because `extra_args` follows generated options), which leaves later
+resume attempts relying on that fallback.
 
 Its config is all optional, and `agw resource explain harness-integration/codex` documents every
 field. The field reference omits these details because they describe Codex behavior rather than the
@@ -600,12 +648,11 @@ assumes no particular runtime, and a session runs whatever integration its templ
 ## Install-command reruns and optional checks
 
 Prefer a VM template's `apt`, `apt_packages`, or `snap` fields for system software and
-`mise_packages` or `npm_packages` for user tools. See [npm CLI tools](npm.md) for native per-user
-npm installs. Use an install-command only when those package paths do not fit. Its `command` must be
-one logical shell invocation written as a single-line YAML scalar, either plain or quoted. Prefer
-one maintained package-manager or vendor entry point. Embedded scripts, block scalars,
-here-documents, multi-step installers, state machines, signature pipelines, and cleanup routines do
-not belong in an install-command manifest.
+`mise_packages` for user tools. Use an install-command only when those package paths do not fit. Its
+`command` must be one logical shell invocation written as a single-line YAML scalar, either plain or
+quoted. Prefer one maintained package-manager or vendor entry point. Embedded scripts, block
+scalars, here-documents, multi-step installers, state machines, signature pipelines, and cleanup
+routines do not belong in an install-command manifest.
 
 Agentworks runs install commands during init and may run them again during every reinit. Each
 invocation must therefore be repeat-safe itself or declare `test_exec`, `test_file`, or `test_dir`
@@ -615,18 +662,24 @@ all must pass before Agentworks skips the command. With no checks, the command a
 A `system-install-command` is VM-wide in scope, but Agentworks executes it as the VM admin user, not
 root. The command must explicitly use `sudo` for each step that needs root privileges. A
 `user-install-command` runs as the admin or agent user whose template selects it and should not
-assume elevation.
+assume elevation. For either account it runs after that account's dotfiles sync and mise install,
+with mise's shims on its `PATH`.
 
 An install-command's `path` entries persist in the target user's managed `~/.agentworks-profile.sh`.
 User install commands contribute to the selected admin or agent user's profile; system install
-commands contribute to the VM admin's profile. Mise and npm packages are installed before custom
-user commands, with their executable paths already available. Agentworks rewrites the profile after
-install commands run, including paths from successful commands and commands skipped by completion
-checks. Failed commands warn and setup continues, without contributing paths. Later shells that
-source the profile prepend these directories to `PATH`, and child processes inherit them. A leading
-`~` resolves to the target user's home. Install commands share existing home and login state, but
-declared paths are deferred until the batch finishes. Use an absolute path to invoke a tool absent
-from the login shell's existing `PATH`.
+commands contribute to the VM admin's profile. Agentworks writes the profile from the declarations
+early in every initialization of that account, before its dotfiles sync and its user install
+commands, including paths from commands skipped by completion checks. A command that fails warns and
+setup continues; its paths leave the profile once that account's install commands finish, so a
+failed system install command contributes none, and a failed user install command's paths stay in
+the profile until that account's user install commands finish. Shells that source the profile
+prepend these directories to `PATH`, and child processes inherit them. On `PATH`, a user install
+command's directories precede mise's shims, so they take precedence over a shim of the same name;
+for the admin, mise's shims precede the system install commands' directories, so a shim takes
+precedence over them. A leading `~` resolves to the target user's home. A user install command's
+login shell therefore already has every declared directory on `PATH`, its own included. System
+install commands run earlier, before the admin's profile is written: on a first create they see none
+of it, and on reinit they see the previous one.
 
 `test_exec` resolves a command on `PATH` in the target user's login shell. `test_file` and
 `test_dir` check for an existing path; a leading `~` resolves to the target user's home. Declare a
@@ -729,8 +782,8 @@ Authoring a system plugin is documented in the plugins package README
 The `apt` plugin owns five shipped apt sources and five apt package sets. The `install-command`
 plugin owns six shipped user install commands. They are both disabled by default. Core still owns
 the resource kinds, validation, apt source-before-package ordering, idempotent runners, executors,
-and initialization. Core also continues to own snap, mise, dotfiles, tmuxinator, and Claude
-marketplace/plugin setup. Enable `apt` only for a template selecting its apt catalog, and
+and initialization. Core also continues to own snap, mise, and dotfiles; harness integrations own
+native marketplace/plugin setup. Enable `apt` only for a template selecting its apt catalog, and
 `install-command` only for an admin or agent template selecting its shipped user command. Use
 `agw doctor` to see their states and `agw resource list --include-disabled` to inspect their rows.
 
@@ -747,13 +800,13 @@ apt source and package rows; `install-command` for its shipped user install-comm
 `onepassword` if a declared secret source selects the `onepassword` backend; `proxmox` if a
 `vm-site` uses the `proxmox` platform; `gcp` if you use `gcp-gce` or a template installs the
 `gcloud-cli` apt package; `aws` if you use `aws-ec2`; `azure` if you use the `azure-vm` platform,
-the `azdo` (Azure DevOps) git-credential provider, or the `az-cli` install-command; and `claude` if
-a `session-template` uses the `claude-code` integration or a template installs the `claude` CLI.
-Until you do, a resource that references one is not-ready (or refused at use) with an "enable plugin
-`<name>`" hint, never a silent failure. The default local path (the `lima` / `wsl2` platforms, the
-`shell` harness integration, the `env-var` / `prompt` secret backends, and the `github`
-git-credential provider) needs no `[plugins]` entry at all. `agw doctor` lists every installed
-plugin and whether it is enabled.
+the `azdo` (Azure DevOps) git-credential provider, the `azure-keyvault` secret backend, or the
+`az-cli` install-command; and `claude` if a `session-template` uses the `claude-code` integration or
+a template installs the `claude` CLI. Until you do, a resource that references one is not-ready (or
+refused at use) with an "enable plugin `<name>`" hint, never a silent failure. The default local
+path (the `lima` / `wsl2` platforms, the `shell` harness integration, the `env-var` / `prompt`
+secret backends, and the `github` git-credential provider) needs no `[plugins]` entry at all.
+`agw doctor` lists every installed plugin and whether it is enabled.
 
 ## Secrets: configured sources and implementation backends
 
@@ -818,11 +871,8 @@ should you when reading them:
 
 Resolution is a pass over the chain in precedence order: the first source that produces a value
 wins. You are never prompted for the same secret twice in one command, and plan-wide prompting
-happens up front, before the command starts changing anything. Conditional Tailscale repair remains
-lazy so healthy and already-connected paths never ask for a repair key: a stopped VM may start
-before late key delivery, then Agentworks validates the key before any rejoin-specific mutation,
-transport, installation, or daemon action. The walk considers a lookup only when its source is
-**present, enabled, ready, active, and a candidate** for the secret.
+happens up front, before the command starts changing anything. The walk considers a lookup only when
+its source is **present, enabled, ready, active, and a candidate** for the secret.
 
 A **not-ready** active source is blocked and resolution continues with the next candidate. Ordinary
 missing also falls through. Invalid mapping, rejected lookup, authentication, connectivity, timeout,

@@ -16,9 +16,10 @@ import pytest
 from agentworks.db import DesiredRuntimeState as Target
 from agentworks.db import VMStatus
 from agentworks.debian import DebianRelease
-from agentworks.errors import ConfigError, StateError, ValidationError
+from agentworks.errors import ConfigError, StateError
 from agentworks.execution import trust
 from agentworks.execution.errors import TrustMissing
+from agentworks.native_locks import LockMode
 from agentworks.orchestration.activation import activation_gate, ensure_active
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
@@ -26,7 +27,7 @@ from agentworks.vms.nodes import LiveVMNode, VMSiteNode
 from tests.conftest import seed_vm_trust
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
     from pathlib import Path
 
     from agentworks.capabilities.base import SecretReader
@@ -34,67 +35,6 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.resources.registry import Registry
-
-
-def _patch_actual_gate_ensure_sequence(
-    monkeypatch: pytest.MonkeyPatch,
-    events: list[str],
-    *,
-    failure_stage: str | None = None,
-    failure: BaseException | None = None,
-) -> dict[str, int]:
-    import agentworks.ssh_config as ssh_config
-    import agentworks.transports as transports
-    from agentworks.vms.manager.tailscale import _ensure_tailscale as actual_ensure
-
-    calls = {"verify": 0, "native": 0, "rejoin": 0, "final-wait": 0, "sync": 0}
-
-    def _raise_at(stage: str) -> None:
-        if failure_stage == stage:
-            assert failure is not None
-            raise failure
-
-    class _Target:
-        logger = None
-
-    def _verify() -> None:
-        calls["verify"] += 1
-
-    def _native(*args: object, **kwargs: object) -> _Target:
-        calls["native"] += 1
-        return _Target()
-
-    def _rejoin(*args: object, **kwargs: object) -> None:
-        calls["rejoin"] += 1
-        events.append("rejoin")
-        _raise_at("rejoin")
-        database = cast("Database", args[0])
-        name = cast("str", args[1])
-        database.update_vm_tailscale(name, "100.64.0.10")
-
-    def _final_wait(*args: object, **kwargs: object) -> bool:
-        calls["final-wait"] += 1
-        events.append("final-wait")
-        _raise_at("final-wait")
-        return True
-
-    def _sync(*args: object, **kwargs: object) -> None:
-        calls["sync"] += 1
-
-    monkeypatch.setattr(vm_manager, "verify_tailscale_available", _verify)
-    monkeypatch.setattr(vm_manager, "rejoin_tailscale", _rejoin)
-    monkeypatch.setattr(transports, "native_transport", _native)
-    monkeypatch.setattr(transports, "transport", lambda *args, **kwargs: object())
-    monkeypatch.setattr(transports, "wait_for_reconnect", _final_wait)
-    monkeypatch.setattr(ssh_config, "sync_ssh_config", _sync)
-
-    def _recording_ensure(*args: object, **kwargs: object) -> None:
-        events.append("ensure-enter")
-        cast("Callable[..., None]", actual_ensure)(*args, **kwargs)
-        events.append("ensure-return")
-
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", _recording_ensure)
-    return calls
 
 
 class _GatePlatform:
@@ -155,7 +95,6 @@ def test_fast_path_skips_status_and_secrets(db: Database, monkeypatch: pytest.Mo
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
     platform = _GatePlatform()
     node, _ = _node(db, platform, vm)
-    monkeypatch.setattr(node, "repair_secret_refs", lambda: ("tailscale-auth-key",))
 
     assert ensure_active(node, _no_resolve) == {}
     assert platform.status_calls == 0
@@ -165,19 +104,13 @@ def test_fast_path_skips_status_and_secrets(db: Database, monkeypatch: pytest.Mo
 def test_auto_resume_starts_and_holds_through_tailscale(
     db: Database, monkeypatch: pytest.MonkeyPatch, captured_output: object
 ) -> None:
-    """Oracle: STOPPED without operator intent starts, then verifies
-    Tailscale inside the platform hold."""
+    """Oracle: STOPPED without operator intent starts, then waits for
+    the VM to answer inside the platform hold."""
     vm = _seed(db)
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
     platform = _GatePlatform(status=VMStatus.STOPPED)
     node, _ = _node(db, platform, vm)
-    monkeypatch.setattr(node, "repair_secret_refs", lambda: ("tailscale-auth-key",))
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(
-        vm_manager,
-        "_ensure_tailscale",
-        lambda *a, **k: platform.events.append("tailscale"),
-    )
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: platform.events.append("tailscale"))
 
     ensure_active(node, lambda name: "ts-key")
     assert platform.events == [
@@ -193,8 +126,7 @@ def test_auto_resume_starts_and_holds_through_tailscale(
 def test_auto_start_without_a_host_key_record_raises_before_starting_or_resolving(
     db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A VM with no record could only fail its reconnect check, and that
-    failure would send the repair path to spend a Tailscale auth key."""
+    """A VM with no record could only fail its wait after the start."""
     vm = _seed(db)
     trust.remove("gvm")
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
@@ -214,229 +146,30 @@ def test_auto_start_without_a_host_key_record_raises_before_starting_or_resolvin
     assert resolved == []
 
 
-def test_auto_resume_healthy_probe_releases_without_auth_reader_access(
-    db: Database,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: object,
+def test_an_auto_started_vm_that_does_not_answer_names_recover_and_resolves_nothing(
+    db: Database, monkeypatch: pytest.MonkeyPatch, captured_output: object, vm_access_recorder: object
 ) -> None:
+    """The wait runs inside the hold, as a reconnect; a VM that does not
+    answer raises naming recover, and the gate resolves nothing past its
+    gate names."""
+    from agentworks.execution import reachability
+    from agentworks.vms.manager.tailscale import VMNotAnswering
+
     vm = _seed(db)
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
     platform = _GatePlatform(status=VMStatus.STOPPED)
     node, _ = _node(db, platform, vm)
 
-    def _no_repair_names() -> tuple[str, ...]:
-        raise AssertionError("healthy auto-start acquired a repair name")
+    def _wait(access: object, *, wording: reachability.Wording) -> bool:
+        platform.events.append(f"wait:{wording.name}")
+        return False
 
-    monkeypatch.setattr(node, "repair_secret_refs", _no_repair_names)
-    monkeypatch.setattr(
-        vm_manager,
-        "_tailscale_rejoin_required",
-        lambda *args, **kwargs: platform.events.append("probe-false") or False,
-    )
+    monkeypatch.setattr(reachability, "wait", _wait)
 
-    ensure_active(node, _no_resolve)
+    with pytest.raises(VMNotAnswering):
+        ensure_active(node, _no_resolve)
 
-    assert platform.events[3:] == ["hold-open", "probe-false", "hold-close"]
-
-
-def test_auto_resume_rejoin_orders_probe_reader_ensure_inside_hold(
-    db: Database,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: object,
-) -> None:
-    vm = _seed(db)
-    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
-    platform = _GatePlatform(status=VMStatus.STOPPED)
-    node, _ = _node(db, platform, vm)
-
-    repair_name_calls = 0
-
-    def _repair_names() -> tuple[str, ...]:
-        nonlocal repair_name_calls
-        repair_name_calls += 1
-        if repair_name_calls == 1:
-            platform.events.append("repair-name")
-        return ("tailscale-auth-key",)
-
-    monkeypatch.setattr(node, "repair_secret_refs", _repair_names)
-    monkeypatch.setattr(
-        vm_manager,
-        "_tailscale_rejoin_required",
-        lambda *args, **kwargs: platform.events.append("probe-true") or True,
-    )
-
-    def _resolve(name: str) -> str:
-        platform.events.append("gate-reader-read")
-        return "ts-key"
-
-    calls = _patch_actual_gate_ensure_sequence(monkeypatch, platform.events)
-
-    values = ensure_active(node, _resolve)
-
-    assert platform.events[3:] == [
-        "hold-open",
-        "probe-true",
-        "repair-name",
-        "ensure-enter",
-        "gate-reader-read",
-        "rejoin",
-        "final-wait",
-        "ensure-return",
-        "hold-close",
-    ]
-    assert values == {"tailscale-auth-key": "ts-key"}
-    assert calls == {"verify": 1, "native": 1, "rejoin": 1, "final-wait": 1, "sync": 1}
-
-
-def test_auto_resume_multiline_repair_key_preserves_host_after_real_probe(
-    db: Database,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: object,
-) -> None:
-    import agentworks.transports as transports
-
-    auth_key = "tskey-node-sentinel\r\ninjected\r\n"
-    vm = _seed(db)
-    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
-    platform = _GatePlatform(status=VMStatus.STOPPED)
-    node, _ = _node(db, platform, vm)
-    monkeypatch.setattr(node, "repair_secret_refs", lambda: ("tailscale-auth-key",))
-    monkeypatch.setattr(
-        transports,
-        "transport",
-        lambda *args, **kwargs: platform.events.append("probe-transport") or object(),
-    )
-    monkeypatch.setattr(
-        transports,
-        "wait_for_reconnect",
-        lambda *args, **kwargs: platform.events.append("repair-required") or False,
-    )
-    monkeypatch.setattr(
-        vm_manager,
-        "verify_tailscale_available",
-        lambda: pytest.fail("line-unsafe late key reached Tailscale availability work"),
-    )
-
-    def _resolve(name: str) -> str:
-        assert name == "tailscale-auth-key"
-        platform.events.append("late-resolve")
-        return auth_key
-
-    with pytest.raises(ValidationError) as caught:
-        ensure_active(node, _resolve)
-
-    assert platform.events == [
-        "status",
-        "status",
-        "start",
-        "hold-open",
-        "probe-transport",
-        "repair-required",
-        "late-resolve",
-        "hold-close",
-    ]
-    refreshed = db.get_vm("gvm")
-    assert refreshed is not None
-    assert refreshed.tailscale_host == "100.64.0.9"
-    assert "tskey-node-sentinel" not in repr((caught.value.args, vars(caught.value)))
-    assert caught.value.__cause__ is None
-    assert caught.value.__context__ is None
-
-
-@pytest.mark.parametrize("failure_type", [RuntimeError, KeyboardInterrupt])
-@pytest.mark.parametrize("failure_stage", ["probe", "acquisition", "auth-read", "rejoin", "final-wait"])
-def test_auto_resume_tailscale_failure_matrix_releases_once_without_retry(
-    db: Database,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: object,
-    failure_stage: str,
-    failure_type: type[BaseException],
-) -> None:
-    vm = _seed(db)
-    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
-    platform = _GatePlatform(status=VMStatus.STOPPED)
-    node, _ = _node(db, platform, vm)
-    failure = failure_type(failure_stage)
-
-    def _stage(name: str) -> None:
-        platform.events.append(name)
-        if failure_stage == name:
-            raise failure
-
-    def _probe(*args: object, **kwargs: object) -> bool:
-        _stage("probe")
-        return True
-
-    repair_name_calls = 0
-
-    def _repair_names() -> tuple[str, ...]:
-        nonlocal repair_name_calls
-        repair_name_calls += 1
-        if repair_name_calls == 1:
-            _stage("acquisition")
-        return ("tailscale-auth-key",)
-
-    def _resolve(name: str) -> str:
-        _stage("auth-read")
-        return "ts-key"
-
-    monkeypatch.setattr(node, "repair_secret_refs", _repair_names)
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", _probe)
-    calls = _patch_actual_gate_ensure_sequence(
-        monkeypatch,
-        platform.events,
-        failure_stage=failure_stage,
-        failure=failure,
-    )
-
-    with pytest.raises(failure_type) as caught:
-        ensure_active(node, _resolve)
-
-    assert caught.value is failure
-    assert platform.events.count(failure_stage) == 1
-    assert platform.events.count("hold-open") == platform.events.count("hold-close") == 1
-    assert platform.events[-1] == "hold-close"
-    expected_inside_hold = {
-        "probe": ["hold-open", "probe", "hold-close"],
-        "acquisition": ["hold-open", "probe", "acquisition", "hold-close"],
-        "auth-read": [
-            "hold-open",
-            "probe",
-            "acquisition",
-            "ensure-enter",
-            "auth-read",
-            "hold-close",
-        ],
-        "rejoin": [
-            "hold-open",
-            "probe",
-            "acquisition",
-            "ensure-enter",
-            "auth-read",
-            "rejoin",
-            "hold-close",
-        ],
-        "final-wait": [
-            "hold-open",
-            "probe",
-            "acquisition",
-            "ensure-enter",
-            "auth-read",
-            "rejoin",
-            "final-wait",
-            "hold-close",
-        ],
-    }
-    assert platform.events[3:] == expected_inside_hold[failure_stage]
-    no_ensure_work = {"verify": 0, "native": 0, "rejoin": 0, "final-wait": 0, "sync": 0}
-    expected_calls = {
-        "probe": no_ensure_work,
-        "acquisition": no_ensure_work,
-        "auth-read": no_ensure_work,
-        "rejoin": {"verify": 1, "native": 1, "rejoin": 1, "final-wait": 0, "sync": 0},
-        "final-wait": {"verify": 1, "native": 1, "rejoin": 1, "final-wait": 1, "sync": 0},
-    }
-    assert calls == expected_calls[failure_stage]
+    assert platform.events == ["status", "status", "start", "hold-open", "wait:RECONNECT", "hold-close"]
 
 
 def test_manually_stopped_raises_and_skips_the_ping(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -475,7 +208,6 @@ def test_manually_stopped_but_running_out_of_band_proceeds(db: Database, monkeyp
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
     platform = _GatePlatform(status=VMStatus.RUNNING)
     node, _ = _node(db, platform, vm)
-    monkeypatch.setattr(node, "repair_secret_refs", lambda: ("tailscale-auth-key",))
 
     ensure_active(node, lambda name: "ts-key")
     assert platform.start_calls == 0
@@ -483,7 +215,7 @@ def test_manually_stopped_but_running_out_of_band_proceeds(db: Database, monkeyp
 
 def test_flag_is_reread_before_auto_start(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     """Oracle: a concurrent `vm stop` between the row load and the gate
-    must not be auto-undone (the re-read race guard)."""
+    must not be auto-undone (the re-read race lock)."""
     vm = _seed(db)  # loaded with operator_stopped=False
     db.set_vm_desired_runtime_state(
         "gvm", Target.STOPPED, expected_vm_uuid=next(vm.vm_uuid for vm in db.list_vms() if vm.name == "gvm")
@@ -512,11 +244,9 @@ def test_concurrent_start_clears_the_flag_and_resumes(
         "gvm", Target.ON_DEMAND, expected_vm_uuid=next(vm.vm_uuid for vm in db.list_vms() if vm.name == "gvm")
     )
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", lambda *a, **k: None)
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: None)
     platform = _GatePlatform(status=VMStatus.STOPPED)
     node, _ = _node(db, platform, vm)
-    monkeypatch.setattr(node, "repair_secret_refs", lambda: ("tailscale-auth-key",))
 
     ensure_active(node, lambda name: "ts-key")
     assert platform.start_calls == 1
@@ -529,11 +259,9 @@ def test_deallocated_auto_resumes_like_stopped(
 ) -> None:
     vm = _seed(db)
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", lambda *a, **k: None)
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: None)
     platform = _GatePlatform(status=VMStatus.DEALLOCATED)
     node, _ = _node(db, platform, vm)
-    monkeypatch.setattr(node, "repair_secret_refs", lambda: ("tailscale-auth-key",))
 
     ensure_active(node, lambda name: "ts-key")
     assert platform.start_calls == 1
@@ -562,39 +290,6 @@ def test_gate_span_holds_through_the_command_body(db: Database, monkeypatch: pyt
     with activation_gate(node, _no_resolve):
         platform.events.append("body")
     assert platform.events == ["hold-open", "body", "hold-close"]
-
-
-def test_rejoin_auth_key_reads_lazily_through_the_gate_reader(
-    db: Database, monkeypatch: pytest.MonkeyPatch, captured_output: object
-) -> None:
-    """The repair path hands ensure the unchanged lazy gate reader."""
-    vm = _seed(db)
-    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
-    platform = _GatePlatform(status=VMStatus.STOPPED)
-    node, _ = _node(db, platform, vm)
-    monkeypatch.setattr(node, "repair_secret_refs", lambda: ("tailscale-auth-key",))
-    captured: dict[str, object] = {}
-
-    def _capture(*a: object, **k: object) -> None:
-        auth_keys = cast("SecretReader", k["auth_keys"])
-        auth_key_name = cast("str", k["auth_key_name"])
-        captured["reader"] = auth_keys
-        captured["name"] = auth_key_name
-        captured["value"] = auth_keys.get(auth_key_name)
-
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", _capture)
-    resolved: list[str] = []
-
-    def _resolve(name: str) -> str:
-        resolved.append(name)
-        return "ts-key"
-
-    values = ensure_active(node, _resolve)
-    assert resolved == ["tailscale-auth-key"]
-    assert captured["name"] == "tailscale-auth-key"
-    assert captured["value"] == "ts-key"
-    assert values == {"tailscale-auth-key": "ts-key"}
 
 
 # -- the vm-template node ----------------------------------------------------
@@ -704,7 +399,7 @@ def _pending(db: Database):
 
     template = vm_template_node(ResolvedVMTemplate(name="default"))
     site = VMSiteNode("stub", cast("VMPlatform", _GatePlatform()), (), cast("Registry", object()))
-    return pending_vm_node(db, "nvm", DebianRelease.TRIXIE, template, site, ()), template, site
+    return pending_vm_node(db, "nvm", DebianRelease.TRIXIE, "nvm", template, site, ()), template, site
 
 
 def test_pending_vm_node_shape_and_edges(db: Database) -> None:
@@ -740,14 +435,15 @@ def test_pending_vm_teardown_deletes_the_row(db: Database) -> None:
 
 
 @pytest.mark.windows
-def test_auto_start_rechecks_power_with_family_guard(db, monkeypatch):
-    from agentworks.harness_setup.locking import NativeSetupBusyError, native_mutation_guard
+def test_auto_start_rechecks_power_with_family_lock(db, monkeypatch):
+    from agentworks.native_locks import NativeLockBusyError, native_locks
+    from agentworks.native_locks.rows import vm_exclusive
 
     vm = _seed(db)
     platform = _GatePlatform(status=VMStatus.STOPPED)
     node, _ = _node(db, platform, vm)
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: False)
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: None)
     statuses = iter((VMStatus.STOPPED, VMStatus.RUNNING))
 
     def status(row, ctx):
@@ -756,14 +452,15 @@ def test_auto_start_rechecks_power_with_family_guard(db, monkeypatch):
     monkeypatch.setattr(platform, "status", status)
     ensure_active(node, _no_resolve)
     assert platform.start_calls == 0
-    with native_mutation_guard(db.path, vm.name), pytest.raises(NativeSetupBusyError):
+    with native_locks(db.path, vm_exclusive(vm.name)), pytest.raises(NativeLockBusyError):
         node.auto_start(cast("SecretReader", object()))
     assert platform.start_calls == 0
 
 
 @pytest.mark.windows
-def test_hold_admission_is_guarded_but_interactive_body_is_unlocked(db, monkeypatch):
-    from agentworks.harness_setup.locking import NativeSetupBusyError, native_mutation_guard
+def test_hold_admission_is_locked_but_interactive_body_is_unlocked(db, monkeypatch):
+    from agentworks.native_locks import NativeLockBusyError, native_locks
+    from agentworks.native_locks.rows import vm_exclusive
 
     vm = _seed(db)
     platform = _GatePlatform()
@@ -771,47 +468,106 @@ def test_hold_admission_is_guarded_but_interactive_body_is_unlocked(db, monkeypa
 
     @contextlib.contextmanager
     def delayed_attachment(row, *, config):
-        with pytest.raises(NativeSetupBusyError), native_mutation_guard(db.path, vm.name):
+        with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive(vm.name)):
             pytest.fail("stop admitted before keeper attachment")
         yield
 
     monkeypatch.setattr(platform, "vm_active", delayed_attachment)
-    with node.hold_active(), native_mutation_guard(db.path, vm.name):
+    with node.hold_active(), native_locks(db.path, vm_exclusive(vm.name)):
         pass
 
 
 @pytest.mark.windows
 def test_stopped_live_guest_access_skips_booting_hold_and_admission_can_be_busy(db, monkeypatch):
-    from agentworks.harness_setup.locking import NativeSetupBusyError, native_mutation_guard
+    from agentworks.native_locks import NativeLockBusyError, native_locks
+    from agentworks.native_locks.rows import vm_exclusive
 
     vm = _seed(db)
     db.set_vm_desired_runtime_state(vm.name, Target.STOPPED, expected_vm_uuid=vm.vm_uuid)
     platform = _GatePlatform()
     node, _ = _node(db, platform, vm)
-    with native_mutation_guard(db.path, vm.name), pytest.raises(NativeSetupBusyError), node.hold_active():
-        pytest.fail("live diagnostic skipped guarded admission")
+    with native_locks(db.path, vm_exclusive(vm.name)), pytest.raises(NativeLockBusyError), node.hold_active():
+        pytest.fail("live diagnostic skipped locked admission")
     with node.hold_active():
         pass
     assert platform.holds == 0
 
 
 @pytest.mark.windows
-def test_explicit_guard_token_reuses_outer_operation_for_auto_start_and_hold(db, monkeypatch):
-    from agentworks.harness_setup.locking import NativeSetupBusyError, native_mutation_guard
+def test_explicit_lock_token_reuses_outer_operation_for_auto_start_and_hold(db, monkeypatch):
+    from agentworks.native_locks import NativeLockBusyError, native_locks
+    from agentworks.native_locks.rows import vm_exclusive
 
     vm = _seed(db)
     platform = _GatePlatform(status=VMStatus.STOPPED)
-    with native_mutation_guard(db.path, vm.name) as guard:
+    with native_locks(db.path, vm_exclusive(vm.name)) as lock:
         site = VMSiteNode("stub", cast("VMPlatform", platform), (), cast("Registry", object()))
-        node = LiveVMNode(db, cast("Config", object()), cast("Registry", object()), vm, site, held_native_guard=guard)
-        monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: False)
+        node = LiveVMNode(db, cast("Config", object()), cast("Registry", object()), vm, site, held=lock)
+        monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: None)
         node.auto_start(cast("SecretReader", object()))
-        with node.hold_active(), pytest.raises(NativeSetupBusyError), native_mutation_guard(db.path, vm.name):
-            pytest.fail("outer operation guard released")
+        with node.hold_active(), pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive(vm.name)):
+            pytest.fail("outer operation lock released")
     assert platform.start_calls == 1
     assert platform.holds == 2
     with pytest.raises(StateError), node.hold_active():
         pytest.fail("completed token accepted")
+
+
+@pytest.mark.windows
+def test_a_cold_boot_holds_the_vm_exclusive_only_for_the_boot(db, monkeypatch):
+    from agentworks.native_locks import LockRequest, NativeLockBusyError, native_locks, vm_entity
+
+    vm = _seed(db)
+    platform = _GatePlatform(status=VMStatus.STOPPED)
+    node, _ = _node(db, platform, vm)
+    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: None)
+    admission = LockRequest(shared=(vm_entity(vm.name),))
+    during_start: list[NativeLockBusyError] = []
+    original_start = platform.start
+
+    def start(row, ctx):
+        with pytest.raises(NativeLockBusyError) as refused, native_locks(db.path, admission):
+            pass
+        during_start.append(refused.value)
+        original_start(row, ctx)
+
+    monkeypatch.setattr(platform, "start", start)
+    ensure_active(node, lambda name: "value")
+    assert platform.start_calls == 1
+    assert [(error.entity_kind, error.mode) for error in during_start] == [("vm", LockMode.SHARED)]
+    assert node.held is None
+    with native_locks(db.path, admission):
+        pass
+
+
+@pytest.mark.windows
+def test_a_transient_reachability_miss_on_a_running_vm_takes_no_vm_exclusive(db, monkeypatch):
+    from agentworks.native_locks import LockRequest, native_locks, workspace_entity
+
+    vm = _seed(db)
+    platform = _GatePlatform(status=VMStatus.RUNNING)
+    node, _ = _node(db, platform, vm)
+    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: False)
+    # A change below the VM holds it shared; a vm exclusive would be refused.
+    with native_locks(db.path, LockRequest(exclusive=(workspace_entity(vm.name, "busy"),))):
+        ensure_active(node, lambda name: "value")
+    assert platform.start_calls == 0
+
+
+@pytest.mark.windows
+def test_a_boot_under_a_set_holding_the_vm_shared_refuses(db, monkeypatch):
+    from agentworks.native_locks import LockRequest, native_locks, workspace_entity
+
+    vm = _seed(db)
+    platform = _GatePlatform(status=VMStatus.STOPPED)
+    with native_locks(db.path, LockRequest(exclusive=(workspace_entity(vm.name, "ws"),))) as held:
+        site = VMSiteNode("stub", cast("VMPlatform", platform), (), cast("Registry", object()))
+        node = LiveVMNode(db, cast("Config", object()), cast("Registry", object()), vm, site, held=held)
+        with pytest.raises(StateError) as refused:
+            node.auto_start(cast("SecretReader", object()))
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", vm.name)
+    assert platform.start_calls == 0
 
 
 @pytest.mark.parametrize("replaced", [False, True])

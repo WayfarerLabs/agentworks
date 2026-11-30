@@ -11,14 +11,14 @@ model: the parity carries the node layer could not prove on its own.
 - the SESSION operation scope reaches the held harness integration's readiness.
 
 Same fake surfaces as the imperative oracle tests: SimpleNamespace
-config, stubbed registry/gates/transports; the service-layer functions
+config, stubbed registry/gates, recording accesses; the service-layer functions
 are driven for real.
 """
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import Iterator, Mapping
+import json
+from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -31,16 +31,26 @@ from agentworks.artifacts.declarations import ArtifactsConfig
 from agentworks.bootstrap import build_registry as _real_build_registry
 from agentworks.bootstrap import load_request_registry as _real_load_request_registry
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent, HarnessStart, ShellIntegration
-from agentworks.db import Database, InitStatus, SessionMode, SessionRuntimeSnapshot, SessionStatus
+from agentworks.db import Database, InitStatus, ProvisioningStatus, SessionMode, SessionRuntimeSnapshot, SessionStatus
 from agentworks.errors import AgentworksError, NotFoundError, StateError, UserAbort, ValidationError
+from agentworks.execution.requests import PythonProgram
+from agentworks.execution.results import Completed, Result
 from agentworks.secrets.orchestration import (
     resolve_for_command as _real_resolve_for_command,
 )
 from agentworks.secrets.policy import TtyInteractionPolicy
-from agentworks.sessions.manager._scope import _regenerate_tmuxinator as _real_regenerate_tmuxinator
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
 from agentworks.vms import manager as vm_manager
 from tests.conftest import seed_vm_trust
+from tests.vm_access_support import (
+    AccessRecorder,
+    check_result,
+    command_line,
+    guest_result,
+    is_command_check,
+    presence_check,
+    route_vm_access_to_guest,
+)
 
 from ..conftest import (
     ManifestDoc,
@@ -64,6 +74,11 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.capabilities.base import RunContext
+    from tests.vm_access_support import Call
+
+
+# Every access a command builds is the recording fake: these tests run no ssh.
+pytestmark = pytest.mark.usefixtures("vm_access_recorder")
 
 
 @pytest.fixture(autouse=True)
@@ -72,41 +87,37 @@ def _stub_build_registry(monkeypatch: pytest.MonkeyPatch) -> None:
     stub_vm_ssh_identity(monkeypatch)
 
 
-class _Result:
-    def __init__(self, ok: bool = True) -> None:
-        self.ok = ok
-        self.returncode = 0 if ok else 20
-        self.stdout = ""
-        self.stderr = ""
-
-
 class _Target:
-    """Transport double: records probe events into a shared log."""
+    """Launch guest double: records probe events into a shared log.
+
+    :meth:`answer` answers its access's required-command checks, finding
+    every command except those in ``missing``, records each file write, and
+    answers the startup-protection read (off); every other request completes
+    with status 0.
+    """
 
     def __init__(self, events: list[str], *, missing: set[str] | None = None) -> None:
         self._events = events
         self._missing = missing or set()
 
-    def run(self, cmd: str, **kwargs: object) -> _Result:
-        if cmd.startswith("rm -f ") and ".tmuxinator.yml" in cmd:
-            self._events.append("tmuxinator_remove")
-            return _Result()
-        if "AGW_RUNTIME_STARTUP=" in cmd:
-            result = _Result()
-            result.stdout = "\nAGW_RUNTIME_STARTUP=off\n"
-            return result
-        if "command -v" in cmd:
-            self._events.append("probe")
-            return _Result(ok=not any(f"command -v {m} " in cmd for m in self._missing))
-        return _Result()
-
-    def write_file(self, remote_path: str, content: str, **kwargs: object) -> None:
-        self._events.append(f"tmuxinator_write:{remote_path}")
+    def answer(self, call: Call) -> Result | None:
+        request = call.request
+        if isinstance(request, PythonProgram) and request.args[:1] == ("write",):
+            self._events.append(f"write:{json.loads(request.args[1])['path']}")
+            return Result(Completed(0))
+        if not is_command_check(request):
+            line = command_line(request)
+            return (
+                guest_result(stdout="\nAGW_RUNTIME_STARTUP=off\n") if line and "AGW_RUNTIME_STARTUP=" in line else None
+            )
+        self._events.append("probe")
+        return check_result(request, 20 if presence_check(request) in self._missing else 0)
 
 
 def _seed_db(tmp_path: Path) -> Database:
     db = Database(tmp_path / "test.db")
     db.insert_vm("vm1", "lima", "h", admin_username="admin")
+    db.update_vm_provisioning_status("vm1", ProvisioningStatus.COMPLETE)
     seed_vm_trust("vm1")
     db.update_vm_tailscale("vm1", "100.64.0.5")
     db.update_vm_init_status("vm1", InitStatus.COMPLETE)
@@ -137,12 +148,12 @@ def _requiring_template(monkeypatch: pytest.MonkeyPatch, *commands: str) -> None
     )
 
 
-def _patch_transports(monkeypatch: pytest.MonkeyPatch, admin: _Target, agent: _Target) -> None:
-    admin_factory = lambda vm, config, **kwargs: admin  # noqa: E731
-    agent_factory = lambda vm, config, agent_row, **kwargs: agent  # noqa: E731
-    monkeypatch.setattr("agentworks.transports.transport", admin_factory)
-    monkeypatch.setattr("agentworks.sessions.manager.transport", admin_factory)
-    monkeypatch.setattr("agentworks.transports.agent_transport", agent_factory)
+def _route_guests(monkeypatch: pytest.MonkeyPatch, admin: _Target, agent: _Target) -> AccessRecorder:
+    """Route the admin's and the agent's accesses to ``admin`` and ``agent`` (``route_vm_access_to_guest``).
+
+    Each answer is looked up per request, so a test may replace a double's ``answer`` afterwards.
+    """
+    return route_vm_access_to_guest(monkeypatch, lambda call: admin.answer(call), lambda call: agent.answer(call))
 
 
 def test_create_flag_validation_precedes_unrelated_unsupported_live_overlay(
@@ -203,7 +214,7 @@ def _restart_fixture(
 
     events: list[str] = []
     runtime_status = [status]
-    _patch_transports(monkeypatch, _Target(events), _Target(events, missing=missing))
+    _route_guests(monkeypatch, _Target(events), _Target(events, missing=missing))
     stub_vm_gates(monkeypatch)
     stub_session_resolvers(monkeypatch)
     _requiring_template(monkeypatch, "claude")
@@ -243,8 +254,9 @@ def _restart_fixture(
         runtime_status[0] = SessionStatus.STOPPED
         db.compare_and_set_session_stopped(SessionRuntimeSnapshot.from_session(session))
 
-    def launch(*args, **kwargs):
-        result = _acknowledged_launch(events, "/run/agentworks/agent-tmux-sockets/agt-a1/s1.sock", **kwargs)
+    def launch(session_name, *args, **kwargs):
+        socket_path = f"/run/agentworks/agent-tmux-sockets/agt-a1/{session_name}.sock"
+        result = _acknowledged_launch(events, socket_path, **kwargs)
         runtime_status[0] = SessionStatus.RUNNING
         return result
 
@@ -261,7 +273,6 @@ def _restart_fixture(
         ),
     )
     monkeypatch.setattr(session_manager, "_get_boot_id", lambda *a, **k: BOOT_ID)
-    monkeypatch.setattr(session_manager, "_regenerate_tmuxinator", lambda *a, **k: None)
     return db, events
 
 
@@ -428,8 +439,11 @@ def test_restart_refuses_a_recreated_session_before_preparation(
     selected = db.get_session("s1")
     assert selected is not None
 
-    @contextlib.contextmanager
-    def _replace_at_guard(*args: object, **kwargs: object) -> Iterator[None]:
+    import agentworks.runtime_state._families as families
+    from agentworks.native_locks import probe_locks as original_probe
+
+    def _replace_at_probe(*args: object, **kwargs: object) -> None:
+        original_probe(*args, **kwargs)  # type: ignore[arg-type]
         db.delete_session("s1")
         db.insert_session(
             "s1",
@@ -439,9 +453,8 @@ def test_restart_refuses_a_recreated_session_before_preparation(
             agent_name="a1",
             socket_path="/tmp/replacement.sock",
         )
-        yield
 
-    monkeypatch.setattr("agentworks.harness_setup.locking.native_mutation_guard", _replace_at_guard)
+    monkeypatch.setattr(families, "probe_locks", _replace_at_probe)
     monkeypatch.setattr(
         "agentworks.sessions.manager._ensure_pid",
         lambda *args, **kwargs: pytest.fail("identity refusal must precede PID repair"),
@@ -880,17 +893,17 @@ def test_restart_broken_without_force_refuses_before_the_resolve(
 
 
 def _create_stubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[str]) -> Database:
-    from agentworks.agents import manager as agent_mgr
+    from agentworks.agents.manager import access as agent_access
     from agentworks.sessions import manager as session_manager
     from agentworks.sessions import tmux as tmux_mod
 
     db = _seed_db(tmp_path)
-    _patch_transports(monkeypatch, _Target(events), _Target(events))
+    _route_guests(monkeypatch, _Target(events), _Target(events))
     stub_vm_gates(monkeypatch)
     stub_session_resolvers(monkeypatch)
     _requiring_template(monkeypatch, "claude")
 
-    monkeypatch.setattr(agent_mgr, "_assert_agent_ssh_works", lambda *a, **k: None)
+    monkeypatch.setattr(agent_access, "_assert_agent_access_works", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.agents.grants.add_to_workspace_group", lambda *a, **k: None)
     monkeypatch.setattr(tmux_mod, "deploy_restricted_config", lambda *a, **k: None)
     monkeypatch.setattr(tmux_mod, "finalize_session_start", lambda *a, **k: None)
@@ -908,7 +921,6 @@ def _create_stubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[
         ),
     )
     monkeypatch.setattr(session_manager, "_get_boot_id", lambda *a, **k: BOOT_ID)
-    monkeypatch.setattr(session_manager, "_regenerate_tmuxinator", lambda *a, **k: None)
     return db
 
 
@@ -940,42 +952,6 @@ def test_create_retains_unknown_runtime_if_start_observation_write_fails(
     assert session is not None
     assert session.socket_path == "/run/agentworks/agent-tmux-sockets/agt-a1/s1.sock"
     assert session.pid is None and session.boot_id == BOOT_ID
-    db.close()
-
-
-@pytest.mark.parametrize(
-    ("workspace_spec", "expected_event"),
-    [(None, "tmuxinator_write:/home/me/ws1/.tmuxinator.yml"), ('{"tmuxinator":false}', "tmuxinator_remove")],
-)
-def test_regenerate_tmuxinator_preserves_missing_base_compatibility_and_overlay(
-    tmp_path: Path,
-    make_config,  # noqa: ANN001
-    monkeypatch: pytest.MonkeyPatch,
-    workspace_spec: str | None,
-    expected_event: str,
-) -> None:
-    from agentworks.instance_specs import parse_instance_spec
-    from agentworks.sessions import manager as session_manager
-
-    events: list[str] = []
-    db = _seed_db(tmp_path)
-    db._conn.execute("UPDATE workspaces SET template = 'copied' WHERE name = 'ws1'")
-    db._conn.commit()
-    if workspace_spec is not None:
-        overlay = parse_instance_spec("workspace", workspace_spec)
-        db.instance_state.put_desired_overlay("workspace", "ws1", overlay.payload)
-    monkeypatch.setattr(session_manager, "transport", lambda *args, **kwargs: _Target(events))
-    vm = db.get_vm("vm1")
-    ws = db.get_workspace("ws1")
-    assert vm is not None and ws is not None
-
-    _real_regenerate_tmuxinator(db, make_config(), vm, ws)
-
-    assert expected_event in events
-    if workspace_spec is None:
-        assert "tmuxinator_remove" not in events
-    else:
-        assert not any(event.startswith("tmuxinator_write:") for event in events)
     db.close()
 
 
@@ -1153,7 +1129,7 @@ def test_create_failure_cleans_session_slice_then_unwinds_ephemerals(
             name="s1",
             spec='{"env":{"SESSION_SPEC":"set"}}',
             new_workspace=True,
-            workspace_spec='{"tmuxinator":false}',
+            workspace_spec='{"git_user_name":"Ada"}',
             new_agent=True,
             agent_spec='{"shell":"zsh"}',
             vm_name="vm1",
@@ -1162,11 +1138,11 @@ def test_create_failure_cleans_session_slice_then_unwinds_ephemerals(
 
     cleanup = [e for e in events if e not in ("probe", "realize_agent")]
     assert cleanup == [
-        "delete_session_row",
         "remove_group",
+        "delete_session_row",
         "delete_agent",
         "delete_workspace",
-    ], f"session slice cleans first, then agent, then workspace; got {events}"
+    ], f"session slice cleans first (membership before rows), then agent, then workspace; got {events}"
     assert db.get_session("s1") is None
     assert db.instance_state.get_desired_overlay("session", "s1") is None
     assert not db.has_any_grant("s1", "s1")
@@ -1186,7 +1162,6 @@ def test_compound_create_reports_each_retained_overlay_once_after_success(
     db = _create_stubs(tmp_path, monkeypatch, events)
     outcomes: list[OverlayOutcome] = []
     monkeypatch.setattr("agentworks.instance_specs.render_overlay_outcome", outcomes.append)
-    monkeypatch.setattr("agentworks.sessions.manager._regenerate_tmuxinator", _real_regenerate_tmuxinator)
     monkeypatch.setattr(
         "agentworks.workspaces.manager.delete_workspace",
         lambda db_, config, *, name, **kwargs: db_.delete_workspace(name),
@@ -1222,7 +1197,7 @@ def test_compound_create_reports_each_retained_overlay_once_after_success(
         name="s1",
         spec='{"env":{"SESSION_SPEC":"set"}}',
         new_workspace=True,
-        workspace_spec='{"tmuxinator":false}',
+        workspace_spec='{"git_user_name":"Ada"}',
         new_agent=True,
         agent_spec='{"shell":"zsh"}',
         vm_name="vm1",
@@ -1230,15 +1205,14 @@ def test_compound_create_reports_each_retained_overlay_once_after_success(
     )
 
     assert [(outcome.disposition, outcome.fields) for outcome in outcomes] == [
-        (OverlayDisposition.SET, ("tmuxinator",)),
+        (OverlayDisposition.SET, ("git_user_name",)),
         (OverlayDisposition.SET, ("shell",)),
         (OverlayDisposition.SET, ("env",)),
     ]
     stored = db.instance_state.get_desired_overlay("session", "s1")
     assert stored is not None
     assert stored.payload == VersionedPayload(1, {"env": {"SESSION_SPEC": {"value": "set"}}})
-    assert "tmuxinator_remove" in events
-    assert not any(event.startswith("tmuxinator_write:") for event in events)
+    assert not any(event.startswith("write:") for event in events)
     db.close()
 
 
@@ -1278,7 +1252,7 @@ def test_compound_child_post_commit_failure_unwinds_owner_and_overlay_without_ou
         monkeypatch.setattr("agentworks.workspaces.realize.realize_workspace", _fail_workspace)
         create_kwargs = {
             "new_workspace": True,
-            "workspace_spec": '{"tmuxinator":false}',
+            "workspace_spec": '{"git_user_name":"Ada"}',
             "admin": True,
         }
     else:
@@ -1561,7 +1535,9 @@ def _capture_pane_command(monkeypatch: pytest.MonkeyPatch, captured: dict[str, s
         assert callable(before_spawn)
         before_spawn()
         monkeypatch.setattr("agentworks.sessions.manager.check_session_status", lambda *a, **k: SessionStatus.RUNNING)
-        return ("/tmp/s1.sock", 4243)
+        if kwargs["is_admin"]:
+            return (tmux_mod.admin_socket_path(str(kwargs["admin_username"]), name), 4243)
+        return (tmux_mod.agent_socket_path(linux_user, name), 4243)
 
     monkeypatch.setattr(tmux_mod, "create_session", _capture)
 
@@ -1633,7 +1609,7 @@ def test_restart_pane_command_uses_resume_command_and_session_workspace(
 # resolution happens in the command's own recorded passes, all before
 # the walk-away point; nothing resolves after them. Real config,
 # registry, resolver, and backend loop (env-var backend); the platform
-# backend ops, the reachability probe, and the transports are the
+# backend ops, the reachability probe, and the accesses are the
 # fakes.
 
 SESSION_ENV_MANIFESTS = [
@@ -1653,12 +1629,11 @@ def make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN20
     section baked in, and the module-wide autouse stubs un-stubbed."""
     monkeypatch.setenv("AW_SECRET_PROXMOX_TOKEN", "pve-token")
     monkeypatch.setenv("AW_SECRET_API_KEY", "shhh")
-    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "test-rejoin")
     from agentworks.db import VMStatus
     from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda *a: VMStatus.RUNNING)
-    monkeypatch.setattr("agentworks.vms.manager._tailscale_rejoin_required", lambda *a, **k: False)
+    monkeypatch.setattr("agentworks.vms.manager._await_tailnet", lambda *a, **k: None)
 
     # The module-wide autouse fixture stubs build_registry and
     # resolve_for_command for the SimpleNamespace-config tests; these
@@ -1679,6 +1654,7 @@ def make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN20
 
 def _seed_stopped_proxmox_vm(db: Database) -> None:
     db.insert_vm("box", site="proxmox", hostname="box")
+    db.update_vm_provisioning_status("box", ProvisioningStatus.COMPLETE)
     db.update_vm_tailscale("box", "100.64.0.9")
     seed_vm_trust("box")
     db._conn.execute(
@@ -1691,7 +1667,7 @@ def _seed_stopped_proxmox_vm(db: Database) -> None:
 def _stop_the_vm(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
     """The VM observes as stopped: the fast path fails, the gate's
     status/start ops run (needing the API token pre-boundary), and the
-    reconnect repair is a recorded no-op."""
+    wait for SSH is a recorded no-op."""
     from agentworks.db import VMStatus
     from agentworks.plugins.proxmox.platform import ProxmoxPlatform
     from agentworks.vms import manager as vm_manager
@@ -1705,15 +1681,14 @@ def _stop_the_vm(monkeypatch: pytest.MonkeyPatch, events: list[str]) -> None:
         state[0] = VMStatus.RUNNING
 
     monkeypatch.setattr(ProxmoxPlatform, "start", start)
-    monkeypatch.setattr(vm_manager, "_tailscale_rejoin_required", lambda *a, **k: True)
-    monkeypatch.setattr(vm_manager, "_ensure_tailscale", lambda *a, **k: events.append("tailscale"))
+    monkeypatch.setattr(vm_manager, "_await_tailnet", lambda *a, **k: events.append("tailscale"))
 
 
 def _patch_session_ops(monkeypatch: pytest.MonkeyPatch, events: list[str], captured_env: dict[str, str]) -> None:
     from agentworks.sessions import manager as session_manager
     from agentworks.sessions import tmux as tmux_mod
 
-    _patch_transports(monkeypatch, _Target(events), _Target(events))
+    _route_guests(monkeypatch, _Target(events), _Target(events))
     monkeypatch.setattr(tmux_mod, "deploy_restricted_config", lambda *a, **k: None)
     monkeypatch.setattr(tmux_mod, "finalize_session_start", lambda *a, **k: None)
 
@@ -1724,7 +1699,7 @@ def _patch_session_ops(monkeypatch: pytest.MonkeyPatch, events: list[str], captu
         events.append("tmux_create")
         monkeypatch.setattr(session_manager, "check_session_status", lambda *a, **k: SessionStatus.RUNNING)
         captured_env.update(env or {})
-        return ("/run/agentworks/admin-tmux-sockets/admin/s1.sock", 4243)
+        return (tmux_mod.admin_socket_path(str(k["admin_username"]), str(a[0])), 4243)
 
     monkeypatch.setattr(tmux_mod, "create_session", _capture_create)
     monkeypatch.setattr(
@@ -1736,7 +1711,6 @@ def _patch_session_ops(monkeypatch: pytest.MonkeyPatch, events: list[str], captu
         ),
     )
     monkeypatch.setattr(session_manager, "_get_boot_id", lambda *a, **k: BOOT_ID)
-    monkeypatch.setattr(session_manager, "_regenerate_tmuxinator", lambda *a, **k: None)
 
 
 def test_create_stopped_vm_gate_resolves_once_and_seeds_the_boundary(
@@ -1771,7 +1745,7 @@ def test_create_stopped_vm_gate_resolves_once_and_seeds_the_boundary(
     assert db.get_session("s1") is not None
 
 
-def test_create_multiline_environment_secret_refuses_before_session_mutation(
+def test_create_hands_a_multiline_environment_secret_to_the_session_intact(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
@@ -1780,7 +1754,7 @@ def test_create_multiline_environment_secret_refuses_before_session_mutation(
     from agentworks.vms import manager as vm_manager
 
     config = make_config()
-    environment_value = "session-create-sentinel\r\ninjected\r\n"
+    environment_value = "session-create-value\r\nsecond 100%\r\n"
     monkeypatch.setenv("AW_SECRET_API_KEY", environment_value)
     _seed_stopped_proxmox_vm(db)
     db.update_vm_init_status("box", InitStatus.COMPLETE)
@@ -1789,27 +1763,53 @@ def test_create_multiline_environment_secret_refuses_before_session_mutation(
     captured_env: dict[str, str] = {}
     _patch_session_ops(monkeypatch, events, captured_env)
 
-    with pytest.raises(ValidationError) as caught:
-        create_session(
-            db,
-            config,
-            name="s1",
-            new_workspace=True,
-            workspace_name="fresh-ws",
-            new_agent=True,
-            agent_name="fresh-agent",
-            vm_name="box",
-            interaction=TtyInteractionPolicy.REFUSE,
-        )
+    create_session(db, config, name="s1", workspace="ws1", admin=True, interaction=TtyInteractionPolicy.REFUSE)
 
-    assert db.get_session("s1") is None
-    assert db.get_workspace("fresh-ws") is None
-    assert db.get_agent("fresh-agent") is None
+    assert "tmux_create" in events
+    assert captured_env["API_KEY"] == environment_value
+    assert db.get_session("s1") is not None
+
+
+def test_create_refuses_a_nul_plaintext_before_resolving_writing_or_sending_anything(
+    db: Database,
+    tmp_path: Path,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No exec'd environment can hold a NUL, so the value is refused while the command validates."""
+    from agentworks.sessions.manager import create_session
+    from agentworks.vms import manager as vm_manager
+
+    make_config()
+    template = ManifestDoc(
+        "session-template",
+        "default",
+        {
+            "harness_integration": {"name": "shell"},
+            "env": {"API_KEY": {"secret": "api-key"}, "NOTE": "before\0after"},
+        },
+    )
+    config = write_operator_config(
+        tmp_path, PLUGINS_ENABLED, manifests=[proxmox_site(), template, SESSION_ENV_MANIFESTS[1]]
+    )
+    _seed_stopped_proxmox_vm(db)
+    db.update_vm_init_status("box", InitStatus.COMPLETE)
+    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
+    events: list[str] = []
+    captured_env: dict[str, str] = {}
+    _patch_session_ops(monkeypatch, events, captured_env)
+    guests = _route_guests(monkeypatch, _Target(events), _Target(events))
+    monkeypatch.setattr(
+        "agentworks.secrets.resolve.resolve_batch", lambda *a, **k: pytest.fail("a refused value reached resolution")
+    )
+
+    with pytest.raises(ValidationError):
+        create_session(db, config, name="s1", workspace="ws1", admin=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert guests.calls == []
     assert events == []
     assert captured_env == {}
-    assert "session-create-sentinel" not in repr((caught.value.args, vars(caught.value)))
-    assert caught.value.__cause__ is None
-    assert caught.value.__context__ is None
+    assert db.get_session("s1") is None
 
 
 def test_create_new_agent_on_disabled_plugin_recipe_refuses_before_any_work(
@@ -1842,7 +1842,7 @@ def test_create_new_agent_on_disabled_plugin_recipe_refuses_before_any_work(
     monkeypatch.setattr("agentworks.plugins.SYSTEM_PLUGINS", {**SYSTEM_PLUGINS, plugin.name: plugin})
     events: list[str] = []
     captured_env: dict[str, str] = {}
-    _patch_session_ops(monkeypatch, events, captured_env)  # transports must never be reached
+    _patch_session_ops(monkeypatch, events, captured_env)  # the accesses must never be reached
 
     with pytest.raises(StateError) as caught:
         create_session(
@@ -1985,7 +1985,13 @@ def test_restart_stopped_vm_gate_seeds_and_env_pass_is_the_only_other(
     db.insert_session("s1", "ws1", "default", SessionMode.ADMIN)
     overlay = parse_instance_spec("session", '{"env":{"RESUME_SPEC":"set"}}')
     db.instance_state.put_desired_overlay("session", "s1", overlay.payload)
-    db.update_session_runtime("s1", socket_path="/tmp/s1.sock", pid=4242, boot_id=BOOT_ID, tmux_server_start_ticks=77)
+    db.update_session_runtime(
+        "s1",
+        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s1.sock",
+        pid=4242,
+        boot_id=BOOT_ID,
+        tmux_server_start_ticks=77,
+    )
     events: list[str] = []
     captured_env: dict[str, str] = {}
     _stop_the_vm(monkeypatch, events)
@@ -1999,7 +2005,7 @@ def test_restart_stopped_vm_gate_seeds_and_env_pass_is_the_only_other(
     # env chain's post-confirm pass. The boundary itself contributed no
     # pass (its union was fully seeded), no name resolves twice, and
     # nothing resolves after the env pass.
-    assert resolve_counter == [["proxmox-token"], ["tailscale-auth-key"], ["api-key"]]
+    assert resolve_counter == [["proxmox-token"], ["api-key"]]
     assert events.index("status") < events.index("start") < events.index("tailscale") < events.index("tmux_create")
     assert captured_env["API_KEY"] == "shhh"
     assert captured_env["RESUME_SPEC"] == "set"
@@ -2021,7 +2027,13 @@ def test_restart_validates_stored_overlay_references_before_lifecycle_work(
     db.insert_session("s1", "ws1", "default", SessionMode.ADMIN)
     overlay = parse_instance_spec("session", '{"harness_integration": {"name": "missing"}}')
     db.instance_state.put_desired_overlay("session", "s1", overlay.payload)
-    db.update_session_runtime("s1", socket_path="/tmp/s1.sock", pid=4242, boot_id=BOOT_ID, tmux_server_start_ticks=77)
+    db.update_session_runtime(
+        "s1",
+        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s1.sock",
+        pid=4242,
+        boot_id=BOOT_ID,
+        tmux_server_start_ticks=77,
+    )
     events: list[str] = []
     captured_env: dict[str, str] = {}
     _stop_the_vm(monkeypatch, events)
@@ -2036,7 +2048,7 @@ def test_restart_validates_stored_overlay_references_before_lifecycle_work(
     assert captured_env == {}
 
 
-def test_restart_multiline_environment_secret_refuses_before_kill(
+def test_restart_hands_a_multiline_environment_secret_to_the_new_runtime_intact(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
@@ -2046,11 +2058,19 @@ def test_restart_multiline_environment_secret_refuses_before_kill(
     from agentworks.vms import manager as vm_manager
 
     config = make_config()
-    environment_value = "session-restart-sentinel\nsecond\n"
+    environment_value = "session-restart-value\nsecond\n"
     monkeypatch.setenv("AW_SECRET_API_KEY", environment_value)
     _seed_stopped_proxmox_vm(db)
-    db.insert_session("s1", "ws1", "default", SessionMode.ADMIN, socket_path="/tmp/s1.sock")
-    db.update_session_runtime("s1", socket_path="/tmp/s1.sock", pid=4242, boot_id=BOOT_ID, tmux_server_start_ticks=77)
+    db.insert_session(
+        "s1", "ws1", "default", SessionMode.ADMIN, socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s1.sock"
+    )
+    db.update_session_runtime(
+        "s1",
+        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s1.sock",
+        pid=4242,
+        boot_id=BOOT_ID,
+        tmux_server_start_ticks=77,
+    )
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
     events: list[str] = []
     captured_env: dict[str, str] = {}
@@ -2067,24 +2087,16 @@ def test_restart_multiline_environment_secret_refuses_before_kill(
         lambda *args, **kwargs: events.append("kill"),
     )
 
-    with pytest.raises(AgentworksError) as caught:
-        restart_session(
-            db,
-            config,
-            name="s1",
-            yes=True,
-            interaction=TtyInteractionPolicy.REFUSE,
-        )
+    restart_session(
+        db,
+        config,
+        name="s1",
+        yes=True,
+        interaction=TtyInteractionPolicy.REFUSE,
+    )
 
-    refreshed = db.get_session("s1")
-    assert refreshed is not None
-    assert refreshed.pid == 4242
-    assert "kill" not in events
-    assert "tmux_create" not in events
-    assert captured_env == {}
-    assert "session-restart-sentinel" not in repr((caught.value.args, vars(caught.value)))
-    assert caught.value.__cause__ is None
-    assert caught.value.__context__ is None
+    assert events.index("kill") < events.index("tmux_create")
+    assert captured_env["API_KEY"] == environment_value
 
 
 def test_invalid_selected_shell_command_preserves_running_session(
@@ -2213,7 +2225,7 @@ def test_create_command_preflight_uses_planned_identity_and_workspace_before_row
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from agentworks.capabilities.harness_integration import shell
+    from agentworks import interpolation_fields
     from agentworks.interpolation import render_template
     from agentworks.secrets.resolver import Resolver
     from agentworks.sessions.manager import create_session
@@ -2245,7 +2257,7 @@ def test_create_command_preflight_uses_planned_identity_and_workspace_before_row
     def stop_before_mutation(self: Resolver) -> None:
         raise BeforeMutation
 
-    monkeypatch.setattr(shell, "render_template", record_render)
+    monkeypatch.setattr(interpolation_fields, "render_template", record_render)
     monkeypatch.setattr(Resolver, "resolve", stop_before_mutation)
     with pytest.raises(BeforeMutation):
         create_session(
@@ -2271,3 +2283,159 @@ def test_create_command_preflight_uses_planned_identity_and_workspace_before_row
     assert db.get_agent("fresh-agent") is None
     assert db.get_workspace("fresh-ws") is None
     assert events == []
+
+
+def test_create_resolves_unlocked_then_refuses_an_agent_changed_before_the_lock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gate and the boundary resolve run with nothing locked; an agent
+    replaced in between is not the one the plan read, so nothing is created."""
+    from agentworks.errors import StateConflictError
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.sessions.manager import _create, create_session
+
+    events: list[str] = []
+    db = _create_stubs(tmp_path, monkeypatch, events)
+    db.insert_agent("a1", "vm1", "agt-a1")
+    resolve = _create._preflight_and_resolve
+    unlocked: list[bool] = []
+
+    def resolve_then_replace_the_agent(*args: Any, **kwargs: Any) -> dict[str, str]:
+        with native_locks(db.path, vm_exclusive("vm1")):
+            unlocked.append(True)
+        values = resolve(*args, **kwargs)
+        db.delete_agent("a1")
+        db.insert_agent("a1", "vm1", "agt-a1-other")
+        return values
+
+    monkeypatch.setattr(_create, "_preflight_and_resolve", resolve_then_replace_the_agent)
+
+    with pytest.raises(StateConflictError):
+        create_session(
+            db,
+            SimpleNamespace(session=SimpleNamespace(history_limit=1)),  # type: ignore[arg-type]
+            name="s1",
+            workspace="ws1",
+            agent="a1",
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+
+    assert unlocked == [True]
+    assert db.get_session("s1") is None
+    assert not any("new-session" in event for event in events)
+    db.close()
+
+
+def test_a_failed_compound_create_unwinds_through_the_real_deletes_beside_unrelated_holders(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unwind's nested workspace and agent deletes reuse the create's set: unrelated holders on the VM
+    (another workspace, its session and another agent) refuse none of them."""
+    from agentworks.native_locks import LockRequest, account_entity, native_locks, session_entity, workspace_entity
+    from agentworks.sessions import tmux as tmux_mod
+    from agentworks.sessions.manager import create_session
+    from tests.vm_access_support import account_processes_stopped
+
+    events: list[str] = []
+    db = _create_stubs(tmp_path, monkeypatch, events)
+    guest = _Target(events)
+    _route_guests(
+        monkeypatch,
+        _Target(events),
+        guest,
+    ).answer = lambda call: account_processes_stopped(call) or guest.answer(call)
+
+    def _realize_workspace(db_: Any, config: Any, registry: Any, **kwargs: Any) -> None:
+        # At the path the create planned and locked.
+        db_._conn.execute(
+            "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group) VALUES (?, ?, ?, ?)",
+            (kwargs["name"], kwargs["vm"].name, f"/srv/{kwargs['name']}", f"ws-{kwargs['name']}"),
+        )
+        db_._conn.commit()
+
+    def _realize_agent(db_: Any, config: Any, registry: Any, **kwargs: Any) -> None:
+        db_.insert_agent(kwargs["name"], kwargs["vm"].name, f"agt-{kwargs['name']}")
+
+    monkeypatch.setattr("agentworks.workspaces.realize.realize_workspace", _realize_workspace)
+    monkeypatch.setattr("agentworks.agents.realize.realize_agent", _realize_agent)
+    monkeypatch.setattr("agentworks.agents.grants.remove_from_workspace_group", lambda *a, **k: None)
+
+    def _explode(*a: object, **k: object) -> None:
+        raise RuntimeError("tmux exploded")
+
+    monkeypatch.setattr(tmux_mod, "deploy_restricted_config", _explode)
+    elsewhere = workspace_entity("vm1", "ws1")
+    bystander = account_entity("vm1", "agt-bystander")
+    unrelated = LockRequest(
+        exclusive=(elsewhere, bystander, session_entity("busy", workspace=elsewhere, account=bystander))
+    )
+
+    with native_locks(db.path, unrelated), pytest.raises(RuntimeError, match="tmux exploded"):
+        create_session(
+            db,
+            SimpleNamespace(  # type: ignore[arg-type]
+                session=SimpleNamespace(history_limit=1),
+                paths=SimpleNamespace(vm_workspaces="/srv", vscode_workspaces=tmp_path / "vscode"),
+            ),
+            name="s1",
+            new_workspace=True,
+            new_agent=True,
+            vm_name="vm1",
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+
+    assert db.get_session("s1") is None
+    assert db.get_agent("s1") is None
+    assert db.get_workspace("s1") is None
+    db.close()
+
+
+def test_create_refuses_a_rebinding_that_needs_a_secret_its_resolve_never_asked_for(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An ``agent reinit --update-template`` committed after the resolve binds an env
+    that references a new secret; the create refuses before it touches the guest."""
+    from agentworks.env.entry import EnvEntry
+    from agentworks.errors import StateConflictError
+    from agentworks.secrets import SecretTarget
+    from agentworks.sessions import manager as session_manager
+    from agentworks.sessions.manager import _create, create_session
+
+    events: list[str] = []
+    db = _create_stubs(tmp_path, monkeypatch, events)
+    db.insert_agent("a1", "vm1", "agt-a1")
+
+    def target(*args: Any, existing_agent: Any = None, **kwargs: Any) -> SecretTarget:
+        """The agent's env chain: the rebound template references a secret."""
+        rebound = existing_agent is not None and existing_agent.template == "secretive"
+        env = {"TOKEN": EnvEntry.model_validate({"secret": "new-token"})} if rebound else {}
+        return SecretTarget(vm={}, agent=env)
+
+    monkeypatch.setattr(session_manager, "_session_secret_target_pre_create", target)
+    resolve = _create._preflight_and_resolve
+
+    def resolve_then_rebind(*args: Any, **kwargs: Any) -> dict[str, str]:
+        values = resolve(*args, **kwargs)
+        db.update_agent_template("a1", "secretive")
+        return values
+
+    monkeypatch.setattr(_create, "_preflight_and_resolve", resolve_then_rebind)
+
+    with pytest.raises(StateConflictError):
+        create_session(
+            db,
+            SimpleNamespace(session=SimpleNamespace(history_limit=1)),  # type: ignore[arg-type]
+            name="s1",
+            workspace="ws1",
+            agent="a1",
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+
+    assert db.get_session("s1") is None
+    # Only the read-only probes before the lock reached the guest.
+    assert set(events) <= {"probe"}
+    db.close()

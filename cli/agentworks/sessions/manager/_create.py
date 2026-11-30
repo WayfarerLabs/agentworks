@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import agentworks.sessions.manager as _mgr
 from agentworks import output
 from agentworks.db import DesiredRuntimeState
-from agentworks.errors import StateError
+from agentworks.errors import StateConflictError, StateError
 from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 
 from ._create_build import _build_session_graph
@@ -24,8 +24,6 @@ if TYPE_CHECKING:
     from agentworks.resources.registry import Registry
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.sessions.template import SessionTemplate
-    from agentworks.sessions.tmux import RunCommand
-    from agentworks.transports import Transport
     from agentworks.workspaces.template import WorkspaceTemplate
 
     from ._create_types import SessionGraph, SessionPlan
@@ -109,38 +107,37 @@ def _publish_pending_plan(
 
 
 def _reload_vm(db: Database, target_vm_name: str) -> VMRow:
-    """Reload the VM row inside the gate and assert it has an address.
+    """Reload the VM row the plan read, before create builds its graph, and require that it still exists.
 
-    The gate may have rejoined Tailscale (only when the VM was
-    stopped/deallocated) and updated ``vms.tailscale_host``. The
-    in-memory ``vm`` from the pre-check would otherwise read stale and
-    the address check below could spuriously raise. (The pre-create
-    SecretTarget read only ``vm.template``, which a refresh cannot
-    change, so the pre-refresh row was safe to target; the nodes keep
-    their construction row, whose identity fields a refresh cannot change
-    either.)
+    The plan's row can be stale: an ``agw vm recover`` or ``vm rekey`` that
+    finished since may have updated ``vms.tailscale_host``, and without the
+    reload the address check could spuriously raise. Inside the activation
+    gate create runs on the row the gate admitted instead
+    (:func:`_require_addressed`), which its lock set compares with the
+    database. (The pre-create SecretTarget read only ``vm.template``, which
+    a refresh cannot change, so the pre-refresh row was safe to target; the
+    nodes keep their construction row, whose identity fields a refresh
+    cannot change either.)
     """
     refreshed_vm = db.get_vm(target_vm_name)
-    assert refreshed_vm is not None  # existed above; the gate cannot remove it
-    if refreshed_vm.tailscale_host is None:
-        raise StateError(
-            f"VM '{refreshed_vm.name}' has no Tailscale address",
+    if refreshed_vm is None:
+        raise StateConflictError(
+            f"VM '{target_vm_name}' was deleted since this command read it",
             entity_kind="vm",
-            entity_name=refreshed_vm.name,
+            entity_name=target_vm_name,
         )
-    return refreshed_vm
+    return _require_addressed(refreshed_vm)
 
 
-def _build_live_transport(
-    vm: VMRow, config: Config, *, redactions: tuple[str, ...] = ()
-) -> tuple[Transport, RunCommand]:
-    """Build the admin SSH transport for the live VM and its run command."""
-    from agentworks.ssh import SSHLogger
-
-    logger = SSHLogger(vm.name, "session-create", redactions=redactions)
-    target = _mgr.transport(vm, config, logger=logger)
-    run_command: RunCommand = target.run
-    return target, run_command
+def _require_addressed(vm: VMRow) -> VMRow:
+    """``vm``, which must have a Tailscale address for create to reach it."""
+    if vm.tailscale_host is None:
+        raise StateError(
+            f"VM '{vm.name}' has no Tailscale address",
+            entity_kind="vm",
+            entity_name=vm.name,
+        )
+    return vm
 
 
 def _preflight_and_resolve(
@@ -150,19 +147,17 @@ def _preflight_and_resolve(
     plan: SessionPlan,
     graph: SessionGraph,
     vm: VMRow,
-    target: Transport,
     interaction: TtyInteractionPolicy,
-) -> tuple[dict[str, str], Transport | None]:
+) -> dict[str, str]:
     """Run the Preflight sweep and the Resolving-Secrets boundary resolve.
 
     Both output sections are emitted here, in place. Names the resources
     this create touches (the session template, any ephemeral workspace /
     agent templates, the ephemeral agent's git credentials) in the same
     ``<kind>/<name>`` form vm/agent create use, then runs the readiness
-    sweep and the one boundary resolve. Returns the resolved secret
-    values and the existing-agent transport, which is probed here (before
-    any prompt or mutation, the earlier-failure win) and is ``None`` for
-    a pending or admin target.
+    sweep and the one boundary resolve. An existing agent's direct SSH is
+    probed here, before any prompt or mutation (the earlier-failure win).
+    Returns the resolved secret values.
     """
     from agentworks.capabilities.base import RunContext
     from agentworks.orchestration.readiness import preflight_all
@@ -180,24 +175,25 @@ def _preflight_and_resolve(
 
             announce_git_credentials(graph.agent_tmpl_node.credentials)
 
+        # Preflight precedes secret resolution, so its accesses log nothing.
+        admin_access = _mgr._identity_access(vm, config, None, logger=None)
         # Probe direct agent SSH for an EXISTING agent before any prompt
         # or mutation: a pre-rollout agent surfaces as an actionable
         # StateError with nothing to roll back (the orchestrated flow
         # moves this probe, and the required-commands probe below, ahead
         # of the resolve boundary: the earlier-failure win). An ephemeral
         # agent's probe runs right after its realization in roll-forward.
-        agent_target: Transport | None = None
+        agent_access = None
         if graph.agent_node is not None and not plan.new_agent:
-            from agentworks.agents.manager import _assert_agent_ssh_works
-            from agentworks.transports import agent_transport
+            from agentworks.agents.manager.access import _assert_agent_access_works
 
             assert plan.existing_agent is not None
-            agent_target = agent_transport(vm, config, plan.existing_agent)
-            _assert_agent_ssh_works(agent_target, plan.existing_agent)
+            agent_access = _mgr._identity_access(vm, config, plan.existing_agent, logger=None)
+            _assert_agent_access_works(agent_access, admin_access, plan.existing_agent)
 
         # PREFLIGHT-ALL against the one command-start context: the
         # required-commands check probes a realized (existing) agent or
-        # the admin target NOW and defers on a pending one, and the sweep
+        # the admin NOW and defers on a pending one, and the sweep
         # predicts each node's declared secrets (the git-credential
         # tokens here) before that node's own preflight.
         # Then the boundary resolve: the walk-away point.
@@ -206,8 +202,8 @@ def _preflight_and_resolve(
             RunContext(
                 config=config,
                 operation_scope=graph.scope,
-                admin_target=target,
-                agent_target=agent_target,
+                admin_access=admin_access,
+                agent_access=agent_access,
             ),
             registry=graph.registry,
             interaction=interaction,
@@ -227,12 +223,12 @@ def _preflight_and_resolve(
                 vm=vm,
                 workspace=plan.existing_ws,
                 agent_name=plan.agent_name,
-                runner=agent_target or target,
+                access=agent_access or admin_access,
             )
 
     with output.section("Resolving Secrets"):
         graph.resolver.resolve()
-    return graph.resolver.values, agent_target
+    return graph.resolver.values
 
 
 def create_session(
@@ -385,10 +381,33 @@ def create_session(
     # gate).
     from dataclasses import replace
 
-    from agentworks.harness_setup.locking import native_mutation_guard
+    from agentworks.recheck import (
+        agent_fields,
+        layer_inputs,
+        require_layers_unchanged,
+        require_unchanged,
+        require_vm_unchanged,
+        workspace_fields,
+    )
 
-    with native_mutation_guard(db.path, plan.target_vm_name) as guard:
-        current_vm = _reload_vm(db, plan.target_vm_name)
+    def require_plan_rows_current() -> None:
+        """The workspace and agent the plan names are as the plan read them."""
+        require_unchanged(
+            "workspace",
+            plan.workspace_name,
+            workspace_fields(plan.existing_ws),
+            workspace_fields(db.get_workspace(plan.workspace_name)),
+        )
+        if plan.agent_name is not None:
+            require_unchanged(
+                "agent",
+                plan.agent_name,
+                agent_fields(plan.existing_agent),
+                agent_fields(db.get_agent(plan.agent_name)),
+            )
+
+    def require_plan_current(current_vm: VMRow) -> None:
+        """The VM, and the workspace and agent the plan names, are as the plan read them."""
         if current_vm.vm_uuid != plan.vm.vm_uuid:
             raise StateError("session VM changed during preparation", entity_kind="vm", entity_name=plan.target_vm_name)
         if current_vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
@@ -397,49 +416,96 @@ def create_session(
                 entity_kind="vm",
                 entity_name=current_vm.name,
             )
-        plan = replace(plan, vm=current_vm)
-        graph = _build_session_graph(
+        require_plan_rows_current()
+
+    current_vm = _reload_vm(db, plan.target_vm_name)
+    require_plan_current(current_vm)
+    plan = replace(plan, vm=current_vm)
+    # The layers the graph, the pending owners' setup and the session's env target are built from: the
+    # VM's, and an existing workspace's and agent's; compared again under the set.
+    layers = layer_inputs(db, plan.vm, plan.existing_ws, plan.existing_agent)
+    graph = _build_session_graph(
+        db,
+        config,
+        registry=registry,
+        plan=plan,
+        template_name=template_name,
+        session_overlay=session_overlay,
+        workspace_overlay=workspace_overlay,
+        agent_overlay=agent_overlay,
+        interaction=interaction,
+    )
+
+    from agentworks.native_locks import probe_locks
+    from agentworks.orchestration.activation import (
+        activation_gate,
+        gate_secret_resolver,
+    )
+
+    # The activation gate replaces this command's imperative
+    # ensure_active + vm_active holds: opened once, before the
+    # preflight sweep (so every probe reaches a live target), held
+    # through the whole command, with its just-in-time values seeding
+    # the boundary resolver so nothing resolves or prompts twice.
+    from agentworks.vms.manager import require_vm_ssh_boundary
+
+    from ._intent import session_create_request
+
+    request = session_create_request(config, plan)
+    probe_locks(db.path, request)
+    require_vm_ssh_boundary(db, config, graph.vm_node.row)
+    with activation_gate(graph.vm_node, gate_secret_resolver(config, registry, graph.resolver)):
+        # The row the gate admitted, which refused a deleted or replaced VM, and the one the set compares.
+        vm = _require_addressed(graph.vm_node.row)
+        # Preflight precedes secret resolution and carries no workload values.
+        secret_values = _preflight_and_resolve(
             db,
             config,
-            registry=registry,
             plan=plan,
-            template_name=template_name,
-            session_overlay=session_overlay,
-            workspace_overlay=workspace_overlay,
-            agent_overlay=agent_overlay,
+            graph=graph,
+            vm=vm,
             interaction=interaction,
-            held_native_guard=guard,
         )
 
-        from agentworks.orchestration.activation import (
-            activation_gate,
-            gate_secret_resolver,
-        )
-
-        # The activation gate replaces this command's imperative
-        # ensure_active + vm_active holds: opened once, before the
-        # preflight sweep (so every probe reaches a live target), held
-        # through the whole command, with its just-in-time values seeding
-        # the boundary resolver so nothing resolves or prompts twice.
-        from agentworks.vms.manager import require_vm_ssh_boundary
-
-        require_vm_ssh_boundary(db, config, graph.vm_node.row)
-        with activation_gate(graph.vm_node, gate_secret_resolver(config, registry, graph.resolver)):
-            vm = _reload_vm(db, plan.target_vm_name)
-            # Preflight precedes secret resolution and carries no workload values.
-            # Build the logged mutation target only once its redactions are known.
-            target = _mgr.transport(vm, config)
-
-            secret_values, agent_target = _preflight_and_resolve(
+        # Every prompt is answered: the set is held from here through the
+        # roll-forward and any rollback, which reuse it through the graph's VM
+        # node, and what the plan read is read again under it.
+        with graph.vm_node.locked(request) as held:
+            require_vm_unchanged(db, vm)
+            require_plan_rows_current()
+            require_layers_unchanged(
                 db,
-                config,
-                plan=plan,
-                graph=graph,
-                vm=vm,
-                target=target,
-                interaction=interaction,
+                "session",
+                plan.name,
+                layers,
+                vm_name=vm.name,
+                workspace_name=None if plan.existing_ws is None else plan.existing_ws.name,
+                agent_name=None if plan.existing_agent is None else plan.existing_agent.name,
             )
-            target, run_command = _build_live_transport(vm, config, redactions=tuple(secret_values.values()))
+            if db.get_session(plan.name) is not None:
+                raise StateConflictError(
+                    f"session '{plan.name}' was created since this command read it",
+                    entity_kind="session",
+                    entity_name=plan.name,
+                    hint="Run the command again with another name.",
+                )
+            # The session's env composes from the rows as they are now; refuse a
+            # binding that needs a secret the resolve above never asked for.
+            from agentworks.secrets import require_targets_resolved
+
+            require_targets_resolved(
+                [
+                    graph.session_secret_target(
+                        vm,
+                        None if plan.new_workspace else db.get_workspace(plan.workspace_name),
+                        None if plan.existing_agent is None else db.get_agent(plan.existing_agent.name),
+                    )
+                ],
+                secret_values,
+                entity_kind="session",
+                entity_name=plan.name,
+                message=f"session '{plan.name}' now needs a secret this command did not resolve",
+            )
 
             # ===== Dependency-ordered roll-forward (S11) ========================
             #
@@ -447,19 +513,22 @@ def create_session(
             # the realized ephemerals on core failures. Required setup retains
             # completed owners for repair. The two-level rollback
             # (session-slice teardown, then ephemeral unwind) and the emit
-            # order live in _roll_forward.
+            # order live in _roll_forward. The operation log opens once its
+            # redactions are known.
             setup_failures: list[SetupFailure] = []
-            _roll_forward(
-                db,
-                config,
-                registry=registry,
-                plan=plan,
-                graph=graph,
-                vm=vm,
-                target=target,
-                run_command=run_command,
-                agent_target=agent_target,
-                secret_values=secret_values,
-                setup_failures=setup_failures,
-            )
+            from agentworks.vms.manager import operation_log
+
+            with operation_log(vm.name, "session-create", redactions=tuple(secret_values.values())) as logger:
+                _roll_forward(
+                    db,
+                    config,
+                    registry=registry,
+                    plan=plan,
+                    graph=graph,
+                    vm=vm,
+                    logger=logger,
+                    secret_values=secret_values,
+                    setup_failures=setup_failures,
+                    held=held,
+                )
             raise_setup_failures(setup_failures)

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import typer
 
-from agentworks.cli._app import app
+from agentworks.cli._app import CommandPathGroup, app
 from agentworks.cli._helpers import get_db
 from agentworks.path_rendering import format_host_path
 
 config_app = typer.Typer(
+    cls=CommandPathGroup,
     name="config",
     help="Configuration utilities.",
     no_args_is_help=True,
@@ -52,6 +53,7 @@ def config_edit() -> None:
     import sys
 
     from agentworks.config import CONFIG_PATH
+    from agentworks.programs import resolve_program
 
     editor = os.environ.get("EDITOR") or os.environ.get("VISUAL")
     if not editor:
@@ -63,7 +65,7 @@ def config_edit() -> None:
         typer.echo("Run 'agw config init' to create one.", err=True)
         raise typer.Exit(1)
 
-    sys.exit(subprocess.call([editor, str(CONFIG_PATH)]))
+    sys.exit(subprocess.call([resolve_program(editor), str(CONFIG_PATH)]))
 
 
 @config_app.command("sample")

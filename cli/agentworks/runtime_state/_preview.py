@@ -16,7 +16,6 @@ from ._prepare import (
     OFF,
     _block_family,
     _needs_running_vm,
-    infrastructure_reader,
     prepare_local_workloads,
     session_vm_name,
 )
@@ -40,7 +39,7 @@ def preview_selected(
 
     registry = load_request_registry(config, live_database=db)
     resolver = Resolver(config, registry, interaction=interaction)
-    # This stack never receives mutation guards, active holds, or transient routes.
+    # This stack never receives lock sets, active holds, or transient routes.
     with ExitStack() as stack:
         invocation = RuntimeInvocation(
             db=db,
@@ -156,7 +155,7 @@ def _observe_providers(invocation: RuntimeInvocation) -> None:
                 invocation.config,
                 invocation.registry,
                 vm,
-                resolve_secret=infrastructure_reader(invocation, invocation.nodes[name]),
+                resolve_secret=invocation.gate_value,
                 vm_node=invocation.nodes[name],
             )
             invocation.contexts[name] = context
@@ -259,9 +258,10 @@ def _preview_sessions(invocation: RuntimeInvocation) -> None:
 
 def _preview_consoles(invocation: RuntimeInvocation) -> None:
 
+    import agentworks.execution as execution
     import agentworks.sessions.multi_console as consoles
+    from agentworks.execution.access import Admin
     from agentworks.sessions.multi_console._status import classify_console_status
-    from agentworks.transports import transport
     from agentworks.vms.manager import require_vm_ssh_boundary
 
     for name, console in invocation.consoles.items():
@@ -273,7 +273,8 @@ def _preview_consoles(invocation: RuntimeInvocation) -> None:
                 canonical, staging = ProbeStatus.ABSENT, ProbeStatus.ABSENT
             elif context.observed_status is VMStatus.RUNNING:
                 require_vm_ssh_boundary(invocation.db, invocation.config, context.vm)
-                canonical, staging = consoles._console_runtime_presence(transport(context.vm, invocation.config), name)
+                admin = execution.vm_access(context.vm, invocation.config, Admin())
+                canonical, staging = consoles._console_runtime_presence(admin, name)
                 if ProbeStatus.UNKNOWN in {canonical, staging}:
                     raise StateError("console runtime observation is unknown")
             else:

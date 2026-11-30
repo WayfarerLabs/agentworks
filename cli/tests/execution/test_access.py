@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import io
 import shutil
 import subprocess
@@ -15,18 +16,19 @@ import pytest
 from agentworks.errors import StateError, ValidationError
 from agentworks.execution import attach as attach_module
 from agentworks.execution import client, ssh_process, trust
-from agentworks.execution.access import Admin, Agent, VMAccess, stream_to_operator, vm_access
+from agentworks.execution.access import Admin, Agent, VMAccess, enrollment_access, stream_to_operator, vm_access
 from agentworks.execution.client import SSHClient
 from agentworks.execution.errors import (
     ClientUnsupported,
     CommandFailed,
     ExecutionIncomplete,
+    PermissionDenied,
     RequestRefused,
     TrustMismatch,
     TrustMissing,
     VMNotReady,
 )
-from agentworks.execution.requests import Command, LoginShell, Script, Shell
+from agentworks.execution.requests import Bytes, CaptureOutput, Command, LoginShell, NoInput, Script, Shell
 from agentworks.execution.results import (
     Completed,
     NotDelivered,
@@ -35,8 +37,9 @@ from agentworks.execution.results import (
     Unknown,
     UnknownReason,
 )
-from tests.conftest import seed_vm_trust
+from tests.conftest import requires_posix_shell, seed_vm_trust
 from tests.ssh_fixtures import TEST_SSH_PUBLIC_KEY, write_test_ssh_keypair
+from tests.vm_access_support import local_remote_argv, run_requests_locally
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -160,6 +163,144 @@ def test_attach_builds_every_argv_before_it_spawns(
     assert no_spawn == []
 
 
+# -- Elevation and trust mode ----------------------------------------------------------
+
+
+def test_an_agent_access_refuses_an_elevated_request_before_anything_resolves(
+    monkeypatch: pytest.MonkeyPatch, no_spawn: list[object], tmp_path: Path
+) -> None:
+    resolved: list[bool] = []
+
+    def resolve() -> SSHClient:
+        resolved.append(True)
+        raise ClientUnsupported("stop here")
+
+    monkeypatch.setattr(client, "resolve_ssh", resolve)
+    agent = vm_access(vm(), config(tmp_path / "key"), Agent("worker", "agent-worker"))
+    elevated = Command(("id", "-u"), elevated=True)
+
+    with pytest.raises(PermissionDenied):
+        agent.run(elevated)
+    with pytest.raises(PermissionDenied):
+        agent.stream(elevated, stdin=None, stdout=io.BytesIO(), stderr=io.BytesIO())  # type: ignore[arg-type]
+    assert resolved == []
+    assert no_spawn == []
+
+    # The same request from the admin, and an unelevated one from the agent, go on to dispatch.
+    for access, request in ((vm_access(vm(), config(tmp_path / "key"), Admin()), elevated), (agent, Command(("id",)))):
+        with pytest.raises(ClientUnsupported):
+            access.run(request)
+    assert resolved == [True, True]
+
+
+def test_stream_refuses_a_request_that_carries_its_own_input_before_anything_resolves(
+    monkeypatch: pytest.MonkeyPatch, no_spawn: list[object], tmp_path: Path
+) -> None:
+    resolved: list[bool] = []
+    monkeypatch.setattr(client, "resolve_ssh", lambda: resolved.append(True))  # type: ignore[func-returns-value]
+    access = vm_access(vm(), config(tmp_path / "key"), Admin())
+
+    with pytest.raises(ValidationError):
+        access.stream(Command(("cat",), stdin=Bytes(b"data")), stdin=None, stdout=io.BytesIO(), stderr=io.BytesIO())  # type: ignore[arg-type]
+
+    assert resolved == []
+    assert no_spawn == []
+
+
+@pytest.mark.parametrize(
+    ("stdin", "sink"),
+    [
+        ("data", CaptureOutput()),
+        (Bytes("data"), CaptureOutput()),  # type: ignore[arg-type]
+        (Bytes(bytearray(b"data")), CaptureOutput()),  # type: ignore[arg-type]
+        (NoInput(), CaptureOutput(0)),
+        (NoInput(), CaptureOutput(-1)),
+        (NoInput(), CaptureOutput(True)),
+        (NoInput(), CaptureOutput(1.5)),  # type: ignore[arg-type]
+        (NoInput(), "discard"),
+    ],
+    ids=[
+        "str-stdin",
+        "str-bytes",
+        "bytearray-bytes",
+        "zero-limit",
+        "negative-limit",
+        "bool-limit",
+        "float-limit",
+        "str-sink",
+    ],
+)
+def test_run_refuses_input_its_types_rule_out_before_anything_resolves(
+    monkeypatch: pytest.MonkeyPatch, no_spawn: list[object], tmp_path: Path, stdin: object, sink: object
+) -> None:
+    resolved: list[bool] = []
+    monkeypatch.setattr(client, "resolve_ssh", lambda: resolved.append(True))  # type: ignore[func-returns-value]
+    access = vm_access(vm(), config(tmp_path / "key"), Admin())
+    request = Command(("cat",), stdin=stdin)  # type: ignore[arg-type]
+
+    with pytest.raises(ValidationError):
+        access.run(request, stdout=sink)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        access.run(request, stderr=sink)  # type: ignore[arg-type]
+
+    assert resolved == []
+    assert no_spawn == []
+
+
+def test_an_agent_access_must_connect_as_the_agents_own_user(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        VMAccess(
+            vm_name="box",
+            host="100.64.0.9",
+            user="agentworks",
+            identity=Agent("worker", "agent-worker"),
+            identity_file=tmp_path / "key",
+        )
+
+
+def _remote_command_and_trust(
+    monkeypatch: pytest.MonkeyPatch, access: VMAccess, request: Command
+) -> tuple[str, object]:
+    seen: list[tuple[str, object]] = []
+
+    def record(
+        client_: SSHClient, policy: ssh_process.VMPolicy, destination: object, mode: object, command: str, **kw: object
+    ):
+        seen.append((command, policy.trust.mode))
+        raise ClientUnsupported("stop here")
+
+    monkeypatch.setattr(ssh_process, "build_argv", record)
+    with pytest.raises(ClientUnsupported):
+        access.run(request)
+    return seen[0]
+
+
+def test_an_elevated_request_runs_stage0_under_sudo_n(
+    supported_client: SSHClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seed_vm_trust("box")
+    access = vm_access(vm(), config(tmp_path / "key"), Admin())
+
+    elevated, _ = _remote_command_and_trust(monkeypatch, access, Command(("id", "-u"), elevated=True))
+    plain, _ = _remote_command_and_trust(monkeypatch, access, Command(("id", "-u")))
+
+    assert elevated == f"sudo -n {plain}"
+    assert not plain.startswith("sudo")
+
+
+def test_only_the_enrollment_access_connects_in_enroll_mode(
+    supported_client: SSHClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seed_vm_trust("box")
+    request = Command(("true",))
+
+    _, enrolling = _remote_command_and_trust(monkeypatch, enrollment_access(vm(), config(tmp_path / "key")), request)
+    _, ordinary = _remote_command_and_trust(monkeypatch, vm_access(vm(), config(tmp_path / "key"), Admin()), request)
+
+    assert enrolling is trust.TrustMode.ENROLL
+    assert ordinary is trust.TrustMode.VM
+
+
 # -- Typed outcomes ----------------------------------------------------------------------
 
 
@@ -176,6 +317,7 @@ def result(completion: object, *, stdout: bytes = b"", log: str = "") -> Result:
         (NotDelivered(NotDeliveredReason.LAUNCHER_FAILED), ExecutionIncomplete),
         (Unknown(UnknownReason.HOST_KEY), TrustMismatch),
         (Unknown(UnknownReason.CONNECTION), ExecutionIncomplete),
+        (Unknown(UnknownReason.AUTH_FAILED), ExecutionIncomplete),
         (Unknown(UnknownReason.TRUNCATED), ExecutionIncomplete),
         (Unknown(UnknownReason.DEADLINE), ExecutionIncomplete),
         (Unknown(UnknownReason.OUTPUT_LIMIT), ExecutionIncomplete),
@@ -186,12 +328,27 @@ def test_each_outcome_that_is_not_a_completion_raises_its_typed_error(completion
         result(completion).require_completed("box")
 
 
+@pytest.mark.parametrize("reason", [UnknownReason.CONNECTION, UnknownReason.AUTH_FAILED])
+def test_a_connection_or_key_failure_names_recover(reason: UnknownReason) -> None:
+    """A removed node or a dead sshd ends here, and recover repairs both through the platform."""
+    hint = ExecutionIncomplete("box", result(Unknown(reason))).hint
+
+    assert "agw vm recover box" in (hint or "")
+
+
+@pytest.mark.parametrize("reason", [UnknownReason.TRUNCATED, UnknownReason.DEADLINE, UnknownReason.OUTPUT_LIMIT])
+def test_an_outcome_the_connection_reached_does_not_name_recover(reason: UnknownReason) -> None:
+    hint = ExecutionIncomplete("box", result(Unknown(reason))).hint
+
+    assert "agw vm recover" not in (hint or "")
+
+
 def test_a_completion_returns_its_status_whatever_it_is() -> None:
     assert result(Completed(255)).require_completed("box") == 255
 
 
 def test_the_error_kinds_decide_who_handles_them() -> None:
-    from agentworks.errors import ConfigError, ConnectivityError, ExternalError
+    from agentworks.errors import AuthorizationError, ConfigError, ConnectivityError, ExternalError
 
     assert issubclass(VMNotReady, StateError)
     assert issubclass(TrustMismatch, StateError)
@@ -199,6 +356,7 @@ def test_the_error_kinds_decide_who_handles_them() -> None:
     assert issubclass(ClientUnsupported, ConfigError)
     assert issubclass(ExecutionIncomplete, ConnectivityError)
     assert issubclass(CommandFailed, ExternalError)
+    assert issubclass(PermissionDenied, AuthorizationError)
 
 
 def test_a_refused_handover_does_not_get_the_working_directory_hint() -> None:
@@ -211,20 +369,13 @@ def test_a_refused_handover_does_not_get_the_working_directory_hint() -> None:
     assert handover != working_directory
 
 
-def test_a_vm_without_python_points_at_reinit() -> None:
-    error = VMNotReady("box", NotDeliveredReason.PYTHON_MISSING)
-
-    assert error.hint is not None
-    assert "agw vm reinit box" in error.hint
-
-
 def test_errors_show_ssh_diagnostics_but_never_the_payload() -> None:
     tail = "box: Permission denied (publickey)."
     loud = result(Unknown(UnknownReason.CONNECTION), stdout=SECRET.encode(), log=tail)
 
     for error in (
         ExecutionIncomplete("box", loud),
-        CommandFailed("box", 3, result(Completed(3), stdout=SECRET.encode())),
+        CommandFailed("box", 3, result(Completed(3), stdout=SECRET.encode()), streams_logged=True),
         RequestRefused("box", "exec ENOENT", result(NotDelivered(NotDeliveredReason.REFUSED, "exec ENOENT"))),
         VMNotReady("box", NotDeliveredReason.STDLIB_MISSING),
         TrustMismatch("box", tail),
@@ -232,7 +383,7 @@ def test_errors_show_ssh_diagnostics_but_never_the_payload() -> None:
         for text in (str(error), repr(error), error.hint or ""):
             assert SECRET not in text
     assert tail in str(ExecutionIncomplete("box", loud))
-    assert CommandFailed("box", 3, result(Completed(3))).status == 3
+    assert CommandFailed("box", 3, result(Completed(3)), streams_logged=True).status == 3
 
 
 def test_a_result_does_not_repr_its_streams() -> None:
@@ -280,10 +431,11 @@ def connection_fails(supported_client: SSHClient, monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.parametrize("operation", ["run", "stream", "attach"])
+@pytest.mark.parametrize("reason", [UnknownReason.CONNECTION, UnknownReason.AUTH_FAILED])
 def test_a_connection_failure_with_an_encrypted_key_adds_to_the_hint(
-    connection_fails: Callable[[object], None], operation: str, tmp_path: Path
+    connection_fails: Callable[[object], None], operation: str, reason: UnknownReason, tmp_path: Path
 ) -> None:
-    connection_fails(Unknown(UnknownReason.CONNECTION))
+    connection_fails(Unknown(reason))
     hints = {}
     for cipher in (b"none", b"aes256-ctr"):
         access = vm_access(vm(), config(_key(tmp_path, cipher=cipher)), Admin())
@@ -580,7 +732,7 @@ class _Buffer(io.BytesIO):
 def test_with_nothing_in_flight_the_closing_flush_tries_both_streams_then_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    failure = OSError(5, "Input/output error")
+    failure = OSError(28, "No space left on device")
     stdout, stderr = _Buffer(failure), _Buffer()
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(flush=lambda: None, buffer=stdout))
     monkeypatch.setattr(sys, "stderr", SimpleNamespace(flush=lambda: None, buffer=stderr))
@@ -592,3 +744,43 @@ def test_with_nothing_in_flight_the_closing_flush_tries_both_streams_then_raises
 
     assert caught.value is failure
     assert stderr.flushes == 1
+
+
+@requires_posix_shell
+def test_a_staged_source_needs_an_open_file_limit_above_its_descriptor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Staging a script or program needs a soft RLIMIT_NOFILE above 100; a plain command does not."""
+    run_requests_locally(
+        monkeypatch,
+        lambda command: [
+            "/bin/sh",
+            "-c",
+            'ulimit -n 64 && exec "$@"',
+            "sh",
+            *local_remote_argv(command, home=tmp_path, shell="/bin/sh", python=ssh_process.DEFAULT_PYTHON),
+        ],
+    )
+    access = VMAccess(
+        vm_name="local",
+        host="127.0.0.1",
+        user=getpass.getuser(),
+        identity=Admin(),
+        identity_file=tmp_path / "identity",
+    )
+
+    assert access.run(Command(("true",))).completion == Completed(0)
+    assert access.run(Script("true\n", Shell.SH)).completion == NotDelivered(NotDeliveredReason.LAUNCHER_FAILED)
+
+
+@pytest.mark.parametrize("log_streams", [True, False])
+def test_a_checked_failure_carries_whether_the_request_logged_its_streams(
+    supported_client: SSHClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, log_streams: bool
+) -> None:
+    monkeypatch.setattr(VMAccess, "_execute", lambda self, *a, **k: result(Completed(2)))
+    access = vm_access(vm(), config(tmp_path / "key"), Admin())
+
+    with pytest.raises(CommandFailed) as failed:
+        access.run(Command(("false",), log_streams=log_streams), check=True)
+
+    assert failed.value.streams_logged is log_streams

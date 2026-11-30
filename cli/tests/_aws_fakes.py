@@ -8,7 +8,9 @@ build (with the credentials it was handed) and every client call. The fake EC2
 client also tracks per-security-group ingress state so the exposure tests can
 assert what is authorized and revoked, and reproduce the shared-tuple
 concurrency behavior (a duplicate authorize is ``InvalidPermission.Duplicate``,
-a missing revoke is ``InvalidPermission.NotFound``).
+a missing revoke is ``InvalidPermission.NotFound``, or with
+``Controls.missing_revoke_succeeds`` the success response that lists it under
+``UnknownIpPermissions``, which EC2 also gives).
 """
 
 from __future__ import annotations
@@ -24,8 +26,13 @@ if TYPE_CHECKING:
 
 def client_error(code: str, message: str = "boom", operation: str = "Op") -> ClientError:
     """A botocore ``ClientError`` carrying ``code`` in the structured
-    ``response['Error']['Code']`` slot the platform classifies on."""
-    return ClientError({"Error": {"Code": code, "Message": message}}, operation)
+    ``response['Error']['Code']`` slot the platform classifies on, and a 400
+    in ``ResponseMetadata.HTTPStatusCode``, which tells a refusal from an
+    unknown outcome."""
+    return ClientError(
+        {"Error": {"Code": code, "Message": message}, "ResponseMetadata": {"HTTPStatusCode": 400}},
+        operation,
+    )
 
 
 def unreachable() -> EndpointConnectionError:
@@ -40,7 +47,7 @@ class Controls:
     # STS get_caller_identity: None passes; an Exception is raised.
     identity_error: Exception | None = None
     account_id: str = "111122223333"
-    # describe_instances(InstanceIds=...) state name (status / native_transport).
+    # describe_instances(InstanceIds=...) state name (status and the public address read).
     instance_state: str = "running"
     instance_public_ip: str = "203.0.113.10"
     instance_backend_name: str = "dev"
@@ -68,6 +75,9 @@ class Controls:
     # finally succeeds (drives the DependencyViolation retry test).
     sg_delete_errors: list[Exception] = field(default_factory=list)
     terminate_errors: list[Exception] = field(default_factory=list)
+    # A revoke of a tuple the group lacks succeeds and lists it under
+    # UnknownIpPermissions instead of raising InvalidPermission.NotFound.
+    missing_revoke_succeeds: bool = False
     # Outcomes for successive DryRun calls across the EC2 client. An Exception
     # is raised; None models an invalid normal return. Once exhausted, the
     # documented positive answer is DryRunOperation.
@@ -81,6 +91,9 @@ class Recorder:
 
     sessions: list[dict[str, Any]] = field(default_factory=list)
     calls: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    # Each EC2 call's method, whether it was a DryRun, and the total_max_attempts of the client it went
+    # through (None for a client built with botocore's default retries).
+    ec2_clients: list[tuple[str, bool, int | None]] = field(default_factory=list)
 
     def methods(self, service: str | None = None) -> list[str]:
         return [m for s, m, _ in self.calls if service is None or s == service]
@@ -133,9 +146,11 @@ class _FakeEC2:
         # sg_id -> {cidr: rule_id}; the per-SG ingress the exposure tests read.
         self.ingress: dict[str, dict[str, str]] = {}
         self._next_rule = 0
+        self.serving: int | None = None  # the total_max_attempts of the client this call came through
 
     def _record(self, method: str, **kwargs: Any) -> None:
         self._rec.calls.append(("ec2", method, kwargs))
+        self._rec.ec2_clients.append((method, bool(kwargs.get("DryRun")), self.serving))
 
     def _dry_run(self, operation: str) -> dict[str, Any]:
         idx = self._dry_run_attempts
@@ -250,13 +265,17 @@ class _FakeEC2:
                 if rid in ids:
                     del ing[cidr]
             return {}
+        unknown: list[dict[str, Any]] = []
         for perm in kwargs["IpPermissions"]:
             for ip_range in perm["IpRanges"]:
                 cidr = ip_range["CidrIp"]
                 if cidr not in ing:
-                    raise client_error("InvalidPermission.NotFound", "gone", "RevokeSecurityGroupIngress")
+                    if not self._c.missing_revoke_succeeds:
+                        raise client_error("InvalidPermission.NotFound", "gone", "RevokeSecurityGroupIngress")
+                    unknown.append({**perm, "IpRanges": [ip_range]})
+                    continue
                 del ing[cidr]
-        return {}
+        return {"Return": True, "UnknownIpPermissions": unknown} if unknown else {"Return": True}
 
     def describe_images(self, **kwargs: Any) -> dict[str, Any]:
         self._record("describe_images", **kwargs)
@@ -317,6 +336,25 @@ class _FakeSSM:
         return {"Parameter": {"Value": self._c.ssm_ami}}
 
 
+class _ConfiguredEC2:
+    """One EC2 client the platform built: its region's shared fake, as reached through this client's retry config."""
+
+    def __init__(self, fake: _FakeEC2, total_max_attempts: int | None) -> None:
+        self.fake = fake
+        self.total_max_attempts = total_max_attempts
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self.fake, name)
+        if not callable(attribute):
+            return attribute
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            self.fake.serving = self.total_max_attempts
+            return attribute(*args, **kwargs)
+
+        return call
+
+
 class _FakeSession:
     def __init__(self, recorder: Recorder, controls: Controls, **kwargs: Any) -> None:
         self._rec = recorder
@@ -326,10 +364,12 @@ class _FakeSession:
         # the platform's cached client lookups within a test.
         self._ec2: dict[str, _FakeEC2] = {}
 
-    def client(self, service: str, region_name: str | None = None, **_kwargs: Any) -> Any:
+    def client(self, service: str, region_name: str | None = None, config: Any = None, **_kwargs: Any) -> Any:
         region = region_name or ""
         if service == "ec2":
-            return self._ec2.setdefault(region, _FakeEC2(self._rec, self._c, region))
+            fake = self._ec2.setdefault(region, _FakeEC2(self._rec, self._c, region))
+            retries = getattr(config, "retries", None) or {}
+            return _ConfiguredEC2(fake, retries.get("total_max_attempts"))
         if service == "sts":
             return _FakeSTS(self._rec, self._c)
         if service == "ssm":
