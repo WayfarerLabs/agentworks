@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, cast
 
 from agentworks import output
@@ -41,8 +41,10 @@ if TYPE_CHECKING:
     from agentworks.harness_setup.model import NativeSetupState
     from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
+    from agentworks.manifests import ManifestSet
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.node import Node
+    from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
     from agentworks.vms.nodes import LiveVMNode
 
@@ -62,6 +64,7 @@ class ReinitCandidate:
     parsed_overlay: InstanceOverlay[BaseModel] | None
     supplied_overlay: bool
     update_template: str | None
+    declaration_inputs: DeclarationInputs = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -98,15 +101,19 @@ def prepare_candidate(
     name: str,
     update_template: str | None = None,
     spec: str | None = None,
+    manifests: ManifestSet | None = None,
 ) -> ReinitCandidate:
     """Validate the complete prospective declaration without writes or source access."""
     from agentworks.agents.templates import resolve_template_with_provenance
     from agentworks.bootstrap import load_request_registry
     from agentworks.instance_specs import ensure_effective_references_enabled
+    from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
     from agentworks.resources.access import ensure_recipe_enabled
+    from agentworks.resources.declaration_inputs import declaration_inputs
     from agentworks.resources.live_publish import project_agent_live_resource
 
-    registry = load_request_registry(config, include_live_resources=False)
+    manifests = manifests if manifests is not None else load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
+    registry = load_request_registry(config, manifests, include_live_resources=False)
     agent = db.get_agent(name)
     if agent is None:
         raise NotFoundError(f"agent '{name}' not found", entity_kind="agent", entity_name=name)
@@ -140,10 +147,18 @@ def prepare_candidate(
         layered=layered,
     )
     registry = load_request_registry(
-        config, live_database=db, pending_publishers=(lambda target: target.add_live(pending),)
+        config, manifests, live_database=db, pending_publishers=(lambda target: target.add_live(pending),)
     )
     ensure_effective_references_enabled(registry, pending.outbound)
     ensure_recipe_enabled(registry, "agent-template", layered.value.name)
+    structural = load_request_registry(
+        config,
+        manifests,
+        warn=False,
+        probe_host_readiness=False,
+        live_database=db,
+        pending_publishers=(lambda target: target.add_live(pending),),
+    )
     return ReinitCandidate(
         agent,
         vm,
@@ -156,6 +171,7 @@ def prepare_candidate(
         parsed,
         spec is not None,
         update_template,
+        declaration_inputs(structural, (("agent", name),)),
     )
 
 
@@ -210,7 +226,7 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
         )
 
 
-def validate_setup(db: Database, setup: ReinitSetup) -> None:
+def validate_setup(db: Database, config: Config, setup: ReinitSetup) -> None:
     """Compare prepared authority under its acquired set, without accepting drift."""
     candidate = setup.candidate
     agent = candidate.agent
@@ -219,9 +235,10 @@ def validate_setup(db: Database, setup: ReinitSetup) -> None:
     require_unchanged("agent", agent.name, candidate.declaration, declaration(db, agent.name))
     require_layers_unchanged(db, "agent", agent.name, setup.layers, vm_name=candidate.vm.name, agent_name=agent.name)
     require_request_unchanged("agent", agent.name, candidate.request, agent_reinit_request(db, agent))
+    require_declaration_inputs_unchanged(db, config, candidate)
 
 
-def validate_completion(db: Database, setup: ReinitSetup, execution: ReinitExecution) -> None:
+def validate_completion(db: Database, config: Config, setup: ReinitSetup, execution: ReinitExecution) -> None:
     """Retain incarnation/layer fences without rejecting legitimate late join-only grants."""
     candidate = setup.candidate
     agent = candidate.agent
@@ -235,6 +252,18 @@ def validate_completion(db: Database, setup: ReinitSetup, execution: ReinitExecu
             layers = (*layers[:2], (agent.template, execution.converted_overlay))
     require_unchanged("agent", agent.name, expected, declaration(db, agent.name))
     require_layers_unchanged(db, "agent", agent.name, layers, vm_name=candidate.vm.name, agent_name=agent.name)
+    require_declaration_inputs_unchanged(db, config, candidate)
+
+
+def require_declaration_inputs_unchanged(db: Database, config: Config, candidate: ReinitCandidate) -> None:
+    """Compare fresh structural authored inputs without adopting their behavior."""
+    from agentworks.bootstrap import load_request_registry
+    from agentworks.resources.declaration_inputs import declaration_inputs
+
+    with db.snapshot():
+        registry = load_request_registry(config, warn=False, probe_host_readiness=False, live_database=db)
+        current = declaration_inputs(registry, (("agent", candidate.agent.name),))
+    require_unchanged("agent", candidate.agent.name, candidate.declaration_inputs, current)
 
 
 def execute_setup(

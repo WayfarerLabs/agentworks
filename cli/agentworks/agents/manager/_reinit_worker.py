@@ -66,7 +66,8 @@ def _execute_locked(
     path = None
     try:
         recheck_target(db, target)
-        validate_setup(db, setup)
+        require_unchanged("agent", target.name, target.declaration_inputs, candidate.declaration_inputs)
+        validate_setup(db, config, setup)
         require_request_unchanged("agent", target.name, target.request, candidate.request)
         require_unchanged("agent", target.name, target.template, candidate.template)
         require_unchanged("agent", target.name, target.layers, setup.layers)
@@ -91,7 +92,7 @@ def _execute_locked(
             try:
                 execution = execute_setup(db, config, setup, values=values, held=held, log=log)
                 raise_setup_failures(list(execution.failures))
-                validate_completion(db, setup, execution)
+                validate_completion(db, config, setup, execution)
                 if vms.observe_vm_runtime(context) is not VMStatus.RUNNING:
                     raise StateError("parent VM stopped before final agent validation")
             finally:
