@@ -86,6 +86,7 @@ def prepare_stops(
             try:
                 with native_locks(db.path, target.request):
                     current = recheck(db, target)
+                    recheck_declarations(db, config, target)
                     require_unchanged(
                         "session",
                         target.name,
