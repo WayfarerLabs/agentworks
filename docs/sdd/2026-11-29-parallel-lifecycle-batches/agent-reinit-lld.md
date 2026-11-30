@@ -103,6 +103,10 @@ builds its own registry/VM node/setup graph and operation log, and acquires its 
 recorded-workspace native set. No migration, new source lookup, parent activation or nested executor
 may run in a worker. Refuse stale prepared infrastructure instead of activating it again.
 
+The [declaration freshness response](declaration-freshness-lld.md) defines coherent manifest
+preparation and selected dependency/composition evidence, including referenced admin and site
+configuration. It is not sufficient to compare only the resolved agent template or secret names.
+
 Under the set, compare the captured agent/VM incarnation, route, declaration/layers, native request,
 effective setup inputs and complete required-secret footprint before the first target mutation.
 Construct every setup/credential context from the target-scoped source-disabled values. Native setup
