@@ -130,8 +130,10 @@ acceptance.
 
 ## Open measurements
 
-- Current serial installed-command phase baselines are a pre-implementation gate, not inferred from
-  the source inventory. The private design review has not supplied live batch measurements.
+- The source inventory supplies no live batch timings. The operator accepted implementation first
+  with a preserved exact base artifact, followed by basic base/candidate comparison through the
+  normal independent handoff before final default selection/readiness (Agention thread 3, message
+  23, 2026-11-30).
 - End-to-end serial versus parallel reinit and launch latency on real backends.
 - Actual maximum simultaneous SSH handshakes and guest account/file-lock wait.
 - Cancellation and cleanup latency on Windows and remote Lima.

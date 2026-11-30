@@ -196,3 +196,16 @@ In Agention thread 3, message 17, the operator supplied that specific ruling: "C
 wait", answering whether to use caller-owned power waits with a nominal polling timeout or require
 strict wall-clock isolation too. The accepted option retains the nominal 300-second polling budget,
 with an in-flight refresh able to overrun it, and removes the escaped SDK thread for power waits.
+
+### Implementation and checkpoint sequencing ruling, 2026-11-30
+
+In Agention thread 3, message 23, the operator selected "Implement, then compare": preserve the
+exact base artifact and compare it with the candidate through the normal independent handoff before
+final default selection and readiness. The operator added:
+
+> And we don't have to go crazy here. Any basic parallelism is going to help immensely. Start
+> simple. We can always add more complexity as needed.
+
+The same message selected "Publish design checkpoint", with the known #996 native baseline failures
+explicitly recorded. This authorizes the draft checkpoint, not a claim that those tests passed or
+that the complete implementation has received live acceptance.

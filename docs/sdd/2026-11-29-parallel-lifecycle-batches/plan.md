@@ -40,11 +40,11 @@ cycles do not consume published-round budget. Do not self-merge.
 - [x] Record current command, secret, lock, mutable-state and cancellation seams at `716a3ec99`,
       revalidating the native-lock delta at `782cdd79d`; distinguish source observations from
       measured evidence (2026-11-29).
-- [ ] Before selecting the execution model for implementation, measure current installed-command
-      reinit/start/restart phase and end-to-end latency on available disposable live resources.
-      Record cold/warm state, sample counts, access/provider costs and guest shared-point waits.
-      Source call counts are not a baseline. If the independent bed cannot supply a required
-      measurement, obtain an explicit operator ruling before substituting a source-only choice.
+- [x] Preserve exact main `782cdd79d` (0.20.2) as a frozen base wheel and verify all 546 package
+      payload files against source and installation. The operator selected "Implement, then compare"
+      in Agention thread 3, message 23 (2026-11-30), moving live comparison to the normal
+      independent handoff before final default selection/readiness. No measured latency is inferred
+      from source.
 - [x] Inventory reachable provider activation/hold lifetimes, including calls without deadlines and
       detached-wrapper ownership; record the accepted power-only synchronous GCP wait and nominal
       timeout tradeoff (2026-11-29, Agention thread 3, messages 13 and 17).
@@ -87,6 +87,9 @@ concrete architecture that delivers the full operator surface.
       that makes each statement true.
 - [ ] Run exact-head full gates, private project/complexity/correctness reviews, installed-package
       checks and separate Linux/Windows real-backend validation.
+- [ ] Through the normal independent handoff, compare the preserved base and candidate with basic
+      matched serial/parallel samples; record state, sample counts and any dominant shared wait. Use
+      that evidence to confirm the conservative default, not to build a tuning framework.
 
 Definition of done: all three session commands deliver the same explicit batch contract, without
 regressions to resume, force-new, intent, identity, teardown or single-name behavior. No hidden
