@@ -23,8 +23,9 @@ real-backend latency conclusion is available yet; the prototype remains unpromot
 
 - [x] Accept [requirements R1-R6](frd.md), recording the operator's ruling (2026-11-29, Agention
       thread 2, message 6).
-- [ ] Review the observational harness for privacy, actual package provenance, hook coverage,
-      failure restoration and unchanged forwarding semantics.
+- [ ] Validate any phase instrumentation needed after the initial direct controls for privacy,
+      package provenance, coverage, ownership and unchanged command/result behavior. Do not use the
+      unpromoted collector before its outstanding safety findings are resolved.
 - [ ] Record actual installed-command base timings and phase attribution on owned resources,
       separating workstation, platform, identity and conditions.
 - [ ] Rebaseline after the expanded #778/#992 work lands; #936's investigation-only disposition does
@@ -57,8 +58,11 @@ real-backend latency conclusion is available yet; the prototype remains unpromot
 Start with an accepted-requirements and measurement checkpoint on `perf/named-session-stop`. This is
 a complete artifact-seeding increment intended to merge as-is, not a claim that latency work is
 finished. Its normal independent handoff requests the real baseline before an optimization is
-designed. Keep the private observer unpromoted until actual use establishes that it earns the
-maintained-harness contract; a measurement request does not silently publish it as shipped tooling.
+designed. The first baseline uses direct unmodified installed commands. The bespoke private
+collector is not cleared for live use and is not supplied as acceptance tooling. If phase profiling
+is needed to choose a response, prepare the smallest safe observational method separately; no
+instrumented sample substitutes for the direct controls. Promotion still requires demonstrated
+utility and the maintained-harness contract.
 
 If the artifact checkpoint merges first, resume implementation against the landed SDD in a later
 complete PR. If it remains open when the measured response is available, return it to draft before
@@ -81,20 +85,22 @@ healthy timing or a completed performance rebaseline.
 
 The private observer's final preservation response at source hash `ed8f95cc` passed its 70-case
 stdlib fault matrix and three independent lanes before batching landed. Its actual missing-target
-direct/control/instrumented refusals at the historical heads retain their original scope. Refresh
-the fixed phase and actual-client accounting boundaries against merged main before using that
-observer for phase attribution; valid hook names alone do not prove every ordinary call edge is
-observed. Inclusive nested durations are not additive costs, and a request attempt is not proof that
-a client started or a guest received a command.
+direct/control/instrumented refusals at the historical heads retain their original scope. The
+post-merge review refresh found additional genuine-interruption, resource-ownership, finalization
+and launcher-provenance gaps; those older private clearances are not approval for healthy live
+collection. The collector remains withheld, not promoted or repaired into a supervision framework
+before its usefulness is established. Original snapshots, failed oracles and scoped prior results
+remain retained. Inclusive nested durations are not additive costs, and a request attempt is not
+proof that a client started or a guest received a command.
 
 ### Initial independent measurement packet
 
 - Use the exact installed merged-main build on owned disposable resources. Record actual
   workstation, backend/platform/version, identity, runtime precondition and installation proof. Keep
   ordinary `session stop NAME` separate from explicit `--jobs 1 NAME` throughout.
-- Measure direct unmodified console-launcher controls before comparing an observational wrapper.
-  Instrumented invocations supply phase attribution, not substitute end-to-end controls. Retain
-  actual exit status, native identity/absence witnesses and original failed/interrupted attempts.
+- Start with direct unmodified console-launcher controls. Only add separately reviewed phase
+  profiling if needed to attribute an observed cost. Retain actual exit status, native
+  identity/absence witnesses and original failed/interrupted attempts in either case.
 - On Linux and Windows beds where available, separate healthy admin/agent, already-stopped and
   off-parent cases. Aim initially for a first-after-setup healthy sample and five repeated healthy
   controls per identity, with at least three repeated stopped/off-parent controls. Report actual
@@ -103,10 +109,11 @@ a client started or a guest received a command.
 - Start an owned persistent Shell workload normally before each healthy stop. Verify the target
   runtime and a running neighbor before and after; keep restart/setup time outside the stop
   interval. Do not edit database/native evidence to manufacture health or use paid model calls.
-- Attribute provider preparation/status, consent/secret/native-lock boundaries, runtime/direct-user
-  observations, fingerprint/socket/kill/absence/cleanup, persistence and final observation with
-  fixed labels. Keep raw request source, stdin, environment, secret values and arbitrary diagnostics
-  out of metrics. Preserve independently redacted operation-log bodies before cleanup.
+- Where profiling is needed, attribute provider, secret/lock, runtime/owner, fingerprint/teardown,
+  persistence and final-observation costs with fixed labels. A narrow hook is not full-path
+  coverage; label every missing part explicitly. Keep raw request source, stdin, environment, secret
+  values and arbitrary diagnostics out of metrics. Preserve independently redacted log bodies before
+  cleanup.
 - State unsupported, unselected, blocked or unmeasured cells explicitly. A missing bed is not a
   pass; a refusal or source count is not healthy latency. Preserve generous synchronous operation
   supervision and explicit uncertainty rather than terminating remote work to fit a benchmark.
