@@ -21,6 +21,15 @@ graph with a different declaration or secret footprint refuses execution. Every 
 cleared, and provider contexts and the invocation Resolver close after consumers drain. Python
 strings are not securely erased.
 
+The common registry, Resolver and prospective `--spec` publisher use one manifest set. Authored
+evidence is captured separately with host readiness probes disabled: the selected session's USES
+dependencies and each member's inheritance ancestry contribute normalized specifications. Metadata,
+source positions and unrelated valid declarations do not. Workers retain normal runtime host checks,
+compare their own structural evidence, then reload structural evidence under native authority before
+provider/guest work and at terminal validation. Stop compares at caller-owned admission and
+completion. These are freshness checkpoints, not a filesystem transaction or permission to adopt
+changed inputs.
+
 `orchestration.batch.dispatch` orders conflicting expanded native requests and bounds simultaneous
 targets. This is scheduling, not authority: every target takes and rechecks its actual native set.
 An external refusal is blocked and is not retried. Failure of one target never cancels a peer,
@@ -28,6 +37,11 @@ including with one job. Only coordinator interruption stops admission and reques
 cancellation. Common and dispatch phases announce their wait and emit bounded periodic progress. The
 progress reporter has presentation state only, no DB, graph, native authority or credentials, and is
 joined on every exit.
+
+A progress-reporter error after dispatch returns cannot discard its drained outcomes. The caller
+renders the original ordered results before reporting a sanitized invocation error or interruption.
+A success-coded exit cannot mask known target, cleanup or coordinator failures. An execution span
+that never returned a batch result retains its original failure; unknown effects are not invented.
 
 ## Start and restart
 
@@ -45,6 +59,10 @@ sanitized value-free result before release, including the actual independent ope
 one was created. Log-close failures are failures. The coordinator aggregates those receipts; it does
 not observe a released target again to reclassify it after another command could change it.
 
+Native-release or facade-close errors after that freeze are separate sanitized cleanup diagnostics;
+they fail the invocation without replacing the target's status, reason or log. Each owned cleanup is
+attempted even if another fails. A failed unlock is not proof that authority was released.
+
 ## Stop
 
 `_session_batch_stop` owns its SQLite facade and each independent target set on the caller. Common
@@ -58,8 +76,9 @@ Admission acquires and rechecks local authority only, with no network I/O. Remot
 release: the caller reconciles the existing receipt/CAS, acknowledges its immutable result and
 closes its target log before releasing its set. An interrupted acknowledgement retries the same
 receipt, not native teardown. CAS is identity-bound and idempotent after an already committed stop;
-replacement or changed-runtime evidence remains intact. Failed acknowledgement or log close is a
-non-success outcome, while submitted peers still drain.
+replacement or changed-runtime evidence remains intact. A failure after the receipt freezes,
+including acknowledgement or cleanup, is a separate invocation diagnostic, not a replacement target
+outcome. The invocation fails while submitted peers still drain.
 
 An inactive-parent or already-stopped success needs a final validation read under its target set.
 The caller observes the parent again through its prepared credentials. An inactive-parent premise

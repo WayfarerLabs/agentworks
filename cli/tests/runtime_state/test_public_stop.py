@@ -179,7 +179,7 @@ def test_bulk_completed_siblings_remain_completed_after_observer_cancellation(
         assert {row.name for row in rendered if row.status == "success"} == {"one", "two"}
         assert sum(calls.values()) == 2 + interruptions
     else:
-        assert sum(row.status == "failed" for row in rendered) == interruptions
+        assert {row.name for row in rendered if row.status == "success"} == {"one", "two"}
         assert sum(calls.values()) == 2
 
 

@@ -6,9 +6,10 @@ from contextlib import ExitStack, suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from agentworks import output
 from agentworks.db import DatabaseDriverError
 from agentworks.errors import AgentworksError, StateError, UserAbort
-from agentworks.orchestration.batch import dispatch
+from agentworks.orchestration.batch import BatchResult, dispatch
 
 from ._service import _publisher
 from ._session_batch_models import failed, render, require_success, restore_advice, with_log
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.harness_integration import HarnessLaunchIntent
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow
+    from agentworks.manifests import ManifestSet
     from agentworks.secrets.policy import TtyInteractionPolicy
 
     from ._models import SessionDeclaration
@@ -38,24 +40,40 @@ def run_parallel_session_batch(
     jobs: int,
     confirm: Callable[[], None],
     declarations: Mapping[str, SessionDeclaration] | None = None,
+    manifests: ManifestSet | None = None,
 ) -> None:
     """Prepare all common prerequisites, attempt every target, then aggregate frozen receipts."""
     from agentworks.bootstrap import load_request_registry
+    from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+    from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
+    from agentworks.resources.declaration_inputs import declaration_inputs
     from agentworks.secrets.resolver import Resolver
 
     from . import _session_batch_stop as stop
     from ._session_batch_start import StartWork, execute_start
 
     declarations = declarations or {}
+    manifests = manifests if manifests is not None else load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
+    publishers = tuple(_publisher(declaration) for declaration in declarations.values())
     registry = load_request_registry(
         config,
+        manifests,
         live_database=db,
-        pending_publishers=tuple(_publisher(declaration) for declaration in declarations.values()),
+        pending_publishers=publishers,
     )
     resolver = Resolver(config, registry, interaction=interaction)
     with ExitStack() as resources:
         resources.callback(resolver.close)
-        planning = [snapshot(db, session) for session in selected]
+        with db.snapshot():
+            structural = load_request_registry(
+                config, manifests, live_database=db, pending_publishers=publishers, probe_host_readiness=False
+            )
+            planning = [
+                replace(
+                    snapshot(db, session), declarations=declaration_inputs(structural, (("session", session.name),))
+                )
+                for session in selected
+            ]
         states: list[stop.StopState] = []
         unexpected_failure: StateError | None = None
         try:
@@ -129,84 +147,119 @@ def run_parallel_session_batch(
             # Leave the raw exception's handler before raising its sanitized
             # replacement, so Python cannot retain it as implicit context.
             raise unexpected_failure from None
-        if operation in {"stop", "stop-all"}:
-            with preparing(f"Executing session {operation}; waiting for owned target work"):
-                batch = stop.dispatch_stops(db, tuple(states), jobs=jobs, contexts=contexts)
-            results = tuple(
-                state.receipt or failed(state.work.target, StateError("target completion was not acknowledged"))
-                for state in states
-            )
-        else:
-            database_path = db.path
+        database_path = db.path
 
-            def admit(target: SessionTarget) -> StartWork:
-                projection = {name: resolver.get(name) for name in target.secret_names}
-                resources.callback(projection.clear)
-                return StartWork(target, projection)
+        def cached_values(target: SessionTarget) -> dict[str, str]:
+            return {} if target.blocked is not None else {name: resolver.get(name) for name in target.secret_names}
 
-            def execute(work: StartWork) -> SessionBatchResult:
-                try:
-                    return execute_start(
-                        work.target,
-                        database_path=database_path,
-                        config=config,
-                        values=work.values,
-                        operation=operation,
-                        force=force,
-                        intent=intent,
-                    )
-                finally:
-                    work.values.clear()
+        def admit(target: SessionTarget) -> StartWork:
+            projection = cached_values(target)
+            resources.callback(projection.clear)
+            return StartWork(target, projection)
 
-            with preparing(f"Executing session {operation}; waiting for owned target work"):
-                batch = dispatch(
-                    targets,
-                    jobs=jobs,
-                    request=lambda target: target.request,
-                    label=lambda target: f"session:{target.name}",
-                    on_admit=admit,
-                    execute=execute,
+        def execute(work: StartWork) -> SessionBatchResult:
+            try:
+                return execute_start(
+                    work.target,
+                    database_path=database_path,
+                    config=config,
+                    values=work.values,
+                    operation=operation,
+                    force=force,
+                    intent=intent,
                 )
-            results = tuple(
-                outcome.value
-                or failed(
+            finally:
+                work.values.clear()
+
+        batch: BatchResult[SessionBatchResult] | None = None
+        reporter_diagnostic: str | None = None
+        reporter_control: BaseException | None = None
+        try:
+            with preparing(f"Executing session {operation}; waiting for owned target work"):
+                if operation in {"stop", "stop-all"}:
+                    batch = stop.dispatch_stops(db, tuple(states), jobs=jobs, contexts=contexts)
+                else:
+                    batch = dispatch(
+                        targets,
+                        jobs=jobs,
+                        request=lambda target: target.request,
+                        label=lambda target: f"session:{target.name}",
+                        on_admit=admit,
+                        execute=execute,
+                    )
+        except BaseException as error:
+            if batch is None:
+                # Without a published result, do not infer unknown effects.
+                raise
+            values = resolver.values
+            try:
+                reason = sanitize_setup_diagnostic(str(error), redactions=values.values())
+                if isinstance(error, KeyboardInterrupt):
+                    reporter_control = KeyboardInterrupt(reason)
+                elif isinstance(error, UserAbort):
+                    reporter_control = UserAbort(reason)
+                elif isinstance(error, SystemExit):
+                    reporter_control = SystemExit(
+                        error.code
+                        if error.code is None or isinstance(error.code, int)
+                        else sanitize_setup_diagnostic(str(error.code), redactions=values.values())
+                    )
+                else:
+                    reporter_diagnostic = f"Session batch progress reporting: {reason}"
+            finally:
+                values.clear()
+        assert batch is not None
+        completed = []
+        for index, (target, outcome) in enumerate(zip(targets, batch.outcomes, strict=True)):
+            receipt = states[index].receipt if states else outcome.value
+            if receipt is not None:
+                completed.append(receipt)
+                continue
+            projection = cached_values(target)
+            try:
+                synthesized = failed(
                     target,
-                    outcome.error or StateError("target was not dispatched"),
+                    outcome.error or StateError("target completion was not acknowledged"),
+                    redactions=tuple(projection.values()),
                     status="skipped"
                     if batch.interrupted and not outcome.started
                     else "canceled"
                     if batch.interrupted
                     else "failed",
                 )
-                for target, outcome in zip(targets, batch.outcomes, strict=True)
-            )
+                completed.append(with_log(synthesized, states[index].log_path) if states else synthesized)
+            finally:
+                projection.clear()
+        results = tuple(completed)
+        diagnostics = []
         for coordinator_error in batch.coordinator_errors:
-            if coordinator_error.phase in {"admit", "submit"}:
-                # Completion already classified this same pre-execution error,
-                # including external native refusal as blocked rather than failed.
-                continue
-            current = results[coordinator_error.index]
-            # Raw coordinator exceptions may retain logs. Only sanitized
-            # value-free metadata leaves this invocation's consumer lifetime.
             target = targets[coordinator_error.index]
-            projection = {name: resolver.get(name) for name in target.secret_names}
+            projection = cached_values(target)
             try:
-                failure = failed(target, coordinator_error.error, redactions=tuple(projection.values()), db=db)
-                results = tuple(
-                    replace(
-                        failure,
-                        log_path=current.log_path,
-                        missing_log=current.missing_log,
-                        reason=f"{current.reason}; completion: {failure.reason}" if current.reason else failure.reason,
-                    )
-                    if index == coordinator_error.index
-                    else result
-                    for index, result in enumerate(results)
+                coordinator_reason = failed(
+                    target, coordinator_error.error, redactions=tuple(projection.values())
+                ).reason
+                diagnostics.append(
+                    f"Session '{target.name}' coordinator {coordinator_error.phase}: {coordinator_reason}"
                 )
             finally:
                 projection.clear()
+        if reporter_diagnostic is not None:
+            diagnostics.append(reporter_diagnostic)
         results = tuple(restore_advice(db, target, result) for target, result in zip(targets, results, strict=True))
         render(results)
+        for diagnostic in diagnostics:
+            output.warn(diagnostic)
         if batch.interrupted:
             raise KeyboardInterrupt
+        if reporter_control is not None:
+            if (
+                isinstance(reporter_control, SystemExit)
+                and reporter_control.code in (None, 0)
+                and (diagnostics or any(result.status != "success" or result.cleanup_errors for result in results))
+            ):
+                reporter_control = SystemExit(1)
+            raise reporter_control
+        if diagnostics:
+            raise StateError("session batch coordinator did not complete cleanly", entity_kind="session")
         require_success(results)

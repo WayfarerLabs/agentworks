@@ -197,6 +197,7 @@ def prepare(
                     running_authorized=target.running_authorized,
                     previous_intent=current.desired_runtime_state,
                     intent_changed=current.desired_runtime_state != desired,
+                    declarations=target.declarations,
                 )
                 if launching:
                     definitions[target.name] = sessions.prepare_session_definition(
@@ -292,7 +293,6 @@ def prepare(
         targets[index] = replace(
             target,
             secret_names=tuple(dict.fromkeys((*provider_names, *workload_names))),
-            definition=definitions[target.name].template if launching else None,
         )
     output.info("Collecting the session batch secret union")
     resolver.resolve()

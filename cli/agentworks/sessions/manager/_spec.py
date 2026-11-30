@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow, VMRow
     from agentworks.instance_specs import InstanceOverlay
+    from agentworks.manifests import ManifestSet
     from agentworks.resources.live import LiveResource
     from agentworks.runtime_state._models import SessionOperation
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -51,6 +52,7 @@ def _validate_candidate(
     overlay: InstanceOverlay[BaseModel],
     *,
     intent: HarnessLaunchIntent,
+    manifests: ManifestSet,
 ) -> LiveResource:
     """Validate the session as ``overlay`` would declare it; return it as it publishes."""
     from agentworks.bootstrap import load_request_registry
@@ -60,7 +62,7 @@ def _validate_candidate(
     from agentworks.resources.live_publish import project_session_live_resource
     from agentworks.sessions.templates import resolve_template_with_provenance
 
-    declarations = load_request_registry(config, include_live_resources=False, probe_host_readiness=False)
+    declarations = load_request_registry(config, manifests, include_live_resources=False, probe_host_readiness=False)
     layered = resolve_template_with_provenance(
         declarations,
         session.template,
@@ -76,6 +78,7 @@ def _validate_candidate(
     )
     registry = load_request_registry(
         config,
+        manifests,
         live_database=db,
         probe_host_readiness=False,
         pending_publishers=(lambda target: target.add_live(pending),),
@@ -126,6 +129,7 @@ def launch_with_spec(
     refuses there before the layer is replaced.
     """
     from agentworks.instance_specs import parse_instance_spec, render_overlay_outcome
+    from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
     from agentworks.recheck import require_unchanged
     from agentworks.runtime_state import run_session_batch
     from agentworks.runtime_state._models import SessionDeclaration
@@ -144,7 +148,8 @@ def launch_with_spec(
         return status.get(name, SessionStatus.UNKNOWN) is SessionStatus.RUNNING
 
     session = _current_session(db, selected, vm)
-    pending = _validate_candidate(db, config, session, overlay, intent=intent)
+    manifests = load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
+    pending = _validate_candidate(db, config, session, overlay, intent=intent, manifests=manifests)
     authorized = False
     if operation == "restart":
         probe_restart_target(db, session)
@@ -180,6 +185,7 @@ def launch_with_spec(
                     (name,), "restart" if operation == "restart" else "start", yes=yes, interaction=interaction
                 ),
                 declarations={name: SessionDeclaration(pending, accept)},
+                manifests=manifests,
             )
             return
         run_session_batch(
@@ -192,6 +198,7 @@ def launch_with_spec(
             running_restart_authorized=frozenset({name}) if authorized else frozenset(),
             interaction=interaction,
             declarations={name: SessionDeclaration(pending, accept)},
+            manifests=manifests,
         )
     finally:
         if outcome is not None:

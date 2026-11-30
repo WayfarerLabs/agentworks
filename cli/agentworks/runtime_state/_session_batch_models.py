@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
@@ -12,8 +12,10 @@ from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.recheck import require_request_unchanged, require_unchanged, session_fields, vm_fields
 
 if TYPE_CHECKING:
+    from agentworks.config import Config
     from agentworks.db import Database, DesiredOverlayRecord, DesiredRuntimeState, SessionRow, VMRow
     from agentworks.native_locks import LockRequest
+    from agentworks.resources.declaration_inputs import DeclarationInputs
 
 type Status = Literal["success", "failed", "blocked", "skipped", "canceled"]
 type SessionBatchOperation = Literal["start", "restart", "stop", "stop-all"]
@@ -31,7 +33,7 @@ class SessionTarget:
     previous_intent: DesiredRuntimeState | None = None
     intent_changed: bool = False
     blocked: str | None = None
-    definition: object = None
+    declarations: DeclarationInputs = field(default=(), repr=False)
 
     @property
     def name(self) -> str:
@@ -47,6 +49,7 @@ class SessionBatchResult:
     missing_log: str | None = "target did not reach logged execution"
     parent_off: bool = False
     restore_intent: tuple[str, ...] | None = None
+    cleanup_errors: tuple[str, ...] = ()
 
 
 def failed(
@@ -96,6 +99,17 @@ def with_log(result: SessionBatchResult, log_path: str | None) -> SessionBatchRe
     return replace(result, log_path=log_path, missing_log=None if log_path else result.missing_log)
 
 
+def recheck_declarations(db: Database, config: Config, target: SessionTarget) -> None:
+    """Compare only selected authored inputs, without probing or resolving sources."""
+    from agentworks.bootstrap import build_registry
+    from agentworks.resources.declaration_inputs import declaration_inputs
+
+    with db.snapshot():
+        registry = build_registry(config, live_database=db, probe_host_readiness=False)
+        current = declaration_inputs(registry, (("session", target.name),))
+    require_unchanged("session", target.name, target.declarations, current)
+
+
 def restore_advice(db: Database, target: SessionTarget, result: SessionBatchResult) -> SessionBatchResult:
     """Refresh advisory intent restoration only, never a released target's runtime outcome."""
     if result.status not in {"failed", "blocked"} or not target.intent_changed:
@@ -127,9 +141,11 @@ def render(results: tuple[SessionBatchResult, ...]) -> None:
             detail += f"; {restore_wording(result.restore_intent)}"
         log = f"log {result.log_path}" if result.log_path else f"no log: {result.missing_log}"
         output.result(f"session '{result.name}': {result.status}{detail}; {log}")
+        for diagnostic in result.cleanup_errors:
+            output.warn(f"Session '{result.name}' cleanup: {diagnostic}")
 
 
 def require_success(results: tuple[SessionBatchResult, ...]) -> None:
-    failures = sum(result.status != "success" for result in results)
+    failures = sum(result.status != "success" or bool(result.cleanup_errors) for result in results)
     if failures:
         raise StateError(f"{failures} session(s) could not complete the requested operation", entity_kind="session")

@@ -17,7 +17,7 @@ from agentworks.recheck import require_unchanged
 from agentworks.sessions.manager import _teardown
 
 from ._prepare import OFF
-from ._session_batch_models import SessionBatchResult, SessionTarget, failed, recheck, with_log
+from ._session_batch_models import SessionBatchResult, SessionTarget, failed, recheck, recheck_declarations, with_log
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -49,6 +49,7 @@ class StopState:
 
     work: StopWork
     resources: ExitStack = field(repr=False)
+    config: Config = field(repr=False)
     log_path: str | None = None
     held: ExitStack | None = field(default=None, repr=False)
     receipt: SessionBatchResult | None = None
@@ -79,7 +80,7 @@ def prepare_stops(
         values.clear()
         remote: _teardown.DedicatedTeardownPlan | LegacyTeardown | None = None
         parent_off = target.blocked is None and contexts[target.vm.name].observed_status in OFF
-        state = StopState(StopWork(target, remote, redactions, parent_off), resources)
+        state = StopState(StopWork(target, remote, redactions, parent_off), resources, config)
         states.append(state)
         if target.blocked is None:
             try:
@@ -177,6 +178,7 @@ def admit(db: Database, state: StopState) -> StopWork:
     try:
         held.enter_context(native_locks(db.path, target.request))
         current = recheck(db, target)
+        recheck_declarations(db, state.config, target)
         require_unchanged(
             "session",
             target.name,
@@ -280,6 +282,13 @@ def complete(
                     )
                     if status is not SessionStatus.STOPPED:
                         raise StateError("session stopped observation changed before completion")
+            except KeyboardInterrupt:
+                raise
+            except BaseException as error:
+                result = failed(target, error, redactions=state.work.redactions, db=db)
+        if result.status == "success":
+            try:
+                recheck_declarations(db, state.config, target)
             except KeyboardInterrupt:
                 raise
             except BaseException as error:
