@@ -114,8 +114,8 @@ mise flag onto those APIs.
 - [x] Clarify new-login behavior and current installation ordering in the guide, and record the
       newly received independent live report with its actual tested head and limitations.
 - [x] Complete independent project, complexity, and correctness reviews of the combined runtime.
-- [ ] Finish current-head validation and publish the round-2 handoff. The separate PR-level review
-      and final-head CI are tracked on PR #902.
+- [x] Finish combined-runtime validation and record its limits. The round-2 handoff, separate
+      PR-level review, and final-head CI are tracked on PR #902.
 
 The independent tester's report published on 2026-11-14 recommends merging `77bc66b43` as-is. It
 reports all twelve local gate families passing, 13,424 non-integration passes with 61 skips,
@@ -149,9 +149,18 @@ PATH assignment and none with the complete replacement. A permanent behavior tes
 boundary. The remaining explanatory correction describes the actual double-quoted evaluation and
 repeat-safe PATH behavior. These final test and documentation additions do not change runtime logic.
 
-CI run `46357248867` and all CodeQL checks passed at `cdfc32370`; the local full suite is still
-running at that fixed head. Its final result and the fresh final-head CI will be recorded before
-handoff. Current-head local registry coverage passed all seven cases with native npm 12.2.3; the npm
-11.16.0 path passed six with the version-dependent exclusion case skipped. Six isolated-HOME CLI
-guide, explanation, and sample commands returned zero. No combined-head remote VM coverage is
-claimed.
+CI run `46357248867` and all CodeQL checks passed at `cdfc32370`. The full local non-integration run
+at that fixed head completed with exit 1: 16,064 passed, 85 skipped, 68 failed, and fifteen nested
+test cases passed. All 68 failures concern the three built-in plugins returned by installed Claude
+Code 2.1.332, in four unchanged native harness test files. The native harness implementation and
+fixtures are also unchanged from main. The retirement case
+`test_native_plugin_update_keeps_ownership_for_repeat_and_retirement[False-claude]` reproduces the
+same failure on main `782cdd79d`. This is recorded as an existing native harness compatibility
+issue, outside npm support; no clean local full-suite result is claimed.
+
+The final test and documentation delta passed all 67 fragment tests and independent project and
+complexity re-review. Runtime logic remains identical to `cdfc32370`; final-head CI and the separate
+PR-level review are recorded on PR #902. The unchanged npm runner passed all seven local registry
+cases with native npm 12.2.3; npm 11.16.0 passed six with the version-dependent exclusion case
+skipped. Six isolated-HOME CLI guide, explanation, and sample commands returned zero. No
+combined-head remote VM coverage is claimed.

@@ -17,3 +17,13 @@ implementation work remains in this effort.
 2026-11-13: publication preparation rebased the completed feature onto current main without changing
 its implementation. The plan records fresh focused and static verification; the PR carries
 current-head CI and feedback-round evidence.
+
+2026-11-29: the operator requested integration with current main `782cdd79d`. Round 2 preserves its
+execution, file, locking, and initialization contracts. The npm and independent mise settings are
+ported onto those APIs. Repeat-safe PATH application replaces the earlier PID guard after private
+review demonstrated an interactive Bash precedence failure. All three private review lanes are
+clean; final documentation and test additions also passed project and complexity re-review. The plan
+records current runtime CI and local validation, including the 68 unchanged native Claude harness
+failures rather than claiming a clean local full suite. Final-head CI, separate PR-level review, and
+handoff evidence remain on PR #902. Earlier remote VM evidence belongs to its explicitly recorded
+pre-integration head.
