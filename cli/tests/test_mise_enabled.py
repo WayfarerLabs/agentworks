@@ -2,24 +2,20 @@
 
 from __future__ import annotations
 
-import shlex
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
 
-from agentworks.agents import initializer as agent_initializer
-from agentworks.agents.templates import ResolvedAgentTemplate
-from agentworks.bootstrap import build_registry
-from agentworks.db import Database
-from agentworks.ssh import SSHResult
-from agentworks.transports import Transport
+from agentworks.execution.requests import Command
 from agentworks.vms.initializer.mise import MISE_SOURCE_FILE
 from agentworks.vms.initializer.packages import _install_system_packages
 from agentworks.vms.template import VMTemplate
 from agentworks.vms.templates import resolve_from_dict
-from tests.orchestrated_fixtures import proxmox_site, write_operator_config
+from tests.agents.test_agent_home_permissions import _profile_writes, _run_create_on_vm
+from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
+from tests.phase_b_support import StepGuest
 
 
 def test_mise_selection_inherits_and_instance_overlay_wins() -> None:
@@ -40,58 +36,65 @@ def test_mise_selection_inherits_and_instance_overlay_wins() -> None:
 
 @pytest.mark.parametrize("enabled", [False, True])
 def test_system_packages_only_install_mise_when_enabled(enabled: bool) -> None:
-    target = MagicMock(spec=Transport)
-    target.run.return_value = SSHResult(0, "", "")
+    guest = StepGuest(local_files=False)
+    _install_system_packages(guest.files, guest.log, mise_enabled=enabled)
 
-    _install_system_packages(target, MagicMock(), mise_enabled=enabled)
-
-    commands = [call.args[0] for call in target.run.call_args_list]
-    package_install = next(command for command in commands if "apt-get install" in command)
-    assert ("mise" in shlex.split(package_install)) is enabled
-    assert any(shlex.split(command)[0] == "curl" for command in commands) is enabled
-    assert any(MISE_SOURCE_FILE in command for command in commands) is enabled
-    assert "python3" in shlex.split(package_install)
-    assert all(call.kwargs["sudo"] for call in target.run.call_args_list)
+    commands = [r for r in guest.commands() if isinstance(r, Command)]
+    package_install = next(r for r in commands if r.argv[:2] == ("apt-get", "install"))
+    assert ("mise" in package_install.argv) is enabled
+    assert any(r.argv[0] == "curl" for r in commands) is enabled
+    assert (MISE_SOURCE_FILE in guest.writes()) is enabled
+    assert "python3" in package_install.argv
+    assert all(r.elevated for r in commands)
 
 
-def test_disabled_vm_does_not_run_agent_mise_setup(
-    db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_disabled_vm_does_not_run_agent_mise_setup(db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = write_operator_config(tmp_path, manifests=[proxmox_site()])
-    registry = build_registry(config)
-    db.insert_vm("box", site="proxmox", hostname="box")
-    vm = db.get_vm("box")
-    assert vm is not None
-    admin_target = MagicMock(spec=Transport)
-    admin_target.run.return_value = SSHResult(0, "agt-dev", "")
-    agent_target = MagicMock(spec=Transport)
-    agent_target.run.return_value = SSHResult(0, "", "")
-    monkeypatch.setattr(agent_initializer, "transport", lambda *args, **kwargs: admin_target)
-    monkeypatch.setattr("agentworks.transports.transport_for_user", lambda *args, **kwargs: agent_target)
-    monkeypatch.setattr("agentworks.vms.initializer._reconcile_authorized_keys", lambda *args, **kwargs: None)
     mise_setup = MagicMock()
-    monkeypatch.setattr(agent_initializer, "_run_agent_mise_setup", mise_setup)
-    template = ResolvedAgentTemplate(name="default", mise_packages=["python@3.14"])
-
-    agent_initializer.create_agent_on_vm(
-        vm,
-        config,
-        registry,
-        template,
-        "agt-dev",
-        agent_name="dev",
-        credential_requests=(),
-        logger=MagicMock(),
-        admin_git_force_safe_directory=False,
-        mise_enabled=False,
+    monkeypatch.setattr("agentworks.agents.initializer.install_mise", mise_setup)
+    recorder = _run_create_on_vm(
+        db, config, monkeypatch, user_exists=True, mise_packages=["python@3.14"], mise_enabled=False
     )
 
     mise_setup.assert_not_called()
-    assert all("mise" not in call.args[0] for call in agent_target.run.call_args_list)
-    profiles = [call.args[1] for call in agent_target.write_file.call_args_list if call.args[0].endswith("profile.sh")]
-    assert profiles
-    assert all("/mise/shims" not in profile for profile in profiles)
-    shell_rc = next(
-        call.args[1] for call in agent_target.write_file.call_args_list if call.args[0].endswith(".agentworks-rc.sh")
+    assert all("/mise/shims" not in profile for profile in _profile_writes(recorder))
+    assert not any("/.config/mise/" in str(request) for request in recorder.requests("run"))
+
+
+@pytest.mark.parametrize("operation", ["create", "reinit"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_agent_callers_use_the_stored_vm_mise_overlay(
+    db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str, enabled: bool
+) -> None:
+    from agentworks.agents import initializer, manager
+    from agentworks.instance_specs import parse_vm_instance_specs, persist_vm_creation_overlays
+    from agentworks.secrets.policy import TtyInteractionPolicy
+    from tests.agents.test_create_reinit_orchestrated import _reachable
+    from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
+
+    monkeypatch.setenv("AW_SECRET_PROXMOX_TOKEN", "pve-token")
+    config = write_operator_config(
+        tmp_path,
+        PLUGINS_ENABLED,
+        manifests=[proxmox_site(), ManifestDoc("vm-template", "default", {"mise_enabled": not enabled})],
     )
-    assert "mise activate" not in shell_rc
+    db.insert_vm("box", site="proxmox", hostname="box", template="default")
+    db.update_vm_tailscale("box", "100.64.0.9")
+    seed_vm_trust("box")
+    # The stored overlay must win over both defaults and the selected template.
+    overlays = parse_vm_instance_specs('{"mise_enabled":' + str(enabled).lower() + "}", None)
+    persist_vm_creation_overlays(db, "box", overlays)
+    stub_vm_ssh_identity(monkeypatch)
+    _reachable(monkeypatch, True)
+    monkeypatch.setattr(initializer, "create_new_agent_user", lambda *args, **kwargs: None)
+    monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *args, **kwargs: None)
+    mutation = MagicMock()
+    monkeypatch.setattr(initializer, "create_agent_on_vm", mutation)
+
+    if operation == "create":
+        manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
+    else:
+        db.insert_agent("dev", "box", "agt-dev")
+        manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert mutation.call_args.kwargs["mise_enabled"] is enabled

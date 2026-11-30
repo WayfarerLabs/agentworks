@@ -62,7 +62,8 @@ def test_a_bash_account_gets_no_zsh_files_and_every_named_file_sources_its_fragm
     assert (home / ".zshrc").exists() == (shell == "zsh")
     for fragment, rcs in source_files(str(home), shell).items():
         for rc in rcs:
-            assert f". {home}/{fragment}" in _lines(Path(rc))
+            line = f'. "$HOME/{fragment}"' if fragment == AGENTWORKS_PROFILE else f". {home}/{fragment}"
+            assert line in _lines(Path(rc))
             assert stat.S_IMODE(Path(rc).stat().st_mode) == 0o644
     assert guest.log.warned == []
 
@@ -122,7 +123,7 @@ class LinkedGuest(StepGuest):
 
 
 def test_a_linked_rc_file_whose_target_sources_the_fragment_is_accepted_without_a_write(home: Path) -> None:
-    lines = f". ~/{AGENTWORKS_PROFILE}\n. ~/{AGENTWORKS_RC}\n"
+    lines = f'. "$HOME/{AGENTWORKS_PROFILE}"\n. ~/{AGENTWORKS_RC}\n'
     rc, target = _linked_rc(home, lines)
     guest = LinkedGuest()
 
@@ -144,8 +145,7 @@ def test_a_linked_rc_file_without_the_line_is_never_written_through_and_warns_wi
     assert str(rc) not in guest.writes()
     # One warning for each fragment .bashrc should source, each naming the line to add.
     assert len(guest.log.warned) == 2
-    assert all(f". {home}/" in warning for warning in guest.log.warned)
-    assert f". {home}/{AGENTWORKS_PROFILE}" in _lines(home / ".profile")
+    assert f'. "$HOME/{AGENTWORKS_PROFILE}"' in _lines(home / ".profile")
 
 
 def test_another_file_type_at_an_rc_file_warns_and_the_other_files_are_still_written(home: Path) -> None:
@@ -156,7 +156,7 @@ def test_another_file_type_at_an_rc_file_warns_and_the_other_files_are_still_wri
 
     assert (home / ".bashrc").is_dir()
     assert len(guest.log.warned) == 2
-    assert f". {home}/{AGENTWORKS_PROFILE}" in _lines(home / ".profile")
+    assert f'. "$HOME/{AGENTWORKS_PROFILE}"' in _lines(home / ".profile")
 
 
 @pytest.mark.parametrize("shell", ["sh", "bash", "zsh"])
@@ -233,3 +233,40 @@ def test_a_linked_fragment_is_refused_and_warned_about(home: Path) -> None:
     assert elsewhere.read_text() == "not ours\n"
     assert len(guest.log.warned) == 1
     assert not (home / ".bashrc").exists()
+
+
+@pytest.mark.parametrize("startup", [".bash_profile", ".bash_login"])
+def test_an_existing_bash_login_file_keeps_its_mode_and_a_link_is_never_edited(home: Path, startup: str) -> None:
+    rc = home / startup
+    rc.write_text("export DOTFILE_MARKER=kept")
+    rc.chmod(0o600)
+    guest = LinkedGuest()
+    _write_agentworks_profile(guest.files, ["~/.local/bin"], guest.log, home=str(home), shell="bash")
+    assert stat.S_IMODE(rc.stat().st_mode) == 0o600
+    result = subprocess.run(
+        ["bash", "-lc", 'printf "%s:%s" "$DOTFILE_MARKER" "$PATH"'],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert result.stdout.startswith(f"kept:{home}/.local/bin:")
+    target = home / "dotfile"
+    rc.rename(target)
+    rc.symlink_to(target)
+    before = target.read_bytes()
+    _ensure_agentworks_files_sourced(guest.files, guest.log, home=str(home), shell="bash")
+    assert target.read_bytes() == before
+    assert rc.is_symlink()
+
+
+def test_a_linked_bash_login_file_with_only_a_profile_comment_is_not_written_through(home: Path) -> None:
+    target = home / "dotfile"
+    target.write_text("# .agentworks-profile.sh is managed separately\n")
+    rc = home / ".bash_profile"
+    rc.symlink_to(target)
+    guest = LinkedGuest()
+    _write_agentworks_profile(guest.files, ["~/.local/bin"], guest.log, home=str(home), shell="bash")
+    assert target.read_text() == "# .agentworks-profile.sh is managed separately\n"
+    assert str(rc) not in guest.writes()
+    assert len(guest.log.warned) == 1

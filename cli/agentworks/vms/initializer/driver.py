@@ -42,6 +42,7 @@ from .mise import (
     _write_mise_config,
     install_mise,
 )
+from .npm import run_npm_install
 from .packages import (
     _configure_apt_sources,
     _install_apt_packages,
@@ -492,7 +493,7 @@ def _phase_b_setup(
         # consoles), never build-time install machinery.
 
         # Required system packages must succeed before dependent setup runs.
-        _install_system_packages(files, logger)
+        _install_system_packages(files, logger, mise_enabled=vm_template.mise_enabled)
 
         # Non-fatal: apt sources required by selected apt_packages
         _configure_apt_sources(
@@ -592,7 +593,7 @@ def _phase_b_setup(
         # Non-fatal: the profile and rc fragments, written early as the agent's
         # are, so every later login shell (the dotfiles installer, mise, the user
         # install commands) reads them. The profile's entries are declarations:
-        # mise's shims, with the user install commands' own paths taking
+        # enabled mise and npm paths, with user install commands' paths taking
         # precedence over them. A system install command that failed above
         # contributes none; a user install command that fails is dropped after
         # the batch, below.
@@ -603,7 +604,8 @@ def _phase_b_setup(
                     system_install_commands,
                     context=setup_context,
                 )
-                + _mise_shims_path(home)
+                + (_mise_shims_path(home) if vm_template.mise_enabled else [])
+                + (["~/.local/bin"] if admin.npm_enabled and admin.npm_packages else [])
                 + install_command_paths(
                     [name for name in admin.user_install_commands if name not in failed_user],
                     user_install_commands,
@@ -612,11 +614,15 @@ def _phase_b_setup(
             )
 
         _write_agentworks_profile(files, profile_paths([]), logger, home=home, shell=admin_shell)
-        rc_snippets = [MISE_ACTIVATE_LINES] if admin.mise_activate else ["# mise activation disabled"]
+        rc_snippets = (
+            [MISE_ACTIVATE_LINES]
+            if vm_template.mise_enabled and admin.mise_activate
+            else ["# mise activation disabled"]
+        )
         _write_agentworks_rc(files, rc_snippets, logger, home=home, shell=admin_shell)
 
         # Non-fatal: mise config (written before dotfiles so dotfiles can override)
-        if admin.mise_packages:
+        if vm_template.mise_enabled and admin.mise_packages:
             _write_mise_config(files, admin.mise_packages, admin.mise_install_before, home, logger)
 
         # Non-fatal: git safe.directory wildcard (disables ownership checks for the
@@ -663,22 +669,33 @@ def _phase_b_setup(
 
         # Non-fatal: the mise lockfile and install (after git creds and dotfiles;
         # an explicit lockfile overrides the dotfiles').
-        install_mise(
-            files,
-            packages=admin.mise_packages,
-            lockfile=admin.mise_lockfile,
-            allow_unlocked=admin.mise_allow_unlocked,
-            prune=admin.mise_prune_on_reinit,
-            shell=admin_shell,
-            home=home,
-            log=logger,
-        )
+        if vm_template.mise_enabled:
+            install_mise(
+                files,
+                packages=admin.mise_packages,
+                lockfile=admin.mise_lockfile,
+                allow_unlocked=admin.mise_allow_unlocked,
+                prune=admin.mise_prune_on_reinit,
+                shell=admin_shell,
+                home=home,
+                log=logger,
+            )
 
         # A dotfiles installer can replace an rc file, so the fragments' source
         # lines are ensured again before the install commands' login shells.
         _ensure_agentworks_files_sourced(files, logger, home=home, shell=admin_shell)
 
-        # Non-fatal: user install commands for admin user (may depend on mise tools)
+        if admin.npm_enabled and admin.npm_packages:
+            run_npm_install(
+                files.access,
+                admin.npm_packages,
+                admin_shell,
+                home,
+                admin.npm_min_release_age_days,
+                logger,
+            )
+
+        # Non-fatal: user install commands for admin user (may depend on mise and npm tools)
         failed_user = _run_install_commands(
             files,
             admin.user_install_commands,

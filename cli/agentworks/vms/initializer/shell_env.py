@@ -69,15 +69,19 @@ class LinkedRcFile(ExternalError):
         )
 
 
-def ensure_source_line(files: Files, rc: str, marker: str, line: str, log: InitLog) -> None:
-    """Make ``rc`` source a fragment: append ``line`` unless ``marker`` already occurs in it.
+def ensure_source_line(
+    files: Files, rc: str, marker: str, line: str, log: InitLog, *, exact: bool = False, existing_only: bool = False
+) -> None:
+    """Make ``rc`` source a fragment, matching its marker or an exact source line.
 
     The file is read and published with ``Files.update``, keeping its owner,
     mode and attributes; a missing one is created 0644, and a last line with
     no newline gets one first. A link at ``rc`` is never written through:
-    when the file it links to already holds ``marker``, ``log`` says so and
-    nothing is written; otherwise :class:`LinkedRcFile` names the line to add
-    there. Any other file type is the read's own refusal.
+    when its target already holds the requested marker or line, ``log`` says
+    so and nothing is written; otherwise :class:`LinkedRcFile` names the line to add
+    there. Profile callers require an exact source line, so comments mentioning
+    the fragment cannot suppress sourcing; optional Bash login files are only
+    updated when present. Any other file type is the read's own refusal.
     """
     access = files.access
     try:
@@ -86,12 +90,18 @@ def ensure_source_line(files: Files, rc: str, marker: str, line: str, log: InitL
         linked = Command(("test", "-L", rc), deadline=files.deadline)
         if refused.reason is not PathRefusal.UNSUITABLE or status(access, linked) != 0:
             raise
-        if status(access, Command(("grep", "-qsF", "--", marker, rc), deadline=files.deadline)) != 0:
+        match = line if exact else marker
+        flags = "-qsFx" if exact else "-qsF"
+        if status(access, Command(("grep", flags, "--", match, rc), deadline=files.deadline)) != 0:
             raise LinkedRcFile(rc, line) from None
         log.output(f"{rc} is a link whose target already sources {marker}")
         return
-    if observed is not None and marker.encode() in observed:
+    if observed is None and existing_only:
         return
+    if observed is not None:
+        present = line.encode() in observed.splitlines() if exact else marker.encode() in observed
+        if present:
+            return
     current = observed or b""
     if current and not current.endswith(b"\n"):
         current += b"\n"
@@ -107,10 +117,12 @@ def ensure_source_line(files: Files, rc: str, marker: str, line: str, log: InitL
 
 def _ensure_fragment_sourced(files: Files, log: InitLog, *, home: str, shell: str, fragment: str) -> None:
     """Ensure each rc file :func:`source_files` names for ``fragment`` sources it; each failure warns on its own."""
-    line = f". {home}/{fragment}"
-    for rc in source_files(home, shell)[fragment]:
+    profile = fragment == AGENTWORKS_PROFILE
+    line = f'. "$HOME/{fragment}"' if profile else f". {home}/{fragment}"
+    optional = (f"{home}/.bash_profile", f"{home}/.bash_login") if profile else ()
+    for rc in (*source_files(home, shell)[fragment], *optional):
         try:
-            ensure_source_line(files, rc, fragment, line, log)
+            ensure_source_line(files, rc, fragment, line, log, exact=profile, existing_only=rc in optional)
         except STEP_FAILURES as error:
             warn_step(log, f"sourcing {fragment} from {rc} failed", error)
 
@@ -121,11 +133,13 @@ def _ensure_agentworks_files_sourced(files: Files, log: InitLog, *, home: str, s
     The fragment writers ensure their own source lines when they run, but a
     dotfiles install, or any later step that replaces a shell rc file, can
     remove them. Both accounts write their fragments before their dotfiles
-    and mise, run this again before their user install commands, whose login
-    shells read the profile, and end with it. A file that already names a fragment is
-    left alone, so this is a no-op in the common case. ``home`` is the
+    and mise, run this again before npm and their user install commands,
+    whose login shells read the profile, and end with it. Already attached
+    fragments are left alone, so this is a no-op in the common case. ``home`` is the
     account's literal home directory and ``shell`` its login shell, which
-    selects the zsh files (:func:`source_files`).
+    selects the zsh files (:func:`source_files`). Existing ``.bash_profile``
+    and ``.bash_login`` files also receive the profile source line because
+    Bash gives them priority over ``.profile``; absent ones stay absent.
     """
     log.step("Ensure agentworks files sourced")
     for fragment in (AGENTWORKS_PROFILE, AGENTWORKS_RC):
@@ -138,8 +152,16 @@ def profile_fragment(path_additions: list[str], identity_env: Mapping[str, str] 
     A leading ``~`` in an entry becomes ``$HOME``. Each export prepends, so
     of an entry listed twice only the last is kept, which keeps its lookup
     precedence when commands contribute interleaved entries such as A, B, A.
+    An unexported PID guard applies it once through chained startup files,
+    while a child shell still reads its own current profile.
     """
-    lines = ["# Managed by agentworks -- do not edit"]
+    # Startup files can source each other and retain older source statements.
+    # Keep the guard local to this shell so children load their own profile.
+    lines = [
+        "# Managed by agentworks -- do not edit",
+        'if [ "${_AGENTWORKS_PROFILE_PID:-}" = "$$" ]; then return; fi',
+        "_AGENTWORKS_PROFILE_PID=$$",
+    ]
     # Cross-account isolation of a home is enforced by its 0750 mode and its
     # private primary group (the "Admin home permissions" step and agent
     # create): once other accounts cannot search the home, files inside it
