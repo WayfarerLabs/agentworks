@@ -16,12 +16,16 @@ Source/design work proceeds in parallel. No existing effort's locked or owned ar
 
 ## Delivery vehicle and authority
 
-Use a draft design-review PR on `feat/parallel-lifecycle-batches`. The first implementation slice
-will extend that PR into complete multi-name/parallel session lifecycle, prioritizing start/restart
-and including every shared primitive it actually consumes. A second portable stacked PR will deliver
-complete batch agent reinit only if the full implementation exceeds one reviewable diff; it bases on
-the first branch and does not introduce a second design stream. These are independently useful
-command surfaces, not an unused-framework PR followed by its first consumer.
+Draft PR #1001 on `feat/parallel-lifecycle-batches` is the design-review vehicle. Extend it into
+complete multi-name/parallel session lifecycle, including every shared primitive it actually
+consumes and the accepted GCP power-wait correction.
+
+The implementation inventory at `b5311eb03` (2026-11-30) already spans 51 changed files and 5,085
+added lines, including the SDDs, before agent reinit. Use the planned second portable stacked PR for
+complete batch agent reinit so each implementation review has one complete command surface to hold.
+It bases on the first branch and does not introduce a second design stream. These are independently
+useful command surfaces, not an unused-framework PR followed by its first consumer. The final agent
+slice carries closeout for the shared SDD; the session slice leaves that work visibly pending.
 
 The first slice must receive clean material-feedback disposition before work is stacked above it.
 Both slices must preserve the operator's conditional #936 ruling and keep #777 after batching. Every
