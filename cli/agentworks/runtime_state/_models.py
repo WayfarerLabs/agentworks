@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
 type Kind = Literal["vm", "session", "console"]
 type ResourceKey = tuple[Kind, str]
-type SessionOperation = Literal["start", "restart", "stop", "stop-all"]
+type SessionOperation = Literal["start", "restart", "stop"]
 
 
 class Outcome(StrEnum):

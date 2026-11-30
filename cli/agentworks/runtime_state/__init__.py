@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow
+    from agentworks.manifests import ManifestSet
     from agentworks.secrets.policy import TtyInteractionPolicy
 
     from ._models import RuntimeSelection, SessionDeclaration, SessionOperation
@@ -120,6 +121,7 @@ def run_session_batch(
     running_restart_authorized: frozenset[str],
     interaction: TtyInteractionPolicy,
     declarations: Mapping[str, SessionDeclaration] | None = None,
+    manifests: ManifestSet | None = None,
 ) -> None:
     """Run ``operation`` on ``sessions`` as one runtime invocation.
 
@@ -140,4 +142,5 @@ def run_session_batch(
         force=force,
         authorized_running=running_restart_authorized,
         declarations=declarations,
+        manifests=manifests,
     )

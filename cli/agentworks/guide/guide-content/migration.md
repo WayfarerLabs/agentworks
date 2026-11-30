@@ -45,9 +45,12 @@ target.
 **Breaking batch behavior:** session start/restart now gathers all eligible workload secrets before
 changing any selected runtime. One required workload secret failure prevents the entire deferred
 batch instead of leaving earlier sessions restarted. Required VM activation may already have
-happened and is not rolled back. An infrastructure credential failure blocks only dependent families
-unless an eligible workload also requires that credential. Accepted targets survive later failure or
-cancellation.
+happened and is not rolled back. Explicit multi-name and `--all` session lifecycle operations, or
+one name with `--jobs N`, use one batch confirmation and abort before dispatch on any common setup
+failure. After dispatch begins, they attempt each branch despite peer failures. Reconciliation
+retains its independent-family infrastructure failure policy. Accepted targets survive later failure
+or cancellation. See `agw session start --help`, `agw session stop --help`, and
+`agw session restart --help` before updating batch automation.
 
 On WSL2, live stopped-intent guests receive no idle protection during access or management commands
 and may stop mid-command. Use `vm set-desired-state NAME on-demand` or `running` only when both

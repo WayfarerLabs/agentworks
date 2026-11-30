@@ -208,12 +208,20 @@ running and restores the VM connection, then a separate reconcile can restore it
 parent intent blocks running children without clearing their targets. There is no background
 controller.
 
-Batch session start/restart and reconciliation collect eligible workload secrets before any deferred
-runtime changes. A required workload secret failure prevents that complete deferred batch; VM
-activation may already have completed. An infrastructure credential failure blocks only dependent
-families unless an eligible workload also requires that name. Accepted targets survive later
-execution failure or cancellation. Dry run changes no targets or runtimes and does not preview or
-resolve workload secrets, though provider observation may require credentials. Read
+For several sessions, pass space-separated names to `session start`, `session stop`, or
+`session restart`, or use `--all` with the existing filters. Batch selection is shown for one
+confirmation; `--yes` approves it. A positive `--jobs N` bounds concurrent target work, and
+`--jobs 1` runs the batch serially. One name without `--jobs` retains ordinary behavior. Any common
+setup failure aborts before dispatch. After dispatch begins, every selected branch is attempted
+regardless of peer failure, and the final summary reports all outcomes. See the
+[session command reference](command-reference.md#sessions) for modifiers, consent, and recovery.
+
+Reconciliation collects eligible workload secrets before deferred runtime changes. A required
+workload secret failure prevents that complete deferred batch; VM activation may already have
+completed. An infrastructure credential failure blocks only dependent families unless an eligible
+workload also requires that name. Accepted targets survive later execution failure or cancellation.
+Dry run changes no targets or runtimes and does not preview or resolve workload secrets, though
+provider observation may require credentials. Read
 [Desired runtime state and recovery](../docs/guides/desired-runtime-state.md) for adoption, failure
 boundaries, WSL2 access limits, and rollback.
 
@@ -698,7 +706,9 @@ dot-source line the installer appended to `$PROFILE`; user-authored lines around
 untouched.
 
 Completions include dynamic VM, vm-site, workspace, session, secret, and template name lookups.
-`agw secret verify` completes registered secret names at every positional argument.
+`agw secret verify` completes registered secret names at every positional argument. Session start,
+stop, and restart complete session names at every operand, including after batch options. Reinstall
+completions after upgrading so all three shells recognize the current grammar.
 
 ## State
 

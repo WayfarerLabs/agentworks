@@ -249,7 +249,7 @@ def _restart_fixture(
 
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", _marking_resolve_env)
 
-    def teardown(session, **kwargs):
+    def teardown(session, *, db, **kwargs):
         events.append("kill")
         runtime_status[0] = SessionStatus.STOPPED
         db.compare_and_set_session_stopped(SessionRuntimeSnapshot.from_session(session))
@@ -491,7 +491,7 @@ def test_batch_restart_uses_shared_prepared_execution(
 
     session_manager.restart_all_sessions(
         db,
-        SimpleNamespace(session=SimpleNamespace(history_limit=1)),
+        SimpleNamespace(source_path=tmp_path / "config.toml", session=SimpleNamespace(history_limit=1)),
         yes=True,
         interaction=TtyInteractionPolicy.REFUSE,
     )  # type: ignore[arg-type]

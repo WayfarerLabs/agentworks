@@ -48,9 +48,22 @@ connects to a running runtime. Session start and restart resume the harness conv
 possible. For sessions, add `--resume-only` to refuse unless a resume is possible, or `--force-new`
 when a new conversation is required. These options are mutually exclusive. An integration that does
 not implement the requested policy reports that explicitly before an existing runtime is replaced.
-Restart asks before replacing a live running session; `--yes` skips that confirmation. A batch
-restart asks once for all running matches. `--force` remains separate and only permits recovery from
-broken runtime state.
+Ordinary restart asks before replacing a live running session; `--yes` skips that confirmation.
+`--force` remains separate and only permits recovery from broken runtime state.
+
+For an authorized group of sessions, `session start`, `session stop`, and `session restart` accept
+space-separated names, or `--all` with filters. Review the complete selected set before accepting
+the single batch confirmation. `--yes` approves that set without prompting. `--jobs N` sets a
+positive concurrency bound; `--jobs 1` keeps batch consent and reporting while running serially. One
+named session without `--jobs` retains ordinary behavior. These operations change selected runtime
+intent and may change runtimes or activate permitted parents; inspect with `session list` or
+`describe` instead when that scope is not authorized. Use `agw session start --help`,
+`agw session stop --help`, or `agw session restart --help` for current selection and modifier rules.
+
+Any common batch setup failure prevents target dispatch. Once dispatch begins, each selected branch
+is attempted despite peer failures. Read every final outcome before deciding what needs a retry.
+Ctrl-C stops new dispatch, requests cancellation, and drains submitted work; completed effects and
+uncertain runtime evidence remain available for recovery.
 
 ## Record intent and recover
 
@@ -76,8 +89,8 @@ instead of selecting targets or changing runtimes. A stopped parent blocks runni
 retaining their targets. Read results before retrying: accepted intent survives later failure or
 cancellation, and infrastructure activation may remain after workload-secret failure.
 
-Batch start/restart collects eligible workload secrets before any deferred runtime changes. A
-required workload secret failure blocks that complete batch, including deferred VM stops during
+Reconciliation collects eligible workload secrets before any deferred runtime changes. A required
+workload secret failure blocks that complete batch, including deferred VM stops during
 reconciliation. An infrastructure credential failure instead blocks the families that require it; if
 an eligible workload also needs that credential, the shared workload-secret boundary still fails.
 No-op targets contribute no unused workload secrets. Busy families may be waiting on a batch's

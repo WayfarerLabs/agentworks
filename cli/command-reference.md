@@ -20,8 +20,8 @@ shape its admin user. `agent reinit`, `vm reinit`, and named `session start`/`se
 replace an existing instance layer: `agent reinit` and the session commands accept `--spec JSON`,
 and `vm reinit` accepts `--admin-spec JSON`, because those reinit commands can change the bound
 template (`--update-template` and `--admin-template`). Other reinit, repair, start, restart, or copy
-commands do not accept an instance spec, session bulk operations reject `--spec`, and a VM's own
-`--spec` layer cannot change after create.
+commands do not accept an instance spec, multi-name and `--all` session operations reject `--spec`,
+and a VM's own `--spec` layer cannot change after create.
 
 The JSON must be one object written directly on the command line. It cannot be a file path, `null`,
 an array, or multiple JSON values. Duplicate keys, non-finite numbers, unknown fields, and the
@@ -675,16 +675,15 @@ execution or credential failure and later cancellation retain the accepted targe
 start under a stopped parent accepts running but reports blocked with a nonzero exit. Runtime exit,
 attach, status, reinit, and membership changes do not independently change targets.
 
-Reconciliation and batch session start/restart collect the complete eligible workload-secret union
-before any deferred runtime changes, including VM stops and console staging cleanup. A required
-workload secret failure prevents that entire deferred batch. Required VM activation may already have
-happened and is not rolled back. An infrastructure credential failure blocks dependent families
-while independent families continue; if an eligible workload also requires that credential, the
-global workload-secret barrier still fails. Execution and final observation use supplied values
-without later secret prompts. Cancellation stops further work and reports completed effects
-honestly. Results distinguish unchanged, changed, failed, and blocked; selected failed or blocked
-targets produce a nonzero exit. Bounded final observations are not an uptime or useful-work
-guarantee.
+Reconciliation collects the complete eligible workload-secret union before any deferred runtime
+changes, including VM stops and console staging cleanup. A required workload secret failure prevents
+that entire deferred batch. Required VM activation may already have happened and is not rolled back.
+An infrastructure credential failure blocks dependent families while independent families continue;
+if an eligible workload also requires that credential, the global workload-secret barrier still
+fails. Execution and final observation use supplied values without later secret prompts.
+Cancellation stops further work and reports completed effects honestly. Results distinguish
+unchanged, changed, failed, and blocked; selected failed or blocked targets produce a nonzero exit.
+Bounded final observations are not an uptime or useful-work guarantee.
 
 Dry run performs no activation, repair, workload-secret preview/resolution, PID-evidence write,
 staging change, target write, or native lock. Provider observation may need its ordinary
@@ -1256,12 +1255,12 @@ no `--workspace` flag is needed for most commands.
 | `agw session describe <name>`                  | Show session details                               |
 | `agw session list`                             | List configured sessions                           |
 | `agw session attach <name>`                    | Attach to a running session                        |
-| `agw session stop <name>`                      | Stop a running session                             |
-| `agw session start <name>`                     | Start a stopped session                            |
+| `agw session stop [<name>...] [--all]`         | Stop selected sessions                             |
+| `agw session start [<name>...] [--all]`        | Start selected sessions                            |
 | `agw session set-desired-state <name> <state>` | Record running or stopped without runtime work     |
 | `agw session reconcile <name> [--dry-run]`     | Apply the session target without changing siblings |
 | `agw session reconcile --all [--dry-run]`      | Apply each matching session's stored target        |
-| `agw session restart <name>`                   | Replace the session runtime                        |
+| `agw session restart [<name>...] [--all]`      | Replace selected session runtimes                  |
 | `agw session delete <name>`                    | Stop and delete a session                          |
 | `agw session logs <name>`                      | Dump session scrollback buffer                     |
 
@@ -1289,52 +1288,74 @@ existing relationship; unfiltered inventory is the broad recovery view.
 
 Named `session start NAME --spec JSON` and `session restart NAME --spec JSON` replace the complete
 stored instance layer before runtime work. Omit the option to retain the layer, or pass `{}` to
-clear every instance override. This option cannot be combined with `--all`; see
+clear every instance override. This option requires exactly one named session, never `--all`; see
 [Instance specs](#instance-specs) for validation, persistence and field-preservation rules.
 
-`session stop`, `session start`, `session restart`, and `session reconcile` operate on a single
-session when given its name. Use `--all` in place of the name to batch over matching sessions.
-Reconciliation applies the stored target of every match and preserves healthy runtimes. An empty
-selection succeeds without runtime work. A selected session with a missing parent is reported as
-blocked, and independent sessions remain eligible. Ordinary batch start adopts running intent for
-every accepted match, including already-running no-ops; stopped and domain-safe residual runtimes
-can be started without replacing healthy peers. Batch stop adopts accepted absent no-ops too. Known
-read-only policy refusals leave targets unchanged. Start/restart gathers the complete eligible
-workload-secret union before any selected runtime changes. A required workload secret failure
-prevents the whole deferred batch; earlier infrastructure activation may remain. Stop uses
-non-activating parent observation and does not boot an off VM solely for cleanup. The batch form
-accepts `--vm <vm>`, `--workspace <ws>`, `--agent <agent>`, `--harness-integration <integration>`,
-`--console <console>`, and `--admin` to narrow the set; filters compose with AND and require
-`--all`. The name filters accept a single value or a comma-separated list (`--vm vm1,vm2`); commas
-within a filter are OR-ed together, and an unknown name in a filter is an error, not an empty
-result. Harness-integration filtering uses the same effective-template and availability rules as
-`session list`. `--console` selects sessions belonging to any of the given consoles. `--agent`
-matches agent-mode sessions only; `--admin` matches admin-mode sessions only (the two are mutually
-exclusive). Start, stop, and restart accept `--force` to recover broken state after Agentworks
-proves the prior managed tmux server is absent. Agentworks never signals a stored numeric PID.
-Restart asks before replacing a live running session; `--yes` or `-y` skips that confirmation. Batch
-restart asks once for all running matches and does not prompt when every match is non-running. If
-live status cannot be determined, restart refuses instead of assuming the session is safe to
-replace. `--force` does not skip confirmation. Start and restart resume the harness conversation
-when possible. `--resume-only` refuses unless the integration can resume existing state;
-`--force-new` requires a fresh conversation when the operation launches a runtime. The two options
-are mutually exclusive. A running `session start` remains a no-op under the default or resume-only
-policy; a running `session start --force-new` is refused rather than silently replacing the runtime.
-A restart obtains the integration's launch decision before teardown, so an unsupported policy or
-unavailable strict resume leaves the managed tmux runtime and integration-owned state intact. A
-refusal known before acceptance also preserves the target; a failure discovered after acceptance
-retains running intent. Runtime evidence repair is independent of desired state. The built-in
-`shell` integration does not implement `--resume-only` because an arbitrary shell command cannot
-prove that it resumed harness state.
+`session stop`, `session start`, and `session restart` accept one or more space-separated names, or
+`--all` to select matching sessions, never both. Duplicate and unknown names refuse the request.
+Explicit names retain operand order; bulk selection is alphabetical. Multiple names, `--all`, or an
+explicit positive `--jobs N` select batch mode. One name without `--jobs` keeps ordinary
+single-session behavior, even with `--yes`.
 
-Batch stop overlaps teardown for dedicated sessions whose persisted runtime identity is complete,
-with at most eight teardown operations active at once. Incomplete dedicated rows and older
-shared-server rows retain serial teardown after the concurrent work drains. Per-session outcomes
-identify the session and may appear in completion order. If concurrent work is quiet for five
-seconds, Agentworks reports completed, active, and queued counts. Ctrl-C cancels work that has not
-started, then waits for bounded in-flight teardown and reconciles every completed result before
-exiting as interrupted. Successful siblings remain stopped when another session fails; the command
-still ends with an aggregate error for any failed session.
+Every nonempty lifecycle batch shows the fixed selected set and asks for one confirmation before
+setup or dispatch. `--yes` or `-y` approves that set, including for non-interactive commands.
+Ordinary named start and stop do not add a batch prompt; ordinary restart retains running-session
+confirmation. `--jobs N` bounds concurrent target work across the invocation, including work on each
+VM; `--jobs 1` runs the same batch contract serially. The default bound is four. Native lock
+conflicts serialize affected targets while independent targets can overlap. An external lock holder
+blocks that target without canceling peers.
+
+Ordinary batch start adopts running intent for every accepted match, including already-running
+no-ops; stopped and domain-safe residual runtimes can be started without replacing healthy peers.
+Batch stop adopts accepted absent no-ops too. Known read-only policy refusals leave targets
+unchanged. Start/restart gathers the complete eligible workload-secret union once before dispatch,
+delivering only each target's declared subset. Any common setup failure, including selection,
+required-secret resolution, or infrastructure preparation, aborts before target dispatch; earlier
+accepted intent or activation may remain. Stop uses non-activating parent observation and does not
+boot an off VM solely for cleanup. The batch form accepts `--vm <vm>`, `--workspace <ws>`,
+`--agent <agent>`, `--harness-integration <integration>`, `--console <console>`, and `--admin` to
+narrow the set; filters compose with AND and require `--all`. The name filters accept a single value
+or a comma-separated list (`--vm vm1,vm2`); commas within a filter are OR-ed together, and an
+unknown name in a filter is an error, not an empty result. Harness-integration filtering uses the
+same effective-template and availability rules as `session list`. `--console` selects sessions
+belonging to any of the given consoles. `--agent` matches agent-mode sessions only; `--admin`
+matches admin-mode sessions only (the two are mutually exclusive). Pass `--force` only to recover
+broken state after Agentworks proves the prior managed tmux server is absent; Agentworks never
+signals a stored numeric PID. Restart asks before replacing a live running session; `--yes` or `-y`
+skips that confirmation. If live status cannot be determined, restart refuses instead of assuming
+the session is safe to replace. `--force` does not skip confirmation. Start and restart resume the
+harness conversation when possible. `--resume-only` refuses unless the integration can resume
+existing state; `--force-new` requires a fresh conversation when the operation launches a runtime.
+The two options are mutually exclusive. A running `session start` remains a no-op under the default
+or resume-only policy; a running `session start --force-new` is refused rather than silently
+replacing the runtime. A restart obtains the integration's launch decision before teardown, so an
+unsupported policy or unavailable strict resume leaves the managed tmux runtime and
+integration-owned state intact. A refusal known before acceptance also preserves the target; a
+failure discovered after acceptance retains running intent. Runtime evidence repair is independent
+of desired state. The built-in `shell` integration does not implement `--resume-only` because an
+arbitrary shell command cannot prove that it resumed harness state.
+
+After dispatch begins, every selected target is attempted regardless of peer failures. Progress
+identifies its target; the final ordered summary includes one outcome and the actual operation-log
+path, or the reason no log exists, per target. The command succeeds only when every target succeeds.
+Ctrl-C stops new dispatch, requests cancellation of active work, and drains submitted operations
+before releasing their logs, locks, and secret values. Completed effects remain recorded; uncertain
+remote effects retain their normal recovery evidence. Interruption returns the ordinary interrupted
+command status. There is no stop-on-error mode and no automatic rollback.
+
+```console
+agw session start build review --jobs 2 --yes
+agw session restart --all --vm build-vm --jobs 4 --yes
+agw session stop build review --jobs 1 --yes
+```
+
+`session reconcile NAME` applies one session's stored target. `session reconcile --all` applies each
+matching session's stored target using the name and mode filters listed above. Reconciliation
+preserves healthy runtimes and does not adopt new intent. An empty selection succeeds without
+runtime work. In the filtered `--all` form, a missing parent blocks that match while independent
+sessions remain eligible. Use `--dry-run` to preview without changing state or taking native locks.
+Reconcile keeps its separate stored-target workflow; it does not accept lifecycle `--jobs`, `--yes`,
+`--force`, or multiple positional names.
 
 Maintainers: [Session status internals](../docs/guides/session-status.md) documents the persisted
 PID and boot-ID model, read-only live status derivation, lifecycle repair, and the safety boundary

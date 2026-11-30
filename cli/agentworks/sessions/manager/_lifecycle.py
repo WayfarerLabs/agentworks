@@ -69,15 +69,7 @@ def _confirm_running_restart(
             hint="Pass --yes to skip confirmation.",
         )
 
-    if len(names) == 1:
-        confirmed = output.confirm(f"Session '{names[0]}' is running. Restart it?")
-    else:
-        preview = ", ".join(names[:5])
-        if len(names) > 5:
-            preview = f"{preview} (and {len(names) - 5} more)"
-        output.warn(f"{len(names)} running sessions will be restarted: {preview}.")
-        confirmed = output.confirm("Restart these sessions?")
-    if not confirmed:
+    if not output.confirm(f"Session '{names[0]}' is running. Restart it?"):
         raise UserAbort("restart cancelled")
 
 
@@ -88,24 +80,6 @@ def probe_restart_target(db: Database, session: SessionRow) -> None:
     from ._intent import session_request
 
     probe_locks(db.path, session_request(db, session))
-
-
-def _free_restart_targets(db: Database, sessions: Iterable[SessionRow]) -> list[SessionRow]:
-    """The sessions a batch restart's consent asks about: those whose lock set is free.
-
-    The batch probes again and reports a busy one blocked, so the operator
-    is never asked about a session another operation holds.
-    """
-    from agentworks.native_locks import NativeLockBusyError
-
-    free = []
-    for session in sessions:
-        try:
-            probe_restart_target(db, session)
-        except NativeLockBusyError:
-            continue
-        free.append(session)
-    return free
 
 
 def _require_selected_session(db: Database, name: str, session_uuid: str) -> SessionRow:
@@ -143,6 +117,13 @@ def _teardown_legacy_session(
 
     A legacy row is always an admin session (see ``observe_session_runtime``).
     """
+    expected = SessionRuntimeSnapshot.from_session(session)
+    execute_legacy_teardown(session.name, access=access, running_authorized=running_authorized)
+    db.compare_and_set_session_stopped(expected)
+
+
+def execute_legacy_teardown(name: str, *, access: VMAccess, running_authorized: bool) -> None:
+    """Destroy and prove absence of one exact legacy session, without database access."""
     from agentworks.sessions.tmux import (
         ProbeStatus,
         access_run_command,
@@ -153,31 +134,29 @@ def _teardown_legacy_session(
 
     run_runtime = access_run_command(access, deadline=None, elevated=False)
 
-    expected = SessionRuntimeSnapshot.from_session(session)
-    presence = probe_tmux_session(session.name, run_command=run_runtime, socket_path=None)
+    presence = probe_tmux_session(name, run_command=run_runtime, socket_path=None)
     if presence is ProbeStatus.UNKNOWN:
         raise ExternalError(
-            f"could not determine legacy runtime state for session '{session.name}'",
+            f"could not determine legacy runtime state for session '{name}'",
             entity_kind="session",
-            entity_name=session.name,
+            entity_name=name,
         )
     if presence is ProbeStatus.PRESENT:
         if not running_authorized:
             raise StateError(
-                f"session '{session.name}' was not observed running before lifecycle preparation",
+                f"session '{name}' was not observed running before lifecycle preparation",
                 entity_kind="session",
-                entity_name=session.name,
+                entity_name=name,
                 hint="Retry the restart to confirm its current running state.",
             )
-        kill_session(session.name, run_command=run_runtime, socket_path=None)
-        presence = probe_tmux_session_after_teardown(session.name, run_command=run_runtime, socket_path=None)
+        kill_session(name, run_command=run_runtime, socket_path=None)
+        presence = probe_tmux_session_after_teardown(name, run_command=run_runtime, socket_path=None)
     if presence is not ProbeStatus.ABSENT:
         raise ExternalError(
-            f"failed to verify legacy session '{session.name}' stopped",
+            f"failed to verify legacy session '{name}' stopped",
             entity_kind="session",
-            entity_name=session.name,
+            entity_name=name,
         )
-    db.compare_and_set_session_stopped(expected)
 
 
 def _teardown_session(
@@ -250,110 +229,24 @@ def stop_all_sessions(
     console_name: str | list[str] | None = None,
     admin_only: bool = False,
     force: bool = False,
-    interaction: TtyInteractionPolicy,
-) -> None:
-    """Stop running sessions selected by relationship, integration, or mode.
-
-    Each name filter accepts a single name or a list of names; lists
-    OR within a filter, filters AND across the call. ``agent_name``
-    and ``admin_only`` are mutually exclusive; the caller enforces
-    the mutex.
-    """
-    sessions = _mgr.filter_sessions(
-        db,
-        config=config,
-        workspace_name=workspace_name,
-        vm_name=vm_name,
-        agent_name=agent_name,
-        harness_integration_name=harness_integration_name,
-        console_name=console_name,
-        admin_only=admin_only,
-    )
-    if not sessions:
-        output.info("No running sessions to stop.")
-        return
-
-    from agentworks.runtime_state import run_session_batch
-
-    run_session_batch(
-        db,
-        config,
-        sessions,
-        operation="stop-all",
-        force=force,
-        intent=HarnessLaunchIntent.RESUME_OR_NEW,
-        running_restart_authorized=frozenset(),
-        interaction=interaction,
-    )
-
-
-def _launch_all_sessions(
-    db: Database,
-    config: Config,
-    *,
-    vm_name: str | list[str] | None = None,
-    workspace_name: str | list[str] | None = None,
-    agent_name: str | list[str] | None = None,
-    harness_integration_name: str | list[str] | None = None,
-    console_name: str | list[str] | None = None,
-    admin_only: bool = False,
-    replace_running: bool,
-    force: bool = False,
-    force_new: bool = False,
-    resume_only: bool = False,
     yes: bool = False,
+    jobs: int | None = None,
     interaction: TtyInteractionPolicy,
 ) -> None:
-    """Start sessions selected by relationship, integration, or mode.
-
-    Batch start selects stopped sessions plus states required by explicit
-    modifiers; restart considers every match and replaces running runtimes.
-
-    Each name filter accepts a single name or a list of names; lists
-    OR within a filter, filters AND across the call. ``agent_name``
-    and ``admin_only`` are mutually exclusive; the caller enforces
-    the mutex.
-    """
-    intent = _requested_launch_intent(force_new=force_new, resume_only=resume_only)
-    sessions = _mgr.filter_sessions(
+    """Stop filtered inventory through the public batch service."""
+    _mgr.stop_sessions(
         db,
-        config=config,
-        workspace_name=workspace_name,
+        config,
+        all_sessions=True,
         vm_name=vm_name,
+        workspace_name=workspace_name,
         agent_name=agent_name,
         harness_integration_name=harness_integration_name,
         console_name=console_name,
         admin_only=admin_only,
-    )
-    if not sessions:
-        output.info("No matching sessions to start.")
-        return
-
-    authorized_running_names: set[str] = set()
-    consentable = _free_restart_targets(db, sessions) if replace_running else []
-    if consentable:
-        consent_status_map = _mgr.observe_session_statuses(
-            consentable,
-            db=db,
-            config=config,
-            include_legacy=True,
-        )
-        running_names = sorted(
-            session.name for session in consentable if consent_status_map.get(session.name) is SessionStatus.RUNNING
-        )
-        _confirm_running_restart(running_names, yes=yes, interaction=interaction)
-        authorized_running_names.update(running_names)
-
-    from agentworks.runtime_state import run_session_batch
-
-    run_session_batch(
-        db,
-        config,
-        sessions,
-        operation="restart" if replace_running else "start",
         force=force,
-        intent=intent,
-        running_restart_authorized=frozenset(authorized_running_names),
+        yes=yes,
+        jobs=jobs,
         interaction=interaction,
     )
 
@@ -459,14 +352,72 @@ def restart_session(
 def start_all_sessions(
     db: Database,
     config: Config,
-    **kwargs: object,
+    *,
+    vm_name: str | list[str] | None = None,
+    workspace_name: str | list[str] | None = None,
+    agent_name: str | list[str] | None = None,
+    harness_integration_name: str | list[str] | None = None,
+    console_name: str | list[str] | None = None,
+    admin_only: bool = False,
+    force: bool = False,
+    force_new: bool = False,
+    resume_only: bool = False,
+    yes: bool = False,
+    jobs: int | None = None,
+    interaction: TtyInteractionPolicy,
 ) -> None:
-    _launch_all_sessions(db, config, replace_running=False, **kwargs)  # type: ignore[arg-type]
+    """Start filtered inventory through the public batch service."""
+    _mgr.start_sessions(
+        db,
+        config,
+        all_sessions=True,
+        vm_name=vm_name,
+        workspace_name=workspace_name,
+        agent_name=agent_name,
+        harness_integration_name=harness_integration_name,
+        console_name=console_name,
+        admin_only=admin_only,
+        force=force,
+        force_new=force_new,
+        resume_only=resume_only,
+        yes=yes,
+        jobs=jobs,
+        interaction=interaction,
+    )
 
 
 def restart_all_sessions(
     db: Database,
     config: Config,
-    **kwargs: object,
+    *,
+    vm_name: str | list[str] | None = None,
+    workspace_name: str | list[str] | None = None,
+    agent_name: str | list[str] | None = None,
+    harness_integration_name: str | list[str] | None = None,
+    console_name: str | list[str] | None = None,
+    admin_only: bool = False,
+    force: bool = False,
+    force_new: bool = False,
+    resume_only: bool = False,
+    yes: bool = False,
+    jobs: int | None = None,
+    interaction: TtyInteractionPolicy,
 ) -> None:
-    _launch_all_sessions(db, config, replace_running=True, **kwargs)  # type: ignore[arg-type]
+    """Restart filtered inventory through the public batch service."""
+    _mgr.restart_sessions(
+        db,
+        config,
+        all_sessions=True,
+        vm_name=vm_name,
+        workspace_name=workspace_name,
+        agent_name=agent_name,
+        harness_integration_name=harness_integration_name,
+        console_name=console_name,
+        admin_only=admin_only,
+        force=force,
+        force_new=force_new,
+        resume_only=resume_only,
+        yes=yes,
+        jobs=jobs,
+        interaction=interaction,
+    )

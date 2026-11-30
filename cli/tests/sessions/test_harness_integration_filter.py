@@ -50,9 +50,9 @@ def _seed_session(db: Database, *, name: str, workspace: str, template: str) -> 
     ("arguments", "service"),
     [
         (["list", "--harness-integration", "shell,claude-code"], "list_sessions"),
-        (["stop", "--all", "--harness-integration", "shell,claude-code"], "stop_all_sessions"),
-        (["start", "--all", "--harness-integration", "shell,claude-code"], "start_all_sessions"),
-        (["restart", "--all", "--harness-integration", "shell,claude-code"], "restart_all_sessions"),
+        (["stop", "--all", "--harness-integration", "shell,claude-code"], "stop_sessions"),
+        (["start", "--all", "--harness-integration", "shell,claude-code"], "start_sessions"),
+        (["restart", "--all", "--harness-integration", "shell,claude-code"], "restart_sessions"),
     ],
 )
 def test_cli_parses_and_forwards_csv_harness_integration_filter(
@@ -73,6 +73,9 @@ def test_cli_parses_and_forwards_csv_harness_integration_filter(
 
     assert result.exit_code == 0, result.output
     assert captured["harness_integration_name"] == ["shell", "claude-code"]
+    if service != "list_sessions":
+        assert captured["all_sessions"] is True
+        assert not captured["names"]
 
 
 @pytest.mark.parametrize("operation", ["stop", "start", "restart"])
@@ -86,7 +89,9 @@ def test_lifecycle_harness_integration_filter_requires_all(
         nonlocal called
         called = True
 
-    monkeypatch.setattr(session_manager, f"{operation}_session", unexpected)
+    monkeypatch.setattr(session_manager, f"{operation}_sessions", unexpected)
+    monkeypatch.setattr("agentworks.cli.commands.session.get_db", unexpected)
+    monkeypatch.setattr("agentworks.config.load_config", unexpected)
 
     result = CliRunner().invoke(app, ["session", operation, "s1", "--harness-integration", "shell"])
 
@@ -293,7 +298,9 @@ def test_all_excluded_filter_stops_before_batch_runtime_work(
     def unexpected(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("an empty explicit filter must not enter the VM boundary")
 
-    monkeypatch.setattr("agentworks.runtime_state.run_session_batch", unexpected)
+    monkeypatch.setattr("agentworks.runtime_state._session_batch.run_parallel_session_batch", unexpected)
+    monkeypatch.setattr("agentworks.output.confirm", unexpected)
+    before = db.get_session("disabled")
 
     session_manager.stop_all_sessions(
         db,
@@ -301,6 +308,7 @@ def test_all_excluded_filter_stops_before_batch_runtime_work(
         harness_integration_name="claude-code",
         interaction=TtyInteractionPolicy.REFUSE,
     )
+    assert db.get_session("disabled") == before
 
 
 def test_list_filter_builds_one_offline_registry(

@@ -1,20 +1,16 @@
-"""Dedicated session teardown and batch coordination."""
+"""Dedicated session teardown authority, native execution and receipt reconciliation."""
 
 from __future__ import annotations
 
 import shlex
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor
-from concurrent.futures import wait as _wait_for_futures
 from dataclasses import dataclass
 from functools import partial
-from threading import Event
 from time import monotonic, sleep
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as _mgr
-from agentworks import output
 from agentworks.db import PID_STOPPED, SessionRuntimeSnapshot
-from agentworks.errors import BrokenStateError, ConnectivityError, ExternalError, StateError, UserAbort
+from agentworks.errors import BrokenStateError, ConnectivityError, ExternalError, StateError
 from agentworks.sessions.tmux import ProbeStatus, socket_owner_run_command
 
 if TYPE_CHECKING:
@@ -25,10 +21,8 @@ if TYPE_CHECKING:
     from agentworks.sessions.tmux import RunCommand
 
 
-DEDICATED_TEARDOWN_MAX_WORKERS = 8
 DEDICATED_TEARDOWN_TIMEOUT_SECONDS = 10
-"""Each request's deadline in stop-all's concurrent teardowns; a single stop's requests are unbounded."""
-DEDICATED_TEARDOWN_HEARTBEAT_SECONDS = 5
+"""Each request's deadline in lifecycle batches; a single stop's requests are unbounded."""
 DEDICATED_TEARDOWN_EXIT_GRACE_SECONDS = 1
 DEDICATED_TEARDOWN_EXIT_POLL_SECONDS = 0.05
 
@@ -67,25 +61,6 @@ class DedicatedTeardownPlan:
             switch_user=self.switch_user,
             deadline=self.deadline,
         )
-
-
-class _SubmissionGate:
-    """Keep remote mutation behind complete future ownership."""
-
-    def __init__(self) -> None:
-        self._aborted = Event()
-        self._released = Event()
-
-    def release(self) -> None:
-        self._released.set()
-
-    def abort(self) -> None:
-        self._aborted.set()
-        self._released.set()
-
-    def permits_mutation(self) -> bool:
-        self._released.wait()
-        return not self._aborted.is_set()
 
 
 def _validated_pid(session: SessionRow) -> int:
@@ -454,217 +429,3 @@ def reconcile_dedicated_teardown(db: Database, plan: DedicatedTeardownPlan) -> N
             tmux_server_start_ticks=plan.stored_start_ticks,
         )
     )
-
-
-def _execute_gated(
-    gate: _SubmissionGate,
-    plan: DedicatedTeardownPlan,
-) -> None:
-    if not gate.permits_mutation():
-        return None
-    return execute_dedicated_teardown(plan)
-
-
-def _shutdown_after_submission_abort(executor: ThreadPoolExecutor, gate: _SubmissionGate) -> None:
-    """Abort every wrapper and keep later interrupts from masking the first."""
-    while True:
-        try:
-            gate.abort()
-            executor.shutdown(wait=True, cancel_futures=True)
-            return
-        except KeyboardInterrupt:
-            continue
-
-
-def _announce_reconciliation(error: BaseException) -> None:
-    if isinstance(error, KeyboardInterrupt):
-        output.notice("Session stop interrupted; reconciling active teardowns before exit.")
-    else:
-        output.notice("Session stop failed; reconciling active teardowns before exit.")
-
-
-def _enter_reconciliation(
-    futures: Sequence[Future[None]],
-    error: BaseException,
-) -> None:
-    """Enter or report drain mode without letting later interrupts escape."""
-    while True:
-        try:
-            _cancel_queued(futures)
-            _announce_reconciliation(error)
-            return
-        except KeyboardInterrupt as later_interrupt:
-            error = later_interrupt
-        except BaseException:
-            # The primary failure is already recorded. A broken output sink
-            # cannot be allowed to bypass executor draining.
-            return
-
-
-def _release_gate_after_escape(gate: _SubmissionGate) -> None:
-    """Authorize the complete mapped batch despite repeated interrupts."""
-    while True:
-        try:
-            gate.release()
-            return
-        except KeyboardInterrupt:
-            continue
-
-
-def _cancel_queued(futures: Sequence[Future[None]]) -> None:
-    for future in futures:
-        if not future.done():
-            future.cancel()
-
-
-def _heartbeat(
-    futures: Sequence[Future[None]],
-) -> None:
-    completed = sum(future.done() for future in futures)
-    active = sum(future.running() for future in futures)
-    queued = len(futures) - completed - active
-    output.info(f"Session teardown progress: {completed} completed, {active} active, {queued} queued.")
-
-
-def execute_concurrent_dedicated_teardowns(
-    plans: Sequence[DedicatedTeardownPlan],
-    *,
-    db: Database,
-    on_outcome: Callable[[DedicatedTeardownPlan, str | None], None] | None = None,
-) -> list[tuple[str, str]]:
-    """Execute remotely, then persist and notify each outcome on the caller thread.
-
-    The observer receives None after stopped persistence, otherwise a failure reason.
-    Interrupted notifications retry the same receipt and must be idempotent.
-    """
-    if not plans:
-        return []
-    validate_concurrent_dedicated_teardown_plans(plans)
-
-    gate = _SubmissionGate()
-    failures: list[tuple[str, str]] = []
-    pending: set[Future[None]] = set()
-    outcomes: dict[Future[None], str | None] = {}
-    primary_error: BaseException | None = None
-    executor = ThreadPoolExecutor(max_workers=min(DEDICATED_TEARDOWN_MAX_WORKERS, len(plans)))
-    future_plans: dict[Future[None], DedicatedTeardownPlan] = {}
-    future_map_complete = False
-    try:
-        for plan in plans:
-            future = executor.submit(_execute_gated, gate, plan)
-            future_plans[future] = plan
-            pending.add(future)
-        future_map_complete = True
-        gate.release()
-    except BaseException as exc:
-        if not future_map_complete:
-            _shutdown_after_submission_abort(executor, gate)
-            raise
-        primary_error = exc
-        _release_gate_after_escape(gate)
-        _enter_reconciliation(tuple(pending), exc)
-
-    while pending:
-        try:
-            done, _unfinished = _wait_for_futures(
-                pending,
-                timeout=DEDICATED_TEARDOWN_HEARTBEAT_SECONDS,
-                return_when=FIRST_COMPLETED,
-            )
-            if not done:
-                _heartbeat(tuple(future_plans))
-                continue
-
-            for future in done:
-                if future.cancelled():
-                    pending.remove(future)
-                    continue
-                plan = future_plans[future]
-                if future not in outcomes:
-                    # Stored worker exceptions are data; caller interruption leaves
-                    # successful work pending for reconciliation.
-                    worker_error = future.exception()
-                    if worker_error is not None:
-                        if isinstance(worker_error, Exception) and not isinstance(worker_error, UserAbort):
-                            outcomes[future] = str(worker_error)
-                            failures.append((plan.session_name, str(worker_error)))
-                            output.warn(f"Session '{plan.session_name}' failed to stop: {worker_error}")
-                        else:
-                            pending.remove(future)
-                            if primary_error is None:
-                                primary_error = worker_error
-                            output.warn(f"Session '{plan.session_name}' teardown aborted: {worker_error}")
-                            _enter_reconciliation(tuple(pending), worker_error)
-                            continue
-                    else:
-                        try:
-                            reconcile_dedicated_teardown(db, plan)
-                        except (UserAbort, KeyboardInterrupt) as exc:
-                            if primary_error is None:
-                                primary_error = exc
-                            _enter_reconciliation(tuple(pending), exc)
-                            break
-                        except Exception as exc:
-                            outcomes[future] = str(exc)
-                            failures.append((plan.session_name, str(exc)))
-                            output.warn(f"Session '{plan.session_name}' failed to persist stopped state: {exc}")
-                        except BaseException as exc:
-                            if primary_error is None:
-                                primary_error = exc
-                            pending.remove(future)
-                            output.warn(f"Session '{plan.session_name}' teardown completion aborted: {exc}")
-                            _enter_reconciliation(tuple(pending), exc)
-                            continue
-                        else:
-                            outcomes[future] = None
-
-                # Keep the established receipt through notification interruption.
-                # Retrying it must never reclassify a failed CAS or rerun native work.
-                failure_reason = outcomes[future]
-                try:
-                    if on_outcome is not None:
-                        on_outcome(plan, failure_reason)
-                except (UserAbort, KeyboardInterrupt) as exc:
-                    if primary_error is None:
-                        primary_error = exc
-                    _enter_reconciliation(tuple(pending), exc)
-                    break
-                except Exception as exc:
-                    if failure_reason is None:
-                        outcomes[future] = str(exc)
-                        failures.append((plan.session_name, str(exc)))
-                        output.warn(f"Session '{plan.session_name}' failed to record completed teardown: {exc}")
-                        continue
-                    if primary_error is None:
-                        primary_error = exc
-                    pending.remove(future)
-                    output.warn(f"Session '{plan.session_name}' failed to record teardown failure: {exc}")
-                    _enter_reconciliation(tuple(pending), exc)
-                    continue
-                except BaseException as exc:
-                    if primary_error is None:
-                        primary_error = exc
-                    pending.remove(future)
-                    output.warn(f"Session '{plan.session_name}' teardown notification aborted: {exc}")
-                    _enter_reconciliation(tuple(pending), exc)
-                    continue
-                pending.remove(future)
-                if failure_reason is None:
-                    output.info(f"Session '{plan.session_name}' stopped")
-        except BaseException as exc:
-            if primary_error is None:
-                primary_error = exc
-            _enter_reconciliation(tuple(pending), exc)
-
-    while True:
-        try:
-            executor.shutdown(wait=True, cancel_futures=False)
-            break
-        except KeyboardInterrupt as exc:
-            if primary_error is None:
-                primary_error = exc
-            _enter_reconciliation((), exc)
-
-    if primary_error is not None:
-        raise primary_error
-    return failures
