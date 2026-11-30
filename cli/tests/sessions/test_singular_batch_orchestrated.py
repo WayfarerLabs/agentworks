@@ -247,12 +247,28 @@ def test_batch_graph_two_vms_share_one_site_node(
 def test_stop_all_accepts_absent_matches_without_runtime_activation(
     db, make_config, resolve_counter, target, monkeypatch
 ):
-    from agentworks.db import DesiredRuntimeState
+    from agentworks.db import DesiredRuntimeState, SessionRuntimeSnapshot
+    from tests._runtime_probes import runtime_probe_parts, socket_guard
 
     _seed_vm(db, "vm-a", "100.64.0.11")
     _seed_vm(db, "vm-b", "100.64.0.12")
     _seed_session(db, "s-a", "ws-vm-a")
     _seed_session(db, "s-b", "ws-vm-b")
+    before = {name: SessionRuntimeSnapshot.from_session(db.get_session(name)) for name in ("s-a", "s-b")}
+    original_dispatch: Callable[[str], _FakeResult] = target.dispatch
+    observed = []
+
+    def dispatch(command: str) -> _FakeResult:
+        parts = runtime_probe_parts(command)
+        if parts is not None and parts[0] in {"SESSION", "SERVER"}:
+            guarded = socket_guard(command)
+            assert guarded is not None
+            socket, _owner = guarded
+            observed.append((parts[0], socket))
+            return framed_runtime_result(command, _FakeResult(1, stderr=f"no server running on {socket}"))
+        return original_dispatch(command)
+
+    monkeypatch.setattr(target, "dispatch", dispatch)
     monkeypatch.setattr(ProxmoxPlatform, "status", lambda *a: VMStatus.RUNNING)
     monkeypatch.setattr(ProxmoxPlatform, "start", lambda *a: pytest.fail("stop activated VM"))
     monkeypatch.setattr(ProxmoxPlatform, "vm_active", lambda *a, **k: pytest.fail("stop opened active hold"))
@@ -264,6 +280,8 @@ def test_stop_all_accepts_absent_matches_without_runtime_activation(
     session_manager.stop_all_sessions(db, make_config(), yes=True, interaction=TtyInteractionPolicy.REFUSE)
     assert resolve_counter == [["proxmox-token"]]
     assert all(db.get_session(name).desired_runtime_state is DesiredRuntimeState.STOPPED for name in ("s-a", "s-b"))
+    assert set(observed) == {(kind, before[name].socket_path) for name in before for kind in ("SESSION", "SERVER")}
+    assert {name: SessionRuntimeSnapshot.from_session(db.get_session(name)) for name in before} == before
 
 
 def test_stop_all_off_parents_never_start_or_open_holds(db, make_config, resolve_counter, monkeypatch):

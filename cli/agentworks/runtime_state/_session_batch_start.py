@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as sessions
-from agentworks.db import Database, SessionStatus, VMStatus
+from agentworks.db import DatabaseOpenPlan, SchemaState, SessionStatus, VMStatus, inspect_schema, open_database_safely
 from agentworks.errors import StateError, UserAbort
 from agentworks.execution import cancellation
 from agentworks.native_locks import NativeLockBusyError
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from agentworks.capabilities.harness_integration import HarnessLaunchIntent
     from agentworks.config import Config
+    from agentworks.db import Database
     from agentworks.resources import Registry
     from agentworks.vms.nodes import LiveVMNode
 
@@ -72,7 +73,16 @@ def execute_start(
     result = SessionBatchResult(target.name, "failed")
     try:
         with ExitStack() as resources:
-            db = Database(database_path)
+            # The caller retains its database-use lease through dispatch.
+            # Workers join current state only; migration and bootstrap policy
+            # belong to the command's earlier safe-open boundary.
+            inspection = inspect_schema(database_path)
+            if inspection.state is not SchemaState.CURRENT:
+                raise StateError(
+                    "session worker requires an existing current state database",
+                    entity_kind="database",
+                )
+            db = open_database_safely(database_path, DatabaseOpenPlan(inspection), create_backup=False).database
             resources.callback(db.close)
             cancellation.checkpoint()
             registry = load_request_registry(config, live_database=db)

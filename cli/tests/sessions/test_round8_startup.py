@@ -120,7 +120,7 @@ def test_unacknowledged_native_spawn_is_recovered_and_finishes_startup(
                     for row in rows
                 },
             )
-            manager.start_all_sessions(db, config, interaction=TtyInteractionPolicy.REFUSE)
+            manager.start_all_sessions(db, config, yes=True, interaction=TtyInteractionPolicy.REFUSE)
         recovered = db.get_session("s1")
         assert recovered is not None and recovered.pid == original_pid
         assert recovered.tmux_server_start_ticks is not None

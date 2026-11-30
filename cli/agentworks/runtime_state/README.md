@@ -32,10 +32,13 @@ joined on every exit.
 ## Start and restart
 
 `_session_batch_start` opens each worker's own SQLite facade, registry, VM node and harness graph.
-Under its target set it compares session UUID, route, VM identity, accepted intent, desired layers,
-launch inputs, native modes and secret footprint. A worker observes prepared infrastructure but
-never activates a VM. Existing launch, continuation, artifact and harness-persistence primitives do
-the work; restart's internal teardown stays synchronous and adds no nested pool.
+Workers inspect and require an existing current schema, then use the canonical safe-open path; they
+do not initialize or migrate state. The caller retains its database-use lease through dispatch, so
+managed database replacement cannot race worker opens. Under its target set it compares session
+UUID, route, VM identity, accepted intent, desired layers, launch inputs, native modes and secret
+footprint. A worker observes prepared infrastructure but never activates a VM. Existing launch,
+continuation, artifact and harness-persistence primitives do the work; restart's internal teardown
+stays synchronous and adds no nested pool.
 
 Terminal validation and persistence finish while the target set is held. The worker freezes a
 sanitized value-free result before release, including the actual independent operation-log path when
