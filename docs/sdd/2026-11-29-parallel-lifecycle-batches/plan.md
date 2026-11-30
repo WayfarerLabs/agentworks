@@ -288,7 +288,7 @@ evidence identifies the actual artifact.
 
 ## Phase 4: handoff and closeout
 
-- [ ] Revalidate the dependent agent branch after adopting corrected parent `6414364b0` before its
+- [ ] Revalidate the dependent agent branch after adopting corrected parent `8aef6ca77` before its
       final merge-intent handoff. The historical parent report is received; current independent
       acceptance still needs a fresh ready event. Prior agent gates describe their original tested
       head, not this new stack.
