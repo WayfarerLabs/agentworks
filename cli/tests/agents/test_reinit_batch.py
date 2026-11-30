@@ -507,14 +507,19 @@ def test_worker_refuses_noncurrent_schema_without_open_or_migration(db, config, 
     from agentworks.db import SchemaState
 
     inspection = inspect_schema(db.path)
+    opened, attempted = [], []
+
+    def writable_open(*args, **kwargs):
+        opened.append(True)
+        raise StateError("noncurrent schema reached writable open")
+
     monkeypatch.setattr(_reinit_worker, "inspect_schema", lambda *a: replace(inspection, state=SchemaState[state]))
-    monkeypatch.setattr(
-        _reinit_worker, "open_database_safely", lambda *a, **kw: pytest.fail("unsafe worker database open")
-    )
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("schema refusal mutated"))
+    monkeypatch.setattr(_reinit_worker, "open_database_safely", writable_open)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: attempted.append(True))
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
     assert outcomes[0].status == "failed" and outcomes[0].log_path is None
+    assert not opened and not attempted
 
 
 @pytest.mark.windows
