@@ -229,8 +229,22 @@ results.
       interrupted work and per-target result/log reporting.
 - [ ] Ship matching service/API names, CLI help, all shell completions, guide teaching, command
       reference and permanent execution/secret documentation.
-- [ ] Run required exact-head gates, private lanes, package provenance checks and separate
-      installed-CLI/live acceptance before marking the PR ready.
+- [ ] Run required exact-head gates, private lanes, package provenance checks and installed-CLI
+      acceptance before marking the PR ready with its complete signed handoff.
+- [ ] Receive and critically read the normal ready-triggered separate live/Windows report and basic
+      matched timing before final acceptance; preserve actual gaps and apply authorized feedback
+      rounds rather than treating the ready transition as a live pass.
+
+Private implementation checkpoint (2026-11-30): identity, backend and CLI/collateral units are
+integrated. The `ab6463eee` draft push is recoverable WIP, not a handoff; its hosted Windows job
+passed and the remaining full Python jobs are still running. The later private `f16fe4c9f` candidate
+includes selected structural declaration evidence and cleanup diagnostics that preserve held target
+outcomes. The new freshness selection passed 18 cases and the controlled real-release/ facade-close
+fault selection passed six. The preceding combined selection had 144 passes and one new
+readiness-owner assertion failure; that assertion was corrected and passed in the 18-case run. No
+full combined suite, final whole-candidate review or live result is inferred from those focused
+runs. Three final pinned private lanes, exact gates, installed artifact verification and the normal
+independent live handoff remain required. No SDD lock or completed live-acceptance claim is added.
 
 Definition of done: a complete useful agent batch command, no unused scheduler or placeholder worker
 behavior, ordinary single-target compatibility, and honest full-surface validation. Source-parity
