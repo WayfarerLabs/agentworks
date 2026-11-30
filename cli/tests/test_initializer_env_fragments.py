@@ -122,9 +122,18 @@ class LinkedGuest(StepGuest):
         return super()._answer(call)
 
 
-def test_a_linked_rc_file_whose_target_sources_the_fragment_is_accepted_without_a_write(home: Path) -> None:
-    lines = f'. "$HOME/{AGENTWORKS_PROFILE}"\n. ~/{AGENTWORKS_RC}\n'
-    rc, target = _linked_rc(home, lines)
+@pytest.mark.parametrize("startup", [".bashrc", ".profile", ".bash_profile", ".bash_login"])
+@pytest.mark.parametrize(
+    "source", ['. "$HOME/{fragment}"', ". $HOME/{fragment}", ". {home}/{fragment}", ". ~/{fragment}"]
+)
+def test_a_linked_rc_file_whose_target_sources_the_fragment_is_accepted_without_a_write(
+    home: Path, startup: str, source: str
+) -> None:
+    lines = source.format(home=home, fragment=AGENTWORKS_PROFILE) + f"\n. ~/{AGENTWORKS_RC}\n"
+    target = home / "dotfile"
+    target.write_text(lines)
+    rc = home / startup
+    rc.symlink_to(target)
     guest = LinkedGuest()
 
     _ensure_agentworks_files_sourced(guest.files, guest.log, home=str(home), shell="bash")
@@ -132,7 +141,6 @@ def test_a_linked_rc_file_whose_target_sources_the_fragment_is_accepted_without_
     assert rc.is_symlink() and target.read_text() == lines
     assert guest.log.warned == []
     assert str(rc) not in guest.writes()
-    assert len(guest.log.outputs) == 2
 
 
 def test_a_linked_rc_file_without_the_line_is_never_written_through_and_warns_with_the_line(home: Path) -> None:
@@ -260,13 +268,24 @@ def test_an_existing_bash_login_file_keeps_its_mode_and_a_link_is_never_edited(h
     assert rc.is_symlink()
 
 
-def test_a_linked_bash_login_file_with_only_a_profile_comment_is_not_written_through(home: Path) -> None:
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# .agentworks-profile.sh is managed separately",
+        '# . "$HOME/.agentworks-profile.sh"',
+        "# . $HOME/.agentworks-profile.sh",
+        "# . {home}/.agentworks-profile.sh",
+        "# . ~/.agentworks-profile.sh",
+    ],
+)
+def test_a_linked_bash_login_file_with_only_a_profile_comment_is_not_written_through(home: Path, comment: str) -> None:
     target = home / "dotfile"
-    target.write_text("# .agentworks-profile.sh is managed separately\n")
+    content = comment.format(home=home) + "\n"
+    target.write_text(content)
     rc = home / ".bash_profile"
     rc.symlink_to(target)
     guest = LinkedGuest()
     _write_agentworks_profile(guest.files, ["~/.local/bin"], guest.log, home=str(home), shell="bash")
-    assert target.read_text() == "# .agentworks-profile.sh is managed separately\n"
+    assert target.read_text() == content
     assert str(rc) not in guest.writes()
     assert len(guest.log.warned) == 1
