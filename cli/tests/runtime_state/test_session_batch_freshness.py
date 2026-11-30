@@ -5,19 +5,22 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import replace
 from threading import Event, Thread
+from uuid import uuid4
 
 import pytest
 
+from agentworks.db import SessionRuntimeSnapshot
 from agentworks.errors import StateError
 from agentworks.orchestration.batch import dispatch as real_dispatch
 from agentworks.runtime_state import _session_batch as batch
-from agentworks.sessions import manager
+from agentworks.sessions import manager, tmux
 from agentworks.sessions.manager import _teardown
 from agentworks.vms.nodes import LiveVMNode
 from tests.conftest import ManifestDoc, write_manifests
 from tests.orchestrated_fixtures import proxmox_site
 from tests.runtime_state.runtime_support import REFUSE, running_session, seed_session, seed_vm
 from tests.runtime_state.runtime_support import runtime as runtime
+from tests.sessions.test_pid_repair_reconciliation import _observations
 
 
 def _docs(change: str | None = None) -> list[ManifestDoc]:
@@ -216,3 +219,68 @@ def test_spec_candidate_and_common_registry_share_exact_manifests(
         assert launches and launches[0]["old-token"] == "old-value" and "new-token" not in launches[0]
     assert len(loaded) >= 3 and loaded[0] is not None and loaded[0] is loaded[1] is loaded[2]
     assert all("new-token" not in call for call in resolve_counter)
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_stop_preparation_checks_authored_inputs_before_access_or_pid_repair(
+    db, make_config, runtime, monkeypatch, resolve_counter, bulk
+):
+    from agentworks.runtime_state import _session_batch_stop as stopping
+    from agentworks.vms import manager as vms
+
+    seed_vm(db, "box")
+    running_session(db, runtime[1], "work", "box")
+    db.set_session_run_id("work", str(uuid4()))
+    db._conn.execute("UPDATE sessions SET tmux_server_start_ticks=NULL WHERE name='work'")
+    db._conn.commit()
+    before = SessionRuntimeSnapshot.from_session(db.get_session("work"))
+    config = make_config(manifests=_docs()[1:])
+    attempts, repairs, logs, rendered, prepared = [], [], [], [], []
+    _observations(monkeypatch, "recovered", lambda: attempts.append("launch-proof"))
+    original_prepare = stopping.prepare_stops
+    original_access = manager._identity_access
+    original_repair = db.compare_and_set_session_runtime_repair
+    original_log = vms.operation_log
+    original_probe = tmux.capture_tmux_server_fingerprint
+
+    def prepare(*args, **kwargs):
+        prepared.append(True)
+        write_manifests(config.source_path.parent, *_docs("tls"))
+        return original_prepare(*args, **kwargs)
+
+    def access(*args, **kwargs):
+        attempts.append("target-access")
+        return original_access(*args, **kwargs)
+
+    def probe(*args, **kwargs):
+        attempts.append("guest-fingerprint")
+        return original_probe(*args, **kwargs)
+
+    def repair(*args, **kwargs):
+        repairs.append(True)
+        return original_repair(*args, **kwargs)
+
+    def log(*args, **kwargs):
+        logs.append(True)
+        return original_log(*args, **kwargs)
+
+    monkeypatch.setattr(stopping, "prepare_stops", prepare)
+    monkeypatch.setattr(manager, "_identity_access", access)
+    monkeypatch.setattr(tmux, "capture_tmux_server_fingerprint", probe)
+    monkeypatch.setattr(db, "compare_and_set_session_runtime_repair", repair)
+    monkeypatch.setattr(vms, "operation_log", log)
+    monkeypatch.setattr(batch, "render", lambda rows: rendered.extend(rows))
+    with pytest.raises(StateError):
+        manager.stop_sessions(
+            db, config, names=None if bulk else ["work"], all_sessions=bulk, jobs=1, yes=True, interaction=REFUSE
+        )
+    # These unconditional counters are outside the common catch-all boundary:
+    # swallowed test assertions cannot turn an attempted access into a pass.
+    assert prepared == [True] and resolve_counter == [["proxmox-token"]]
+    assert {"io": len(attempts), "repair_writes": len(repairs), "logs": len(logs)} == {
+        "io": 0,
+        "repair_writes": 0,
+        "logs": 0,
+    }
+    assert SessionRuntimeSnapshot.from_session(db.get_session("work")) == before
+    assert rendered and all(result.status != "success" and result.log_path is None for result in rendered)

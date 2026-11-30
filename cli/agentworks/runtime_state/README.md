@@ -26,9 +26,9 @@ evidence is captured separately with host readiness probes disabled: the selecte
 dependencies and each member's inheritance ancestry contribute normalized specifications. Metadata,
 source positions and unrelated valid declarations do not. Workers retain normal runtime host checks,
 compare their own structural evidence, then reload structural evidence under native authority before
-provider/guest work and at terminal validation. Stop compares at caller-owned admission and
-completion. These are freshness checkpoints, not a filesystem transaction or permission to adopt
-changed inputs.
+provider/guest work and at terminal validation. Stop compares before target-dependent access or PID
+repair preparation, and at caller-owned admission and completion. These are freshness checkpoints,
+not a filesystem transaction or permission to adopt changed inputs.
 
 `orchestration.batch.dispatch` orders conflicting expanded native requests and bounds simultaneous
 targets. This is scheduling, not authority: every target takes and rechecks its actual native set.
