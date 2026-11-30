@@ -1,7 +1,7 @@
 # Files config
 
 Status: accepted by the operator on 2026-11-28. R2 to R5 and R8 to R11 follow the operator's rulings
-of 2026-11-25 to 2026-11-28.
+of 2026-11-25 to 2026-11-30.
 
 ## Purpose
 
@@ -64,9 +64,10 @@ and the instance spec merge entries by key, as `env` and agent artifacts do.
 A path that leaves its scope's place is refused when the declaration loads. It is checked again
 where it lands: a workspace or account path must resolve, with links followed, strictly beneath that
 scope's root on the VM, as a harness tool home must beneath its account's home, and a VM path must
-not resolve into a home or a workspace root. A path that fails is refused, naming the path and the
-scope, and nothing is written. Because each scope has its own place, two scopes cannot declare the
-same file.
+not resolve into a home or a workspace root. The check follows symbolic links and recognizes a root
+bind-mounted elsewhere; it does not detect a directory beneath a root bind-mounted elsewhere. A path
+that fails is refused, naming the path and the scope, and nothing is written. Because each scope has
+its own place, two scopes cannot declare the same file.
 
 ### R4. Agentworks changes only what it wrote
 
@@ -304,3 +305,10 @@ declared per agent, or readable by a group the agents share, the operator chose:
 let archives carry them and say so in the ADR, the operator chose:]
 
 > Keep excluding (recommended)
+
+### 2026-11-30
+
+[Asked whether to amend R3 to state that a bind mount of a directory beneath another scope's root is
+not detected (links and whole-root binds are), or to require detection, the operator chose:]
+
+> State the bound (recommended)

@@ -128,8 +128,8 @@ The step:
    component is refused. The same request identifies every other scope's root on the VM (the homes,
    the workspaces root, each workspace and the Agentworks trees) by path and by device and inode,
    and a path at or beneath one, or whose way passes through one, is refused, so neither a nested
-   workspace, a link nor a bind mount puts one file in two scopes. Nothing is written if any path
-   fails.
+   workspace, a link nor a bind mount of a root puts one file in two scopes. A directory beneath a
+   root, bind-mounted elsewhere, is not detected (R3). Nothing is written if any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
