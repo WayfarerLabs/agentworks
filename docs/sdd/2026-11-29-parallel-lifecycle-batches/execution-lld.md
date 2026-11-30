@@ -49,6 +49,13 @@ must succeed before dispatch. A common failure aborts the invocation, not a sele
 Accepted intent or a completed provider activation survives a later setup failure and is reported
 accurately; the batch does not add cross-target rollback.
 
+Classify launch targets whose parent already has stopped desired state before guest observation.
+After consent, accept their child intent and any declaration under the existing brief authority,
+then mark them blocked before gate credential collection or provider preparation. Eligible targets
+continue through common preparation; a blocked target is not a failed shared prerequisite. Retain
+the under-held identity, route and intent checks so consent-time changes do not become permission
+to adopt a newly eligible parent.
+
 The current activation contract sometimes resolves gate credentials before guest preflight. Retain
 the existing no-double-resolution mechanism: register all known provider and workload names, memoize
 early required gate outcomes, and include them in the completed boundary. Any later gate consumes

@@ -148,7 +148,15 @@ def prepare(
             )
             compute_needed_secrets((definitions[target.name].env_target,), registry, allow_transient_auto_declare=True)
     observations = {}
-    observable = [target.session for target in targets if target.blocked is None] if launching else []
+    observable = (
+        [
+            target.session
+            for target in targets
+            if target.blocked is None and target.vm.desired_runtime_state is not DesiredRuntimeState.STOPPED
+        ]
+        if launching
+        else []
+    )
     if observable:
         observations = sessions.observe_session_statuses(observable, db=db, config=config, include_legacy=True)
     for index, target in enumerate(targets):
@@ -176,12 +184,14 @@ def prepare(
                     # A runtime can exit or start while consent is open without
                     # changing its persisted row. Reobserve under this brief set
                     # before accepting either the declaration or its intent.
-                    status = sessions.observe_session_statuses(
-                        [current],
-                        db=db,
-                        config=config,
-                        include_legacy=True,
-                    ).get(target.name, SessionStatus.UNKNOWN)
+                    status = SessionStatus.UNKNOWN
+                    if target.vm.desired_runtime_state is not DesiredRuntimeState.STOPPED:
+                        status = sessions.observe_session_statuses(
+                            [current],
+                            db=db,
+                            config=config,
+                            include_legacy=True,
+                        ).get(target.name, SessionStatus.UNKNOWN)
                     sessions.validate_session_observed_policy(
                         current,
                         status,
@@ -211,6 +221,10 @@ def prepare(
                         intent=intent,
                         running_restart_authorized=target.running_authorized,
                     )
+                    if target.vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
+                        # Keep accepted child intent, but do not prepare a gate
+                        # or contact a parent already known to forbid launch.
+                        targets[index] = replace(target, blocked="parent VM has stopped desired state")
         except NativeLockBusyError as error:
             targets[index] = replace(target, blocked=str(error))
     # Gates retain the existing memo, including failures. After guest
@@ -240,8 +254,6 @@ def prepare(
         if context.observed_status is VMStatus.UNKNOWN:
             raise StateError("provider power observation is unknown", entity_kind="vm", entity_name=name)
         if launching:
-            if target.vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
-                raise StateError("parent VM has stopped desired state", entity_kind="vm", entity_name=name)
             notice = f"VM '{name}': start completed during preparation."
             try:
                 vms.activate_vm_runtime(context)

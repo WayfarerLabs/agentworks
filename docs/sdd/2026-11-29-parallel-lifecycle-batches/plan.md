@@ -212,6 +212,38 @@ or secret environment injection is introduced. Fresh exact-head gates, private r
 artifacts are required for both composed PRs. The superseded agent full-test attempt ended
 deliberately with exit 2 after 3,284 passes and five skips; it is not a full-suite pass.
 
+### Fresh independent report and second fix round
+
+The first corrected ready head `8642699a8` passed all ten hosted CI jobs and the exact local
+selection recorded 16,349 passed, 68 exact-baseline failures, 88 skipped and four existing SDK
+warnings. All three private lanes were clear, 559 package payloads matched, and 39 installed CLI
+cases completed with unchanged logical state. The ready event was 2026-11-30 at 10:50:07 UTC.
+
+The fresh terminal integration report arrived at 12:48:54 UTC. It drove real Linux/remote-Lima,
+Windows-Server/WSL2 and Linux/GCP operations, including cancellation uncertainty with recovery,
+admin/mixed/legacy selections and retained operation-log bodies. Matched single-sample comparisons
+showed candidate default-four stop/start/restart at 11.236/25.823/27.032 seconds against ordinary
+base sequential 34.313/62.640/78.154 seconds. This supports the conservative default but is not a
+statistical performance claim. Windows independent-parent batching remained blocked by a shared
+WSL network failure, and GCP exceptional waits were not live-driven.
+
+One changed-scope defect requires correction: stopped-parent batch launch observes the guest and
+prepares gate/provider access before its known refusal. Authorized round 2/3 starts after the
+terminal report and elapsed hour, returning the PR to draft before source changes. The exact-base
+Windows console/member-loss reproduction strengthens investigation-only #936, not a batching
+root-cause or speculative persistence correction. The unrelated shared WSL network cause remains
+unresolved; neither finding expands this round's implementation scope.
+
+- [x] Critically read the fresh report and preserve its measured coverage, gaps and pre-existing
+      findings; publish the bounded round-2 response before changing the ready head (2026-11-30).
+- [x] Exclude stopped-parent launch targets from guest observation and gate/provider preparation,
+      preserving accepted child intent/declarations, freshness checks and eligible peers. Nine
+      before-fix cases fail on unwanted work; the corrected surrounding selection passes 73 cases,
+      including ten stopped-parent cases (2026-11-30).
+- [ ] Complete three pinned private review lanes, exact-head full gates, installed artifact checks
+      and hosted CI, then publish the whole round with a new ready handoff.
+- [ ] Receive the new independent assessment at the corrected head before final session acceptance.
+
 ## Phase 3: complete batch agent reinit
 
 - [ ] Extract reinit preparation/execution while keeping ordinary single-target behavior and

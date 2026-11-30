@@ -143,6 +143,10 @@ families.
 
 ## Secrets, failure, and cancellation
 
+An explicit session launch batch accepts child intent under a stopped-desired parent but reports
+that target as blocked, without probing its guest or preparing its provider or credentials. Other
+eligible targets can proceed; the blocked target still makes the command exit nonzero.
+
 Explicit lifecycle batches complete selection, confirmation, required-secret collection, and common
 infrastructure preparation before target dispatch. Any failure in that common path aborts dispatch;
 previously accepted intent or completed activation remains available for retry. After dispatch

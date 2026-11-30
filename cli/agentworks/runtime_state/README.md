@@ -11,6 +11,11 @@ all-or-nothing secret union. A common failure prevents dispatch. Accepted intent
 evidence and completed activation are not rolled back. Stop preparation observes an inactive parent
 without starting it, opening guest transport or clearing persisted runtime evidence.
 
+A launch under a parent with stopped desired state still accepts the child intent after consent,
+then records that target as blocked. It performs no guest observation, gate credential collection
+or provider preparation for that parent. Eligible targets continue through common preparation and
+dispatch; the blocked result keeps the invocation unsuccessful.
+
 A known completed VM start has a VM-associated notice before common preparation continues, including
 when later activation, hold or readiness preparation fails. The notice reports the completed start,
 not a guarantee of current power state or a compensating action.
