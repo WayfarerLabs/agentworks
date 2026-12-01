@@ -66,11 +66,10 @@ def realize_workspace(
     workspace stub, insert the DB row, and reconcile grant-all agents
     onto the new workspace's group.
 
-    The template arrives resolved and the VM pre-validated: cheap
-    config- and row-based checks (template resolution, the repo
-    advisories, the VM init-status guard) are the calling
-    orchestrator's pre-gate duty, so their failures never cost a
-    prompt or a VM start; this body is only the mutation.
+    The calling orchestrator resolves the template, reports repo
+    advisories, and checks VM usability before opening the activation
+    gate. After any prompts, it repeats the VM init-status guard under
+    the final lock set before calling this mutation body.
 
     Returns the VS Code workspace stub path, for callers with an
     open-in-VS-Code tail; callers without one ignore it. Core failures raise
