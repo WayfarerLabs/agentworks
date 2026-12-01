@@ -187,15 +187,15 @@ def _rehome_vm(
     Orchestrated (``vms.manager.gated_vm_boundary``, WORKSPACE scope):
     the graph is the live VM alone, the activation gate replaces this
     command's ``keep_active``, and the whole move runs inside the
-    held-active span. The not-found check and the VM-status guard stay
-    pre-boundary. Inside the span and before the lock set, the command
+    held-active span. The not-found check and initial VM-status guard
+    run before the boundary. Inside the span and before the lock set, the command
     only observes: the sessions check persists nothing and leaves a
     session whose PID evidence needs repair undecided, the source / target
     directory checks need SSH, and the confirm renders the stored and new
     paths. The set holds the workspace and both trees exclusive. Under it
-    the workspace row is read again and both directory checks run before
-    repairing PID evidence and rechecking sessions. A session can start or
-    a path can change between the confirmation and the lock.
+    the VM and workspace rows are rechecked, then VM usability and both
+    directories are checked before PID repair and the session recheck.
+    These can change between the confirmation and the lock.
     """
     from agentworks.bootstrap import load_request_registry
     from agentworks.sessions.manager import _needs_repair, ensure_pids_batch
@@ -252,8 +252,9 @@ def _rehome_vm(
 
         # The log closes exactly once, however the move ends.
         with vm_node.locked(request), operation_log(vm.name, "workspace-rehome") as log:
-            require_vm_unchanged(db, vm)
+            current_vm = require_vm_unchanged(db, vm)
             require_unchanged("workspace", ws_name, workspace_fields(ws), workspace_fields(db.get_workspace(ws_name)))
+            _guard_vm_status(current_vm)
             _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name, remove_old=remove_old)
             sessions = ensure_pids_batch(db.list_sessions(workspace_name=ws_name), db=db, config=config)
             _refuse_unstopped_sessions(db, config, ws_name, sessions)

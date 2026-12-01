@@ -7,6 +7,7 @@ completion acknowledgement; launch and reinit acquire inside the worker.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import suppress
 from contextvars import Context
@@ -22,9 +23,18 @@ from agentworks.interrupts import interrupts_deferred
 from agentworks.native_locks import LockMode, operation_label
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from agentworks.native_locks import LockRequest
+
+
+def is_batch_request(names: Sequence[str] | None, *, all_targets: bool, jobs: int | None) -> bool:
+    """Recognize batch request forms without validating or selecting targets."""
+    return (
+        all_targets
+        or jobs is not None
+        or (isinstance(names, Sequence) and not isinstance(names, str) and len(names) > 1)
+    )
 
 
 @dataclass(frozen=True)
@@ -86,13 +96,13 @@ def _run[W, R](
     work: W,
     execute: Callable[[W], R],
     event: Event,
-    label: str,
+    identity: output.Target | None,
     presentation: output.Presentation,
     command: tuple[str, ...],
 ) -> WorkerOutcome[R]:
     def run() -> WorkerOutcome[R]:
         operation_label.set(command)
-        with cancellation.bind(event), output.target(label, presentation=presentation):
+        with cancellation.bind(event), output.target(identity, presentation=presentation):
             cancellation.checkpoint()
             try:
                 return WorkerOutcome(value=execute(work), started=True)
@@ -143,7 +153,7 @@ def dispatch[T, W, R](
     """
     plans = tuple(targets)
     requests = tuple(request(target) for target in plans)
-    labels = tuple(label(target) for target in plans)
+    identities = tuple(output.selected_target(label(target)) for target in plans)
     presentation = output.capture_presentation()
     command = operation_label.get()
     event = cancel if cancel is not None else Event()
@@ -168,7 +178,7 @@ def dispatch[T, W, R](
                     notice_attempted = True
                     # Reporting must not bypass gate denial, receipt
                     # reconciliation or owned-consumer shutdown.
-                    with suppress(BaseException):
+                    with suppress(BaseException), output.target(None):
                         output.notice("Cancellation requested; draining submitted lifecycle work before exit.")
                 return
             except KeyboardInterrupt:
@@ -186,7 +196,7 @@ def dispatch[T, W, R](
     def finish(index: int, outcome: WorkerOutcome[R], *, admitted: bool) -> None:
         if index in outcomes:
             return
-        with output.target(labels[index], presentation=presentation), cancellation.shield():
+        with output.target(identities[index]), cancellation.shield():
             while True:
                 try:
                     if on_complete is not None:
@@ -239,14 +249,14 @@ def dispatch[T, W, R](
                         try:
                             pending.remove(index)
                             with (
-                                output.target(labels[index], presentation=presentation),
+                                output.target(identities[index]),
                                 interrupts_deferred(),
                             ):
                                 work = on_admit(plans[index])
                                 admitted = True
                             phase = "submit"
                             submitted = executor.submit(
-                                _run, gate, work, execute, event, labels[index], presentation, command
+                                _run, gate, work, execute, event, identities[index], presentation, command
                             )
                             active[submitted] = index
                             gate.release()

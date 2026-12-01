@@ -16,22 +16,15 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def preparing(label: str, *, target: str) -> Iterator[None]:
+def preparing(label: str) -> Iterator[None]:
     """Report a slow common phase without giving the reporter authority or values."""
-    output.info(label)
     finished = Event()
     drained = Event()
-    presentation = output.capture_presentation()
-    reporting_errors: list[BaseException] = []
+    phase = output.phase_progress(label)
 
     def heartbeat() -> None:
-        with output.target(target, presentation=presentation):
-            while not finished.wait(5):
-                try:
-                    output.info(f"Still waiting: {label}")
-                except BaseException as error:
-                    reporting_errors.append(error)
-                    return
+        while not finished.wait(5) and phase.tick():
+            pass
 
     def report() -> None:
         try:
@@ -39,14 +32,16 @@ def preparing(label: str, *, target: str) -> Iterator[None]:
         finally:
             drained.set()
 
-    reporter = Thread(target=report, name=f"{target}-preparation-progress")
+    reporter = Thread(target=report, name="batch-preparation-progress")
     try:
+        phase.start()
         with interrupts_deferred():
             reporter.start()
         yield
     finally:
         unwinding = exception()
         interrupted: KeyboardInterrupt | None = None
+        reporting_error: BaseException | None = None
         while True:
             try:
                 finished.set()
@@ -57,11 +52,12 @@ def preparing(label: str, *, target: str) -> Iterator[None]:
                     while not drained.wait(0.1):
                         pass
                     reporter.join()
+                reporting_error = phase.finish()
                 break
             except KeyboardInterrupt as error:
                 interrupted = interrupted or error
         if unwinding is None:
             if interrupted is not None:
                 raise interrupted
-            if reporting_errors:
-                raise reporting_errors[0]
+            if reporting_error is not None:
+                raise reporting_error

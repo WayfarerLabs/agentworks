@@ -78,7 +78,7 @@ def run_parallel_session_batch(
         states: list[stop.StopState] = []
         unexpected_failure: StateError | None = None
         try:
-            with preparing(f"Planning session {operation} for {len(selected)} target(s)", target="session-batch"):
+            with preparing(f"Planning session {operation} for {len(selected)} target(s)"):
                 targets, contexts = prepare(
                     db,
                     config,
@@ -93,7 +93,7 @@ def run_parallel_session_batch(
                     declarations=declarations,
                 )
             if operation in {"stop", "stop-all"}:
-                with preparing("Validating session teardown authority", target="session-batch"):
+                with preparing("Validating session teardown authority"):
                     stop.prepare_stops(
                         db,
                         config,
@@ -176,7 +176,7 @@ def run_parallel_session_batch(
         reporter_diagnostic: str | None = None
         reporter_control: BaseException | None = None
         try:
-            with preparing(f"Executing session {operation}; waiting for owned target work", target="session-batch"):
+            with preparing(f"Executing session {operation}; waiting for owned target work"):
                 if operation in {"stop", "stop-all"}:
                     batch = stop.dispatch_stops(db, tuple(states), jobs=jobs, contexts=contexts)
                 else:
@@ -241,26 +241,31 @@ def run_parallel_session_batch(
                     target, coordinator_error.error, redactions=tuple(projection.values())
                 ).reason
                 diagnostics.append(
-                    f"Session '{target.name}' coordinator {coordinator_error.phase}: {coordinator_reason}"
+                    (
+                        coordinator_error.index,
+                        f"Session '{target.name}' coordinator {coordinator_error.phase}: {coordinator_reason}",
+                    )
                 )
             finally:
                 projection.clear()
-        if reporter_diagnostic is not None:
-            diagnostics.append(reporter_diagnostic)
         results = tuple(restore_advice(db, target, result) for target, result in zip(targets, results, strict=True))
         render(results)
-        for diagnostic in diagnostics:
-            output.warn(diagnostic)
+        for index, diagnostic in diagnostics:
+            with output.target_output(f"session:{targets[index].name}"):
+                output.warn(diagnostic)
+        if reporter_diagnostic is not None:
+            output.warn(reporter_diagnostic)
+        reporting_failed = bool(diagnostics) or reporter_diagnostic is not None
         if batch.interrupted:
             raise KeyboardInterrupt
         if reporter_control is not None:
             if (
                 isinstance(reporter_control, SystemExit)
                 and reporter_control.code in (None, 0)
-                and (diagnostics or any(result.status != "success" or result.cleanup_errors for result in results))
+                and (reporting_failed or any(result.status != "success" or result.cleanup_errors for result in results))
             ):
                 reporter_control = SystemExit(1)
             raise reporter_control
-        if diagnostics:
+        if reporting_failed:
             raise StateError("session batch coordinator did not complete cleanly", entity_kind="session")
         require_success(results)

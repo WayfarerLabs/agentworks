@@ -7,6 +7,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as futures_wait
 from contextlib import ExitStack
+from io import StringIO
 from pathlib import Path
 from threading import Event, get_ident
 
@@ -19,6 +20,7 @@ from agentworks.execution.pump import PipeSession
 from agentworks.native_locks import LockRequest, native_locks, probe_locks, prompt_notice, workspace_entity
 from agentworks.orchestration import batch
 from agentworks.orchestration.batch import WorkerOutcome, dispatch
+from agentworks.orchestration.progress import preparing
 
 pytestmark = pytest.mark.windows
 
@@ -94,6 +96,57 @@ def test_actual_interrupt_after_local_release_does_not_repeat_completion_or_rele
     prompt_notice()
 
 
+def test_actual_interrupt_at_forced_newline_keeps_cancellation_off_the_dot_line_and_preserves_the_receipt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stream, handler = StringIO(), output._DefaultHandler()
+    fragment = handler.phase_fragment
+    attempts = 0
+    completed: list[WorkerOutcome[str]] = []
+    executed: list[str] = []
+
+    def write(text: str) -> None:
+        nonlocal attempts
+        if text == "\n":
+            attempts += 1
+            if attempts == 1:
+                signal.raise_signal(signal.SIGINT)
+        fragment(text)
+
+    def execute(name: str) -> str:
+        executed.append(name)
+        return name
+
+    def complete(name: str, outcome: WorkerOutcome[str]) -> None:
+        completed.append(outcome)
+        output.info("receipt-sentinel")
+
+    monkeypatch.setattr(handler, "phase_fragment", write)
+    monkeypatch.setattr(output, "_handler", handler)
+    monkeypatch.setattr(sys, "stdout", stream)
+    monkeypatch.setattr(sys, "stderr", stream)
+    with output.batch_selection(["session:target"]), preparing("phase-sentinel"):
+        result = dispatch(
+            ("target",),
+            jobs=1,
+            request=request,
+            label=lambda name: f"session:{name}",
+            on_admit=str,
+            execute=execute,
+            on_complete=complete,
+        )
+
+    assert result.interrupted and not result.coordinator_errors
+    assert executed == ["target"] and len(completed) == 2
+    assert completed[0] is completed[1] is result.outcomes[0]
+    assert result.outcomes[0].value == "target"
+    assert attempts == 2
+    phase, control, receipt = stream.getvalue().splitlines()
+    assert phase == "phase-sentinel..."
+    assert control and not control.startswith("[")
+    assert receipt == "[1/1 session:target] receipt-sentinel"
+
+
 def test_secondary_interrupt_during_cancel_publication_cannot_leave_escaped_wrapper_parked(
     monkeypatch: pytest.MonkeyPatch, captured_output
 ) -> None:
@@ -166,11 +219,11 @@ def test_raising_mandatory_notice_sink_cannot_bypass_owned_client_drain(
     handler = output.get_handler()
     emit, wait = handler.emit, futures_wait
 
-    def failing_sink(role, message, level):
+    def failing_sink(role, message, level, *, target=None, batch=False):
         if role is output.Role.NOTICE:
-            notices.append((role, get_ident()))
+            notices.append((role, get_ident(), target, batch))
             raise sink_failure("sink unavailable")
-        emit(role, message, level)
+        emit(role, message, level, target=target, batch=batch)
 
     def interrupt_wait(*args, **kwargs):
         assert ready.wait(10)
@@ -200,7 +253,7 @@ def test_raising_mandatory_notice_sink_cannot_bypass_owned_client_drain(
     monkeypatch.setattr(handler, "emit", failing_sink)
     monkeypatch.setattr(batch, "wait", interrupt_wait)
     monkeypatch.setattr("agentworks.execution.pump._REAP_SECONDS", 10)
-    with output.suppress_presentation():
+    with output.batch_selection(("a", "b")), output.suppress_presentation():
         result = dispatch(
             ("a", "b"),
             jobs=1,
@@ -212,7 +265,7 @@ def test_raising_mandatory_notice_sink_cannot_bypass_owned_client_drain(
         )
 
     assert result.interrupted and not result.coordinator_errors
-    assert notices == [(output.Role.NOTICE, owner)]
+    assert notices == [(output.Role.NOTICE, owner, None, True)]
     assert drained.is_set() and released == ["a"] and len(sessions) == 1
     process = sessions[0]._proc
     assert process is not None and process.returncode is not None

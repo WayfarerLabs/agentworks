@@ -318,9 +318,10 @@ def create_workspace(
         # The body runs on the row the gate admitted, the one compared under the set.
         vm = vm_node.row
         held = stack.enter_context(vm_node.locked(request))
-        require_vm_unchanged(db, vm)
+        current_vm = require_vm_unchanged(db, vm)
         require_layers_unchanged(db, "workspace", ws_name, layers, vm_name=vm.name)
         require_unchanged("workspace", ws_name, None, workspace_fields(db.get_workspace(ws_name)))
+        _guard_vm_status(current_vm)
 
         setup_failures: list[SetupFailure] = []
         vscode_path = realize_workspace(

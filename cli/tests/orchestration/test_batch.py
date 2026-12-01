@@ -151,7 +151,7 @@ def test_external_native_holder_blocks_only_its_branch(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("first_finished", ["a", "b"])
 def test_stop_holds_native_sets_through_ack_and_releases_in_completion_order(
-    tmp_path: Path, first_finished: str
+    tmp_path: Path, first_finished: str, captured_output
 ) -> None:
     database, owner = tmp_path / "db", get_ident()
     plans = (target("a"), target("b"), target("c", workspace=first_finished))
@@ -165,6 +165,7 @@ def test_stop_holds_native_sets_through_ack_and_releases_in_completion_order(
         assert get_ident() == owner
         stack = stacks[plan.name] = ExitStack()
         stack.enter_context(native_locks(database, plan.request))
+        output.info("admit-sentinel")
         return plan
 
     def work(plan: Target) -> str:
@@ -187,6 +188,7 @@ def test_stop_holds_native_sets_through_ack_and_releases_in_completion_order(
         if plan.name == first_finished:
             assert not started_c.is_set()
         acknowledged.append(plan.name)
+        output.info("complete-sentinel")
 
     def release(plan: Target) -> None:
         assert get_ident() == owner and plan.name in acknowledged
@@ -198,15 +200,25 @@ def test_stop_holds_native_sets_through_ack_and_releases_in_completion_order(
                 probe_locks(database, other.request)
             probe_locks(database, target("unrelated").request)
         released.append(plan.name)
+        output.info("release-sentinel")
 
-    result = dispatch(plans, work, on_admit=admit, on_complete=complete, on_release=release)
+    with output.batch_selection([plan.name for plan in plans]):
+        result = dispatch(plans, work, on_admit=admit, on_complete=complete, on_release=release)
     assert not result.interrupted and not result.coordinator_errors
     assert released[0] == first_finished and set(released) == {"a", "b", "c"}
     assert [item.value for item in result.outcomes] == ["a", "b", "c"]
+    identities = {name: output.Target(index, 3, name) for index, name in enumerate(by_name, start=1)}
+    for message, order in (("complete-sentinel", acknowledged), ("release-sentinel", released)):
+        assert [line.target for line in captured_output.emissions if line.message == message] == [
+            identities[name] for name in order
+        ]
+    assert {line.target for line in captured_output.emissions if line.message == "admit-sentinel"} == set(
+        identities.values()
+    )
     prompt_notice()
 
 
-def test_completion_interrupt_retries_same_receipt_and_defers_release(tmp_path: Path) -> None:
+def test_completion_interrupt_retries_same_receipt_and_defers_release(tmp_path: Path, captured_output) -> None:
     database, plan = tmp_path / "db", target("a")
     stack, received = ExitStack(), []
     remote_calls = 0
@@ -229,10 +241,13 @@ def test_completion_interrupt_retries_same_receipt_and_defers_release(tmp_path: 
         assert received[0] is outcome
         cancellation.checkpoint()  # Receipt reconciliation is shielded.
 
-    result = dispatch((plan,), work, on_admit=admit, on_complete=complete, on_release=lambda plan: stack.close())
+    with output.batch_selection(["a"]):
+        result = dispatch((plan,), work, on_admit=admit, on_complete=complete, on_release=lambda plan: stack.close())
     assert result.interrupted and not result.coordinator_errors
     assert remote_calls == 1 and len(received) == 2
     assert result.outcomes[0].value == "a"
+    [notice] = [line for line in captured_output.emissions if line.role is output.Role.NOTICE]
+    assert notice.target is None and notice.batch
     probe_locks(database, plan.request)
     prompt_notice()
 
@@ -409,6 +424,7 @@ def test_fresh_worker_context_has_only_explicit_presentation(tmp_path: Path, cap
             native_locks(tmp_path / "db", target("coordinator").request),
             output.section(),
             output.suppress_presentation(),
+            output.batch_selection(["a"]),
         ):
             result = dispatch((target("a"),), work)
     finally:
@@ -416,8 +432,6 @@ def test_fresh_worker_context_has_only_explicit_presentation(tmp_path: Path, cap
         operation_label.reset(command_token)
     assert result.outcomes[0].value == "a"
     assert not captured_output.info
-    assert captured_output.lines == [
-        (output.Role.NOTICE, 1, "[a] line1"),
-        (output.Role.NOTICE, 1, "[a] line2"),
-    ]
+    assert captured_output.lines == [(output.Role.NOTICE, 1, "line1"), (output.Role.NOTICE, 1, "line2")]
+    assert all(line.target == output.Target(1, 1, "a") and line.batch for line in captured_output.emissions)
     assert not output.presentation_suppressed() and not cancellation.requested()

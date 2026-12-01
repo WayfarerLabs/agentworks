@@ -84,7 +84,7 @@ def prepare_stops(
         states.append(state)
         if target.blocked is None:
             try:
-                with native_locks(db.path, target.request):
+                with output.target_output(f"session:{target.name}"), native_locks(db.path, target.request):
                     current = recheck(db, target)
                     recheck_declarations(db, config, target)
                     require_unchanged(
@@ -163,7 +163,8 @@ def prepare_stops(
                         target = replace(target, session=current)
             except NativeLockBusyError as error:
                 target = replace(target, blocked=str(error))
-                resources.close()
+                with output.target_output(f"session:{target.name}"):
+                    resources.close()
         state.work = StopWork(target, remote, redactions, parent_off)
     _teardown.validate_concurrent_dedicated_teardown_plans(
         [state.work.remote for state in states if isinstance(state.work.remote, _teardown.DedicatedTeardownPlan)]
