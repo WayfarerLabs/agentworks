@@ -16,7 +16,7 @@ import pytest
 
 from agentworks.agents import grants as agent_grants
 from agentworks.db import InitStatus
-from agentworks.errors import NotFoundError
+from agentworks.errors import NotFoundError, StateError
 from agentworks.execution.errors import CommandFailed, ExecutionIncomplete
 from agentworks.execution.requests import Command, FromFile, ToFile
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
@@ -129,6 +129,45 @@ def test_copy_cross_vm_runs_two_sequential_boundaries_with_nested_holds(
     assert row is not None and row.vm_name == "box2" and row.template == "copied"
     assert any(UNPACK(request) for request in fake.requests)
     assert "Workspace 'ws1' copied to 'ws2'" in captured_output.info
+
+
+@pytest.mark.parametrize(("destination", "changed_vm"), [("box", "box"), ("box2", "box"), ("box2", "box2")])
+def test_copy_refuses_an_unusable_vm_after_resolving_secrets(
+    db: Database,
+    make_config,  # noqa: ANN001
+    resolve_counter: list[list[str]],
+    monkeypatch: pytest.MonkeyPatch,
+    destination: str,
+    changed_vm: str,
+) -> None:
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    seed(db)
+    if destination == "box2":
+        _second_vm(db)
+    reachable(monkeypatch, True)
+    fake = _wire_copy(monkeypatch, [])
+    boundary_count = 1 if destination == "box" else 2
+    resolve = Resolver.resolve
+
+    def resolve_then_change_status(self: Resolver) -> None:
+        resolve(self)
+        if len(resolve_counter) == boundary_count:
+            with native_locks(db.path, vm_exclusive(changed_vm)):
+                db.update_vm_init_status(changed_vm, InitStatus.IN_PROGRESS)
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_change_status)
+
+    with pytest.raises(StateError) as refusal:
+        _copy(db, config, vm_name=destination)
+
+    assert refusal.type is StateError
+    assert (refusal.value.entity_kind, refusal.value.entity_name) == ("vm", changed_vm)
+    assert db.get_workspace("ws2") is None
+    assert fake.requests == []
 
 
 def test_copy_streams_the_source_tree_into_the_destination_with_nothing_staged(
