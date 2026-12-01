@@ -884,6 +884,22 @@ MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], Non
     # Relative workspace paths, from a relative paths.vm_workspaces. --------
     40: _anchor_relative_workspace_paths,
     41: _add_agent_identity,
+    42: """
+        -- Keep the first stored row and its timestamp for each grant.
+        DELETE FROM agent_workspace_grants
+        WHERE rowid NOT IN (
+            SELECT MIN(rowid) FROM agent_workspace_grants
+            GROUP BY agent_name, workspace_name, grant_type, session_name
+        );
+
+        -- SQLite treats NULLs as distinct in unique indexes.
+        CREATE UNIQUE INDEX idx_agent_workspace_grants_without_session
+            ON agent_workspace_grants (agent_name, workspace_name, grant_type)
+            WHERE session_name IS NULL;
+        CREATE UNIQUE INDEX idx_agent_workspace_grants_with_session
+            ON agent_workspace_grants (agent_name, workspace_name, grant_type, session_name)
+            WHERE session_name IS NOT NULL;
+    """,
 }
 
 LATEST_VERSION = max(MIGRATIONS)
