@@ -1,7 +1,7 @@
 # Files config: high-level architecture
 
 Status: draft. The [FRD](./frd.md) is accepted (2026-11-28). "Today" below describes the code at
-`95065ebf6` (0.20.1).
+`442c17a15` (0.21.0).
 
 ## Today
 
@@ -181,9 +181,9 @@ observed file with the resolved value in memory, so it needs no recorded digest 
 
 Secret files exist only at the VM, admin and agent scopes. The forbidden roots keep every VM and
 account file out of each workspace's tree (within R3's bound), and `vm backup` and `workspace copy`
-archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:206`), so no archive
-reaches a secret file. A VM secret beneath `/etc/skel`, which every new account copies, is refused
-at load.
+archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:218-220`), so no
+archive reaches a secret file. A VM secret beneath `/etc/skel`, which every new account copies, is
+refused at load.
 
 Declaring a secret file is the operator's choice to hold that secret at rest on the VM, for the life
 of its scope. A new ADR amends ADR 0013: its decision stands for `env`, and secret files are an
@@ -226,15 +226,15 @@ unchanged, and the next application writes the new content.
 
 Each files step runs inside its setup's existing lock set, so files add no lock entities (R11):
 
-| Operation                              | Lock set                                        | Covers                |
-| -------------------------------------- | ----------------------------------------------- | --------------------- |
-| `vm create`, `vm reinit`               | the vm, exclusive                               | VM and admin files    |
-| `agent create`, `agent reinit`         | the agent's account, exclusive (and its grants) | the agent's files     |
-| `workspace create`, `workspace repair` | the workspace, exclusive (and its grants)       | the workspace's files |
+| Operation                              | Lock set                                                             | Covers                |
+| -------------------------------------- | -------------------------------------------------------------------- | --------------------- |
+| `vm create`, `vm reinit`               | the vm, exclusive                                                    | VM and admin files    |
+| `agent create`, `agent reinit`         | the agent's account, exclusive (and the workspaces it joins, shared) | the agent's files     |
+| `workspace create`, `workspace repair` | the workspace, exclusive (create also its tree)                      | the workspace's files |
 
 Secrets and sources are resolved before the lock, so no lock is held while a source prompts. After
-acquiring, each setup already re-checks its row, its layers (template bindings and stored overlays)
-and its lock request. Files add:
+acquiring, each setup already re-checks the rows and layers (template bindings and stored overlays)
+it prepared from. Files add:
 
 - **The applied set** is read only under the lock.
 - **The forbidden roots**, every other scope's root except those holding the scope's own, are built

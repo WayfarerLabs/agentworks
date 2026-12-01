@@ -3,7 +3,7 @@
 <!-- cspell:ignore lstat kubeconfig unlogged -->
 
 Status: draft. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). Code citations are
-`file:line` under `cli/agentworks/` at `95065ebf6` (0.20.1) unless a path says otherwise.
+`file:line` under `cli/agentworks/` at `442c17a15` (0.21.0) unless a path says otherwise.
 
 ## 1. Modules
 
@@ -56,15 +56,15 @@ VM, admin or agent scope.
 
 Modes are fixed by scope, with no per-entry field: VM `0644`, VM secret `0600`, admin and agent
 `0600`, workspace `0660` with the workspace group, which is also what the canonical ACL keeps
-(`workspaces/acls.py:31-36`).
+(`workspaces/acls.py:33-37`).
 
 ### Where it attaches, merge and edges
 
 | Model                                             | Field                   | Resolved carrier                                         |
 | ------------------------------------------------- | ----------------------- | -------------------------------------------------------- |
-| `VMTemplate` (`vms/template.py:173`)              | `files: VMFiles`        | `ResolvedVMTemplate.files` (`vms/templates.py:47`)       |
-| `AdminConfig` (`vms/admin.py:178`)                | `files: AccountFiles`   | the model itself                                         |
-| `AgentTemplate` (`agents/template.py:174`)        | `files: AccountFiles`   | `ResolvedAgentTemplate.files` (`agents/templates.py:48`) |
+| `VMTemplate` (`vms/template.py:177`)              | `files: VMFiles`        | `ResolvedVMTemplate.files` (`vms/templates.py:48`)       |
+| `AdminConfig` (`vms/admin.py:193`)                | `files: AccountFiles`   | the model itself                                         |
+| `AgentTemplate` (`agents/template.py:189`)        | `files: AccountFiles`   | `ResolvedAgentTemplate.files` (`agents/templates.py:51`) |
 | `WorkspaceTemplate` (`workspaces/template.py:96`) | `files: WorkspaceFiles` | `ResolvedTemplate.files` (`workspaces/templates.py:37`)  |
 
 Each sits beside `env`, defaulting to empty, with a docstring that is the schema reference and the
@@ -80,14 +80,14 @@ replacement.
 
 `file_references` mirrors `env_references` (`env/entry.py:140-166`). Each `effective_references`
 adds it beside its `env` line, attributing the declaring layer by provenance at `("files", key)`
-(`vms/template.py:50-51`, `vms/admin.py:48-49`, `agents/template.py:50-51`,
+(`vms/template.py:50-51`, `vms/admin.py:49-50`, `agents/template.py:51-52`,
 `workspaces/template.py:44-45`), so a secret file auto-declares its secret as an `env` secret does.
 `source` adds no edge, as artifact sources add none (`artifacts/declarations.py:183-205`).
 
 ### Key rules
 
 At load, through the table's validator: every key is printable, holds no backslash (as
-`preserve_bytes` patterns, `artifacts/declarations.py:50`), no empty, `.` or `..` component and no
+`preserve_bytes` patterns, `artifacts/declarations.py:52`), no empty, `.` or `..` component and no
 trailing `/`. That component rule is `normalize_destination`'s (`sources.py:214-226`), moved into a
 shared predicate both use; `_refuse_managed` (`sources.py:232-238`) becomes a predicate
 `managed_conflict(relative)` with each caller keeping its message.
@@ -108,20 +108,20 @@ plausibly declare:
 
 - `home_layout.SETUP_WRITTEN`: `MANAGED` (`vms/home_layout.py:40`), the profile and rc files that
   receive source lines (`.profile`, `.bashrc`, `.zprofile`, `.zshrc`;
-  `vms/initializer/shell_env.py:57-58`), `.gitconfig` (`git_config.py:19`,
-  `git_credentials/reconcile.py:284`), and the mise config and lockfile
-  (`vms/initializer/mise.py:89`, `:121`). `MANAGED` alone stays the dotfiles destination's rule,
-  since dotfiles may own the mise config.
+  `vms/initializer/shell_env.py:57-58`; and `.bash_profile` and `.bash_login` where they exist,
+  `:140`), `.gitconfig` (`git_config.py:19`, `git_credentials/reconcile.py:284`), and the mise
+  config and lockfile (`vms/initializer/mise.py:89`, `:121`). `MANAGED` alone stays the dotfiles
+  destination's rule, since dotfiles may own the mise config.
 - `vms/system_layout.SETUP_WRITTEN`: the trees `/opt/agentworks`, `/var/lib/agentworks` and
   `/run/agentworks` (`artifacts/publication.py:31`, `execution/detached_program.py:42`,
   `sessions/tmux.py:30`, `:44`), and `/etc/profile.d/agentworks-identity.sh` and `/etc/zsh/zprofile`
-  (`vms/initializer/shell_env.py:282-283`). The two constants move here and `shell_env` imports
+  (`vms/initializer/shell_env.py:359-360`). The two constants move here and `shell_env` imports
   them.
 
 A path a later Agentworks change starts rewriting conflicts with a declared file until it is listed.
 
 A VM `secret` key at or beneath `/etc/skel` is also refused at load: `useradd -m` copies the
-skeleton into every new account (`agents/initializer.py:83`), which would carry a root-only secret
+skeleton into every new account (`agents/initializer.py:84`), which would carry a root-only secret
 out of its scope. Plaintext skeleton files stay allowed.
 
 Every other scope's root on the VM, the workspaces root and existing workspaces included, is known
@@ -135,8 +135,8 @@ prepares, and run then, before any prompt ([section 4](#4-preparation-before-the
   declaration would otherwise adopt the grant and delete it when the declaration is dropped; the
   operator's own sudoers fragments stay allowed;
 - an account key that is, holds or lies inside the effective dotfiles destination is refused,
-  rendered and expanded as setup does (`vms/initializer/driver.py:641-660`,
-  `agents/initializer.py:400-415`, `sources.py:241-255`), since the later dotfiles sync replaces a
+  rendered and expanded as setup does (`vms/initializer/driver.py:647-666`,
+  `agents/initializer.py:402-417`, `sources.py:241-255`), since the later dotfiles sync replaces a
   local destination whole (`sources.py:382-391`).
 
 ## 3. The applied set
@@ -144,7 +144,7 @@ prepares, and run then, before any prompt ([section 4](#4-preparation-before-the
 ### Key and payload
 
 `AppliedStateKey.FILES = "files"` (`db/instance_state.py:37-43`), valid for `vm`, `agent` and
-`workspace` (`db/instance_state.py:61-74`). Payload version 1:
+`workspace` (`db/instance_state.py:64-76`). Payload version 1:
 
 ```json
 {
@@ -200,7 +200,7 @@ is not compared. An absent component is the empty mapping.
 ## 4. Preparation, before the lock
 
 `PreparedFiles` is built per component from the resolved template and its provenance
-(`vms/templates.py:263`, `agents/templates.py:134`, `workspaces/templates.py:129`,
+(`vms/templates.py:264`, `agents/templates.py:137`, `workspaces/templates.py:129`,
 `vms/admin_templates.py:21`). It applies those preparation-time key rules, captures each `source`
 once with `PackageCapture.capture` (`package_sources.py:162-175`; one member, no directory, fetched
 on the workstation as artifact sources are), and registers each secret by name with
@@ -209,22 +209,29 @@ on the workstation as artifact sources are), and registers each secret by name w
 sources verbatim) and `redactions(values)` the file secrets' values.
 
 The redactions join every operation log the step writes into, whether or not native setup inputs
-exist: `vms/manager/lifecycle.py:472-479`, `vms/manager/reinit.py:376-380`,
-`agents/realize.py:125-130` and `agents/manager/lifecycle.py:800-804`. Workspace files hold no
-secret, so workspace create and repair add none.
+exist: `vms/manager/lifecycle.py:472-479`, `vms/manager/reinit.py:375-379`,
+`agents/realize.py:123-128`, and agent reinit's `agents/manager/_reinit_single.py:85-93` and
+`agents/manager/_reinit_worker.py:104` (a batch worker's log, which already redacts every value).
+Workspace files hold no secret, so workspace create and repair add none.
 
 | Command                                      | Prepared beside                                                   |
 | -------------------------------------------- | ----------------------------------------------------------------- |
 | `vm create`                                  | `prepare_vm_setup`, `vms/manager/lifecycle.py:324-328`            |
-| `vm reinit`                                  | `prepare_vm_setup`, `vms/manager/reinit.py:259-263`               |
-| `agent create`                               | `prepare_agent_setup`, `agents/manager/lifecycle.py:175-182`      |
-| `agent reinit`                               | `prepare_agent_setup`, `agents/manager/lifecycle.py:710-717`      |
+| `vm reinit`                                  | `prepare_vm_setup`, `vms/manager/reinit.py:258-262`               |
+| `agent create`                               | `prepare_agent_setup`, `agents/manager/lifecycle.py:170-177`      |
+| `agent reinit`                               | `prepare_setup`, `agents/manager/_reinit.py:203-226`              |
 | `workspace create`                           | `prepare_workspace_setup`, `workspaces/manager/create.py:277-282` |
-| `session create --new-agent/--new-workspace` | `sessions/manager/_create_build.py:349-365`                       |
-| `workspace repair`                           | after the row reads, `workspaces/manager/repair.py:122-137`       |
+| `session create --new-agent/--new-workspace` | `sessions/manager/_create_build.py:348-364`                       |
+| `workspace repair`                           | after the row reads, `workspaces/manager/repair.py:123-138`       |
+
+Agent reinit prepares in `prepare_setup`, which single and batch reinit share, so the agent's files
+plan joins `ReinitSetup` and its secret names join `ReinitSetup.secret_names`
+(`agents/manager/_reinit.py:216`), which both register. A batch worker prepares again under the
+agent's lock and refuses a plan that differs from the one the command resolved
+(`agents/manager/_reinit_worker.py:82-89`); the files plan joins that comparison.
 
 `workspace repair` already resolves its live template under the lock for git identity
-(`workspaces/manager/repair.py:443-450`); it now resolves it with provenance before the gate and
+(`workspaces/manager/repair.py:441-444`); it now resolves it with provenance before the gate and
 captures its sources there. Its files register no secret, so the gate is unchanged. A template that
 no longer resolves skips the files step, with a warning when a record exists, and removes nothing.
 
@@ -232,22 +239,22 @@ no longer resolves skips the files step, with a warning when a record exists, an
 
 Files add no lock entity. Right after each command's existing re-checks:
 
-| Command            | After                                                                |
-| ------------------ | -------------------------------------------------------------------- |
-| `vm create`        | the vm exclusive (`vms/manager/lifecycle.py:387`)                    |
-| `vm reinit`        | `require_unchanged` (`vms/manager/reinit.py:350-355`)                |
-| `agent create`     | `require_request_unchanged` (`agents/manager/lifecycle.py:242-247`)  |
-| `agent reinit`     | `require_request_unchanged` (`agents/manager/lifecycle.py:763-767`)  |
-| `workspace create` | `require_unchanged` (`workspaces/manager/create.py:327-330`)         |
-| `session create`   | `require_layers_unchanged` (`sessions/manager/_create.py:486-495`)   |
-| `workspace repair` | `require_request_unchanged` (`workspaces/manager/repair.py:158-160`) |
+| Command            | After                                                                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `vm create`        | the vm exclusive (`vms/manager/lifecycle.py:387`)                                                                                          |
+| `vm reinit`        | `require_unchanged` (`vms/manager/reinit.py:349-354`)                                                                                      |
+| `agent create`     | `require_layers_unchanged` (`agents/manager/lifecycle.py:239-240`)                                                                         |
+| `agent reinit`     | `validate_setup` (`agents/manager/_reinit.py:229-238`), in a batch worker after its comparisons (`agents/manager/_reinit_worker.py:82-89`) |
+| `workspace create` | `_guard_vm_status` (`workspaces/manager/create.py:321-324`)                                                                                |
+| `session create`   | `require_layers_unchanged` (`sessions/manager/_create.py:477-485`)                                                                         |
+| `workspace repair` | `require_unchanged` (`workspaces/manager/repair.py:159-160`)                                                                               |
 
 the command:
 
 1. reads the component's `files` record, which is read nowhere before the lock;
 2. builds the component's forbidden roots from rows read now: every other scope's root on the VM.
    For the VM that is `/home`, `/root`, the Agentworks trees, `config.paths.vm_workspaces`, every
-   workspace row's `stored_workspace_path` (`workspaces/guest.py:55`) and every account home; for a
+   workspace row's `stored_workspace_path` (`workspaces/guest.py:56`) and every account home; for a
    workspace, every other workspace and every account home; for an account, every workspace and
    every other account home. A root that holds the component's own root is left out, so each path
    belongs to the innermost scope root that holds it: in a workspace nested in another (rehome
@@ -300,21 +307,21 @@ create, which has no row yet, uses `workspace_group(name)`.
 
 | Scope     | Runs at                                                                                                                         | Writer                               | Record                              |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ----------------------------------- |
-| VM        | `_phase_b_setup`, after `_resolve_apt_sources` (`vms/initializer/driver.py:410-415`), before `_preserve_ssh_host_keys` (`:421`) | the admin's `files`, `elevated=True` | direct; the row exists (`:144-145`) |
+| VM        | `_phase_b_setup`, after `_resolve_apt_sources` (`vms/initializer/driver.py:411-416`), before `_preserve_ssh_host_keys` (`:422`) | the admin's `files`, `elevated=True` | direct; the row exists (`:145-146`) |
 | Admin     | right after VM files: the admin home exists after Phase A, and system install commands run as the admin later                   | the admin's `files`                  | direct                              |
-| Agent     | first in Phase 2, after `agent_files` (`agents/initializer.py:310-313`)                                                         | `agent_files`                        | create: buffered; reinit: direct    |
+| Agent     | first in Phase 2, after `agent_files` (`agents/initializer.py:308-311`)                                                         | `agent_files`                        | create: buffered; reinit: direct    |
 | Workspace | after `create_vm_workspace` (`workspaces/realize.py:141`), before native setup (`:143`)                                         | admin `Files` with the group         | buffered                            |
 | Repair    | after step 2, admin in the group (`workspaces/manager/repair.py:202-212`), before ownership (`:214`)                            | as workspace                         | direct                              |
 
-Observation runs as root through the admin's access in every scope (`agents/initializer.py:214` for
-agents). `run_initialization` and `_phase_b_setup` (`vms/initializer/driver.py:151-170`,
-`:376-391`), `create_agent_on_vm` (`agents/initializer.py:160-171`), `realize_agent`
-(`agents/realize.py:59-78`) and `realize_workspace` (`workspaces/realize.py:49-63`) gain the
+Observation runs as root through the admin's access in every scope (`agents/initializer.py:212` for
+agents). `run_initialization` and `_phase_b_setup` (`vms/initializer/driver.py:152-171`,
+`:377-392`), `create_agent_on_vm` (`agents/initializer.py:161-173`), `realize_agent`
+(`agents/realize.py:61-78`) and `realize_workspace` (`workspaces/realize.py:49-63`) gain the
 prepared components. Repair's step follows the admin joining the group, since a non-root writer can
 set only a group it belongs to.
 
 A refusal raises in create and reinit: Phase B marks the VM `failed`
-(`vms/initializer/driver.py:230-234`), creates roll back their place, and reinit stops with its
+(`vms/initializer/driver.py:231-235`), creates roll back their place, and reinit stops with its
 confirmed prefix recorded. In `workspace repair` any files-step failure, a refusal or a request that
 fails (connectivity, a write conflict), is reported, the remaining recovery steps (ownership, mode,
 ACL, traversal, membership) still run, and repair then exits non-zero by raising it.
@@ -360,9 +367,9 @@ filled by `apply_vm_setup`, `apply_agent_setup` and `apply_workspace_setup`
 (`harness_setup/lifecycle.py:207`, `:267`, `:317`).
 
 - `publish_config` (`artifacts/config_files.py:13-35`), through which settings and MCP documents are
-  written (`plugins/_harness_native/native.py:144`, `artifacts/native/mcp.py:308`), refuses a
-  reserved path, so the integration's setup fails with a reason naming the declared file and joins
-  the operation's setup failures.
+  written (`plugins/_harness_native/native.py:144`, `plugins/antigravity/setup.py:67`,
+  `artifacts/native/mcp.py:336`), refuses a reserved path, so the integration's setup fails with a
+  reason naming the declared file and joins the operation's setup failures.
 - `publish_artifacts` (`artifacts/publication.py:129-274`) never adopts or publishes a reserved path
   (`:266-270`).
 
@@ -418,10 +425,10 @@ An existing owner (VM after Phase A, `vm reinit`, `agent reinit`, `workspace rep
 checkpoint with `replace_applied_slices` (`db/instance_state.py:533-577`). A fresh agent or
 workspace has no row, so its checkpoints stay in memory, as native setup's do with `buffered=True`
 (`harness_setup/dispatch.py:188-190`), and the caller writes the last one in the transaction that
-inserts the row (`agents/realize.py:176-194`, `workspaces/realize.py:162-176`). A failed create
-removes the place with its files (`agents/realize.py:106-115`, `workspaces/realize.py:97-128`); if
+inserts the row (`agents/realize.py:177-196`, `workspaces/realize.py:167-191`). A failed create
+removes the place with its files (`agents/realize.py:105-114`, `workspaces/realize.py:95-126`); if
 that rollback fails no row exists, and a retried create refuses the leftover home
-(`agents/initializer.py:66-83`) or occupied path.
+(`agents/initializer.py:67-84`) or occupied path.
 
 Reused from publication: a checkpoint after each change (`artifacts/publication.py:203`, `:218`,
 `:268-273`), adopting a matching unowned file, conditional `write_if`/`remove_if` against the
@@ -470,7 +477,7 @@ warns through `applied_set.warn_pending`:
 | `_resolve_session_env_scopes`, `_session_secret_target_pre_create` (`sessions/manager/_env.py:132`, `:223`) | vm, workspace, agent or admin | `session create`, `start`, `restart`                                              |
 | `_resolve_pane_env`, `_resolve_admin_env` (`sessions/multi_console/secrets_env.py:256`, `:345`)             | vm, workspace, agent or admin | `console create`, `start`, `restart`, `attach`, `add-sessions`, `restore-session` |
 
-`output.py`'s per-request dedupe (`output.py:724-757`) generalizes: `_warned_deprecations` becomes
+`output.py`'s per-request dedupe (`output.py:920-953`) generalizes: `_warned_deprecations` becomes
 `_warned_keys`, `reset_deprecation_warning_scope` becomes `reset_warning_scope` (called at
 `bootstrap.py:58`), and `warn_once(message, *, key)` joins `deprecation`, which keeps its
 suppression check. The key is `pending:<kind>:<owner kind>:<owner name>:<component>`. A scope the
@@ -498,7 +505,7 @@ Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support
 | R11         | every command's lock request is unchanged by files; `workspace repair` re-checks its stored layers under its lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Repair pins: a refusal before the gate (missing workspace or VM) makes zero resolves and zero
-prompts, as repair promises today (`workspaces/manager/repair.py:105-108`), and captures no source.
+prompts, as repair promises today (`workspaces/manager/repair.py:107-108`), and captures no source.
 A files refusal in repair still runs the later steps and exits non-zero.
 
 Windows: the key rules are string-only and run in the Windows job, a backslash key included; a
@@ -514,13 +521,13 @@ its bytes, CRLF included, kept. `observe`'s local tests skip on Windows, as the 
   from then on. It qualifies ADR 0013's Status sentence "the decision itself remains CLI-side
   injection with no VM-side secret storage" (`docs/adrs/0013-cli-side-secret-injection.md:7-9`) as
   holding for `env`, and adds an Amended line there, as the earlier amendment did (`:11-17`).
-- `cli/agentworks/sample-config.toml:159-164`: "never persists secret values to disk" holds for
+- `cli/agentworks/sample-config.toml:160-165`: "never persists secret values to disk" holds for
   `env`, with a pointer to secret files.
 - `docs/guides/idempotency.md`: a files row in the VM reinit, agent reinit and workspace repair step
-  tables (`:48-182`, `:256-272`), and the repair section's "not full template convergence" and
-  "never ... deletes workspace contents" (`:258-260`) qualified, since repair now applies files and
+  tables (`:49-202`, `:276-292`), and the repair section's "not full template convergence" and
+  "never ... deletes workspace contents" (`:278-280`) qualified, since repair now applies files and
   removes undeclared ones.
-- `cli/README.md:295-360`: a `files` subsection beside `env`.
+- `cli/README.md:330`: a `files` subsection beside its environment variables and secrets section.
 - `cli/agentworks/guide/guide-content/templating.md`, where `env` is taught: `files`, noting that
   `text` is literal and takes no `${agw:...}` references, that modes are fixed by scope, that a
   workspace takes no `secret` entry, and that a matching file already at a declared path is adopted
