@@ -160,10 +160,13 @@ the scope's paths as reserved: writing a native settings or MCP document over on
 integration's setup, and artifact publication never adopts or publishes one. Publication also drops
 a reserved path from its own previous record and leaves the file alone, so an artifact moved to a
 `files` entry is never retired from under it; the files step never edits the artifact record. The
-accepted cost: where no harness setup follows, as in `workspace repair`, artifact inspection may
-still list the path until the scope's next harness setup. A collision is caught on the first create;
-in the other order, the files step meets an existing unrecorded file and refuses it unless it
-already holds the declared content (R4). Plugin contents the native CLIs place inside a tool home
+accepted cost: where no harness setup follows, artifact inspection may still list the path until the
+scope's next harness setup. A workspace's harness setup runs only at create
+(`workspaces/realize.py:147`), so after `workspace repair` that entry stays for the workspace's
+life, as any later change to its artifacts does; a session launch then sees the path as an ancestor
+artifact, which refuses only a session artifact at the same path. A collision is caught on the first
+create; in the other order, the files step meets an existing unrecorded file and refuses it unless
+it already holds the declared content (R4). Plugin contents the native CLIs place inside a tool home
 are not guarded.
 
 `workspace repair` today resolves its live template under its lock for git identity. It now resolves

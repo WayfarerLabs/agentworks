@@ -367,7 +367,10 @@ A path can already belong to the scope's artifact record, as when the operator m
 a `files` entry. The files step takes it by the table below, as any other path, and never edits the
 artifact record; publication drops the path from that record the next time harness setup runs. The
 accepted cost: after a `workspace repair`, which runs no harness setup, artifact inspection may
-still list the path until the scope's next harness setup.
+still list the path. A workspace's harness setup runs only at create (`workspaces/realize.py:147`),
+so the entry stays for the workspace's life, as any later change to its artifacts does. Session
+launch reads it as an ancestor artifact (`artifacts/routing.py:442-445`), which refuses only a
+session artifact at the same path (`artifacts/session.py:145-147`).
 
 Since files run before harness setup in every operation, this catches a collision on the first
 create. In the other order, harness setup having written the path in an earlier operation, the files
