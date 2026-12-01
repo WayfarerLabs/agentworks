@@ -1,7 +1,7 @@
 # Native lock hierarchy
 
 Status: accepted by the operator on 2026-11-23; R2's wording amended on the operator's suggestion on
-2026-11-25.
+2026-11-25; R5 amended by the operator's ruling on 2026-11-29.
 
 ## Purpose
 
@@ -59,13 +59,16 @@ A command that only reads, connects or forwards (`vm shell`, `vm exec`, `agent s
 operation that would break it (stop, delete, rekey, recover, reinit), never by a change below the VM
 level. Starting a stopped VM before access still works as today.
 
-### R5. No new races
+### R5. No major collisions
 
-Finer locking keeps every guarantee the single lock gives today. Operations that edit state shared
-across entities (the VM's account and group files, an agent's membership in a workspace's group,
-VM-wide files written during session launch, a console's membership) stay correct when they run
-concurrently. Mutations that today take no lock (workspace grants, repair, copy, host-key import)
-take the lock for what they change.
+Finer locking prevents the major collisions the single lock prevented: two operations never change
+the same entity at once, and no operation removes what another is using. Operations that edit state
+shared across entities (the VM's account and group files, VM-wide files written during session
+launch, a console's membership) stay correct when they run concurrently. Two kinds of race are
+accepted: one whose only outcome is a mismatch between grants and group membership that
+`workspace repair` or a re-run of the same command fixes, and one that needs a symbolic link to
+alias two workspace paths. Mutations that today take no lock (workspace grants, repair, copy,
+host-key import) take the lock for what they change.
 
 ### R6. No lock held across a prompt
 
@@ -151,3 +154,26 @@ operator chose "Refuse shared tool homes" and wrote:]
 > symptom of this not being true.
 >
 > As always the answer is to simplify I think.
+
+### 2026-11-29
+
+[After a proportionality review found the core of the design right-sized and the layers on it built
+past "the major collisions", mainly because of R5 and R6, the lead asked how to act on it, and
+offered filing a simplification issue for after the macOS and Windows integration test and then
+locking, simplifying now before locking, or recording the verdict and locking. The operator chose:]
+
+> Simplify now, before locking
+
+[Asked whether to amend R5 to the proposed wording, which accepts races whose only outcome is a
+mismatch between grants and group membership that `workspace repair` or a re-run of the same command
+fixes, and races that need a symbolic link to alias two workspace paths, the operator chose:]
+
+> Accept the wording (recommended)
+
+[R5 now carries that wording, replacing "Finer locking keeps every guarantee the single lock gives
+today" and its list, which named an agent's membership in a workspace's group.]
+
+[Asked whether to retitle R5 from "No new races" to "No major collisions" to match its amended text,
+the operator chose:]
+
+> Retitle it (recommended)

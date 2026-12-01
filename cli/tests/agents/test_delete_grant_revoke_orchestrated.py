@@ -26,6 +26,7 @@ from agentworks.capabilities.base import RunContext
 from agentworks.db import SessionMode, VMStatus
 from agentworks.errors import (
     NotFoundError,
+    StateConflictError,
     StateError,
     UserAbort,
     ValidationError,
@@ -69,6 +70,62 @@ def _seed(db: Database) -> None:
     db.update_vm_tailscale("box", "100.64.0.9")
     seed_vm_trust("box")
     db.insert_agent("a1", "box", "agt-a1", template="default")
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("operation", ["delete", "grant", "revoke"])
+def test_prepared_agent_operation_refuses_same_name_same_account_recreation(
+    db: Database,
+    make_config,
+    target,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    from contextlib import closing
+
+    from agentworks.db import Database
+    from agentworks.secrets.resolver import Resolver
+
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="work")
+    if operation == "revoke":
+        db.insert_agent_grant("a1", "work", "explicit")
+    original = db.get_agent("a1")
+    assert original is not None
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+    replacements = []
+
+    def replace_after_resolution(resolver):
+        resolve(resolver)
+        with closing(Database(db.path)) as other:
+            other.delete_agent("a1")
+            current = other.insert_agent("a1", "box", "agt-a1", template="default")
+            assert current.agent_uuid != original.agent_uuid
+            replacements.append(current)
+
+    monkeypatch.setattr(Resolver, "resolve", replace_after_resolution)
+    with pytest.raises(StateConflictError):
+        if operation == "delete":
+            agent_manager.delete_agent(db, make_config(), name="a1", yes=True, interaction=TtyInteractionPolicy.REFUSE)
+        elif operation == "grant":
+            agent_grants.grant_workspaces(
+                db,
+                make_config(),
+                agent_name="a1",
+                workspace_names=["work"],
+                interaction=TtyInteractionPolicy.REFUSE,
+            )
+        else:
+            agent_grants.revoke_workspaces(
+                db,
+                make_config(),
+                agent_name="a1",
+                workspace_names=["work"],
+                interaction=TtyInteractionPolicy.REFUSE,
+            )
+    assert len(replacements) == 1 and db.get_agent("a1") == replacements[0]
+    assert target.commands == []
 
 
 def _seed_workspace(db: Database, *, vm_name: str, name: str) -> None:
@@ -819,6 +876,41 @@ def test_revoke_all_warns_about_remaining_implicit_access(
     assert "agent still has implicit access via sessions to: ws1" in captured_output.warnings
 
 
+def test_revoke_all_leaves_no_grant_from_a_workspace_create_beside_it(
+    db: Database,
+    make_config,  # noqa: ANN001
+    target: _FakeAdminGuest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A workspace created while the revoke runs is granted by its own grant-all
+    pass. Revoke clears the flag before it lists the agent's grants, so that
+    pass either sees the flag cleared or wrote a row the list then holds; here
+    it runs just after the list, and grants nothing."""
+    config = make_config()
+    _seed(db)
+    _seed_workspace(db, vm_name="box", name="ws1")
+    db.update_agent_grant_all("a1", True)
+    db.insert_agent_grant("a1", "ws1", "explicit")
+    _reachable(monkeypatch, True)
+    listed = db.list_granted_workspaces
+
+    def list_then_create(agent_name: str) -> list[str]:
+        granted = listed(agent_name)
+        _seed_workspace(db, vm_name="box", name="late")
+        vm = db.get_vm("box")
+        assert vm is not None
+        agent_grants.materialize_grant_all_agents(db, config, vm, "late")
+        return granted
+
+    monkeypatch.setattr(db, "list_granted_workspaces", list_then_create)
+    agent_grants.revoke_workspaces(
+        db, config, agent_name="a1", workspace_names=[], revoke_all=True, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    assert db.list_agent_grants("a1") == []
+    assert not any("usermod -aG ws-late" in c for c in target.commands)
+
+
 def test_delete_asks_and_resolves_with_nothing_locked_then_refuses_a_session_added_since(
     db: Database,
     make_config,  # noqa: ANN001
@@ -919,14 +1011,13 @@ def test_revoke_all_refuses_a_workspace_created_between_its_probe_and_its_lock(
     assert not any(c.startswith("usermod") for c in target.commands)
 
 
-def test_delete_refuses_a_grant_added_between_its_probe_and_its_lock(
+def test_delete_removes_a_membership_granted_between_its_probe_and_its_lock(
     db: Database,
     make_config,  # noqa: ANN001
     target: _FakeAdminGuest,
     synced: list[object],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from agentworks.errors import StateConflictError
     from tests.conftest import change_after_probe
 
     config = make_config()
@@ -935,12 +1026,11 @@ def test_delete_refuses_a_grant_added_between_its_probe_and_its_lock(
     _reachable(monkeypatch, True)
     ran = change_after_probe(monkeypatch, lambda: db.insert_agent_grant("a1", "ws1", "explicit"))
 
-    with pytest.raises(StateConflictError):
-        agent_manager.delete_agent(db, config, name="a1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+    agent_manager.delete_agent(db, config, name="a1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
 
     assert ran
-    assert db.get_agent("a1") is not None
-    assert not any("userdel" in c for c in target.commands)
+    assert db.get_agent("a1") is None
+    assert any("usermod -r -G ws-ws1 agt-a1" in c for c in target.commands)
 
 
 def test_delete_tears_down_the_session_rows_as_they_are_under_its_lock(

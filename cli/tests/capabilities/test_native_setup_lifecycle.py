@@ -245,7 +245,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         else:
             realize_workspace(
                 db,
-                MagicMock(),
+                MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces")),
                 registry,
                 setup_failures=failures,
                 name=name,
@@ -340,6 +340,9 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
     from agentworks.harness_setup.lifecycle import apply_agent_setup
     from agentworks.plugins import Plugin, seated_plugin
     from agentworks.schema import AgwModel, SecretRef
+    from agentworks.secrets.base import SecretDecl
+    from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.secrets.resolver import Resolver
     from tests.plugins._fixtures import ConformingHarnessIntegration
 
     class Config(AgwModel):
@@ -370,6 +373,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
         registry = registry_with_shell()
         origin = Origin.built_in(source="fixture")
         registry.add("harness-integration", Harness.name, HarnessIntegrationEntry(Harness.name, origin), origin)
+        registry.add("secret", "env-secret", SecretDecl(name="env-secret", description="Setup environment"), origin)
         registry.finalize()
         inputs = SetupInputs(
             "agent",
@@ -378,17 +382,14 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
             {Harness.name: CapabilityConfig.model_validate({"token": "config-secret"})},
             SecretTarget(vm={}, agent=_env(ENV_TOKEN={"secret": "env-secret"})),
         )
-        resolver = Mock()
-        inputs.register(resolver, registry)
-        from agentworks.secrets.orchestration import compute_needed_secrets
-
-        resolver.register_targets.assert_called_once()
-        registered_targets = resolver.register_targets.call_args.args[0]
-        assert [
-            decl.name
-            for decl in compute_needed_secrets(registered_targets, registry, allow_transient_auto_declare=True)
-        ] == ["env-secret"]
-        resolver.register_name.assert_called_once_with("config-secret")
+        resolver = Resolver(MagicMock(), registry, interaction=TtyInteractionPolicy.REFUSE)
+        try:
+            inputs.register(resolver, registry)
+            assert tuple(resolver._decls) == ("env-secret", "config-secret")
+            assert resolver._decls["env-secret"] is registry.lookup("secret", "env-secret")
+            assert not resolver.resolved
+        finally:
+            resolver.close()
         with holding_vm(db, vm.name) as held:
             apply_agent_setup(
                 db,

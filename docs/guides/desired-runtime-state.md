@@ -85,6 +85,19 @@ panes, and optional admin shell. It does not start member sessions. Membership d
 targets: stopping a console leaves sessions alone, and a console may show a waiting view for an
 absent member. VM-scoped recovery processes sessions before console builds.
 
+To apply the stored targets for a group of sessions, preview and apply the same selection:
+
+```console
+agw session reconcile --all --workspace project-a,project-b --dry-run
+agw session reconcile --all --workspace project-a,project-b
+```
+
+Use either one session name or `--all`. The batch form accepts `--vm`, `--workspace`, `--agent`,
+`--harness-integration`, `--console`, and `--admin`. Comma-separated names within a flag match any
+of those names, and flags narrow the selection together. Use either `--agent` or `--admin` to filter
+by mode. Each match keeps its own target, so a batch can restore absent sessions and stop running
+sessions. `--console` selects member sessions and leaves the console view alone.
+
 ## Lifecycle acceptance and safe recovery
 
 Creation with an initial runtime, start, and restart record running intent. Explicit stop records
@@ -119,19 +132,36 @@ not inspected for that observation, and inactivity alone does not clear recorded
 This qualification also applies to previewed stopped targets. A fresh guest observation replaces
 that qualification; earlier native teardown in the same operation can still have cleared evidence.
 
-Named session stop stays synchronous. Bulk session stop runs complete-fingerprint dedicated runtimes
-concurrently and handles incomplete or shared-server compatibility work serially afterward. An
-actionable unknown runtime refuses destructive bulk teardown before any session is stopped; accepted
-stopped intent remains available for retry. Reconciliation keeps independent-target recovery rather
-than applying that public bulk-stop refusal to unrelated families.
+One ordinary named session stop stays synchronous. Explicit multi-name and `--all` lifecycle
+requests, or one named session with `--jobs N`, use the batch contract: a fixed selection, one
+confirmation, and a shared positive concurrency bound. `--jobs 1` keeps that contract serial.
+Complete-fingerprint dedicated stops can overlap; native conflicts and legacy shared-server work
+remain ordered. An actionable unknown runtime refuses destructive bulk teardown before any session
+is stopped; accepted stopped intent remains available for retry. Reconciliation keeps
+independent-target recovery rather than applying that public bulk-stop refusal to unrelated
+families.
 
 ## Secrets, failure, and cancellation
 
-Reconciliation and batch session start/restart finish eligible workload checks and collect required
-session and console-pane secrets together before changing any workload runtime. Healthy no-ops and
-refused actions contribute no unused workload secrets. One required workload secret failure prevents
-all deferred changes in that batch, including restarts, console staging cleanup, and VM stops.
-Correct the missing input and retry the intended scope.
+An explicit session launch batch accepts child intent under a stopped-desired parent but reports
+that target as blocked, without probing its guest or preparing its provider or credentials. Other
+eligible targets can proceed; the blocked target still makes the command exit nonzero.
+
+Explicit lifecycle batches complete selection, confirmation, required-secret collection, and common
+infrastructure preparation before target dispatch. Any failure in that common path aborts dispatch;
+previously accepted intent or completed activation remains available for retry. After dispatch
+begins, every selected branch is attempted regardless of peer failures. Each target completes its
+final validation and persistence under its own native authority; a later batch-wide observation does
+not overwrite that terminal outcome. The ordered summary reports every target and succeeds only if
+all succeeded. Ctrl-C stops admission, requests active cancellation, and drains submitted work
+before releasing its resources. See the
+[session command reference](../../cli/command-reference.md#sessions).
+
+Reconciliation finishes eligible workload checks and collects required session and console-pane
+secrets together before changing any workload runtime. Healthy no-ops and refused actions contribute
+no unused workload secrets. One required workload secret failure prevents all deferred changes in
+that batch, including restarts, console staging cleanup, and VM stops. Correct the missing input and
+retry the intended scope.
 
 Infrastructure preparation happens first. Required VM activation may already have completed when
 workload preparation fails; it is not rolled back. Activation waits for each VM to answer over SSH
@@ -161,16 +191,22 @@ have inspected an unreachable workload. Unknown attempted observations remain bl
 Mutating operations lock what they change: a runtime command locks its selected sessions and
 consoles, with their VM shared, so runtime work on unrelated sessions of one VM runs together. A
 refused command fails at once, naming the operation, entity and time that hold it; wait for that
-operation to finish and retry. A runtime command records its intent under a brief lock, prepares its
-infrastructure (gate secrets, provider observation, a boot) with nothing locked, and only then takes
-its targets for the rest of the run; a target refused at that point keeps the intent already
-recorded, and its result (or, for `vm start` and `stop` and `console start`, `restart` and `stop`,
-the refusal) shows the `set-desired-state` command that restores the previous one. Workload and pane
-secrets are still asked under the targets' lock, after a line naming what is held. Confirmations and
-other commands' secrets are asked before locking; a command whose rows changed between its question
-and its lock refuses, and running it again asks again about the current state. Admission to a power
-hold takes the VM shared only briefly and is released before the interactive shell, attach, or
-forwarding body runs, so diagnostic access is refused only while a VM-wide operation holds the VM.
+operation to finish and retry. An ordinary lifecycle command records its intent under a brief lock,
+prepares its infrastructure (gate secrets, provider observation, a boot) with nothing locked, and
+only then takes its targets for the rest of the run; a target refused at that point keeps the intent
+already recorded, and its result (or, for `vm start` and `stop` and `console start`, `restart` and
+`stop`, the refusal) shows the `set-desired-state` command that restores the previous one. Outside
+explicit lifecycle batches, workload and pane secrets can be asked under the targets' lock, after a
+line naming what is held. Confirmations and other commands' secrets are asked before locking; a
+command whose rows changed between its question and its lock refuses, and running it again asks
+again about the current state. Admission to a power hold takes the VM shared only briefly and is
+released before the interactive shell, attach, or forwarding body runs, so diagnostic access is
+refused only while a VM-wide operation holds the VM.
+
+Explicit lifecycle batches collect required secrets before execution locks. Each dispatched target
+holds only its own expanded native set through final validation and persistence, then releases it
+without waiting for peers. A target whose route or declaration changed since preparation refuses the
+fresh recheck rather than applying an approved operation to a replacement.
 
 On WSL2, a live VM with stopped intent receives no idle-shutdown protection during access **or
 management commands**. A long shell, workspace creation, or agent reinitialization may lose the
@@ -202,7 +238,8 @@ membership, runtime evidence, and harness state. Newly created resources record 
   `agw vm set-desired-state NAME on-demand` to return to permission-only activation.
 - Batch session start/restart no longer resolves and launches one session at a time. A missing
   required workload secret prevents the complete deferred batch instead of leaving earlier sessions
-  restarted. An infrastructure credential failure remains limited to dependent families.
+  restarted. Explicit lifecycle batches abort before dispatch on any common setup failure;
+  reconciliation retains its independent-family infrastructure failure policy.
 
 The normal database-open path offers a pre-migration snapshot. An older binary refuses the newer
 schema; rollback requires a full pre-migration database backup and a release that understands it,

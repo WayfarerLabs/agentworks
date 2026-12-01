@@ -7,7 +7,7 @@ import io
 import os
 import sqlite3
 import tempfile
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,7 +22,7 @@ from agentworks.db import Database
 from agentworks.execution.trust import TrustBinding, TrustMode
 from agentworks.manifests.envelope import API_VERSION
 from agentworks.manifests.loader import RESOURCES_DIRNAME
-from agentworks.output import Role, StatusStyle, _render_header
+from agentworks.output import Role, StatusStyle, Target, _render_header
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityBlock
 from tests.ssh_fixtures import write_test_ssh_keypair
@@ -277,37 +277,6 @@ def write_cfg(
 
 
 @pytest.fixture(autouse=True)
-def _lexical_path_walk(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Name workspace path locks from each stored path's spelling in every non-integration test.
-
-    The lookup walk is a guest program the scripted guests do not run, and
-    its resolution is proved by its own tests (``tests/native_locks``), which
-    call it directly. Here a path with no links is assumed: its directories
-    are its proper prefixes and its final path is itself. Integration tests
-    walk the real VM.
-    """
-    if request.node.get_closest_marker("integration") is not None:
-        return
-    import posixpath
-
-    from agentworks.native_locks import path_walk
-    from agentworks.workspaces import locks
-
-    def lexical(
-        vm: object, config: object, paths: Sequence[str], *, unlink_only: bool
-    ) -> tuple[path_walk.PathWalk, ...]:
-        walks = []
-        for path in paths:
-            final = posixpath.normpath(path)
-            parts = final.strip("/").split("/")
-            directories = tuple("/" + "/".join(parts[:index]) for index in range(1, len(parts)))
-            walks.append(path_walk.PathWalk(path, directories, (), final))
-        return tuple(walks)
-
-    monkeypatch.setattr(locks, "_walk", lexical)
-
-
-@pytest.fixture(autouse=True)
 def _restore_agw_debug() -> Generator[None, None, None]:
     """Snapshot and restore ``AGW_DEBUG`` around every test.
 
@@ -430,14 +399,21 @@ class _CapturedProgress:
         self.done_message = message
 
 
+@dataclass(frozen=True)
+class CapturedLine:
+    role: Role
+    level: int
+    message: str
+    target: Target | None
+    batch: bool
+
+
 @dataclass
 class CapturedOutput:
     """All output captured during a test."""
 
-    # Structural capture: every emitted line as (role, level, message).
-    # New tests assert on role + level here; the message-list fields
-    # below stay for existing substring assertions.
-    lines: list[tuple[Role, int, str]] = field(default_factory=list)
+    emissions: list[CapturedLine] = field(default_factory=list)
+    phase_fragments: list[str] = field(default_factory=list)
     info: list[str] = field(default_factory=list)
     detail: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
@@ -448,13 +424,17 @@ class CapturedOutput:
     prompt_response: str = "test-value"  # what prompt() returns in tests
     secret_response: str = "test-secret"  # what prompt_secret() returns in tests
 
+    @property
+    def lines(self) -> list[tuple[Role, int, str]]:
+        return [(line.role, line.level, line.message) for line in self.emissions]
+
 
 class _TestHandler:
     def __init__(self, captured: CapturedOutput) -> None:
         self._captured = captured
 
-    def emit(self, role: Role, message: str, level: int) -> None:
-        self._captured.lines.append((role, level, message))
+    def emit(self, role: Role, message: str, level: int, *, target: Target | None = None, batch: bool = False) -> None:
+        self._captured.emissions.append(CapturedLine(role, level, message, target, batch))
         # Mirror into the legacy message lists so existing substring
         # assertions keep working. RESULT joins info so "final line"
         # checks still find the closing message. HEADER mirrors its
@@ -471,6 +451,9 @@ class _TestHandler:
             self._captured.notices.append(message)
         elif role is Role.WARNING:
             self._captured.warnings.append(message)
+
+    def phase_fragment(self, text: str) -> None:
+        self._captured.phase_fragments.append(text)
 
     def style_status(self, text: str, style: StatusStyle) -> str:
         # The test handler never colorizes: tests assert on plain text.

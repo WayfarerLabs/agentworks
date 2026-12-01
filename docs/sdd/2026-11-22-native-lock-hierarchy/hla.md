@@ -39,9 +39,6 @@ graph TD
   VM --> CON[console/name]
   WS --> SESS[session/name]
   ACCT --> SESS
-  WS --> GRANT[grant/workspace+account]
-  ACCT --> GRANT
-  VM --> GALL[grant-all]
   VM --> PATH[path/directory]
   SESS --> CON
 ```
@@ -52,17 +49,12 @@ graph TD
   its harness setup, whose native tool home must lie inside that home
   ([Shared state across entities](#shared-state-across-entities-r5)).
 - **session**: one session, below both its workspace and its account.
-- **grant**: one agent's membership in one workspace's group, below both. Grant and revoke, the
-  implicit grant of session create, and grant-all materialization lock it.
-- **grant-all**: the set of agents granted every workspace. Workspace create reads it, to grant
-  those agents the new workspace, so it holds it shared; agent create with grant-all and grant or
-  revoke `--all` change it, so they hold it exclusive, together with a grant for every existing
-  workspace and the account shared even when there are none: revoke `--all` deletes every grant row
-  of the account, so it must exclude a named grant that lands meanwhile.
-- **path**: a workspace directory tree on the guest, by its resolved path, with each ancestor
+- **path**: a workspace directory tree on the guest, by its normalized path, with each ancestor
   directory as its parent (see Workspace directory paths below).
 - **console**: a named console. It holds sessions from anywhere on the VM, so a console operation
   locks the console and marks each member session in use.
+
+An agent's membership in a workspace's group has no entity of its own; see Membership below.
 
 ### Two modes
 
@@ -78,10 +70,10 @@ entities. That is all of R2:
 
 Because a session has two parents, exclusive on one parent does not cover it: a workspace change and
 an agent change could otherwise both reach a session in that workspace for that agent. So an
-operation that changes descendants it finds (workspace delete and agent delete remove sessions,
-grants and console windows) takes each of them exclusive too, and with them every ancestor it does
-not already hold, shared. Workspace delete then needs the session's account shared, which a
-concurrent agent delete holds exclusive, so one of the two is refused.
+operation that changes descendants it finds (workspace delete and agent delete remove sessions and
+console windows) takes each of them exclusive too, and with them every ancestor it does not already
+hold, shared. Workspace delete then needs the session's account shared, which a concurrent agent
+delete holds exclusive, so one of the two is refused.
 
 An access or observe command (R4) takes the **vm** shared for its admission only, as `hold_active`
 does today, and runs its body (the shell, the attach, the forward) unlocked. Only a VM-wide
@@ -127,11 +119,16 @@ and `LockFileEx` with and without `LOCKFILE_EXCLUSIVE_LOCK` on Windows (through 
 ### Files
 
 The vm level keeps today's file, path and byte: `.<db name>.native-locks/<sha256(vm)>`, one byte at
-offset 0 on Windows. An older `agw` still running during an upgrade takes that byte exclusive, which
-conflicts with every new holder's shared or exclusive lock on it, so old and new processes still
-exclude each other correctly, with the old one simply being coarser. Entities below the VM get files
-in a directory beside it, `<sha256(vm)>.d/<kind>-<sha256(name)>`. Files are created on first use and
-never unlinked, for the reason today's docstring gives.
+offset 0 on Windows. A 0.19 `agw` still running during an upgrade takes that byte exclusive, which
+conflicts with every new holder's shared or exclusive lock on it, so 0.19 and new processes still
+exclude each other correctly, with the old one simply being coarser. A 0.20.0 or 0.20.1 process,
+whose files below the vm had longer names, meets a later one only at the vm file. Entities below the
+VM get files in a directory beside it, `<h(vm)>.d/<kind>-<h(name)>`, where `h` is the first 16 hex
+characters of the SHA-256 digest: short enough that lock paths fit Windows' default 260-character
+limit, and safe, since a collision only makes two entities contend on one file (a spurious refusal),
+or two VMs share a holders directory (a refusal may name the other VM's holder), never two holders
+of one entity. Files are created on first use and never unlinked, for the reason today's docstring
+gives.
 
 Entities are keyed by kind and name within the VM, as the VM is keyed by name today. Creating an
 entity locks its name before it exists, which also refuses two creates of the same name at once.
@@ -141,37 +138,39 @@ workspace and agent), as today's callers re-check `vm_uuid`.
 ### Acquiring a set
 
 An operation names its whole lock set up front: a list of (entity, mode), built from what it read
-before locking. The guard sorts it into one global order (vm, then workspaces, accounts, grant-all,
-paths, grants, sessions, consoles, each by name) and takes each lock without waiting. The first
-refusal releases what was taken and raises. Because nothing waits, there is no deadlock, and the
-fixed order keeps a refusal deterministic.
+before locking. The guard sorts it into one global order (vm, then workspaces, accounts, paths,
+sessions, consoles, each by name) and takes each lock without waiting. The first refusal releases
+what was taken and raises. Because nothing waits, there is no deadlock, and the fixed order keeps a
+refusal deterministic.
 
-An operation whose set depends on state (agent delete removes its sessions, grants and console
-windows; workspace create grants the grant-all agents) reads that state before locking, includes
-what it found, acquires, and re-reads under the set: anything different refuses the operation and
-the operator runs it again. Each acquisition takes its whole request, and a set never grows after it
-is acquired; a multi-target command may retry without the targets that needed the refused entity in
-the refused mode, never adding one. A nested operation receives the held set (today's `held=`) and
-may only use entities the set already covers in a mode at least as strong.
+An operation whose set depends on state (agent delete removes its sessions and console windows;
+agent reinit replays its memberships) reads that state before locking, includes what it found,
+acquires, and re-reads under the set: anything different refuses the operation and the operator runs
+it again. Each acquisition takes its whole request, and a set never grows after it is acquired; a
+multi-target command may retry without the targets that needed the refused entity in the refused
+mode, never adding one. A nested operation receives the held set (today's `held=`) and may only use
+entities the set already covers in a mode at least as strong.
 
 ### Naming the holder (R3)
 
-Each held set writes a small record beside the lock files, and holds a lock on the record itself for
-as long as it holds the set: a start time, the command (`agw` and its subcommand words, never
-argument values), the entities and modes it holds, and its pid for diagnosis only. It removes the
-record on release. A refused operation reads the records, keeps those whose own lock is still held
-and whose set conflicts with what it asked for, and names one:
+Each held set writes a small record beside the lock files when it is acquired and removes it on
+release: its process ID, a start time, the command (`agw` and its subcommand words, never argument
+values), and the entities and modes it holds. A refused operation reads the records whose set
+conflicts with what it asked for, keeps those whose process is still running, and names one:
 
 ```text
 Error: session/build-42 on VM 'dev' is blocked: `agw workspace rehome` has held workspace/api for 3m12s
 Hint: Retry when that operation finishes.
 ```
 
-A record whose lock is free belongs to a holder that has exited, since the OS releases its locks
-then; the next reader ignores and deletes it. Liveness never rests on a pid, which can be reused.
-The record is advisory: the OS lock decides, so a missing or stale record only weakens the message
-(to today's generic one), never the exclusion. Records carry no secret values or arguments, since
-other local processes read them.
+Liveness is a process check: `os.kill(pid, 0)` on POSIX, where a missing process is dead and one the
+user may not signal is alive, and `OpenProcess` with `GetExitCodeProcess` on Windows, where
+`os.kill` would interrupt the process instead. A record whose process has exited belongs to a holder
+that crashed, since the OS released its locks then; the reader ignores and deletes it. A process ID
+the OS has reused can make such a record look live and name an operation that has finished; that
+mislabel is accepted. The record is advisory: the OS lock decides, so a missing or stale record only
+weakens the message (to today's generic one), never the exclusion. Records carry no secret values or
+arguments, since other local processes read them.
 
 ### Shared state across entities (R5)
 
@@ -230,31 +229,51 @@ Some writes reach state no single entity owns. Each gets an explicit home:
   that directory, not the tree around it: one rehome could move a workspace inside another that a
   second rehome is about to remove. So directory trees are locked like entities, with a `path` kind
   under the vm. An operation that creates, fills, reads whole or removes a workspace tree takes its
-  root exclusive and shared every directory the guest looks a name up in to reach it, found by one
-  lookup walk on the guest that follows each link as the kernel does, so links on the way and the
-  directories they lead through are dependencies too. Workspace create and copy's destination take
-  their target, rehome and copy's source take their source, rehome its target, workspace delete its
-  path; the walk runs again under the set to confirm nothing moved. An operation that only removes a
-  final entry that is a link locks the entry and its parents without following the link, so a stale
-  or looping link can still be deleted; every link the walk does follow is locked shared at its own
-  entry too, so deleting that link is refused while an operation runs through it. Delete removes the
-  stored path in its normalized spelling, so a stored trailing slash cannot make the removal follow
-  a final link into its target. The rehome that would move a workspace into `/data/B/new` holds
-  `/data/B` shared, so a removal of `/data/B` is refused while it runs, and work in disjoint trees
-  still runs together. A nested layout that already exists keeps today's behavior, including what a
-  later `--remove-old` does to it (#957).
+  root exclusive and every ancestor directory shared, all named on the workstation from the path as
+  stored, normalized lexically, so the request is complete at step 1 and the probe covers it.
+  Workspace create and copy's destination take their target, rehome and copy's source take their
+  source, rehome its target, workspace delete its path. A legacy stored path with a `..` component,
+  which guest commands resolve through the directory before it, also holds each such directory
+  shared, so it cannot be removed under them. Nothing on the guest is consulted, so a symbolic link
+  that makes two spellings one directory makes two unrelated trees; that race is accepted (FRD R5).
+  Because the names are lexical, copy's source archive and rehome's path resolution refuse a source
+  the guest resolves to `/`, inside a request each already makes; repair has no such refusal yet
+  (#999). Delete removes the stored path in its normalized spelling, so a stored trailing slash
+  cannot make the removal follow a final link into its target. The rehome that would move a
+  workspace into `/data/B/new` holds `/data/B` shared, so a removal of `/data/B` is refused while it
+  runs, and work in disjoint trees still runs together. A nested layout that already exists keeps
+  today's behavior, including what a later `--remove-old` does to it (#957).
 - **Stale socket cleanup across one agent's sessions** runs under that account's exclusive lock
   (agent create and reinit) or the vm exclusive (vm reinit and create), so no session of that agent
   is starting meanwhile.
-- **Membership** is the grant entity above. Every caller that adds an agent to a workspace group or
-  removes it holds that grant exclusive, session delete included when it drops an implicit grant,
-  and removes the membership before deleting the last grant row. Grant-all materialization reads the
-  grant-all agents (or the workspaces) before locking and takes one grant per pair.
+- **Membership** has no entity. Adding an agent to a workspace's group can create the group, which
+  must not happen beside that workspace's delete, so every operation that adds memberships holds
+  those workspaces at least shared: grant (the named workspaces, or every workspace with `--all`),
+  agent create with grant-all (every workspace), agent reinit (each workspace it replays), session
+  create (its own), and workspace create, copy and repair (theirs exclusive). A workspace created
+  after a grant-all agent create, a `grant --all` or a reinit took its set is not held; its group is
+  joined but never created, and a group already gone skips it. Agent create and `grant --all` then
+  write its grant row only while that workspace is still on the VM; reinit writes no rows. Revoke
+  holds the same as grant, and grant and revoke hold the account shared, so an agent delete refuses
+  them, or exclusive with `--all`, since the grant-all flag is the account's state. Removing a
+  membership tolerates a missing group or account, fails with its typed error when the workspace row
+  is already gone so a rerun finishes, and removes the membership before deleting the last grant
+  row. Two operations changing one agent's membership in one workspace (grants, revokes, a session
+  create or delete) can run together, and a mismatch between the group and the grant rows they leave
+  is one `workspace repair` fixes (FRD R5). A workspace create and a grant-all agent create can run
+  together too: each writes its own row before reading the other's, so at least one of them grants
+  the pair. A workspace create's grant-all pass holds no agent's account, so it writes each grant
+  row only while that agent is still grant-all on the VM, read in the same transaction;
+  `revoke --all` clears the flag before it lists the grants to remove, so a grant beside it is
+  either never written or revoked, and at most a membership with no grant row, which repair removes,
+  is left. A membership add that fails after the pass wrote its row keeps the row, which grants no
+  access until repair adds the membership; the pass never deletes a grant row, since it cannot tell
+  its own from another command's.
 
 Every mutator takes the lock for what it changes, including those the single guard still misses:
-grant and revoke (the grant, with its workspace and account shared), workspace repair and copy's
-destination (the workspace), copy's source (its path), and `vm import-host-keys` and
-`vm confirm-release` (the vm).
+grant and revoke (the workspace and the account, shared), workspace repair and copy's destination
+(the workspace), copy's source (its path), and `vm import-host-keys` and `vm confirm-release` (the
+vm).
 
 ### Prompts before locks (R6)
 

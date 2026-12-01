@@ -9,17 +9,17 @@ field it relied on differs.
 
 The lock set itself is re-checked the same way: the command builds its
 request again from what it reads under the set and refuses if any entity
-or mode differs (:func:`require_request_unchanged`), so a grant, session,
-member or workspace that came or went since the command read its rows is
-never acted on without its lock.
+or mode differs (:func:`require_request_unchanged`), so a session, member
+or workspace that came or went since the command read its rows is never
+acted on without its lock.
 
 Each ``*_fields`` function names those fields for one row and returns
 ``None`` for a missing row, so presence is compared too. Only identity and
 placement are compared, never whole rows: timestamps and recorded pids
 change under ordinary use.
 
-VMs and sessions carry an identity (``vm_uuid``, ``session_uuid``) that the
-compare includes. Workspaces, agents and consoles have none, so their fields
+VMs, agents and sessions carry an identity (``vm_uuid``, ``agent_uuid``,
+``session_uuid``) that the compare includes. Workspaces and consoles have none, so their fields
 bind the named slot: a replacement under the same name with the same fields
 passes, by design, since the operator confirmed the name.
 """
@@ -87,7 +87,7 @@ def workspace_fields(row: WorkspaceRow | None) -> Fields:
 
 
 def agent_fields(row: AgentRow | None) -> Fields:
-    return None if row is None else (row.vm_name, row.linux_user, row.grant_all)
+    return None if row is None else (row.agent_uuid, row.vm_name, row.linux_user, row.grant_all)
 
 
 def session_fields(row: SessionRow | None) -> Fields:
@@ -179,6 +179,9 @@ def require_console_row_unchanged(db: Database, read: ConsoleRow) -> None:
     require_unchanged("console", read.name, console_row_fields(read), console_row_fields(db.get_console(read.name)))
 
 
-def require_vm_unchanged(db: Database, admitted: VMRow) -> None:
-    """Refuse when the VM row differs from the one the activation gate admitted (or the command read)."""
-    require_unchanged("vm", admitted.name, vm_fields(admitted), vm_fields(db.get_vm(admitted.name)))
+def require_vm_unchanged(db: Database, admitted: VMRow) -> VMRow:
+    """Check the admitted VM's fields and return the fresh row for any further guards."""
+    current = db.get_vm(admitted.name)
+    require_unchanged("vm", admitted.name, vm_fields(admitted), vm_fields(current))
+    assert current is not None
+    return current

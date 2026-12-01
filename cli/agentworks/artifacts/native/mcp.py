@@ -13,7 +13,7 @@ from agentworks.artifacts.application import ArtifactApplication, ArtifactDeferr
 from agentworks.artifacts.config_files import publish_config
 from agentworks.artifacts.model import ArtifactInput, ArtifactInputs, ArtifactType
 from agentworks.artifacts.names import delivery_name
-from agentworks.artifacts.native.layout import NativeUserLayout, resolve_user_layout
+from agentworks.artifacts.native.layout import NativeLayoutTool, NativeUserLayout, resolve_user_layout
 from agentworks.capabilities.harness_integration.settings import (
     SettingsFormat,
     SettingsObject,
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
 
 MCP_CLAIM_ROLE = "artifact-mcp-server"
-type MCPTool = Literal["claude", "codex", "grok"]
+type MCPTool = Literal["claude", "codex", "grok", "antigravity"]
 # The mapping returns its policy-winning contributions separately from retained
 # native values, so canonical entries can distinguish an explicit collision.
 type DocumentMapping = Callable[[bytes | None], tuple[bytes | None, SettingsObject]]
@@ -43,6 +43,8 @@ _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 def render_mcp(item: ArtifactInput, tool: MCPTool) -> SettingsObject:
     """Translate validated metadata without reading credentials or environment."""
+    if reason := _unsupported(item, tool):
+        raise ConfigError(reason)
     metadata = item.content.metadata
     if metadata["type"] == "stdio":
         result: SettingsObject = {
@@ -63,10 +65,16 @@ def render_mcp(item: ArtifactInput, tool: MCPTool) -> SettingsObject:
                 result["env"] = literals
             if forwarded:
                 result["env_vars"] = forwarded
+        elif tool == "antigravity":
+            # Native stdio children inherit the parent environment; configured
+            # placeholder strings are literal in Antigravity CLI 1.5.20.
+            literals = {name: value for name, value in environment.items() if value != f"${{{name}}}"}
+            if literals:
+                result["env"] = literals
         elif environment:
             result["env"] = cast("SettingsObject", environment)
     else:
-        result = {"url": cast("str", metadata["url"])}
+        result = {"serverUrl" if tool == "antigravity" else "url": cast("str", metadata["url"])}
         headers = cast("dict[str, str]", metadata["headers"])
         if tool == "codex":
             literals = {}
@@ -91,22 +99,40 @@ def render_mcp(item: ArtifactInput, tool: MCPTool) -> SettingsObject:
     return result
 
 
+def _unsupported(item: ArtifactInput, tool: MCPTool) -> str | None:
+    """Reject native reference semantics that cannot preserve a canonical declaration."""
+    metadata = item.content.metadata
+    if (
+        tool == "antigravity"
+        and metadata["type"] == "http"
+        and any("${" in value for value in cast("dict[str, str]", metadata["headers"]).values())
+    ):
+        return "Antigravity HTTP MCP headers cannot forward environment references; use a supported native connection."
+    return None
+
+
 def mcp_input_conflicts(inputs: ArtifactInputs, tool: MCPTool) -> dict[str, str]:
     """Defer every original input when one receiving key has different native definitions."""
     items = tuple(item for item in inputs.items() if item.content.type is ArtifactType.MCP_SERVER)
     definitions: dict[str, SettingsObject] = {}
     conflicting_names: set[str] = set()
+    unsupported = {
+        delivery_name(inputs, item): reason for item in items if (reason := _unsupported(item, tool)) is not None
+    }
     for item in items:
         name = delivery_name(inputs, item)
+        if name in unsupported:
+            continue
         entry = render_mcp(item, tool)
         if name in definitions and definitions[name] != entry:
             conflicting_names.add(name)
         else:
             definitions[name] = entry
     return {
-        item.identity: f"MCP server '{name}' has different requested native definitions; delivery is deferred."
+        item.identity: unsupported.get(name)
+        or f"MCP server '{name}' has different requested native definitions; delivery is deferred."
         for item in items
-        if (name := delivery_name(inputs, item)) in conflicting_names
+        if (name := delivery_name(inputs, item)) in conflicting_names | unsupported.keys()
     }
 
 
@@ -116,7 +142,9 @@ def _user_mcp_path(layout: NativeUserLayout, home: str) -> str:
     return layout.mcp_path
 
 
-def resolve_mcp_user_path(tool: MCPTool, access: VMAccess, *, home: str, environment: Mapping[str, str]) -> str:
+def resolve_mcp_user_path(
+    tool: NativeLayoutTool, access: VMAccess, *, home: str, environment: Mapping[str, str]
+) -> str:
     """Observe the native layout and restrict MCP placement to the actual user's HOME."""
     return _user_mcp_path(resolve_user_layout(tool, access, home=home, environment=environment), home)
 
@@ -298,8 +326,8 @@ def apply_mcp(
     desired = {name: items for name, items in desired.items() if name not in blocked}
     if not desired and not old and map_document is None:
         return ArtifactApplication(deferred=preflight_deferrals)
-    format: SettingsFormat = "json" if tool == "claude" else "toml"
-    key = "mcpServers" if tool == "claude" else "mcp_servers"
+    format: SettingsFormat = "json" if tool in {"claude", "antigravity"} else "toml"
+    key = "mcpServers" if tool in {"claude", "antigravity"} else "mcp_servers"
     group = invocation.linux_group if isinstance(invocation, WorkspaceSetupInvocation) else None
     files = invocation.files
 

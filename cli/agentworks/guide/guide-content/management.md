@@ -48,9 +48,36 @@ connects to a running runtime. Session start and restart resume the harness conv
 possible. For sessions, add `--resume-only` to refuse unless a resume is possible, or `--force-new`
 when a new conversation is required. These options are mutually exclusive. An integration that does
 not implement the requested policy reports that explicitly before an existing runtime is replaced.
-Restart asks before replacing a live running session; `--yes` skips that confirmation. A batch
-restart asks once for all running matches. `--force` remains separate and only permits recovery from
-broken runtime state.
+Ordinary restart asks before replacing a live running session; `--yes` skips that confirmation.
+`--force` remains separate and only permits recovery from broken runtime state.
+
+For an authorized group of sessions, `session start`, `session stop`, and `session restart` accept
+space-separated names, or `--all` with filters. Review the complete selected set before accepting
+the single batch confirmation. `--yes` approves that set without prompting. `--jobs N` sets a
+positive concurrency bound; `--jobs 1` keeps batch consent and reporting while running serially. One
+named session without `--jobs` retains ordinary behavior. These operations change selected runtime
+intent and may change runtimes or activate permitted parents; inspect with `session list` or
+`describe` instead when that scope is not authorized. Use `agw session start --help`,
+`agw session stop --help`, or `agw session restart --help` for current selection and modifier rules.
+
+Any common batch setup failure prevents target dispatch. Once dispatch begins, each selected branch
+is attempted despite peer failures. Read every final outcome before deciding what needs a retry.
+Ctrl-C stops new dispatch, requests cancellation, and drains submitted work; completed effects and
+uncertain runtime evidence remain available for recovery.
+
+Agent setup changes can also use a fixed batch: `agw agent reinit build review --jobs 2 --yes`, or
+`agw agent reinit --all --vm build-vm --inherits-from-template tools --jobs 4 --yes`. These commands
+reapply declared setup and recorded workspace access to the selected Linux accounts; they may
+activate permitted parent VMs and change native configuration. Review the selected set before
+approving it. Inspect `agent list`, `agent describe NAME`, or `agw agent reinit --help` first when
+that work is not yet authorized. Filters select agents and do not replace their template bindings.
+
+One named agent without `--jobs` keeps ordinary reinit behavior without extra batch consent, even
+with `--yes`. An explicit `--jobs 1` uses batch consent and reporting serially. Template/spec
+replacement still requires exactly one named agent without `--all`. Common prerequisites must
+succeed before any target dispatch; later branch failures do not stop peers. Accepted declarations,
+completed activation, and native checkpoints remain after a failure or cancellation: review every
+outcome before retrying, and do not assume atomic rollback or that setup success started a harness.
 
 ## Record intent and recover
 
@@ -64,16 +91,20 @@ When the operator has authorized recovery of a named VM and its workloads, previ
 `agw vm reconcile NAME --dry-run`, review blockers, then use `agw vm reconcile NAME` to apply its
 recorded targets. Execution can activate the VM, start or stop workloads, rebuild views, or stop the
 VM according to those targets. `--all` selects the fleet only when that broader scope is intended.
-Focused `session reconcile NAME` or `console reconcile NAME` applies only that workload's target;
-console recovery does not start member sessions. VM start alone does not restore children.
+Focused `session reconcile NAME` or `console reconcile NAME` applies only that workload's target.
+When the operator authorizes recovery of multiple sessions, use `agw session reconcile --help` for
+filters that narrow `--all`. Preview the authorized selection with `--dry-run` and review which
+sessions would start or stop before applying. Applying can activate a permitted parent VM. Guest
+checks for an inactive parent remain conditional until activation. Console recovery does not start
+member sessions. VM start alone does not restore children.
 
 If intent or recovery scope is unknown, inspect and report the adoption requirement or blocker
 instead of selecting targets or changing runtimes. A stopped parent blocks running children while
 retaining their targets. Read results before retrying: accepted intent survives later failure or
 cancellation, and infrastructure activation may remain after workload-secret failure.
 
-Batch start/restart collects eligible workload secrets before any deferred runtime changes. A
-required workload secret failure blocks that complete batch, including deferred VM stops during
+Reconciliation collects eligible workload secrets before any deferred runtime changes. A required
+workload secret failure blocks that complete batch, including deferred VM stops during
 reconciliation. An infrastructure credential failure instead blocks the families that require it; if
 an eligible workload also needs that credential, the shared workload-secret boundary still fails.
 No-op targets contribute no unused workload secrets. Busy families may be waiting on a batch's

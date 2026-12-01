@@ -145,12 +145,22 @@ def agent_describe(
 
 @agent_app.command("reinit")
 def agent_reinit(
-    name: Annotated[str, typer.Argument(help="Agent name")],
+    names: Annotated[list[str] | None, typer.Argument(help="Agent names")] = None,
+    all_agents: Annotated[bool, typer.Option("--all", help="Reinitialize all matching agents")] = False,
+    vm: Annotated[str | None, typer.Option("--vm", help="Filter by VM (with --all)")] = None,
+    template: Annotated[
+        str | None,
+        typer.Option("--template", help="Filter by recorded template (with --all)"),
+    ] = None,
+    inherits_from_template: Annotated[
+        str | None,
+        typer.Option("--inherits-from-template", help="Filter by template or its descendants (with --all)"),
+    ] = None,
     update_template: Annotated[
         str | None,
         typer.Option(
             "--update-template",
-            help="Re-point this agent to a different template, then reinit to apply it",
+            help="Re-point one named agent to a different template, then reinit to apply it",
         ),
     ] = None,
     spec: Annotated[
@@ -163,20 +173,49 @@ def agent_reinit(
             ),
         ),
     ] = None,
+    jobs: Annotated[
+        int | None,
+        typer.Option("--jobs", min=1, help="Maximum concurrent targets; explicitly enables batch mode"),
+    ] = None,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip batch confirmation")] = False,
 ) -> None:
-    """Re-run agent setup using the stored template and final instance spec."""
-    interaction = ordinary_tty_interaction_policy()
-    from agentworks.agents.manager import reinit_agent
-    from agentworks.config import load_config
+    """Re-run setup for named agents, or matching agents with --all.
 
-    reinit_agent(
-        get_db(),
-        load_config(),
-        name=name,
-        update_template=update_template,
-        spec=spec,
-        interaction=interaction,
-    )
+    Filters accept comma-separated values for OR; different filters compose with AND.
+    --update-template and --spec require exactly one named agent without --all.
+    """
+    parsed_vm = parse_csv_filter(vm)
+    parsed_template = parse_csv_filter(template)
+    parsed_inherits = parse_csv_filter(inherits_from_template)
+    if names and all_agents:
+        raise typer.BadParameter("provide agent names or --all, not both")
+    if (parsed_vm or parsed_template or parsed_inherits) and not all_agents:
+        raise typer.BadParameter("--vm, --template, and --inherits-from-template require --all")
+    if not names and not all_agents:
+        raise typer.BadParameter("provide agent names or use --all")
+    if (update_template is not None or spec is not None) and (all_agents or len(names or []) != 1):
+        raise typer.BadParameter("--update-template and --spec require exactly one named agent without --all")
+
+    from agentworks import output
+    from agentworks.agents.manager import reinit_agents
+    from agentworks.config import load_config
+    from agentworks.orchestration.batch import is_batch_request
+
+    with output.batch_presentation(is_batch_request(names, all_targets=all_agents, jobs=jobs)):
+        reinit_agents(
+            get_db(),
+            load_config(),
+            names=names,
+            all_agents=all_agents,
+            vm_name=parsed_vm,
+            template_name=parsed_template,
+            inherits_from_template=parsed_inherits,
+            jobs=jobs,
+            yes=yes,
+            update_template=update_template,
+            spec=spec,
+            interaction=ordinary_tty_interaction_policy(),
+        )
 
 
 @agent_app.command("grant-workspaces")

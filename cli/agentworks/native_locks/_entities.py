@@ -32,9 +32,7 @@ class EntityKind(StrEnum):
     VM = "vm"
     WORKSPACE = "workspace"
     ACCOUNT = "account"
-    GRANT_ALL = "grant-all"
     PATH = "path"
-    GRANT = "grant"
     SESSION = "session"
     CONSOLE = "console"
 
@@ -95,30 +93,22 @@ def account_entity(vm: str, linux_user: str) -> Entity:
     return Entity(vm, EntityKind.ACCOUNT, linux_user, (vm_entity(vm),))
 
 
-def grant_all_entity(vm: str) -> Entity:
-    """The VM's set of agents granted every workspace, named by the VM."""
-    return Entity(vm, EntityKind.GRANT_ALL, vm, (vm_entity(vm),))
-
-
-def path_entity(vm: str, resolved_path: str) -> Entity:
-    """A directory tree on the VM by the physical path the guest's lookup walk reported.
+def path_entity(vm: str, path: str) -> Entity:
+    """A directory tree on the VM by its normalized absolute path.
 
     Its parent is the entity of its parent directory, or the vm for a
-    top-level directory; ``/`` itself is never an entity.
+    top-level directory; ``/`` itself is never an entity. Paths are compared
+    as spelled, so a symbolic link that makes two spellings one directory
+    makes two entities.
     """
-    if not _is_path_name(resolved_path):
-        raise ValueError(f"path entity {resolved_path!r} is not a normalized absolute path below '/'")
+    if not _is_path_name(path):
+        raise ValueError(f"path entity {path!r} is not a normalized absolute path below '/'")
     entity = vm_entity(vm)
     prefix = ""
-    for part in resolved_path[1:].split("/"):
+    for part in path[1:].split("/"):
         prefix = f"{prefix}/{part}"
         entity = Entity(vm, EntityKind.PATH, prefix, (entity,))
     return entity
-
-
-def grant_entity(workspace: Entity, account: Entity) -> Entity:
-    """One account's membership in one workspace's group."""
-    return Entity(workspace.vm, EntityKind.GRANT, f"{workspace.name}+{account.name}", (workspace, account))
 
 
 def session_entity(name: str, *, workspace: Entity, account: Entity) -> Entity:
@@ -144,8 +134,6 @@ def _fits_tree(entity: Entity) -> bool:
     match entity.kind:
         case EntityKind.VM:
             return not parents and entity.name == entity.vm
-        case EntityKind.GRANT_ALL:
-            return kinds == (EntityKind.VM,) and entity.name == entity.vm
         case EntityKind.WORKSPACE | EntityKind.ACCOUNT:
             return kinds == (EntityKind.VM,) and bool(entity.name)
         case EntityKind.PATH:
@@ -155,10 +143,6 @@ def _fits_tree(entity: Entity) -> bool:
             if directory == "/":
                 return kinds == (EntityKind.VM,)
             return kinds == (EntityKind.PATH,) and parents[0].name == directory
-        case EntityKind.GRANT:
-            return kinds == (EntityKind.WORKSPACE, EntityKind.ACCOUNT) and (
-                entity.name == f"{parents[0].name}+{parents[1].name}"
-            )
         case EntityKind.SESSION:
             return kinds == (EntityKind.WORKSPACE, EntityKind.ACCOUNT) and bool(entity.name)
         case EntityKind.CONSOLE:

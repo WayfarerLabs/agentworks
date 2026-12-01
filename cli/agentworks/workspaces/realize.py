@@ -66,11 +66,10 @@ def realize_workspace(
     workspace stub, insert the DB row, and reconcile grant-all agents
     onto the new workspace's group.
 
-    The template arrives resolved and the VM pre-validated: cheap
-    config- and row-based checks (template resolution, the repo
-    advisories, the VM init-status guard) are the calling
-    orchestrator's pre-gate duty, so their failures never cost a
-    prompt or a VM start; this body is only the mutation.
+    The calling orchestrator resolves the template, reports repo
+    advisories, and checks VM usability before opening the activation
+    gate. After any prompts, it repeats the VM init-status guard under
+    the final lock set before calling this mutation body.
 
     Returns the VS Code workspace stub path, for callers with an
     open-in-VS-Code tail; callers without one ignore it. Core failures raise
@@ -80,8 +79,7 @@ def realize_workspace(
     ``setup_failures`` while the row and setup progress are committed.
 
     Runs under the caller's ``held`` set, which must cover
-    :func:`workspace_create_request` and also locks the target tree; it
-    acquires nothing.
+    :func:`workspace_create_request`; it acquires nothing.
     """
     from agentworks.agents.grants import materialize_grant_all_agents, workspace_group
     from agentworks.vms.manager import operation_log
@@ -130,7 +128,7 @@ def realize_workspace(
     from agentworks.harness_setup.lifecycle import require_prepared_setup
     from agentworks.workspaces.locks import workspace_create_request
 
-    held.require(workspace_create_request(db, vm, name), database_path=db.path)
+    held.require(workspace_create_request(config, vm, name), database_path=db.path)
     require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_inputs is None else (setup_inputs,))
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the

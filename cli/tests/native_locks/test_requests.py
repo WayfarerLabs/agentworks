@@ -14,8 +14,6 @@ from agentworks.native_locks import (
     LockRequest,
     NativeLockBusyError,
     console_entity,
-    grant_all_entity,
-    grant_entity,
     native_locks,
     path_entity,
     probe_locks,
@@ -54,11 +52,6 @@ def test_path_entities_hold_every_prefix_but_not_the_root() -> None:
         ("path/data/b", LockMode.SHARED),
         ("path/data/b/new", LockMode.EXCLUSIVE),
     ]
-
-
-def test_vm_wide_sets_are_keyed_by_their_vm() -> None:
-    assert grant_all_entity(VM).key == f"grant-all/{VM}"
-    assert grant_all_entity(VM) != grant_all_entity("other")
 
 
 def test_one_key_with_different_parents_is_refused() -> None:
@@ -102,11 +95,9 @@ def test_path_entity_needs_a_normalized_path_below_the_root(path: str) -> None:
         (EntityKind.WORKSPACE, "w", (vm_entity("other"),)),
         (EntityKind.SESSION, "s", (workspace(), workspace("x"))),
         (EntityKind.SESSION, "s", (account(), workspace())),
-        (EntityKind.GRANT, "w+b", (workspace(), account())),
         (EntityKind.PATH, "/data/b", (vm_entity(VM),)),
         (EntityKind.PATH, "/data", (path_entity(VM, "/srv"),)),
         (EntityKind.CONSOLE, "c", (vm_entity(VM), workspace())),
-        (EntityKind.GRANT_ALL, "x", (vm_entity(VM),)),
     ],
 )
 def test_entities_enforce_their_parents(kind: EntityKind, name: str, parents: tuple[Entity, ...]) -> None:
@@ -135,12 +126,13 @@ def test_free_probe_leaves_nothing_held(database: Path) -> None:
         pass
 
 
-def test_probe_leaves_path_entities_to_the_acquisition(database: Path) -> None:
+def test_probe_covers_path_entities(database: Path) -> None:
     request = LockRequest(exclusive=(workspace(), path_entity(VM, "/data/w")))
-    with native_locks(database, LockRequest(exclusive=(path_entity(VM, "/data"),))):
+    with (
+        native_locks(database, LockRequest(exclusive=(path_entity(VM, "/data"),))),
+        pytest.raises(NativeLockBusyError) as caught,
+    ):
         probe_locks(database, request)
-        with pytest.raises(NativeLockBusyError) as caught, native_locks(database, request):
-            pass
     assert (caught.value.entity_kind, caught.value.entity_name) == ("path", "/data")
 
 
@@ -189,12 +181,9 @@ def test_vm_exclusive_covers_everything_on_its_vm(database: Path) -> None:
         held.require(LockRequest(exclusive=(session(), path_entity(VM, "/data/w"))), database_path=database)
 
 
-def test_an_exclusive_parent_does_not_cover_a_grant_without_its_other_parent(database: Path) -> None:
-    grant = LockRequest(exclusive=(grant_entity(workspace(), account()),))
+def test_an_exclusive_parent_does_not_cover_a_session_without_its_other_parent(database: Path) -> None:
     with native_locks(database, LockRequest(exclusive=(account(),))) as held, pytest.raises(StateError):
-        held.require(grant, database_path=database)
-    with native_locks(database, LockRequest(exclusive=(account(), grant_entity(workspace(), account())))) as held:
-        held.require(grant, database_path=database)
+        held.require(LockRequest(exclusive=(session(),)), database_path=database)
 
 
 def test_a_console_whose_members_changed_still_matches_by_key(database: Path) -> None:

@@ -86,14 +86,13 @@ def realize_agent(
     half-made agent. Native setup failures join ``setup_failures`` while the
     agent row and completed setup progress are committed. Returns the inserted row.
 
-    Runs under the caller's ``held`` set, which must cover
-    :func:`agentworks.agents.locks.agent_create_request`; it acquires nothing.
+    Runs under the caller's ``held`` set, which must hold the agent's
+    account exclusive; it acquires nothing. The grant-all pass reads the
+    workspaces after the row is inserted, so it can reach one created after
+    the caller built its set, which the set does not name.
     """
-    # DRIFT GUARD (Phase 7, recipe use-gate): this choreography is itself never
-    # gated; the recipe gate (``ensure_recipe_enabled``) lives at each COMMAND
-    # ENTRY that reaches it (agent create, session create --new-agent). If you
-    # add a NEW caller of ``realize_agent``, add its command-entry gate and
-    # update tests/agents/test_recipe_gate_drift.py's enumerated caller set.
+    # The recipe gate belongs at each command entry (agent create, session
+    # create --new-agent), before this choreography can perform guest work.
     from agentworks.agents.initializer import create_agent_on_vm, create_new_agent_user, delete_agent_on_vm
     from agentworks.agents.manager import derive_linux_user
     from agentworks.execution.oplog import OperationLogFile
@@ -116,11 +115,10 @@ def realize_agent(
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.agents.locks import agent_create_request
     from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.native_locks import LockRequest, account_entity
 
-    request = agent_create_request(db, vm, name, grant_all=grant_all_workspaces)
-    held.require(request, database_path=db.path)
+    held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_inputs is None else (setup_inputs,))
     log = OperationLogFile(
         vm.name,
@@ -135,6 +133,7 @@ def realize_agent(
         create_new_agent_user(vm, config, linux_user, shell=template.shell, logger=log)
         try:
             from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
+            from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
             create_agent_on_vm(
                 vm,
@@ -151,6 +150,7 @@ def realize_agent(
                     vm.name,
                     vm.admin_template,
                 ).git_force_safe_directory,
+                mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
             )
 
             native_setup = None
@@ -227,11 +227,9 @@ def realize_agent(
     with report_overlay_outcome(None if defer_overlay_report else overlay_outcome):
         # If grant_all, add to all existing workspace groups
         if grant_all_workspaces:
-            from agentworks.agents.grants import add_to_workspace_group
+            from agentworks.agents.grants import grant_every_workspace
 
-            for ws in db.list_workspaces(vm_name=vm.name):
-                add_to_workspace_group(vm, config, db, linux_user, ws.name, logger=None)
-                db.insert_agent_grant(name, ws.name, "explicit")
+            grant_every_workspace(db, config, vm, name, linux_user, held)
 
         # Refresh operator SSH config so `ssh <prefix><vm>--<agent>` works.
         # Declarative rebuild from DB state picks up the new agent row.

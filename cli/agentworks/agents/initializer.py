@@ -27,6 +27,7 @@ from agentworks.linux_users import managed_home
 from agentworks.remote_presence import GETENT_NOT_FOUND_STATUS, TEST_FALSE_STATUS, probe_presence
 from agentworks.vms.initializer.dotfiles import sync_dotfiles
 from agentworks.vms.initializer.mise import MISE_ACTIVATE_LINES, _write_mise_config, install_mise
+from agentworks.vms.initializer.npm import run_npm_install
 from agentworks.vms.initializer.packages import _run_install_commands, install_command_paths
 from agentworks.vms.initializer.shell_env import (
     _ensure_agentworks_files_sourced,
@@ -168,6 +169,7 @@ def create_agent_on_vm(
     credential_requests: tuple[CredentialRequest, ...],
     logger: InitLog,
     admin_git_force_safe_directory: bool,
+    mise_enabled: bool,
 ) -> None:
     """Create an agent Linux user on a VM and configure their environment.
 
@@ -189,8 +191,8 @@ def create_agent_on_vm(
        agent's own access, which refuses any elevated request before
        dispatch. In order: the profile and rc fragments and their source
        lines, the mise config, git config + credentials, dotfiles, the
-       mise lockfile and install, the source lines again, the user install
-       commands, and a final pass over the source lines; the admin's order.
+       mise lockfile and install when enabled, the source lines again, npm
+       when enabled, the user install commands, and a final pass over the source lines; the admin's order.
        The agent owns its home, so no root or cross-uid writes are needed
        in this phase, and a failed step warns.
 
@@ -198,12 +200,8 @@ def create_agent_on_vm(
     that runs as root on the agent's behalf and matches the rule that
     operations whose target user is the agent run as the agent's Linux user.
     """
-    # DRIFT GUARD (Phase 7, recipe use-gate): this function is itself never
-    # gated; it runs ``_run_install_commands`` (a declarable consumer), so
-    # the recipe gate (``ensure_recipe_enabled``) must sit at each COMMAND ENTRY
-    # that reaches it (agent create/reinit, session create --new-agent). If you
-    # add a NEW caller of ``create_agent_on_vm``, add its command-entry gate and
-    # update tests/agents/test_recipe_gate_drift.py's enumerated caller set.
+    # Each command entry (agent create/reinit, session create --new-agent)
+    # gates the recipe before any guest work reaches this initializer.
     from agentworks.sessions.tmux import (
         cleanup_stale_sockets,
         ensure_agent_socket_dir,
@@ -322,8 +320,8 @@ def create_agent_on_vm(
 
     # Write the agent's per-user profile fragment first, as the admin's is, so
     # that AGENTWORKS_AGENT and the declared PATH entries reach every later
-    # login shell: mise's shims, with the user install commands' own paths
-    # ahead of them on PATH. The entries are declarations, written in full
+    # login shell: enabled mise and npm paths, with the user install
+    # commands' own paths ahead of them on PATH. The entries are declarations, written in full
     # here so every install command sees them, which lets reinit clear
     # previously set paths; a command that fails is dropped after the batch.
     from agentworks.env import ResourceContext, per_user_identity_env
@@ -343,10 +341,14 @@ def create_agent_on_vm(
     user_install_commands = kind_dict(registry, "user-install-command")
 
     def write_profile(failed: list[str]) -> None:
-        paths = _mise_shims_path(home) + install_command_paths(
-            [name for name in agent_tmpl.user_install_commands if name not in failed],
-            user_install_commands,
-            context=context,
+        paths = (
+            (_mise_shims_path(home) if mise_enabled else [])
+            + (["~/.local/bin"] if agent_tmpl.npm_enabled and agent_tmpl.npm_packages else [])
+            + install_command_paths(
+                [name for name in agent_tmpl.user_install_commands if name not in failed],
+                user_install_commands,
+                context=context,
+            )
         )
         _write_agentworks_profile(agent_files, paths, logger, home=home, shell=agent_shell, identity_env=agent_identity)
 
@@ -356,7 +358,7 @@ def create_agent_on_vm(
     # install: the writer and both ``_ensure_agentworks_files_sourced`` passes
     # below add a ``. ~/.agentworks-rc.sh`` line to the agent's .bashrc/.zshrc
     # unconditionally, so a missing file would break every interactive login.
-    snippet = MISE_ACTIVATE_LINES if agent_tmpl.mise_activate else "# mise activation disabled"
+    snippet = MISE_ACTIVATE_LINES if mise_enabled and agent_tmpl.mise_activate else "# mise activation disabled"
     _write_agentworks_rc(agent_files, [snippet], logger, home=home, shell=agent_shell)
 
     # No PS1 setup: operators who want an agent indicator can read
@@ -367,10 +369,10 @@ def create_agent_on_vm(
 
     # The admin's order from here on (docs/guides/mise.md): the mise config,
     # git credentials, dotfiles, the mise lockfile and install, the source
-    # lines again, the user install commands, which may depend on mise's
-    # tools, and a last pass over the source lines. Dotfiles may override the
+    # lines again, npm, the user install commands, which may depend on both
+    # installers' tools, and a last pass over the source lines. Dotfiles may override the
     # config, and an explicit lockfile overrides the dotfiles'.
-    if agent_tmpl.mise_packages:
+    if mise_enabled and agent_tmpl.mise_packages:
         _write_mise_config(agent_files, agent_tmpl.mise_packages, agent_tmpl.mise_install_before, home, logger)
 
     # Git safe.directory wildcard (agents access repos owned by admin).
@@ -422,26 +424,37 @@ def create_agent_on_vm(
             log=logger,
         )
 
-    install_mise(
-        agent_files,
-        packages=agent_tmpl.mise_packages,
-        lockfile=agent_tmpl.mise_lockfile,
-        allow_unlocked=agent_tmpl.mise_allow_unlocked,
-        prune=agent_tmpl.mise_prune_on_reinit,
-        shell=agent_shell,
-        home=home,
-        log=logger,
-    )
+    if mise_enabled:
+        install_mise(
+            agent_files,
+            packages=agent_tmpl.mise_packages,
+            lockfile=agent_tmpl.mise_lockfile,
+            allow_unlocked=agent_tmpl.mise_allow_unlocked,
+            prune=agent_tmpl.mise_prune_on_reinit,
+            shell=agent_shell,
+            home=home,
+            log=logger,
+        )
 
     # A dotfiles installer can replace an rc file, so the fragments' source
     # lines are ensured again before the install commands' login shells.
     _ensure_agentworks_files_sourced(agent_files, logger, home=home, shell=agent_shell)
 
+    if agent_tmpl.npm_enabled:
+        run_npm_install(
+            agent_access,
+            agent_tmpl.npm_packages,
+            agent_shell,
+            home,
+            agent_tmpl.npm_min_release_age_days,
+            logger,
+        )
+
     # User install commands, as the agent, reading the profile fragment written
-    # above. DRIFT GUARD (Phase 7, recipe use-gate): this runner consumes
+    # above. This runner consumes
     # user-install-command rows by name and must never run a disabled plugin's
     # row; the recipe gate lives at each command entry that reaches this
-    # function (tests/agents/test_recipe_gate_drift.py's entry table).
+    # function.
     failed = _run_install_commands(
         agent_files,
         agent_tmpl.user_install_commands,

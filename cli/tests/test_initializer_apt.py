@@ -283,12 +283,12 @@ def test_a_failed_apt_package_install_warns_without_raising() -> None:
 
 def test_a_failed_system_package_install_stops_initialization(monkeypatch: pytest.MonkeyPatch) -> None:
     guest = StepGuest(local_files=False)
-    guest.respond(_apt_install(*INIT_SYSTEM_PACKAGES), _failed())
+    guest.respond(_apt_install(*INIT_SYSTEM_PACKAGES, "mise"), _failed())
 
     with pytest.raises(CommandFailed):
-        packages._install_system_packages(guest.files, guest.log)
+        packages._install_system_packages(guest.files, guest.log, mise_enabled=True)
 
-    assert guest.commands()[-2:] == [APT_UPDATE, _apt_install(*INIT_SYSTEM_PACKAGES)]
+    assert guest.commands()[-2:] == [APT_UPDATE, _apt_install(*INIT_SYSTEM_PACKAGES, "mise")]
 
 
 def test_a_failed_mise_source_or_update_warns_and_the_install_still_runs() -> None:
@@ -299,10 +299,10 @@ def test_a_failed_mise_source_or_update_warns_and_the_install_still_runs() -> No
     )
     guest.respond(APT_UPDATE, _failed())
 
-    packages._install_system_packages(guest.files, guest.log)
+    packages._install_system_packages(guest.files, guest.log, mise_enabled=True)
 
     assert len(guest.log.warned) == 2
-    assert guest.commands()[-1] == _apt_install(*INIT_SYSTEM_PACKAGES)
+    assert guest.commands()[-1] == _apt_install(*INIT_SYSTEM_PACKAGES, "mise")
 
 
 # -- Install commands -------------------------------------------------------------------

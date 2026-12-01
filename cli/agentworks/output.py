@@ -41,6 +41,13 @@ once at the entry point via :func:`set_handler`. Color lives only in the
 terminal handler and only on an interactive TTY (suppressed under
 ``NO_COLOR`` and on a pipe or redirect).
 
+**Batch attribution is presentation, not authority.** A target scope binds
+an index from the complete selection, even when its work runs in a separate
+dispatch lane. The handler places its prefix before the role's decoration.
+Coordinator output carries no identity or color. Joined phase reporters
+hold only a display handle; ordinary emissions and prompts end its open
+append-only dot run before writing anything else.
+
 **A dead stream never fails the caller.** Once nothing reads a stream (the
 program on the other end of a pipe exited, or the terminal hung up), a write
 to it fails, and a status line must not be what decides a command's outcome:
@@ -60,11 +67,15 @@ import sys
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from enum import Enum, auto
+from threading import RLock
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
+from agentworks._output_phase import DotLine, DotPhase
+
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 # Re-export the kind-based exception hierarchy from agentworks.errors so existing
 # `from agentworks.output import X` users keep working. New code should prefer
@@ -235,6 +246,19 @@ def style_status(text: str, style: StatusStyle) -> str:
     return _handler.style_status(text, style)
 
 
+@dataclass(frozen=True)
+class Target:
+    """Display identity frozen from the complete, ordered batch selection."""
+
+    ordinal: int
+    total: int
+    label: str
+
+    @property
+    def prefix(self) -> str:
+        return f"[{self.ordinal:>{len(str(self.total))}}/{self.total} {self.label}]"
+
+
 # ---------------------------------------------------------------------------
 # Progress handle
 # ---------------------------------------------------------------------------
@@ -267,8 +291,12 @@ class OutputHandler(Protocol):
     the handler owns all indentation and decoration.
     """
 
-    def emit(self, role: Role, message: str, level: int) -> None:
+    def emit(self, role: Role, message: str, level: int, *, target: Target | None = None, batch: bool = False) -> None:
         """Render a one-shot line for ``role`` at section ``level``."""
+        ...
+
+    def phase_fragment(self, text: str) -> None:
+        """Write and flush a coordinator progress fragment to stdout without adding a newline."""
         ...
 
     def style_status(self, text: str, style: StatusStyle) -> str:
@@ -350,27 +378,35 @@ class _SilentProgress:
 
 
 class _DefaultHandler:
-    def emit(self, role: Role, message: str, level: int) -> None:
+    def emit(self, role: Role, message: str, level: int, *, target: Target | None = None, batch: bool = False) -> None:
+        err = role in (Role.NOTICE, Role.WARNING, Role.ERROR)
+        if target is not None and not message:
+            _print("", err=err)
+            return
+        prefix = f"{target.prefix} " if target is not None else ""
         if role is Role.NOTICE:
-            _print(f"{_pad(level)}Notice: {message}", err=True)
+            body = f"{_pad(level)}Notice: {message}"
         elif role is Role.WARNING:
-            _print(f"{_pad(level)}Warning: {message}", err=True)
+            body = f"{_pad(level)}Warning: {message}"
         elif role is Role.ERROR:
-            _print(f"{_pad(level)}Error: {message}", err=True)
+            body = f"{_pad(level)}Error: {message}"
         elif role is Role.HEADER:
             if level in (0, 1):
                 _print("")
-            _print(f"{_pad(level)}{_render_header(message, level)}")
+            body = f"{_pad(level)}{_render_header(message, level)}"
         elif role is Role.DETAIL:
-            _print(f"{_pad(level + 1)}{message}")
+            body = f"{_pad(level + 1)}{message}"
         elif role is Role.RESULT:
-            _print(f"{_pad(0)}{message}")
+            body = message
         else:
-            # BODY renders as a plain body line. Reserved roles fall
-            # through here for now: wiring STATUS (the deferred
-            # fast-follow) or ERROR (Phase 5) must add its own explicit
-            # branch above, not lean on this BODY fall-through.
-            _print(f"{_pad(level)}{message}")
+            body = f"{_pad(level)}{message}"
+        _print(f"{prefix}{body}", err=err)
+
+    def phase_fragment(self, text: str) -> None:
+        stream = sys.stdout
+        with tolerating_dead_sink(stream):
+            stream.write(text)
+            stream.flush()
 
     def style_status(self, text: str, style: StatusStyle) -> str:
         return text
@@ -446,7 +482,122 @@ class _DefaultHandler:
 # handler. See output-model-lld.md sec 1 for the rationale.
 _level: ContextVar[int] = ContextVar("_output_level", default=0)
 _presentation_suppressed: ContextVar[bool] = ContextVar("_presentation_suppressed", default=False)
+_target: ContextVar[Target | None] = ContextVar("_output_target", default=None)
+_selection: ContextVar[dict[str, Target] | None] = ContextVar("_output_selection", default=None)
+_emission_lock = RLock()
+_dots = DotLine(_emission_lock)
 _handler: OutputHandler = _DefaultHandler()
+
+
+@dataclass
+class _CommandMode:
+    batch: bool = False
+
+
+_mode: ContextVar[_CommandMode | bool] = ContextVar("_output_mode", default=False)
+
+
+def _batch_enabled() -> bool:
+    mode = _mode.get()
+    return mode.batch if isinstance(mode, _CommandMode) else mode
+
+
+@contextmanager
+def command_presentation() -> Iterator[None]:
+    """Give one CLI invocation, including its error catch, a fresh mode."""
+    token = _mode.set(_CommandMode())
+    try:
+        yield
+    finally:
+        _mode.reset(token)
+
+
+@contextmanager
+def batch_presentation(enabled: bool) -> Iterator[None]:
+    """Present a batch request's control output, even before targets are known."""
+    if not enabled:
+        yield
+        return
+    mode = _mode.get()
+    if isinstance(mode, _CommandMode):
+        mode.batch = True
+    mode_token = _mode.set(mode if isinstance(mode, _CommandMode) else True)
+    try:
+        with target(None):
+            yield
+    finally:
+        _mode.reset(mode_token)
+
+
+@contextmanager
+def batch_selection(labels: Iterable[str]) -> Iterator[None]:
+    """Freeze identities from the complete selection, independently of dispatch lanes."""
+    labels = tuple(labels)
+    token = _selection.set(
+        {label: Target(ordinal, len(labels), label) for ordinal, label in enumerate(labels, start=1)}
+    )
+    try:
+        with batch_presentation(True):
+            yield
+    finally:
+        _selection.reset(token)
+
+
+def selected_target(label: str) -> Target | None:
+    """Look up display identity in the current selection, not in a worker lane."""
+    selection = _selection.get()
+    return selection.get(label) if selection is not None else None
+
+
+def target_output(label: str) -> contextlib.AbstractContextManager[None]:
+    """Attribute output to a selected label; outside a batch leave it unindexed."""
+    return target(selected_target(label))
+
+
+@dataclass(frozen=True)
+class Presentation:
+    """Presentation state safe to carry into a fresh worker context."""
+
+    level: int
+    suppressed: bool
+    batch: bool
+
+
+def capture_presentation() -> Presentation:
+    """Capture presentation only, without copying native or secret authority."""
+    return Presentation(_current_level(), presentation_suppressed(), _batch_enabled())
+
+
+@contextmanager
+def target(identity: Target | None, *, presentation: Presentation | None = None) -> Iterator[None]:
+    """Bind an identity, or clear it for coordinator-owned output."""
+    target_token = _target.set(identity)
+    try:
+        if presentation is None:
+            yield
+        else:
+            level_token = _level.set(presentation.level)
+            suppressed_token = _presentation_suppressed.set(presentation.suppressed)
+            mode_token = _mode.set(presentation.batch)
+            try:
+                yield
+            finally:
+                _mode.reset(mode_token)
+                _presentation_suppressed.reset(suppressed_token)
+                _level.reset(level_token)
+    finally:
+        _target.reset(target_token)
+
+
+def _emit(role: Role, message: str, level: int) -> None:
+    """Serialize one semantic emission, attributing every target-owned line."""
+    identity = _target.get()
+    batch = _batch_enabled()
+    lines = (message,) if identity is None else message.splitlines() or [""]
+    with _emission_lock:
+        _dots.close_run()
+        for line in lines:
+            _handler.emit(role, line, level, target=identity, batch=batch)
 
 
 def _current_level() -> int:
@@ -472,7 +623,7 @@ def presentation_suppressed() -> bool:
     """Return whether ordinary presentation is suppressed for this request.
 
     The per-flow context preserves nesting semantics. Callers that dispatch
-    work to a thread copy their request context into each worker explicitly.
+    work to a thread carry only its presentation state into a fresh context.
     """
     return _presentation_suppressed.get()
 
@@ -489,7 +640,7 @@ def section(title: str | None = None) -> Iterator[None]:
     """
     level = _current_level()
     if title is not None and not presentation_suppressed():
-        _handler.emit(Role.HEADER, title, level)
+        _emit(Role.HEADER, title, level)
     token = _level.set(level + 1)
     try:
         yield
@@ -565,7 +716,7 @@ def truncate(text: str, width: int) -> str:
 def info(message: str) -> None:
     """Emit a top-level status message."""
     if not presentation_suppressed():
-        _handler.emit(Role.BODY, message, _current_level())
+        _emit(Role.BODY, message, _current_level())
 
 
 def detail(message: str) -> None:
@@ -578,18 +729,18 @@ def detail(message: str) -> None:
     with no header line.
     """
     if not presentation_suppressed():
-        _handler.emit(Role.DETAIL, message, _current_level())
+        _emit(Role.DETAIL, message, _current_level())
 
 
 def warn(message: str) -> None:
     """Emit a non-fatal warning."""
     if not presentation_suppressed():
-        _handler.emit(Role.WARNING, message, _current_level())
+        _emit(Role.WARNING, message, _current_level())
 
 
 def notice(message: str) -> None:
     """Emit a mandatory stderr notice, including during presentation suppression."""
-    _handler.emit(Role.NOTICE, message, _current_level())
+    _emit(Role.NOTICE, message, _current_level())
 
 
 def result(message: str) -> None:
@@ -600,7 +751,7 @@ def result(message: str) -> None:
     sections.
     """
     if not presentation_suppressed():
-        _handler.emit(Role.RESULT, message, 0)
+        _emit(Role.RESULT, message, 0)
 
 
 def error(message: str) -> None:
@@ -612,7 +763,7 @@ def error(message: str) -> None:
     Emitted only from the CLI entry-point catch (``cli/_entry.py``),
     which is the sole ``ERROR``-role site.
     """
-    _handler.emit(Role.ERROR, message, 0)
+    _emit(Role.ERROR, message, 0)
 
 
 def _before_prompt() -> None:
@@ -635,38 +786,83 @@ def confirm(message: str, default: bool = False) -> bool:
     if non_interactive():
         return False
     _before_prompt()
-    return _handler.confirm(message, _current_level(), default)
+    with _dots.pause_for_input():
+        return _handler.confirm(message, _current_level(), default)
 
 
 def choose(message: str, options: list[str]) -> int:
     """Present a list of options. Returns the index of the selected option."""
     _before_prompt()
-    return _handler.choose(message, options, _current_level())
+    with _dots.pause_for_input():
+        return _handler.choose(message, options, _current_level())
 
 
 def pause(message: str) -> None:
     """Wait for user acknowledgment (press Enter)."""
     _before_prompt()
-    _handler.pause(message, _current_level())
+    with _dots.pause_for_input():
+        _handler.pause(message, _current_level())
 
 
 def prompt(label: str, default: str | None = None) -> str:
     """Collect a string value. Returns default if user enters nothing."""
     _before_prompt()
-    return _handler.prompt(label, _current_level(), default)
+    with _dots.pause_for_input():
+        return _handler.prompt(label, _current_level(), default)
 
 
 def prompt_secret(label: str, hint: str | None = None) -> str:
     """Collect a secret value with masked input. Rejects empty values."""
     _before_prompt()
-    return _handler.prompt_secret(label, _current_level(), hint)
+    with _dots.pause_for_input():
+        return _handler.prompt_secret(label, _current_level(), hint)
+
+
+def phase_progress(label: str) -> DotPhase:
+    """Capture the writer for a joined coordinator phase."""
+    write = None if presentation_suppressed() else _handler.phase_fragment
+    return DotPhase(_dots, f"{_pad(_current_level())}{label}...", write)
 
 
 def progress(label: str, total: int | None = None) -> Progress:
     """Start a tracked operation. Returns a Progress handle."""
     if presentation_suppressed():
         return _SilentProgress()
-    return _handler.progress(label, _current_level(), total)
+    identity = _target.get()
+    with _emission_lock:
+        _dots.close_run()
+        if identity is None:
+            return _handler.progress(label, _current_level(), total)
+        attributed = "\n".join(f"{identity.prefix} {line}" for line in label.splitlines() or [""])
+        handle = _handler.progress(attributed, _current_level(), total)
+    return _SynchronizedProgress(handle, identity)
+
+
+class _SynchronizedProgress:
+    """Keep indexed progress serialized, including after its target scope exits."""
+
+    def __init__(self, handle: Progress, identity: Target) -> None:
+        self._handle = handle
+        self._identity = identity
+
+    def _message(self, message: str | None) -> str | None:
+        if message is None:
+            return message
+        # The progress handle already owns an attributed label on the first
+        # line. Continuation lines need the same attribution of their own.
+        lines = message.splitlines() or [""]
+        prefix = self._identity.prefix
+        return "\n".join((lines[0], *(f"{prefix} {line}" for line in lines[1:])))
+
+    def update(self, current: int | None = None, message: str | None = None) -> None:
+        with _emission_lock:
+            _dots.close_run()
+            self._handle.update(current, self._message(message))
+
+    def done(self, message: str | None = None) -> None:
+        with _emission_lock:
+            _dots.close_run()
+            self._handle.done(self._message(message))
 
 
 def set_handler(handler: OutputHandler) -> None:

@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import StateError
+from agentworks.path_rendering import format_host_path
 
-from ._entities import EntityKind, LockMode, order_key, vm_entity
+from ._entities import LockMode, order_key, vm_entity
 from ._files import entity_lock_path, holders_directory
 from ._os import open_lock_file, try_lock, unlock
-from ._records import find_holder, write_record
+from ._records import find_holder, remove_record, write_record
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
-    from pathlib import Path
     from typing import BinaryIO
 
     from ._entities import Entity, LockRequest
@@ -29,11 +31,11 @@ class NativeLockBusyError(StateError):
 
     ``entity`` is the refused entity (also named by ``entity_kind`` and
     ``entity_name``), ``mode`` the mode this operation asked for it, and
-    ``holder`` the live holder its record names, or ``None`` when no record
-    names one (an older agw, or a holder that is releasing). A command that
-    recorded a new intent before this refusal may set ``restore_intent``;
-    this module only carries it. Code reads these fields; the message is
-    for people.
+    ``holder`` the running holder its record names, or ``None`` when no
+    record names one (an older agw, or a holder that is releasing). A
+    command that recorded a new intent before this refusal may set
+    ``restore_intent``; this module only carries it. Code reads these
+    fields; the message is for people.
     """
 
     def __init__(self, request: LockRequest, refused: Entity, mode: LockMode, holder: HolderInfo | None) -> None:
@@ -125,13 +127,14 @@ _held_sets: ContextVar[tuple[NativeLockSet, ...]] = ContextVar("native_lock_held
 def native_locks(database_path: Path, request: LockRequest, *, prompts: bool = False) -> Iterator[NativeLockSet]:
     """Acquire ``request`` without waiting, hold it for the block, then release it.
 
-    Raises :class:`NativeLockBusyError` at the first refusal, after
-    releasing what this call took. Pass ``prompts=True`` only at the
-    acquisitions sanctioned to prompt while held; any other prompt under a
-    held set raises (:func:`prompt_notice`).
+    Raises :class:`NativeLockBusyError` at the first refusal, and
+    ``StateError`` naming the path when a lock file cannot be opened or
+    created, after releasing what this call took. Pass ``prompts=True``
+    only at the acquisitions sanctioned to prompt while held; any other
+    prompt under a held set raises (:func:`prompt_notice`).
     """
     database_path = database_path.resolve()
-    handles = _acquire(database_path, request, request.modes())
+    handles = _acquire(database_path, request)
     try:
         lock_set = NativeLockSet(database_path, request, prompts=prompts)
         record = write_record(holders_directory(database_path, request.vm), lock_set.modes, acquired=time.time())
@@ -145,8 +148,7 @@ def native_locks(database_path: Path, request: LockRequest, *, prompts: bool = F
         lock_set._active = False
         _held_sets.set(tuple(held for held in _held_sets.get() if held is not lock_set))
         try:
-            if record is not None:
-                record.retire()
+            remove_record(record)
         finally:
             _release(handles)
 
@@ -155,13 +157,12 @@ def probe_locks(database_path: Path, request: LockRequest) -> None:
     """Try ``request`` without waiting and release it at once, writing no record.
 
     Raises :class:`NativeLockBusyError` like :func:`native_locks`, so a
-    conflict fails before any prompt or boot. It decides nothing, since the
-    real acquisition follows. ``path`` entities are left out: their names
-    come from the guest walk, which runs later.
+    conflict fails before any prompt or boot, and ``StateError`` naming the
+    path when a lock file cannot be opened or created. It decides nothing,
+    since the real acquisition follows.
     """
     database_path = database_path.resolve()
-    modes = {entity: mode for entity, mode in request.modes().items() if entity.kind is not EntityKind.PATH}
-    _release(_acquire(database_path, request, modes))
+    _release(_acquire(database_path, request))
 
 
 def prompt_notice() -> None:
@@ -187,12 +188,12 @@ def prompt_notice() -> None:
             )
 
 
-def _acquire(database_path: Path, request: LockRequest, modes: Mapping[Entity, LockMode]) -> list[BinaryIO]:
+def _acquire(database_path: Path, request: LockRequest) -> list[BinaryIO]:
     taken: list[BinaryIO] = []
     refused: tuple[Entity, LockMode] | None = None
     try:
-        for entity, mode in modes.items():
-            lock_file = open_lock_file(entity_lock_path(database_path, entity))
+        for entity, mode in request.modes().items():
+            lock_file = _open_entity_lock(database_path, entity)
             try:
                 locked = try_lock(lock_file.fileno(), mode)
             except BaseException:
@@ -212,6 +213,30 @@ def _acquire(database_path: Path, request: LockRequest, modes: Mapping[Entity, L
     entity, mode = refused
     holder = find_holder(holders_directory(database_path, request.vm), entity, mode)
     raise NativeLockBusyError(request, entity, mode, holder)
+
+
+def _open_entity_lock(database_path: Path, entity: Entity) -> BinaryIO:
+    """Open ``entity``'s lock file, creating it and its directory when new.
+
+    Raises ``StateError`` naming the path that could not be opened or
+    created. The vm file, the longest lock path, is always opened first, so
+    a lock directory too deep fails here, as does one not writable when the
+    vm file is first created.
+    """
+    path = entity_lock_path(database_path, entity)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return open_lock_file(path)
+    except OSError as error:
+        failed = Path(error.filename) if error.filename else path
+        hint = "Lock files live beside the state database; make sure its directory is writable."
+        if sys.platform == "win32":
+            hint += " A lock path of about 250 characters or more also fails unless Windows long paths are enabled."
+        raise StateError(
+            f"cannot open or create native lock path '{format_host_path(failed)}': {error.strerror or error}",
+            entity_kind="database",
+            hint=hint,
+        ) from error
 
 
 def _release(handles: list[BinaryIO]) -> None:

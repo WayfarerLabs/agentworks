@@ -236,7 +236,7 @@ def create_workspace(
     from agentworks.native_locks import probe_locks
     from agentworks.workspaces.locks import workspace_create_request
 
-    request = workspace_create_request(db, vm, ws_name)
+    request = workspace_create_request(config, vm, ws_name)
     probe_locks(db.path, request)
 
     # BUILD: the command names its direct resources (this VM, the
@@ -309,27 +309,19 @@ def create_workspace(
 
         from agentworks.recheck import (
             require_layers_unchanged,
-            require_request_unchanged,
             require_unchanged,
             require_vm_unchanged,
             workspace_fields,
         )
-        from agentworks.workspaces.locks import (
-            require_trees_unchanged,
-            walk_trees,
-            with_trees,
-        )
         from agentworks.workspaces.realize import realize_workspace
 
-        # The walk and the body run on the row the gate admitted, the one compared under the set.
+        # The body runs on the row the gate admitted, the one compared under the set.
         vm = vm_node.row
-        trees = walk_trees(vm, config, [pending_workspace.workspace_path])
-        held = stack.enter_context(vm_node.locked(with_trees(request, trees)))
-        require_vm_unchanged(db, vm)
+        held = stack.enter_context(vm_node.locked(request))
+        current_vm = require_vm_unchanged(db, vm)
         require_layers_unchanged(db, "workspace", ws_name, layers, vm_name=vm.name)
         require_unchanged("workspace", ws_name, None, workspace_fields(db.get_workspace(ws_name)))
-        require_request_unchanged("vm", vm.name, request, workspace_create_request(db, vm, ws_name))
-        require_trees_unchanged(vm, config, trees)
+        _guard_vm_status(current_vm)
 
         setup_failures: list[SetupFailure] = []
         vscode_path = realize_workspace(

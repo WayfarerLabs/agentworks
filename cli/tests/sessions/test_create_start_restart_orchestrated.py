@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -249,7 +250,7 @@ def _restart_fixture(
 
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", _marking_resolve_env)
 
-    def teardown(session, **kwargs):
+    def teardown(session, *, db, **kwargs):
         events.append("kill")
         runtime_status[0] = SessionStatus.STOPPED
         db.compare_and_set_session_stopped(SessionRuntimeSnapshot.from_session(session))
@@ -491,7 +492,7 @@ def test_batch_restart_uses_shared_prepared_execution(
 
     session_manager.restart_all_sessions(
         db,
-        SimpleNamespace(session=SimpleNamespace(history_limit=1)),
+        SimpleNamespace(source_path=tmp_path / "config.toml", session=SimpleNamespace(history_limit=1)),
         yes=True,
         interaction=TtyInteractionPolicy.REFUSE,
     )  # type: ignore[arg-type]
@@ -2325,6 +2326,60 @@ def test_create_resolves_unlocked_then_refuses_an_agent_changed_before_the_lock(
     assert unlocked == [True]
     assert db.get_session("s1") is None
     assert not any("new-session" in event for event in events)
+    db.close()
+
+
+@pytest.mark.parametrize("new_workspace", [True, False])
+def test_create_checks_vm_usability_after_preflight_when_creating_a_workspace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    new_workspace: bool,
+) -> None:
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.sessions.manager import _create, create_session
+
+    events: list[str] = []
+    db = _create_stubs(tmp_path, monkeypatch, events)
+    db.insert_agent("a1", "vm1", "agt-a1")
+    resolve = _create._preflight_and_resolve
+
+    def resolve_then_change_status(*args: Any, **kwargs: Any) -> dict[str, str]:
+        values = resolve(*args, **kwargs)
+        with native_locks(db.path, vm_exclusive("vm1")):
+            db.update_vm_init_status("vm1", InitStatus.IN_PROGRESS)
+        return values
+
+    monkeypatch.setattr(_create, "_preflight_and_resolve", resolve_then_change_status)
+    monkeypatch.setattr(
+        "agentworks.workspaces.realize.realize_workspace",
+        lambda *args, **kwargs: pytest.fail("realized a workspace on an unusable VM"),
+    )
+    config = SimpleNamespace(
+        session=SimpleNamespace(history_limit=1),
+        paths=SimpleNamespace(vm_workspaces="/srv", vscode_workspaces=tmp_path / "vscode"),
+    )
+
+    outcome = pytest.raises(StateError) if new_workspace else nullcontext()
+    with outcome as refusal:
+        create_session(
+            db,
+            config,  # type: ignore[arg-type]
+            name="s1",
+            workspace=None if new_workspace else "ws1",
+            new_workspace=new_workspace,
+            workspace_name="fresh-ws" if new_workspace else None,
+            agent="a1",
+            vm_name="vm1" if new_workspace else None,
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+
+    if refusal is not None:
+        assert refusal.type is StateError
+        assert (refusal.value.entity_kind, refusal.value.entity_name) == ("vm", "vm1")
+    assert ("tmux_create" in events) is not new_workspace
+    assert (db.get_session("s1") is None) is new_workspace
+    assert db.get_workspace("fresh-ws") is None
     db.close()
 
 

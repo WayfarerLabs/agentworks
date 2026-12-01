@@ -385,11 +385,11 @@ def create_session(
         agent_fields,
         layer_inputs,
         require_layers_unchanged,
-        require_request_unchanged,
         require_unchanged,
         require_vm_unchanged,
         workspace_fields,
     )
+    from agentworks.workspaces.manager import _guard_vm_status
 
     def require_plan_rows_current() -> None:
         """The workspace and agent the plan names are as the plan read them."""
@@ -452,7 +452,7 @@ def create_session(
 
     from ._intent import session_create_request
 
-    request = session_create_request(db, plan)
+    request = session_create_request(config, plan)
     probe_locks(db.path, request)
     require_vm_ssh_boundary(db, config, graph.vm_node.row)
     with activation_gate(graph.vm_node, gate_secret_resolver(config, registry, graph.resolver)):
@@ -470,21 +470,9 @@ def create_session(
 
         # Every prompt is answered: the set is held from here through the
         # roll-forward and any rollback, which reuse it through the graph's VM
-        # node, and what the plan read is read again under it. A new
-        # workspace's target tree joins as the guest's lookup walk names it.
-        from agentworks.workspaces.locks import (
-            require_trees_unchanged,
-            walk_trees,
-            with_trees,
-        )
-
-        trees = (
-            ()
-            if graph.pending_workspace is None
-            else (walk_trees(vm, config, [graph.pending_workspace.workspace_path]),)
-        )
-        with graph.vm_node.locked(with_trees(request, *trees)) as held:
-            require_vm_unchanged(db, vm)
+        # node, and what the plan read is read again under it.
+        with graph.vm_node.locked(request) as held:
+            current_vm = require_vm_unchanged(db, vm)
             require_plan_rows_current()
             require_layers_unchanged(
                 db,
@@ -495,9 +483,6 @@ def create_session(
                 workspace_name=None if plan.existing_ws is None else plan.existing_ws.name,
                 agent_name=None if plan.existing_agent is None else plan.existing_agent.name,
             )
-            require_request_unchanged("session", plan.name, request, session_create_request(db, plan))
-            for tree in trees:
-                require_trees_unchanged(vm, config, tree)
             if db.get_session(plan.name) is not None:
                 raise StateConflictError(
                     f"session '{plan.name}' was created since this command read it",
@@ -505,6 +490,8 @@ def create_session(
                     entity_name=plan.name,
                     hint="Run the command again with another name.",
                 )
+            if plan.new_workspace:
+                _guard_vm_status(current_vm)
             # The session's env composes from the rows as they are now; refuse a
             # binding that needs a secret the resolve above never asked for.
             from agentworks.secrets import require_targets_resolved
