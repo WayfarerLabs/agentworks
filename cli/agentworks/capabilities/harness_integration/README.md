@@ -136,7 +136,7 @@ explicit mapped entries follow their selected settings policy. See the
 
 ## Available Integrations
 
-Four integrations ship today. This list can change, so `agw resource explain harness-integration` is
+Five integrations ship today. This list can change, so `agw resource explain harness-integration` is
 the definitive set on any given install, and `agw resource explain harness-integration/<name>` the
 definitive config for one.
 
@@ -169,6 +169,12 @@ definitive config for one.
   strings owned by Grok, with `extra_args` for the rest of Grok's evolving flag surface. A fresh
   conversation can also receive Grok's native goal and initial prompt. The agent and rules configure
   every launched Grok process, including a real resume.
+- **`antigravity`** (via the `antigravity` system plugin) drives the native `agy` TUI. An
+  invocation-only title callback records the exact conversation ID. Resume verifies that ID's saved
+  SQLite state; missing state can select a fresh launch, while unverifiable state refuses
+  replacement. Its user and workspace facets project supported native artifacts, with separate user
+  settings mapping. See the [Antigravity CLI guide](../../../../docs/guides/antigravity-cli.md) for
+  authentication, controls, native setup and recovery boundaries.
 
 ## Conversation Resume Policy
 
@@ -254,7 +260,7 @@ integration instance, composes its readiness, and the session manager invokes it
 integration never touches tmux, the database, or the CLI; it declares its config, probes its target,
 and returns pane command strings.
 
-Four integrations ship today and serve as references:
+Five integrations ship today and serve as references:
 
 - **`shell`** (`shell.py`): the core built-in selected by the `default` template. Operator-authored
   `command` / `resume_command` / `required_commands`. The minimal member: no state, no tool
@@ -270,6 +276,11 @@ Four integrations ship today and serve as references:
 - **`grok-build`** (`agentworks/plugins/grok/harness_integration.py`): a caller-assigned-identity
   integration shipped as the opt-in `grok` system plugin. It keeps its evolving provider-owned
   choices as open strings and uses `extra_args` for the remaining CLI surface.
+- **`antigravity`** (`agentworks/plugins/antigravity/harness_integration.py`): a native
+  callback-bound integration shipped as the opt-in `antigravity` system plugin. It isolates
+  recording by session and run UUID, verifies the exact SQLite conversation read-only, and preserves
+  native title commands. Separate native settings, customization and MCP roles use the existing
+  guarded publication and ownership primitives.
 
 ### Where a Harness Integration Sits
 

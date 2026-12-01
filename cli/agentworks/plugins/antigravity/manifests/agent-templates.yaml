@@ -1,0 +1,8 @@
+# Enable the antigravity plugin and pair with an example-antigravity-* session.
+apiVersion: agentworks/v1
+kind: agent-template
+metadata:
+  name: example-antigravity
+  description: Example agent with Antigravity CLI installed for its user
+spec:
+  user_install_commands: [antigravity]
