@@ -24,7 +24,7 @@ and uses secrets from their configured sources.
 
 - Give every agent on a VM a CA certificate under `/usr/local/share/ca-certificates`.
 - Give one agent a kubeconfig at `~/.kube/config` whose content is a secret.
-- Give a workspace a shared, non-secret tool config at its root, kept out of `git status`.
+- Give a workspace a shared, non-secret tool config at its root.
 - Change a secret in the vault, re-apply the owning scope, and have the file follow.
 - Remove a file from a template, re-apply, and have the file gone.
 - Edit a template's files and see, before applying, which scopes have changes pending and what they
@@ -39,7 +39,9 @@ and uses secrets from their configured sources.
 The declarations that carry `env` for the VM, a workspace, the admin and an agent (templates and
 instance specs) also carry `files`. Each entry names a destination path and its content, which is a
 plaintext value, a declared secret, or a `source` in the forms agent artifacts already accept (a
-workstation file or a Git reference). Sessions carry no `files` in this effort.
+workstation file or a Git reference). A workspace's entries are plaintext or `source` only: a secret
+entry at workspace scope is refused when the declaration loads. Sessions carry no `files` in this
+effort.
 
 ### R2. Applied immediately at the declaring scope, with no deferral
 
@@ -56,8 +58,8 @@ and the instance spec merge entries by key, as `env` and agent artifacts do.
 
 - **VM:** absolute paths, but none inside a user's home or a workspace root, which belong to those
   scopes. Written as root, so that system paths are reachable.
-- **Workspace:** paths relative to the workspace root, shared with the workspace's group, and
-  excluded from Git through the clone's local exclude file.
+- **Workspace:** paths relative to the workspace root, shared with the workspace's group. A file
+  lands where it is declared, inside a Git clone or not; Agentworks does not exclude it from Git.
 - **Admin and agent:** paths relative to that account's home, private to it. These are two scopes;
   they share only the shape of their place, as they share the harness `user` facet.
 
@@ -78,11 +80,12 @@ or removed through a symbolic link.
 
 ### R5. Secret files are an explicit choice to hold a secret at rest
 
-A secret file holds its value on the VM's disk for the life of its scope, with the scope's private
-or group mode. Declaring one is that choice; `env` remains the way to deliver a secret that never
-rests on the VM. A secret file's value changes when its scope is re-applied, not at each shell-open.
-Its value never appears in logs, records, inspection output or a command line. A secret a scope
-needs is checked as resolvable before the scope changes anything, as `env` secrets are.
+A secret file, at the VM, admin or agent scope, holds its value on the VM's disk for the life of its
+scope, with the scope's private mode. Declaring one is that choice; `env` remains the way to deliver
+a secret that never rests on the VM. A secret file's value changes when its scope is re-applied, not
+at each shell-open. Its value never appears in logs, records, inspection output or a command line. A
+secret a scope needs is checked as resolvable before the scope changes anything, as `env` secrets
+are.
 
 ### R6. Lifecycle
 
@@ -312,3 +315,31 @@ let archives carry them and say so in the ADR, the operator chose:]
 not detected (links and whole-root binds are), or to require detection, the operator chose:]
 
 > State the bound (recommended)
+
+[Asked whether to drop secret files at workspace scope, keeping workspace files plaintext or source
+only and secrets at the VM, admin and agent scopes, or to keep workspace secrets, the operator
+wrote:]
+
+> So I'd like to understand more why secret files have problems that normal files do not.
+>
+> Clearly there's a security issue here. That said, if the user decides that some secret file is
+> best scoped at the workspace level, who are we to prevent that. Workspaces are indeed (weak)
+> isolation boundaries in terms of other stuff (including files).
+
+[The lead explained that the extra cost came from two promises only secrets carried, never copied
+out in an archive and never a tracked Git change, which a workspace alone has exits for. Asked
+whether to keep workspace secrets and let them travel with the workspace, to drop them, or to keep
+both guarantees, the operator chose "Drop workspace secrets" and wrote:]
+
+> Yeah, so I want to make sure that we're not overcomplicating this. I get that, you know, since we
+> back up workspaces and rehome them and all that, keeping secret files out of there just makes
+> sense. But outside of that scope, I hope we're not doing any crazy logic to exclude them from Git
+> or anything like that. I think that all just sounds very fragile to me. I would much rather just,
+> like, place the files as the user operator dictates, and if that means that they end up in some
+> Git repo and home directory or whatever, like, so be it, right?
+>
+> KISS
+
+[The lead's reading: a secret entry at workspace scope is refused at load; files get no Git
+handling, so the workspace exclude entry and the story's "kept out of `git status`" go; no archive
+reaches a VM, admin or agent secret, since `vm backup` and `workspace copy` take only workspaces.]
