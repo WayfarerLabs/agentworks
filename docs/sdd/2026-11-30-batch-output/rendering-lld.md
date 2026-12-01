@@ -29,6 +29,13 @@ prompt, especially a healthy stderr diagnostic after stdout fails. The unrelated
 own existing failure semantics. Do not turn a coordinator presentation failure into a target outcome
 or lose an already returned receipt because a warning happened to arrive next.
 
+The physical-line guarantee assumes the destination accepts writes. After a genuine stdout write or
+flush failure, the transcript may be incomplete, and a later successful write after the sink recovers
+may continue its partial line. Keep that limitation explicit rather than adding a recovery framework
+or making healthy stderr depend on another stdout attempt. A private regular-file probe at eda2499ac
+demonstrated this with a rejected newline at a file-size limit followed by lifting the limit; it did
+not demonstrate a splice on a continuously writable sink. The original I/O error remains reportable.
+
 Caller `KeyboardInterrupt` is different from a sink failure: leave or restore the pending terminator
 so joined disposal or the next emission can retry it. Propagate the interrupt without deferring it
 across a potentially blocking write. A harmless extra newline if the signal followed the bytes is
