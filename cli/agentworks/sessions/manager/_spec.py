@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import agentworks.sessions.manager as _mgr
+from agentworks import output
 from agentworks.db import DesiredRuntimeState, SessionRuntimeSnapshot, SessionStatus
 from agentworks.errors import StateError
 from agentworks.instance_specs import OverlayDisposition, OverlayOutcome
@@ -138,7 +139,9 @@ def launch_with_spec(
     from ._lifecycle import _confirm_running_restart, probe_restart_target
 
     require_exact_tty_interaction_policy(interaction)
-    overlay = parse_instance_spec("session", spec)
+    label = f"session:{name}"
+    with output.target_output(label):
+        overlay = parse_instance_spec("session", spec)
     selected = _mgr._require_session(db, name)
     workspace = _mgr._require_workspace(db, selected.workspace_name)
     vm = _mgr._require_vm_for_workspace(db, workspace)
@@ -203,4 +206,5 @@ def launch_with_spec(
         )
     finally:
         if outcome is not None:
-            render_overlay_outcome(outcome)
+            with output.target_output(label):
+                render_overlay_outcome(outcome)

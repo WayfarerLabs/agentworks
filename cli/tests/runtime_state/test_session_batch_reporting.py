@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
@@ -10,8 +11,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks import output
 from agentworks.db import Database
-from agentworks.errors import StateError, UserAbort
+from agentworks.errors import ConnectivityError, StateError, UserAbort
 from agentworks.execution.oplog import OperationLogFile
 from agentworks.native_locks import probe_locks
 from agentworks.orchestration import progress
@@ -20,9 +22,10 @@ from agentworks.orchestration.batch import dispatch as real_dispatch
 from agentworks.runtime_state import _session_batch as batch
 from agentworks.runtime_state import _session_batch_start as starting
 from agentworks.runtime_state import _session_batch_stop as stopping
+from agentworks.runtime_state._session_batch_models import render as render_session_results
 from agentworks.secrets.resolver import Resolver
 from agentworks.sessions import manager
-from agentworks.sessions.manager import _teardown
+from agentworks.sessions.manager import _status, _teardown, _tmux_server
 from agentworks.sessions.manager._intent import session_request
 from agentworks.vms import manager as vms
 from tests.runtime_state.runtime_support import REFUSE, running_session, seed_session, seed_vm
@@ -59,7 +62,8 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
             running_session(db, runtime[1], name, "box")
         else:
             seed_session(db, name, "box")
-    reporters, rendered, attempted, closed = [], [], [], []
+    reporters: list[Thread] = []
+    rendered, attempted, closed = [], [], []
     returned: list[BatchResult[SessionBatchResult]] = []
     original_dispatch = stopping.dispatch_stops if stop else real_dispatch
     original_close = Resolver.close
@@ -114,24 +118,35 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
         if stop and case.endswith("cleanup") and state.work.target.name == "one":
             raise OSError("released pve-token")
 
-    class Reporter(Thread):
-        injected = False
+    phase_progress = output.phase_progress
+    phases = []
+    handler = output.get_handler()
+    fragment = handler.phase_fragment
+    injected = False
 
-        def join(self, timeout=None):
-            super().join(timeout)
-            if returned and not self.injected:
-                self.injected = True
-                assert not self.is_alive() and len(returned[0].outcomes) == 2
-                raise _fault(case)
+    def track_phase(label):
+        phase = phase_progress(label)
+        phases.append(phase)
+        return phase
+
+    def finish_fragment(text):
+        nonlocal injected
+        if returned and text == "\n" and not injected:
+            injected = True
+            assert all(not thread.is_alive() for thread in reporters) and len(returned[0].outcomes) == 2
+            raise _fault(case)
+        fragment(text)
 
     def reporter(*, target, name):
-        thread = Reporter(target=target, name=name)
+        thread = Thread(target=target, name=name)
         reporters.append(thread)
         return thread
 
     def dispatch(*args, **kwargs):
         result = original_dispatch(*args, **kwargs)
         returned.append(result)
+        # Make a final dot run pending at disposal without waiting for a tick.
+        assert phases[-1].tick()
         return result
 
     def dispose(resolver):
@@ -140,6 +155,8 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
         closed.append(True)
 
     monkeypatch.setattr(progress, "Thread", reporter)
+    monkeypatch.setattr(output, "phase_progress", track_phase)
+    monkeypatch.setattr(handler, "phase_fragment", finish_fragment)
     monkeypatch.setattr(stopping if stop else batch, "dispatch_stops" if stop else "dispatch", dispatch)
     monkeypatch.setattr(manager, "execute_session_start", execute)
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", teardown)
@@ -163,7 +180,7 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
         (manager.stop_sessions if stop else manager.start_sessions)(
             db, make_config(), names=["one", "two"], jobs=2, yes=True, interaction=REFUSE
         )
-    assert sorted(attempted) == ["one", "two"] and closed == [True]
+    assert injected and sorted(attempted) == ["one", "two"] and closed == [True]
     assert [result.status for result in rendered] == (
         ["failed", "success"] if case.endswith("failed") else ["success", "success"]
     )
@@ -212,6 +229,60 @@ def test_unreturned_dispatch_failure_does_not_invent_target_results(db, make_con
     assert ("session-start", "one") in runtime[2]
 
 
+def test_forced_stdout_close_failure_does_not_change_a_worker_outcome_or_lose_receipts(
+    db, make_config, runtime, monkeypatch, captured_output
+):
+    seed_vm(db, "box")
+    for name in ("two", "long-first"):
+        seed_session(db, name, "box")
+    handler = output.get_handler()
+    fragment = handler.phase_fragment
+    dispatch_started = False
+    returned = []
+    closures: list[str] = []
+    actual_worker = starting.execute_start
+    final_lines = []
+
+    def failing_termination(text):
+        if dispatch_started and text == "\n" and not closures:
+            closures.append(text)
+            raise OSError(errno.ENOSPC, "forced-close-sentinel")
+        fragment(text)
+
+    def dispatch(*args, **kwargs):
+        nonlocal dispatch_started
+        dispatch_started = True
+        result = real_dispatch(*args, **kwargs)
+        returned.append(result)
+        return result
+
+    def execute_start(target, **kwargs):
+        output.warn("healthy-stderr-sentinel")
+        return actual_worker(target, **kwargs)
+
+    def render(results):
+        first = len(captured_output.emissions)
+        render_session_results(results)
+        final_lines.extend(captured_output.emissions[first:])
+
+    monkeypatch.setattr(handler, "phase_fragment", failing_termination)
+    monkeypatch.setattr(batch, "dispatch", dispatch)
+    monkeypatch.setattr(batch, "render", render)
+    monkeypatch.setattr(starting, "execute_start", execute_start)
+    with pytest.raises(StateError):
+        manager.start_sessions(db, make_config(), names=["long-first", "two"], jobs=1, yes=True, interaction=REFUSE)
+
+    [batch_result] = returned
+    assert not batch_result.coordinator_errors
+    assert [item.value.status for item in batch_result.outcomes if item.value is not None] == ["success", "success"]
+    targets = [output.Target(1, 2, "session:long-first"), output.Target(2, 2, "session:two")]
+    assert [line.target for line in final_lines if line.role is output.Role.RESULT] == targets
+    assert [line.target for line in captured_output.emissions if line.message == "healthy-stderr-sentinel"] == targets
+    [reporter] = [line for line in captured_output.emissions if "forced-close-sentinel" in line.message]
+    assert reporter.target is None and reporter.batch and reporter.role is output.Role.WARNING
+    assert len(closures) == 1
+
+
 @pytest.mark.parametrize("phase", ["complete", "release"])
 @pytest.mark.parametrize("failure", [False, True])
 def test_coordinator_fault_preserves_frozen_stop_receipt_and_attempts_peers(
@@ -232,14 +303,14 @@ def test_coordinator_fault_preserves_frozen_stop_receipt_and_attempts_peers(
         receipts.append(state.receipt)
         original_notify(state)
         if phase == "complete" and state.work.target.name == "one":
-            raise OSError("notify pve-token")
+            raise OSError("callback-sentinel pve-token")
 
     def release(state):
         original_release(state)
         cleanup.append(state.work.target.name)
         probe_locks(db.path, state.work.target.request)
         if phase == "release" and state.work.target.name == "one":
-            raise OSError("released pve-token")
+            raise OSError("callback-sentinel pve-token")
 
     monkeypatch.setattr(stopping, "notify", notify)
     monkeypatch.setattr(stopping, "release", release)
@@ -255,19 +326,23 @@ def test_coordinator_fault_preserves_frozen_stop_receipt_and_attempts_peers(
     assert [result.status for result in rendered] == (["failed", "success"] if failure else ["success", "success"])
     assert "pve-token" not in repr(rendered)
     assert all("pve-token" not in message for _, _, message in captured_output.lines)
+    [diagnostic] = [line for line in captured_output.emissions if "callback-sentinel" in line.message]
+    assert diagnostic.target == output.Target(1, 2, "session:one") and diagnostic.batch
 
 
-@pytest.mark.parametrize("phase", ["complete", "release"])
-def test_late_success_exit_cannot_mask_coordinator_fault(db, make_config, runtime, monkeypatch, phase):
+@pytest.mark.parametrize("phase", ["admit", "submit", "complete", "release"])
+def test_late_success_exit_cannot_mask_coordinator_fault(db, make_config, runtime, monkeypatch, captured_output, phase):
     seed_vm(db, "box")
     seed_session(db, "one", "box")
     original_dispatch = real_dispatch
     rendered = []
-    phase_value: Literal["complete", "release"] = "complete" if phase == "complete" else "release"
+    phase_value: Literal["admit", "submit", "complete", "release"] = phase
 
     def dispatch(*args, **kwargs) -> BatchResult[SessionBatchResult]:
         result = original_dispatch(*args, **kwargs)
-        return replace(result, coordinator_errors=(CoordinatorError(0, phase_value, OSError("late pve-token")),))
+        return replace(
+            result, coordinator_errors=(CoordinatorError(0, phase_value, OSError("late-sentinel pve-token")),)
+        )
 
     original_preparing = progress.preparing
 
@@ -294,3 +369,31 @@ def test_late_success_exit_cannot_mask_coordinator_fault(db, make_config, runtim
     assert rendered_dispatch[0].outcomes[0].value is not None
     assert rendered[0] is rendered_dispatch[0].outcomes[0].value
     assert rendered[0].status == "success"
+    [diagnostic] = [line for line in captured_output.emissions if "late-sentinel" in line.message]
+    assert diagnostic.target == output.Target(1, 1, "session:one") and diagnostic.batch
+    assert "pve-token" not in diagnostic.message
+
+
+def test_pooled_status_keeps_row_and_vm_warning_ownership_distinct(db, make_config, monkeypatch, captured_output):
+    seed_vm(db, "box")
+    for name in ("row", "other"):
+        seed_session(db, name, "box")
+    rows = [db.get_session(name) for name in ("row", "other")]
+
+    def server(db, row):
+        if row.name == "row":
+            raise StateError("row-sentinel")
+        return None
+
+    def unavailable(*args):
+        raise ConnectivityError("vm-sentinel")
+
+    monkeypatch.setattr(_tmux_server, "resolve_session_tmux_server", server)
+    monkeypatch.setattr(vms, "require_vm_ssh_boundary", unavailable)
+    with output.batch_selection(["session:other", "session:row"]), output.target_output("session:other"):
+        _status.observe_session_statuses(rows, db=db, config=make_config(), include_legacy=True)
+
+    [row_line, vm_line] = captured_output.emissions
+    assert "row-sentinel" in row_line.message and row_line.target == output.Target(2, 2, "session:row")
+    assert "vm-sentinel" in vm_line.message and vm_line.target is None
+    assert all(line.batch and line.role is output.Role.WARNING for line in (row_line, vm_line))

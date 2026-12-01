@@ -43,13 +43,24 @@ def _reconfigure_std_streams() -> None:
 
 def main() -> None:
     """CLI entrypoint. Sets up output handler and catches business logic errors."""
+    from agentworks.capabilities.secret_backend.env_var import withhold_carriers
+    from agentworks.output import command_presentation, set_handler
+
+    # Before anything can start a child process: none inherits a secret carrier.
+    withhold_carriers()
+    _reconfigure_std_streams()
+    set_handler(TyperHandler())
+    with command_presentation():
+        _invoke_app()
+
+
+def _invoke_app() -> None:
     # Resolve `app` through the package namespace at call time so tests that
     # monkeypatch `agentworks.cli.app` to swap in a minimal test app actually
     # affect the invocation. A module-level `from agentworks.cli import app`
     # (or any other module-level import of `app`) would bind the name to the
     # original Typer instance and silently ignore the monkeypatch.
     from agentworks import cli as _cli
-    from agentworks.capabilities.secret_backend.env_var import withhold_carriers
     from agentworks.errors import (
         AgentworksError,
         AlreadyExistsError,
@@ -62,12 +73,7 @@ def main() -> None:
         UserAbort,
         ValidationError,
     )
-    from agentworks.output import error, set_handler
-
-    # Before anything can start a child process: none inherits a secret carrier.
-    withhold_carriers()
-    _reconfigure_std_streams()
-    set_handler(TyperHandler())
+    from agentworks.output import error
 
     # -- Run app ---------------------------------------------------------------
 

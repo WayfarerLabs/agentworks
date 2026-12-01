@@ -15,6 +15,7 @@ import pytest
 
 from agentworks import output
 from agentworks.cli._typer_output import TyperHandler
+from agentworks.orchestration.progress import preparing
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -84,6 +85,57 @@ def test_a_failure_that_does_not_mean_the_reader_left_still_raises(handler: type
     full = _FullDisk()
     with _streams(full, io.StringIO(), handler()), pytest.raises(OSError, match="No space"):
         output.info("a row")
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("handler", HANDLERS, ids=["typer", "default"])
+def test_a_dead_phase_pipe_is_dropped_without_losing_stderr(handler: type) -> None:
+    reader, writer = os.pipe()
+    os.close(reader)
+    stderr = io.StringIO()
+    with open(writer, "w", encoding="utf-8", buffering=1) as stream, _streams(stream, stderr, handler()):
+        with preparing("phase"):
+            output.warn("live-stderr")
+        assert _is_null(writer)
+    assert stderr.getvalue().endswith("live-stderr\n")
+
+
+@pytest.mark.parametrize("handler", HANDLERS, ids=["typer", "default"])
+@pytest.mark.parametrize("failure_point", ["write", "flush"])
+def test_a_failed_forced_close_is_charged_only_to_its_phase(handler: type, failure_point: str) -> None:
+    error = OSError(errno.ENOSPC, "close-sentinel")
+
+    class FullAfterLabel(io.StringIO):
+        close_attempts = 0
+
+        def write(self, text: str) -> int:
+            if text == "\n":
+                self.close_attempts += 1
+                if failure_point == "write":
+                    raise error
+            return super().write(text)
+
+        def flush(self) -> None:
+            if self.close_attempts and failure_point == "flush":
+                raise error
+            super().flush()
+
+    stdout, stderr = FullAfterLabel(), io.StringIO()
+    with (
+        _streams(stdout, stderr, handler()),
+        pytest.raises(OSError) as caught,
+        preparing("phase"),
+        output.batch_selection(["agent:row"]),
+        output.target_output("agent:row"),
+    ):
+        output.warn("healthy-target")
+        output.warn("healthy-next")
+        assert stdout.close_attempts == 1
+    assert caught.value is error
+    assert stdout.close_attempts == 1
+    lines = stderr.getvalue().splitlines()
+    assert lines[0].startswith("[1/1 agent:row] ") and lines[0].endswith("healthy-target")
+    assert lines[1].startswith("[1/1 agent:row] ") and lines[1].endswith("healthy-next")
 
 
 # The reader takes the first line and exits; every later line, and the interpreter's own flush at exit,
