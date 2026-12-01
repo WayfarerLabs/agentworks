@@ -41,17 +41,17 @@ complete green implementation; normal published-feedback wait/report gates apply
 
 Implementation fa12d2abd and private corrections eda2499ac include 602 focused passing tests plus
 nine additional workspace-deprecation tests. Earlier failed attempts and their actual working-state
-heads remain in the developer's verification handoff. Three independent private lanes reproduced
-and then verified corrections for early batch errors/configuration color, request-wide manifest
-advisory ownership, and real Ctrl-C during a terminating write. Exact eda2499ac project review passed
-235 focused tests; complexity review passed 182 plus a two-test mutation demonstration; generic
+heads remain in the developer's verification handoff. Three independent private lanes reproduced and
+then verified corrections for early batch errors/configuration color, request-wide manifest advisory
+ownership, and real Ctrl-C during a terminating write. Exact eda2499ac project review passed 235
+focused tests; complexity review passed 182 plus a two-test mutation demonstration; generic
 correctness passed 164 plus the separate original manifest oracle. These overlap and are not added
 together as distinct coverage. All three original findings are resolved; no new material issue.
 
 The generic lane additionally demonstrated recoverable real-file I/O failure: a rejected newline at
-a file-size limit followed by lifting that limit can leave recovered stdout on the partial line.
-The project reviewer agrees this is a non-gating failed-sink limitation, not a working-stream pass.
-The rendering LLD and permanent orchestration README explicitly retain this qualification and the
+a file-size limit followed by lifting that limit can leave recovered stdout on the partial line. The
+project reviewer agrees this is a non-gating failed-sink limitation, not a working-stream pass. The
+rendering LLD and permanent orchestration README explicitly retain this qualification and the
 original phase error. No requirements are changed and no general sink-recovery mechanism is added.
 
 ## Delivery
