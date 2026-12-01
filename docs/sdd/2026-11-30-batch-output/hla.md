@@ -15,6 +15,12 @@ dedicated/legacy stop lanes without renumbering. Presentation state is explicit 
 worker/reporter contexts; authority remains outside it. Shared VM preparation, consent and secret
 resolution are coordinator output, not attributed to whichever target first needed them.
 
+Mark explicit batch presentation from valid parsed request arguments before configuration loading
+and selection at CLI entry, and before selection at the service API boundary. A selection failure or
+configuration advisory is still coordinator output. Freeze numbered identities only after the actual
+selection is complete. Keep request classification consistent between those entry points; this
+presentation decision neither selects targets nor replaces service validation.
+
 Bind the appropriate identity at every target-owned boundary, including deferred overlay reports and
 final ordered result rows. Invocation cancellation explicitly escapes a target scope. Nested scopes
 restore correctly on every unwind path.

@@ -22,12 +22,18 @@ release the lock before the handler reads input, then resume in `finally`. Do no
 lock through user input or maintain a per-stream owner map. Every incremental write flushes and uses
 the existing dead-sink guard.
 
-Retire partial-line state even if its forced newline or flush fails. A real failure while another
-writer closes it belongs to the progress owner, not that writer's target or stream. Record it for
-the owner's joined disposal path and still attempt the unrelated message or prompt, especially a
-healthy stderr diagnostic after stdout fails. The unrelated write retains its own existing failure
-semantics. Do not turn a coordinator presentation failure into a target outcome or lose an already
-returned receipt because a warning happened to arrive next.
+Retire partial-line state on ordinary sink exceptions, even if its forced newline or flush fails. A
+real failure while another writer closes it belongs to the progress owner, not that writer's target
+or stream. Record it for the owner's joined disposal path and still attempt the unrelated message or
+prompt, especially a healthy stderr diagnostic after stdout fails. The unrelated write retains its
+own existing failure semantics. Do not turn a coordinator presentation failure into a target outcome
+or lose an already returned receipt because a warning happened to arrive next.
+
+Caller `KeyboardInterrupt` is different from a sink failure: leave or restore the pending terminator
+so joined disposal or the next emission can retry it. Propagate the interrupt without deferring it
+across a potentially blocking write. A harmless extra newline if the signal followed the bytes is
+preferable to joining a cancellation notice onto the dots. Keep the first caller interrupt and the
+existing draining/exit behavior.
 
 Retain the reporter's fresh context, five-second cadence, exit acknowledgement and joined disposal.
 Closing a line is part of disposal. Preserve the current rule that a reporter failure does not
@@ -57,6 +63,10 @@ manager is needed.
 - Initial pooled session observations can report both row-owned and VM-owned warnings. Preserve that
   ownership distinction; do not assign a shared warning to an arbitrary target simply because its
   request encountered it first.
+- Request-wide manifest warnings and deprecations clear target identity at their emitting boundary
+  in `bootstrap.load_request_registry`, including a fresh worker's registry build. Preserve warning
+  counts and deduplication; do not copy request-warning state into workers, suppress newly observed
+  advisories or move registry loading to obtain presentation.
 
 ## Verification
 
@@ -67,3 +77,7 @@ interleaved dots/messages/prompts, NO_COLOR, redirects, dead pipes, real sink fa
 cancellation. Include a failed forced stdout newline followed by healthy stderr output, charged only
 to the progress owner at disposal, with returned receipts preserved. Keep existing outcome,
 redaction, native-lock and receipt regressions intact.
+
+Exercise actual interrupted dispatcher completion, early missing-row and configuration-advisory
+rendering on a TTY, and ambient advisories during both caller and fresh-worker registry
+construction.
