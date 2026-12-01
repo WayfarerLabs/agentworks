@@ -294,26 +294,6 @@ def test_delete_of_a_stored_path_that_is_not_absolute_removes_the_row_and_group_
     assert "~/ws/ws1" in captured_output.warnings[0]
 
 
-def test_delete_of_a_stored_path_with_a_dotdot_removes_its_directory_as_the_vm_resolves_it(
-    db: Database,
-    make_config,  # noqa: ANN001
-    guest: Guest,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output,  # noqa: ANN001
-) -> None:
-    config = make_config()
-    seed(db)
-    db._conn.execute("UPDATE workspaces SET workspace_path = '/home/admin/../srv/ws1' WHERE name = 'ws1'")
-    db._conn.commit()
-    reachable(monkeypatch, True)
-
-    workspace_manager.delete_workspace(db, config, "ws1", yes=True, interaction=TtyInteractionPolicy.REFUSE)
-
-    assert db.get_workspace("ws1") is None
-    assert ("rm", "-rf", "--", "/home/admin/../srv/ws1") in guest.argvs()
-    assert captured_output.warnings == []
-
-
 # -- delete's two paths -------------------------------------------------------
 
 

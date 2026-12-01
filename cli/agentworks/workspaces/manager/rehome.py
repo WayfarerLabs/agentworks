@@ -28,6 +28,8 @@ from agentworks.workspaces.guest import (
     REQUEST_FAILURES,
     open_parent_traversal,
     path_occupied,
+    remove_workspace_directory,
+    require_legacy_workspace_parent,
     script,
     stored_workspace_path,
 )
@@ -129,9 +131,15 @@ def _refuse_unstopped_sessions(db: Database, config: Config, ws_name: str, sessi
         )
 
 
-def _refuse_unusable_paths(probe: VMAccess, old_path: str, new_path: str, *, ws_name: str) -> None:
+def _refuse_unusable_paths(
+    probe: VMAccess, old_path: str, new_path: str, *, ws_name: str, remove_old: bool = False
+) -> None:
     """Refuse a missing source, an occupied target, or paths the guest resolves into each other."""
+    if remove_old:
+        require_legacy_workspace_parent(probe, old_path, removing=True)
     if not _is_directory(probe, old_path):
+        if not remove_old:
+            require_legacy_workspace_parent(probe, old_path)
         raise StateError(
             f"source directory {old_path} does not exist on VM",
             entity_kind="workspace",
@@ -184,9 +192,9 @@ def _rehome_vm(
     session whose PID evidence needs repair undecided, the source / target
     directory checks need SSH, and the confirm renders the stored and new
     paths. The set holds the workspace and both trees exclusive. Under it
-    the workspace row is read again, PID evidence is repaired, and the
-    sessions check and the directory checks run again, since a session can
-    start or a path can change between the confirmation and the lock.
+    the workspace row is read again and both directory checks run before
+    repairing PID evidence and rechecking sessions. A session can start or
+    a path can change between the confirmation and the lock.
     """
     from agentworks.bootstrap import load_request_registry
     from agentworks.sessions.manager import _needs_repair, ensure_pids_batch
@@ -226,7 +234,7 @@ def _rehome_vm(
         # A session whose PID evidence needs repair is undecided until the set is held.
         decidable = [s for s in db.list_sessions(workspace_name=ws_name) if not _needs_repair(s)]
         _refuse_unstopped_sessions(db, config, ws_name, decidable)
-        _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name)
+        _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name, remove_old=remove_old)
 
         if not yes:
             output.info(f"Rehome workspace '{ws_name}':")
@@ -243,9 +251,9 @@ def _rehome_vm(
         with vm_node.locked(request), operation_log(vm.name, "workspace-rehome") as log:
             require_vm_unchanged(db, vm)
             require_unchanged("workspace", ws_name, workspace_fields(ws), workspace_fields(db.get_workspace(ws_name)))
+            _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name, remove_old=remove_old)
             sessions = ensure_pids_batch(db.list_sessions(workspace_name=ws_name), db=db, config=config)
             _refuse_unstopped_sessions(db, config, ws_name, sessions)
-            _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name)
             admin = admin_access(vm, config, log)
             # Reserve exclusively: a preflight check cannot rule out a raced-in
             # target, and an unanswered mkdir does not establish ownership.
@@ -336,9 +344,7 @@ def _rehome_vm(
                 # Handle old directory
                 if remove_old:
                     output.info(f"Removing old directory {old_path}...")
-                    admin.run(
-                        Command(("rm", "-rf", "--", old_path), elevated=True, deadline=REMOVE_OLD_DEADLINE), check=True
-                    )
+                    remove_workspace_directory(admin, old_path, deadline=REMOVE_OLD_DEADLINE)
                     output.detail("Old directory removed")
                 else:
                     output.info(f"Old directory left in place at {old_path}")

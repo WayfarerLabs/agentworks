@@ -9,6 +9,7 @@ workspace grants.
 
 from __future__ import annotations
 
+import posixpath
 import shlex
 from typing import TYPE_CHECKING
 
@@ -100,6 +101,65 @@ def script(source: str, *args: str, elevated: bool = False, deadline: float | No
     """``source`` run by ``/bin/sh`` with ``args`` as its positional parameters."""
     prefix = f"set -- {shlex.join(args)}\n" if args else ""
     return Script(prefix + source, Shell.SH, elevated=elevated, deadline=deadline)
+
+
+_ENTER_WORKSPACE_PARENT = 'cd -P -- "$1" || exit 2'
+_WORKSPACE_PARENT_UNREACHABLE = 2
+"""The shell's explicit refusal to enter the parent, distinct from GNU rm's failure status of 1."""
+
+
+def require_legacy_workspace_parent(access: VMAccess, path: str, *, removing: bool = False) -> None:
+    """Check a stored traversal's parent before teardown or before reporting a missing source."""
+    if ".." not in path.split("/"):
+        return
+    parent, entry = posixpath.split(path.rstrip("/"))
+    if removing and entry in (".", ".."):
+        raise StateError(
+            f"cannot remove workspace path {path!r} on VM '{access.vm_name}': its final component is {entry!r}",
+            entity_kind="vm",
+            entity_name=access.vm_name,
+        )
+    request = script(_ENTER_WORKSPACE_PARENT, parent, elevated=True, deadline=PROBE_DEADLINE)
+    _run_workspace_parent_request(access, path, request)
+
+
+def remove_workspace_directory(access: VMAccess, path: str, *, deadline: float) -> None:
+    """Remove the final entry of the caller's workspace path, allowing it to be absent.
+
+    For a stored traversal, enter its parent physically in the removal
+    request. Otherwise GNU rm can report success when the traversal became
+    unresolvable. Resolving '..' through links is the guest's job.
+    """
+    if ".." not in path.split("/"):
+        access.run(Command(("rm", "-rf", "--", path), elevated=True, deadline=deadline), check=True)
+        return
+    stripped = path.rstrip("/")
+    parent, entry = posixpath.split(stripped)
+    request = script(
+        f'{_ENTER_WORKSPACE_PARENT}\nexec rm -rf -- "$2"',
+        parent,
+        entry + path[len(stripped) :],
+        elevated=True,
+        deadline=deadline,
+    )
+    _run_workspace_parent_request(access, path, request)
+
+
+def _run_workspace_parent_request(access: VMAccess, path: str, request: Script) -> None:
+    try:
+        access.run(request, check=True)
+    except CommandFailed as error:
+        if error.status != _WORKSPACE_PARENT_UNREACHABLE:
+            raise
+        raise StateError(
+            f"cannot enter the parent of workspace path {path!r} on VM '{access.vm_name}'",
+            entity_kind="vm",
+            entity_name=access.vm_name,
+            hint=(
+                f"Inspect {posixpath.normpath(path)!r} on the VM as a possible location. "
+                "Verify where the workspace actually resides before taking action."
+            ),
+        ) from error
 
 
 RESOLVES_TO_ROOT_STATUS = 3
