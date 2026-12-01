@@ -32,15 +32,12 @@ LLD's test plan pass, and the repository's gates are green.
       (LLD section 3).
 - [ ] Application: preparation and redactions, forbidden roots under the lock, the `observe`
       operation with physical roots and owners, ownership and adoption, the reserved paths handed to
-      harness setup and artifact publication, removal with a checkpoint per change, Git exclusion,
-      in every create, reinit and repair, with repair resolving its template before its gate (LLD
-      sections 4 to 9).
-- [ ] Secret files kept in their scope: excluded from `vm backup` and `workspace copy`, and removed
-      from the tree `workspace rehome` keeps (LLD section 10).
+      harness setup and artifact publication, removal with a checkpoint per change, in every create,
+      reinit and repair, with repair resolving its template before its gate (LLD sections 4 to 8).
 - [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
-      describe and show, the warning at the composition roots, the remedies (LLD section 11).
+      describe and show, the warning at the composition roots, the remedies (LLD section 9).
 - [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
-      topics, `db/README.md` and field docstrings (LLD section 13).
+      topics, `db/README.md` and field docstrings (LLD section 11).
 - [ ] The implementation PR passes the private review loop and integration testing, its published
       feedback is addressed, and it merges.
 

@@ -24,8 +24,6 @@ Setup already writes files on the VM, through mechanisms files can reuse:
   differing one (R4).
 - **Confinement** (`artifacts/native/layout.py`): a harness tool home must resolve, by physical path
   observed on the guest, strictly beneath its account's home.
-- **Workspace Git exclusion** (`artifacts/git_excludes.py`): owned marker and pattern pairs in the
-  clone's `info/exclude`.
 - **Applied state** (`db/instance_state.py`): typed, versioned applied-state slices per owner, VM
   slices with distinct `vm` and `admin` components. No declaration has pending-change reporting
   today; harness setup and artifacts report staleness only at session launch or through
@@ -76,7 +74,9 @@ Each entry has exactly one content form:
 | `source` | a workstation file or a Git reference, as agent artifacts accept | `source`     | the source          |
 
 A `secret` entry is a graph edge like an `env` secret (`env_references`), so it auto-declares, and
-the command registers it by name with the resolver that resolves the scope's setup secrets.
+the command registers it by name with the resolver that resolves the scope's setup secrets. A
+workspace takes `text` and `source` only: a `secret` entry there is refused when the declaration
+loads, and the message points to `env` or a file at the agent's scope instead (R1).
 
 **Paths are checked when the declaration loads** (R3), with the rules of
 `sources.normalize_destination`: no empty, `.` or `..` component and no `~user`.
@@ -86,7 +86,7 @@ the command registers it by name with the resolver that resolves the scope's set
 | VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup rewrites each run |
 | Admin     | relative to the account home   | a leading `~`, or a home file Agentworks' setup rewrites each run                                      |
 | Agent     | relative to the account home   | as admin                                                                                               |
-| Workspace | relative to the workspace root | any `.git` component                                                                                   |
+| Workspace | relative to the workspace root | any `.git` component, where Git and Agentworks' setup keep the clone's state                           |
 
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
 LLD names them. Facts known only when an operation prepares are checked then, before any prompt: a
@@ -108,7 +108,8 @@ A VM secret file is root's alone. A secret every agent needs is declared on each
 every agent can read is a weaker boundary than one per account; the secrets guide topic says so.
 
 Missing parent directories are created with the scope's directory mode. Removing a file leaves its
-parent directories in place.
+parent directories in place. A workspace file lands where it is declared, inside a Git clone or not;
+Agentworks does not exclude it from Git (R3).
 
 ## Application
 
@@ -126,10 +127,13 @@ The step:
 
 1. **Observes each path** on the guest in one read-only request. A path with a symbolic link on any
    component is refused. The same request identifies every other scope's root on the VM (the homes,
-   the workspaces root, each workspace and the Agentworks trees) by path and by device and inode,
-   and a path at or beneath one, or whose way passes through one, is refused, so neither a nested
-   workspace, a link nor a bind mount of a root puts one file in two scopes. A directory beneath a
-   root, bind-mounted elsewhere, is not detected (R3). Nothing is written if any path fails.
+   the workspaces root, each workspace and the Agentworks trees), except those that hold this
+   scope's own root, by path and by device and inode, and a path at or beneath one, or whose way
+   passes through one, is refused. Each path therefore belongs to the innermost scope root that
+   holds it: a workspace nested in another, as a rehome can leave it, applies its own files, and the
+   outer workspace's paths stop at its root. Neither a nested workspace, a link nor a bind mount of
+   a root puts one file in two scopes; a directory beneath a root, bind-mounted elsewhere, is not
+   detected (R3). Nothing is written if any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
@@ -154,21 +158,17 @@ recovery steps, and it exits non-zero.
 Harness setup chooses its paths only while it runs, so the files step, which runs first, hands it
 the scope's paths as reserved: writing a native settings or MCP document over one fails that
 integration's setup, and artifact publication never adopts or publishes one. A path the scope's
-artifact record already owns is handed over when the files step adopts it, in the same checkpoint
-under the same lock, so the hand-off holds even in `workspace repair`, which runs no harness setup.
-A collision is therefore caught on the first create; in the other order, the files step meets an
-existing unrecorded file and refuses it unless it already holds the declared content (R4). One path
-never has two Agentworks owners. Plugin contents the native CLIs place inside a tool home are not
-guarded.
+artifact record already owns is handed over whenever the files step takes it, by adopting its file
+or by writing it where it is absent, in the checkpoint that records it and under the same lock, so
+the hand-off holds even in `workspace repair`, which runs no harness setup. A collision is therefore
+caught on the first create; in the other order, the files step meets an existing unrecorded file and
+refuses it unless it already holds the declared content (R4). One path never has two Agentworks
+owners. Plugin contents the native CLIs place inside a tool home are not guarded.
 
-Workspace files are also excluded from Git through owned `info/exclude` pairs when the workspace has
-a clone, reusing `reconcile_workspace_excludes` with a files origin, before anything is written. A
-secret file is written only once Git itself reports its path untracked and ignored; otherwise it is
-refused.
-
-`workspace repair` today resolves its live template under its lock for git identity, and no secret.
-It now resolves the template before its gate and passes the files' secret names to the gate, so
-repair is the workspace's way to apply its files without recreating it.
+`workspace repair` today resolves its live template under its lock for git identity. It now resolves
+the template, and captures its files' sources, before its gate, so repair is the workspace's way to
+apply its files without recreating it. Workspace files hold no secret, so repair's gate resolves
+nothing new.
 
 ### Secrets
 
@@ -179,23 +179,15 @@ log or command line. The applied set records only its name, never a digest: a di
 low-entropy secret is a fingerprint, and ownership needs only the path. Adoption compares the
 observed file with the resolved value in memory, so it needs no recorded digest either.
 
-A secret file never leaves its scope. Account and VM places are never archived off the VM, and a VM
-secret beneath `/etc/skel`, which every new account copies, is refused at load. A workspace's tree
-leaves the VM in three ways, each covered:
-
-- **Archives.** `vm backup` and `workspace copy` exclude every recorded secret file and the file
-  program's temporary files, and hold the workspace's lock shared from reading its record until the
-  archive is packed. A workspace secret entry is recorded before its file is written, so even a
-  failed write is covered. A tree restored from a backup lacks the secret files until the
-  workspace's next repair writes them.
-- **Rehome.** The secret files move with the workspace, and rehome removes them from the old
-  directory it keeps.
-- **Copies.** A copy carries none of the source's secret files; what its own repair applies is
-  whatever its template binding resolves to.
+Secret files exist only at the VM, admin and agent scopes. The forbidden roots keep every VM and
+account file out of each workspace's tree (within R3's bound), and `vm backup` and `workspace copy`
+archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:206`), so no archive
+reaches a secret file. A VM secret beneath `/etc/skel`, which every new account copies, is refused
+at load.
 
 Declaring a secret file is the operator's choice to hold that secret at rest on the VM, for the life
 of its scope. A new ADR amends ADR 0013: its decision stands for `env`, and secret files are an
-explicit, declared exception, with the reasons and the protections above. The sample config's
+explicit, declared exception, with the reasons and the boundaries above. The sample config's
 "agentworks never persists secret values to disk" changes with it.
 
 ## The applied set
@@ -245,11 +237,10 @@ acquiring, each setup already re-checks its row, its layers (template bindings a
 and its lock request. Files add:
 
 - **The applied set** is read only under the lock.
-- **The forbidden roots**, every other scope's root, are built from the rows read under the lock.
+- **The forbidden roots**, every other scope's root except those holding the scope's own, are built
+  from the rows read under the lock.
 - **`workspace repair`** re-checks its stored template binding and overlay, as `session create`
   does, since it now prepares files from them.
-- **`vm backup`** holds each workspace it archives shared, so a repair cannot publish a secret file
-  between reading the record and packing; `workspace copy` already holds its source shared.
 
 A config or manifest file edited while the command prompts is not re-checked: the command applies
 what it read, as every command does, and describe then shows the edit as pending (R9).
@@ -274,7 +265,6 @@ One implementation PR after the design merges, since the pieces are useless apar
 - the describe comparison, the `text` projection in describe and show, the warning, and the
   remedies;
 - `workspace repair` resolving its template before its gate;
-- secret files excluded from `vm backup` and `workspace copy`;
 - collateral: the new ADR amending ADR 0013, the sample config, the templating and secrets guide
   topics, the idempotency guide, `db/README.md`, and the template schema reference.
 
