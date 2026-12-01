@@ -214,7 +214,8 @@ That is computed from the declarations and the record alone; describe connects t
   value (it appears as its kind and digest), and describe never resolves a secret.
 - **Warning.** A command **runs against** a scope when it composes that scope's environment. Such a
   command warns once per scope with pending changes, naming the applying command, using the
-  per-request dedupe `output` already has for notices.
+  per-request dedupe `output` already has for notices. In a batch, the coordinator warns while it
+  prepares and its workers stay silent, so a scope several targets share warns once.
 - **Remedy.** VM and admin files: `agw vm reinit`. Agent: `agw agent reinit`. Workspace:
   `agw workspace repair`.
 
