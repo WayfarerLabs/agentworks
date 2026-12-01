@@ -63,16 +63,39 @@ advanced to 5b9e4f3f1 through Antigravity PR1005; its policy files are unchanged
 gate results at their actual heads rather than calling the refreshed branch validated by the old
 runs.
 
-- [ ] Deliver and validate the complete #996 correction, then pick up its landed main state before
+- [x] Deliver and validate the complete #996 correction, then pick up its landed main state before
       #1010 becomes ready.
-- [ ] Merge current main and rerun the output change's required gates and affected private reviews,
+- [x] Merge current main and rerun the output change's required gates and affected private reviews,
       including actual native tests without a #996 exception.
+
+PR1011 landed as main e05db4b0f on 2026-12-01. Its test-only correction passed 203 actual native
+cases and a 16,797-pass full run before handoff. No terminal independent report was observed before
+its merge; the merge is not represented as such a report. Output merge 4cbf8ec0f picks up that
+actual main. Its complete tree hash equals the independently reviewed private combined tree
+d96b71075: 6f7a26582dcda84682b27a609909f2d37c1f1872. This is a verified equivalence, not a claim
+that a historical execution ran at a later commit.
+
+At d96b71075, the canonical local non-integration suite returned 0: 16,843 passed, 89 skipped and
+four existing SDK deprecation warnings in 998.42 seconds. JUnit reconciliation confirms all 68
+historical native failures actually ran and passed, without an exception or exclusion. Project
+review passed 184 focused cases; complexity passed 88; generic correctness passed 214 focused
+cases, four local Antigravity cases and one independent manifest oracle, plus real Ctrl-C and PTY
+probes. Counts overlap and are not summed. All three lanes are clear.
+
+Static, full file, locked-SDD, Rulesync, website Python160/Node103, four builds and both comparisons
+returned 0 at that exact tree. A fresh noneditable wheel matches all 580 source, wheel and installed
+payloads, isolated import and launcher. Its real installed CLI passed 39 session and 29 agent local
+cases with unchanged logical database fingerprints; real PTY, NO_COLOR and redirected renderer
+probes passed. No live backend or Windows workstation run is claimed by these local checks. Raw
+logs, original failures and ownership/cleanup evidence remain in the session's private namespace.
+The final plan-only update does not alter runtime, tests or package inputs. Its final hosted gates
+and normal independent handoff are still required; no earlier result is relabelled fresh.
 
 ## Delivery
 
-- [ ] Run project, complexity and generic correctness private reviews at one exact head, resolve
+- [x] Run project, complexity and generic correctness private reviews at one exact head, resolve
       material findings and retain original failed attempts.
-- [ ] Run required static, full file, policy, website and full CLI gates; bind an immutable
+- [x] Run required static, full file, policy, website and full CLI gates; bind an immutable
       installed artifact and representative installed-command checks.
 - [ ] Publish a complete signed, green ready handoff to the normal separate integration-test
       pipeline, requesting actual Linux/Windows output transcripts, interleaving/cancellation and
