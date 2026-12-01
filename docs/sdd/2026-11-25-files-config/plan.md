@@ -1,0 +1,49 @@
+# Files config: plan
+
+Status: in design review. The operator accepted the [FRD](./frd.md) on 2026-11-28; the
+[HLA](./hla.md) and the [LLD](./files-lld.md) are drafted.
+
+## Design
+
+- [x] Have the operator accept the FRD.
+- [x] Write the HLA: the declaration schema; application early in each scope's create, reinit and
+      repair; the applied set and pending-change reporting; applying changes through those existing
+      verbs; the lock entities and re-checks each application uses under the native lock hierarchy;
+      inspection; how `env` would map onto the same model; and the ADR 0013 amendment for secret
+      files at rest.
+- [x] Write the [LLD](./files-lld.md) for path rules and application records, citing the code at
+      HEAD.
+- [ ] Run the private review loop on the design (project review and complexity pass), address its
+      findings, then mark the design PR ready and address published feedback.
+- [ ] Merge the design PR.
+
+Done when the FRD is accepted, the HLA and LLD agree with each other and with the code at HEAD, no
+review finding is left undisposed, and the design PR is merged.
+
+## Implementation
+
+One implementation PR after the design merges, as the HLA's Delivery section sets out, since the
+pieces are useless apart. Each box is done when its LLD section is implemented, its tests in the
+LLD's test plan pass, and the repository's gates are green.
+
+- [ ] Schema: `files` on the four templates, merge, graph edges, and the key rules at load (LLD
+      section 2).
+- [ ] Applied set: the `files` key, its codec in backup and doctor, and the kind-neutral `compare`
+      (LLD section 3).
+- [ ] Application: preparation and redactions, the VM's forbidden places under the lock, the
+      `observe` operation with physical roots and owners, ownership and adoption, the reserved paths
+      handed to harness setup and artifact publication, which drops them from its own record,
+      removal with a checkpoint per change, in every create, reinit and repair, with repair
+      resolving its template before its gate (LLD sections 4 to 8).
+- [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
+      describe and show, the warning at the composition roots, the remedies (LLD section 9).
+- [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
+      topics, `db/README.md` and field docstrings (LLD section 11).
+- [ ] The implementation PR passes the private review loop and integration testing, its published
+      feedback is addressed, and it merges.
+
+Done when every box above is checked and the merged code matches the LLD.
+
+## Closeout
+
+- [ ] Write `locked.md`.
