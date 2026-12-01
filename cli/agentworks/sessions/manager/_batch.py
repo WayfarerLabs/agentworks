@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal
 import agentworks.sessions.manager as sessions
 from agentworks import output
 from agentworks.errors import StateError, UserAbort, ValidationError
+from agentworks.orchestration.batch import is_batch_request
 from agentworks.secrets.policy import TtyInteractionPolicy, require_exact_tty_interaction_policy
 
 from ._lifecycle import _requested_launch_intent
@@ -102,82 +103,85 @@ def _operate(
     admin_only: bool,
     interaction: TtyInteractionPolicy,
 ) -> None:
-    require_exact_tty_interaction_policy(interaction)
-    intent = _requested_launch_intent(force_new=force_new, resume_only=resume_only)
-    selected = _selected(
-        db,
-        config,
-        names=names,
-        all_sessions=all_sessions,
-        jobs=jobs,
-        spec=spec,
-        vm_name=vm_name,
-        workspace_name=workspace_name,
-        agent_name=agent_name,
-        harness_integration_name=harness_integration_name,
-        console_name=console_name,
-        admin_only=admin_only,
-    )
-    if not selected:
-        output.info("No matching sessions.")
-        return
-    if len(selected) == 1 and not all_sessions and jobs is None:
-        if operation == "stop":
-            sessions.stop_session(db, config, name=selected[0].name, force=force, interaction=interaction)
-        elif operation == "start":
-            sessions.start_session(
-                db,
-                config,
-                name=selected[0].name,
-                force=force,
-                force_new=force_new,
-                resume_only=resume_only,
-                spec=spec,
-                interaction=interaction,
-            )
-        else:
-            sessions.restart_session(
-                db,
-                config,
-                name=selected[0].name,
-                force=force,
-                force_new=force_new,
-                resume_only=resume_only,
-                spec=spec,
-                yes=yes,
-                interaction=interaction,
-            )
-        return
-    with output.batch_selection(f"session:{row.name}" for row in selected):
-        if spec is not None:
-            from ._spec import launch_with_spec
-
-            launch_with_spec(
-                db,
-                config,
-                name=selected[0].name,
-                spec=spec,
-                operation=operation,
-                force=force,
-                intent=intent,
-                yes=yes,
-                interaction=interaction,
-                batch_jobs=jobs,
-            )
-            return
-        from agentworks.runtime_state._session_batch import run_parallel_session_batch
-
-        run_parallel_session_batch(
+    with output.batch_presentation(is_batch_request(names, all_targets=all_sessions, jobs=jobs)):
+        require_exact_tty_interaction_policy(interaction)
+        intent = _requested_launch_intent(force_new=force_new, resume_only=resume_only)
+        selected = _selected(
             db,
             config,
-            selected,
-            operation="stop-all" if operation == "stop" and all_sessions else operation,
-            force=force,
-            intent=intent,
-            interaction=interaction,
-            jobs=jobs or 4,
-            confirm=lambda: _confirm(tuple(row.name for row in selected), operation, yes=yes, interaction=interaction),
+            names=names,
+            all_sessions=all_sessions,
+            jobs=jobs,
+            spec=spec,
+            vm_name=vm_name,
+            workspace_name=workspace_name,
+            agent_name=agent_name,
+            harness_integration_name=harness_integration_name,
+            console_name=console_name,
+            admin_only=admin_only,
         )
+        if not selected:
+            output.info("No matching sessions.")
+            return
+        if len(selected) == 1 and not all_sessions and jobs is None:
+            if operation == "stop":
+                sessions.stop_session(db, config, name=selected[0].name, force=force, interaction=interaction)
+            elif operation == "start":
+                sessions.start_session(
+                    db,
+                    config,
+                    name=selected[0].name,
+                    force=force,
+                    force_new=force_new,
+                    resume_only=resume_only,
+                    spec=spec,
+                    interaction=interaction,
+                )
+            else:
+                sessions.restart_session(
+                    db,
+                    config,
+                    name=selected[0].name,
+                    force=force,
+                    force_new=force_new,
+                    resume_only=resume_only,
+                    spec=spec,
+                    yes=yes,
+                    interaction=interaction,
+                )
+            return
+        with output.batch_selection(f"session:{row.name}" for row in selected):
+            if spec is not None:
+                from ._spec import launch_with_spec
+
+                launch_with_spec(
+                    db,
+                    config,
+                    name=selected[0].name,
+                    spec=spec,
+                    operation=operation,
+                    force=force,
+                    intent=intent,
+                    yes=yes,
+                    interaction=interaction,
+                    batch_jobs=jobs,
+                )
+                return
+            from agentworks.runtime_state._session_batch import run_parallel_session_batch
+
+            run_parallel_session_batch(
+                db,
+                config,
+                selected,
+                operation="stop-all" if operation == "stop" and all_sessions else operation,
+                force=force,
+                intent=intent,
+                interaction=interaction,
+                jobs=jobs or 4,
+                confirm=lambda: _confirm(
+                    tuple(row.name for row in selected), operation, yes=yes, interaction=interaction
+                ),
+            )
 
 
 def start_sessions(

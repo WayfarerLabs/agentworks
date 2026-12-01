@@ -225,6 +225,65 @@ def test_entrypoint_renders_batch_failure_without_color_then_resets_for_the_next
     assert _plain(second.err).endswith("ordinary-error-sentinel\n") and _ANSI_RE.search(second.err)
 
 
+@pytest.mark.parametrize(
+    "command", [("agent", "reinit"), ("session", "start"), ("session", "restart"), ("session", "stop")]
+)
+@pytest.mark.parametrize("selection", ["explicit-jobs", "multiple", "filtered-all"])
+def test_parsed_cli_batch_marks_config_and_selection_output_before_an_identity_exists(
+    monkeypatch, capsys, db, make_config, command, selection
+) -> None:
+    from agentworks.cli._entry import main
+    from agentworks.cli.commands import agent, session
+
+    config = make_config("\n[terminal]\nconfig_color_probe = true\n")
+    monkeypatch.setattr("agentworks.config.CONFIG_PATH", config.source_path)
+    monkeypatch.setattr(agent if command[0] == "agent" else session, "get_db", lambda: db)
+    monkeypatch.setattr(output, "_handler", output.get_handler())
+    _tty(monkeypatch)
+
+    missing = "missing-color-probe"
+    requests = {
+        "explicit-jobs": [missing, "--jobs", "1"],
+        "multiple": [missing, "second-missing"],
+        "filtered-all": ["--all", "--vm", missing],
+    }
+
+    def invoke(args: list[str]) -> tuple[str, str]:
+        monkeypatch.setattr(sys, "argv", ["agw", *command, *args])
+        with pytest.raises(SystemExit) as caught:
+            main()
+        assert caught.value.code == 1
+        lines = capsys.readouterr().err.splitlines()
+        [config_warning] = [line for line in lines if "config_color_probe" in line]
+        [selection_error] = [line for line in lines if missing in line]
+        return config_warning, selection_error
+
+    batch_lines = invoke(requests[selection])
+    ordinary_lines = invoke([missing])
+    assert all(not _ANSI_RE.search(line) and not line.startswith("[") for line in batch_lines)
+    assert all(_ANSI_RE.search(line) for line in ordinary_lines)
+
+
+@pytest.mark.parametrize("resource", ["agent", "session"])
+def test_service_batch_marks_its_early_selection_failure_for_command_rendering(
+    db, make_config, captured_output, resource
+) -> None:
+    from agentworks.agents.manager import reinit_agents
+    from agentworks.errors import NotFoundError
+    from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.sessions.manager import start_sessions
+
+    invoke = reinit_agents if resource == "agent" else start_sessions
+    with output.command_presentation():
+        with pytest.raises(NotFoundError) as caught:
+            invoke(db, make_config(), names=["missing-color-probe"], jobs=1, interaction=TtyInteractionPolicy.REFUSE)
+        output.error(str(caught.value))
+    output.error("ordinary-sentinel")
+    batch, ordinary = captured_output.emissions
+    assert "missing-color-probe" in batch.message and batch.batch and batch.target is None
+    assert ordinary.message == "ordinary-sentinel" and not ordinary.batch and ordinary.target is None
+
+
 # --- style_status: token styling (the STATUS role's realized form) -------
 
 

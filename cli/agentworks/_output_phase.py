@@ -20,15 +20,25 @@ class DotLine:
 
     def close_run(self) -> None:
         """Retire the open run under the emission lock before another write."""
-        owner, self._owner = self._owner, None
-        if owner is not None and owner._write is not None:
-            try:
-                owner._write("\n")
-            except Exception as error:
-                # Charge a sink failure to the dots, not to the unrelated
-                # message that happened to arrive next (possibly on stderr).
-                if owner._failure is None:
-                    owner._failure = error
+        owner = self._owner
+        if owner is None or owner._write is None:
+            return
+        try:
+            owner._write("\n")
+        except KeyboardInterrupt:
+            # The newline might not have reached the stream. Leave it for
+            # the cancellation notice or joined disposal to retry.
+            raise
+        except BaseException as error:
+            self._owner = None
+            if not isinstance(error, Exception):
+                raise
+            # A sink failure belongs to the dots, not to the unrelated
+            # message that happened to arrive next (possibly on stderr).
+            if owner._failure is None:
+                owner._failure = error
+        else:
+            self._owner = None
 
     @contextmanager
     def pause_for_input(self) -> Iterator[None]:

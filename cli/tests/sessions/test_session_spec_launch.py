@@ -18,6 +18,8 @@ from agentworks.native_locks.rows import vm_exclusive
 from agentworks.plugins.claude.conversation_probe import ConversationProbe
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager
+from agentworks.sessions.template import SessionTemplate
+from tests.conftest import ManifestDoc
 from tests.runtime_state.runtime_support import REFUSE, seed_session, seed_vm
 from tests.runtime_state.runtime_support import runtime as runtime
 
@@ -73,36 +75,53 @@ def test_omitted_spec_retains_stored_layer(db, make_config, runtime):
     assert db.instance_state.get_desired_overlay("session", "work") == prior
 
 
-def test_explicit_job_spec_attributes_pre_batch_observation_and_deferred_overlay(
+def test_explicit_job_spec_distinguishes_request_advisories_from_inline_and_deferred_output(
     db, make_config, runtime, monkeypatch, captured_output
 ):
     _seed(db)
-    observe, render = manager.observe_session_statuses, instance_specs.render_overlay_outcome
+    config = make_config(
+        manifests=[
+            ManifestDoc("vm-template", "advisory-probe", {"env": {"AGENTWORKS_VM": "synthetic"}}),
+            ManifestDoc("workspace-template", "deprecation-probe", {"tmuxinator": False}),
+        ]
+    )
+    render = instance_specs.render_overlay_outcome
 
-    def observed(rows, **kwargs):
-        output.warn("observe-sentinel")
-        return observe(rows, **kwargs)
+    def deprecated(template: SessionTemplate) -> dict[str, str]:
+        # No session field is currently deprecated. Drive the real inline
+        # parser's warning boundary with an authored field on this layer.
+        return {"env.INLINE_COLOR_PROBE": "inline-sentinel"} if "INLINE_COLOR_PROBE" in template.env else {}
 
     def overlay(outcome):
         output.info("overlay-sentinel")
         render(outcome)
 
-    monkeypatch.setattr(manager, "observe_session_statuses", observed)
+    monkeypatch.setattr(SessionTemplate, "deprecated_fields", deprecated)
     monkeypatch.setattr(instance_specs, "render_overlay_outcome", overlay)
     manager.restart_sessions(
-        db, make_config(), names=["work"], jobs=1, spec='{"env":{"NEW":"after"}}', yes=True, interaction=REFUSE
+        db,
+        config,
+        names=["work"],
+        jobs=1,
+        spec='{"env":{"INLINE_COLOR_PROBE":"after"}}',
+        yes=True,
+        interaction=REFUSE,
     )
-    assert _value(db) == {"env": {"NEW": {"value": "after"}}}
+    assert _value(db) == {"env": {"INLINE_COLOR_PROBE": {"value": "after"}}}
     emissions = captured_output.emissions
+    for sentinel in ("AGENTWORKS_VM", "tmuxinator"):
+        shared = [line for line in emissions if line.role is output.Role.WARNING and sentinel in line.message]
+        # One advisory in the caller, one in the fresh worker. Repeated
+        # registry builds in either context don't repeat the warning.
+        assert len(shared) == 2 and all(line.target is None and line.batch for line in shared)
+    [inline] = [line for line in emissions if line.role is output.Role.WARNING and "inline-sentinel" in line.message]
     [overlay_line] = [line for line in emissions if line.message == "overlay-sentinel"]
     results = [line for line in emissions if line.role is output.Role.RESULT]
-    observations = [line for line in emissions if line.message == "observe-sentinel"]
-    assert len(observations) >= 2 and results
-    assert all(
-        line.target == output.Target(1, 1, "session:work") and line.batch
-        for line in (observations[0], overlay_line, *results)
+    assert results and all(
+        line.target == output.Target(1, 1, "session:work") and line.batch for line in (inline, overlay_line, *results)
     )
-    assert emissions.index(overlay_line) > max(map(emissions.index, results))
+    assert emissions.index(inline) < min(map(emissions.index, results))
+    assert max(map(emissions.index, results)) < emissions.index(overlay_line)
 
 
 @pytest.mark.parametrize(

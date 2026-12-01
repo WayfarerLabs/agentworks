@@ -213,18 +213,21 @@ before its resources are discarded. Stop-only paths never acquire a hold that co
 VM/console family reconciliation retains its separate lock-union composition and failure scope.
 
 Explicit session lifecycle and agent reinit commands freeze display identities from the complete
-selection before preparation. The output layer owns the indexed prefixes and their styling.
-Dispatcher callbacks bind the target's identity, including in fresh worker contexts that carry
-presentation but not the caller's native locks or resolver. Deferred target reports bind the same
-identity; shared VM preparation, consent, cancellation and aggregate errors are coordinator output.
-In the CLI, coordinator output stays plain through the error catch.
+selection before preparation. Batch presentation starts earlier, from the parsed CLI request before
+configuration and database access, or at the service boundary before selection. The output layer
+owns the indexed prefixes and their styling. Dispatcher callbacks bind the target's identity,
+including in fresh worker contexts that carry presentation but not the caller's native locks or
+resolver. Deferred target reports bind the same identity; shared VM preparation, consent,
+request-wide manifest advisories, cancellation and aggregate errors are coordinator output. In the
+CLI, coordinator output stays plain through the error catch.
 
 Each joined preparation or execution reporter prints its phase once and appends a dot every five
 seconds while waiting. The next message on either stream closes any open run. Prompts pause dots
 until the read returns, without holding the emission lock through the read. A failed write or flush
 of a run terminator belongs to the reporter, even if an unrelated message closed the run. Disposal
 acknowledges and joins the reporter before reporting that failure, without discarding returned
-receipts.
+receipts. If Ctrl-C interrupts the terminator, the newline stays pending so the next emission or
+joined disposal can finish the line without suppressing the interrupt.
 
 The shared prepared-stop helper validates the original session/runtime snapshot, parent route and
 desired target before returning for an off parent. That path retains every runtime fingerprint field

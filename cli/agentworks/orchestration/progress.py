@@ -41,7 +41,6 @@ def preparing(label: str) -> Iterator[None]:
     finally:
         unwinding = exception()
         interrupted: KeyboardInterrupt | None = None
-        join_error: BaseException | None = None
         reporting_error: BaseException | None = None
         while True:
             try:
@@ -52,12 +51,7 @@ def preparing(label: str) -> Iterator[None]:
                     # from presentation before resource disposal, then we join.
                     while not drained.wait(0.1):
                         pass
-                    try:
-                        reporter.join()
-                    except KeyboardInterrupt:
-                        raise
-                    except BaseException as error:
-                        join_error = error
+                    reporter.join()
                 reporting_error = phase.finish()
                 break
             except KeyboardInterrupt as error:
@@ -65,7 +59,5 @@ def preparing(label: str) -> Iterator[None]:
         if unwinding is None:
             if interrupted is not None:
                 raise interrupted
-            if join_error is not None:
-                raise join_error
             if reporting_error is not None:
                 raise reporting_error

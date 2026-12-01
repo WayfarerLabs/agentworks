@@ -229,7 +229,8 @@ In these batches, a prefix such as `[ 2/10 agent:review]` identifies a target by
 original selection, including targets that are blocked or skipped. Target results are reported in
 that same order. The shared planning and execution lines append dots while work is pending; a
 message or prompt ends the current run, and later dots continue on their own line. Shared messages
-stay uncolored. Target prefixes use a foreground color on terminals unless `NO_COLOR` is set.
+stay uncolored, including configuration advisories and selection errors before the targets are
+known. Target prefixes use a foreground color on terminals unless `NO_COLOR` is set.
 
 Reconciliation collects eligible workload secrets before deferred runtime changes. A required
 workload secret failure prevents that complete deferred batch; VM activation may already have

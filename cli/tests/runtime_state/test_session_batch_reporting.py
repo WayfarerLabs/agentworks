@@ -62,7 +62,8 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
             running_session(db, runtime[1], name, "box")
         else:
             seed_session(db, name, "box")
-    reporters, rendered, attempted, closed = [], [], [], []
+    reporters: list[Thread] = []
+    rendered, attempted, closed = [], [], []
     returned: list[BatchResult[SessionBatchResult]] = []
     original_dispatch = stopping.dispatch_stops if stop else real_dispatch
     original_close = Resolver.close
@@ -117,24 +118,35 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
         if stop and case.endswith("cleanup") and state.work.target.name == "one":
             raise OSError("released pve-token")
 
-    class Reporter(Thread):
-        injected = False
+    phase_progress = output.phase_progress
+    phases = []
+    handler = output.get_handler()
+    fragment = handler.phase_fragment
+    injected = False
 
-        def join(self, timeout=None):
-            super().join(timeout)
-            if returned and not self.injected:
-                self.injected = True
-                assert not self.is_alive() and len(returned[0].outcomes) == 2
-                raise _fault(case)
+    def track_phase(label):
+        phase = phase_progress(label)
+        phases.append(phase)
+        return phase
+
+    def finish_fragment(text):
+        nonlocal injected
+        if returned and text == "\n" and not injected:
+            injected = True
+            assert all(not thread.is_alive() for thread in reporters) and len(returned[0].outcomes) == 2
+            raise _fault(case)
+        fragment(text)
 
     def reporter(*, target, name):
-        thread = Reporter(target=target, name=name)
+        thread = Thread(target=target, name=name)
         reporters.append(thread)
         return thread
 
     def dispatch(*args, **kwargs):
         result = original_dispatch(*args, **kwargs)
         returned.append(result)
+        # Make a final dot run pending at disposal without waiting for a tick.
+        assert phases[-1].tick()
         return result
 
     def dispose(resolver):
@@ -143,6 +155,8 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
         closed.append(True)
 
     monkeypatch.setattr(progress, "Thread", reporter)
+    monkeypatch.setattr(output, "phase_progress", track_phase)
+    monkeypatch.setattr(handler, "phase_fragment", finish_fragment)
     monkeypatch.setattr(stopping if stop else batch, "dispatch_stops" if stop else "dispatch", dispatch)
     monkeypatch.setattr(manager, "execute_session_start", execute)
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", teardown)
@@ -166,7 +180,7 @@ def test_joined_reporter_exit_preserves_drained_results_and_controls(
         (manager.stop_sessions if stop else manager.start_sessions)(
             db, make_config(), names=["one", "two"], jobs=2, yes=True, interaction=REFUSE
         )
-    assert sorted(attempted) == ["one", "two"] and closed == [True]
+    assert injected and sorted(attempted) == ["one", "two"] and closed == [True]
     assert [result.status for result in rendered] == (
         ["failed", "success"] if case.endswith("failed") else ["success", "success"]
     )

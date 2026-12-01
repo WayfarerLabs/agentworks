@@ -243,7 +243,7 @@ def style_status(text: str, style: StatusStyle) -> str:
     colors a token composed into a caller-formatted line rather than
     rendering a whole line itself.
     """
-    return text if _batch_enabled() and _target.get() is None else _handler.style_status(text, style)
+    return _handler.style_status(text, style)
 
 
 @dataclass(frozen=True)
@@ -513,22 +513,34 @@ def command_presentation() -> Iterator[None]:
 
 
 @contextmanager
-def batch_selection(labels: Iterable[str]) -> Iterator[None]:
-    """Freeze selection identity; keep batch mode through the CLI's final error."""
-    labels = tuple(labels)
+def batch_presentation(enabled: bool) -> Iterator[None]:
+    """Present a batch request's control output, even before targets are known."""
+    if not enabled:
+        yield
+        return
     mode = _mode.get()
     if isinstance(mode, _CommandMode):
         mode.batch = True
     mode_token = _mode.set(mode if isinstance(mode, _CommandMode) else True)
-    selection_token = _selection.set(
-        {label: Target(ordinal, len(labels), label) for ordinal, label in enumerate(labels, start=1)}
-    )
     try:
         with target(None):
             yield
     finally:
-        _selection.reset(selection_token)
         _mode.reset(mode_token)
+
+
+@contextmanager
+def batch_selection(labels: Iterable[str]) -> Iterator[None]:
+    """Freeze identities from the complete selection, independently of dispatch lanes."""
+    labels = tuple(labels)
+    token = _selection.set(
+        {label: Target(ordinal, len(labels), label) for ordinal, label in enumerate(labels, start=1)}
+    )
+    try:
+        with batch_presentation(True):
+            yield
+    finally:
+        _selection.reset(token)
 
 
 def selected_target(label: str) -> Target | None:
@@ -819,22 +831,22 @@ def progress(label: str, total: int | None = None) -> Progress:
     identity = _target.get()
     with _emission_lock:
         _dots.close_run()
-        attributed = (
-            "\n".join(f"{identity.prefix} {line}" for line in label.splitlines() or [""]) if identity else label
-        )
+        if identity is None:
+            return _handler.progress(label, _current_level(), total)
+        attributed = "\n".join(f"{identity.prefix} {line}" for line in label.splitlines() or [""])
         handle = _handler.progress(attributed, _current_level(), total)
     return _SynchronizedProgress(handle, identity)
 
 
 class _SynchronizedProgress:
-    """Keep progress emissions serialized, including target continuation lines."""
+    """Keep indexed progress serialized, including after its target scope exits."""
 
-    def __init__(self, handle: Progress, identity: Target | None) -> None:
+    def __init__(self, handle: Progress, identity: Target) -> None:
         self._handle = handle
         self._identity = identity
 
     def _message(self, message: str | None) -> str | None:
-        if message is None or self._identity is None:
+        if message is None:
             return message
         # The progress handle already owns an attributed label on the first
         # line. Continuation lines need the same attribution of their own.

@@ -7,6 +7,7 @@ completion acknowledgement; launch and reinit acquire inside the worker.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import suppress
 from contextvars import Context
@@ -22,9 +23,18 @@ from agentworks.interrupts import interrupts_deferred
 from agentworks.native_locks import LockMode, operation_label
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from agentworks.native_locks import LockRequest
+
+
+def is_batch_request(names: Sequence[str] | None, *, all_targets: bool, jobs: int | None) -> bool:
+    """Recognize batch request forms without validating or selecting targets."""
+    return (
+        all_targets
+        or jobs is not None
+        or (isinstance(names, Sequence) and not isinstance(names, str) and len(names) > 1)
+    )
 
 
 @dataclass(frozen=True)

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import errno
+import signal
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from contextvars import ContextVar
-from threading import Condition, Event
+from threading import Condition, Event, Thread
 from typing import TYPE_CHECKING
 
 import pytest
@@ -144,3 +145,42 @@ def test_a_forced_close_error_does_not_prevent_a_healthy_input_read(
     with pytest.raises(OSError) as caught, progress.preparing("phase"):
         assert output.prompt_secret("question") == captured_output.secret_response
     assert caught.value is error
+
+
+@pytest.mark.windows
+def test_interrupted_disposal_retries_its_open_terminator_before_propagating(
+    monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
+) -> None:
+    handler = output.get_handler()
+    fragment = handler.phase_fragment
+    attempts = 0
+
+    def write(text: str) -> None:
+        nonlocal attempts
+        if text == "\n":
+            attempts += 1
+            if attempts == 1:
+                signal.raise_signal(signal.SIGINT)
+        fragment(text)
+
+    monkeypatch.setattr(handler, "phase_fragment", write)
+    with pytest.raises(KeyboardInterrupt), progress.preparing("phase"):
+        pass
+    assert attempts == 2
+    assert captured_output.phase_fragments == ["phase...", "\n"]
+
+
+def test_thread_start_failure_closes_the_initial_progress_line(
+    monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
+) -> None:
+    error = RuntimeError("thread-start-sentinel")
+
+    class FailingStart(Thread):
+        def start(self) -> None:
+            raise error
+
+    monkeypatch.setattr(progress, "Thread", FailingStart)
+    with pytest.raises(RuntimeError) as caught, progress.preparing("phase"):
+        pytest.fail("body entered after its reporter failed to start")
+    assert caught.value is error
+    assert captured_output.phase_fragments == ["phase...", "\n"]

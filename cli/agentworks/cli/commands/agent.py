@@ -196,23 +196,26 @@ def agent_reinit(
     if (update_template is not None or spec is not None) and (all_agents or len(names or []) != 1):
         raise typer.BadParameter("--update-template and --spec require exactly one named agent without --all")
 
+    from agentworks import output
     from agentworks.agents.manager import reinit_agents
     from agentworks.config import load_config
+    from agentworks.orchestration.batch import is_batch_request
 
-    reinit_agents(
-        get_db(),
-        load_config(),
-        names=names,
-        all_agents=all_agents,
-        vm_name=parsed_vm,
-        template_name=parsed_template,
-        inherits_from_template=parsed_inherits,
-        jobs=jobs,
-        yes=yes,
-        update_template=update_template,
-        spec=spec,
-        interaction=ordinary_tty_interaction_policy(),
-    )
+    with output.batch_presentation(is_batch_request(names, all_targets=all_agents, jobs=jobs)):
+        reinit_agents(
+            get_db(),
+            load_config(),
+            names=names,
+            all_agents=all_agents,
+            vm_name=parsed_vm,
+            template_name=parsed_template,
+            inherits_from_template=parsed_inherits,
+            jobs=jobs,
+            yes=yes,
+            update_template=update_template,
+            spec=spec,
+            interaction=ordinary_tty_interaction_policy(),
+        )
 
 
 @agent_app.command("grant-workspaces")

@@ -257,25 +257,28 @@ def session_stop(
     if not names and not all_sessions:
         raise typer.BadParameter("provide session names or use --all")
 
+    from agentworks import output
     from agentworks.config import load_config
+    from agentworks.orchestration.batch import is_batch_request
     from agentworks.sessions.manager import stop_sessions
 
-    stop_sessions(
-        get_db(),
-        load_config(),
-        names=names,
-        all_sessions=all_sessions,
-        vm_name=parsed_vm,
-        workspace_name=parsed_workspace,
-        agent_name=parsed_agent,
-        harness_integration_name=parsed_harness_integration,
-        console_name=parsed_console,
-        admin_only=admin,
-        force=force,
-        jobs=jobs,
-        yes=yes,
-        interaction=ordinary_tty_interaction_policy(),
-    )
+    with output.batch_presentation(is_batch_request(names, all_targets=all_sessions, jobs=jobs)):
+        stop_sessions(
+            get_db(),
+            load_config(),
+            names=names,
+            all_sessions=all_sessions,
+            vm_name=parsed_vm,
+            workspace_name=parsed_workspace,
+            agent_name=parsed_agent,
+            harness_integration_name=parsed_harness_integration,
+            console_name=parsed_console,
+            admin_only=admin,
+            force=force,
+            jobs=jobs,
+            yes=yes,
+            interaction=ordinary_tty_interaction_policy(),
+        )
 
 
 def _launch_sessions(
@@ -321,29 +324,32 @@ def _launch_sessions(
     if not names and not all_sessions:
         raise typer.BadParameter("provide session names or use --all")
 
+    from agentworks import output
     from agentworks.config import load_config
+    from agentworks.orchestration.batch import is_batch_request
     from agentworks.sessions.manager import restart_sessions, start_sessions
 
     launch = restart_sessions if replace_running else start_sessions
-    launch(
-        get_db(),
-        load_config(),
-        names=names,
-        all_sessions=all_sessions,
-        vm_name=parsed_vm,
-        workspace_name=parsed_workspace,
-        agent_name=parsed_agent,
-        harness_integration_name=parsed_harness_integration,
-        console_name=parsed_console,
-        admin_only=admin,
-        spec=spec,
-        force=force,
-        force_new=force_new,
-        resume_only=resume_only,
-        jobs=jobs,
-        yes=yes,
-        interaction=ordinary_tty_interaction_policy(),
-    )
+    with output.batch_presentation(is_batch_request(names, all_targets=all_sessions, jobs=jobs)):
+        launch(
+            get_db(),
+            load_config(),
+            names=names,
+            all_sessions=all_sessions,
+            vm_name=parsed_vm,
+            workspace_name=parsed_workspace,
+            agent_name=parsed_agent,
+            harness_integration_name=parsed_harness_integration,
+            console_name=parsed_console,
+            admin_only=admin,
+            spec=spec,
+            force=force,
+            force_new=force_new,
+            resume_only=resume_only,
+            jobs=jobs,
+            yes=yes,
+            interaction=ordinary_tty_interaction_policy(),
+        )
 
 
 @session_app.command("set-desired-state")
