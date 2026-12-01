@@ -76,7 +76,7 @@ Each entry has exactly one content form:
 A `secret` entry is a graph edge like an `env` secret (`env_references`), so it auto-declares, and
 the command registers it by name with the resolver that resolves the scope's setup secrets. A
 workspace takes `text` and `source` only: a `secret` entry there is refused when the declaration
-loads, and the message points to `env` or a file at the agent's scope instead (R1).
+loads, and the message points to `env` or an agent or admin file instead (R1).
 
 **Paths are checked when the declaration loads** (R3), with the rules of
 `sources.normalize_destination`: no empty, `.` or `..` component and no `~user`.
@@ -86,14 +86,13 @@ loads, and the message points to `env` or a file at the agent's scope instead (R
 | VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup rewrites each run |
 | Admin     | relative to the account home   | a leading `~`, or a home file Agentworks' setup rewrites each run                                      |
 | Agent     | relative to the account home   | as admin                                                                                               |
-| Workspace | relative to the workspace root | any `.git` component, where Git and Agentworks' setup keep the clone's state                           |
+| Workspace | relative to the workspace root | nothing more                                                                                           |
 
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
-LLD names them. Facts known only when an operation prepares are checked then, before any prompt: a
-VM path naming the admin's sudoers grant, and an account path that is, holds or lies inside the
-dotfiles destination, which the later dotfiles sync replaces. The workspaces root and existing
-workspaces are known only on the VM, so a VM path is checked against them where it lands, and paths
-harness setup and artifact publication choose while they run are guarded there.
+LLD names them. Paths are checked twice: at load, and where they land on the VM. The workspaces
+root, the existing workspaces and the admin's sudoers grant come from the VM's rows, so a VM path is
+checked against them where it lands, and paths harness setup and artifact publication choose while
+they run are guarded there.
 
 **Modes** are fixed by scope:
 
@@ -126,14 +125,15 @@ anything that might use the files (R2):
 The step:
 
 1. **Observes each path** on the guest in one read-only request. A path with a symbolic link on any
-   component is refused. The same request identifies every other scope's root on the VM (the homes,
-   the workspaces root, each workspace and the Agentworks trees), except those that hold this
-   scope's own root, by path and by device and inode, and a path at or beneath one, or whose way
-   passes through one, is refused. Each path therefore belongs to the innermost scope root that
-   holds it: a workspace nested in another, as a rehome can leave it, applies its own files, and the
-   outer workspace's paths stop at its root. Neither a nested workspace, a link nor a bind mount of
-   a root puts one file in two scopes; a directory beneath a root, bind-mounted elsewhere, is not
-   detected (R3). Nothing is written if any path fails.
+   component is refused, so an account or workspace path stays beneath its root. For a VM path the
+   same request identifies the places it must not enter (`/home`, `/root`, the Agentworks trees, the
+   workspaces root, each workspace and the admin's sudoers grant) by path and by device and inode,
+   and a path at or beneath one, or whose way passes through one, is refused, so neither a link nor
+   a bind mount of one lets a VM file into another scope. A directory beneath one of them,
+   bind-mounted elsewhere, is not detected (R3). Account and workspace paths are not checked against
+   other scopes' roots: a workspace placed inside another workspace or a home, as `workspace rehome`
+   accepts today (#1022), is not detected, like a bind-mounted directory, and R4 still refuses an
+   existing file whose content differs. Nothing is written if any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
@@ -157,13 +157,14 @@ recovery steps, and it exits non-zero.
 
 Harness setup chooses its paths only while it runs, so the files step, which runs first, hands it
 the scope's paths as reserved: writing a native settings or MCP document over one fails that
-integration's setup, and artifact publication never adopts or publishes one. A path the scope's
-artifact record already owns is handed over whenever the files step takes it, by adopting its file
-or by writing it where it is absent, in the checkpoint that records it and under the same lock, so
-the hand-off holds even in `workspace repair`, which runs no harness setup. A collision is therefore
-caught on the first create; in the other order, the files step meets an existing unrecorded file and
-refuses it unless it already holds the declared content (R4). One path never has two Agentworks
-owners. Plugin contents the native CLIs place inside a tool home are not guarded.
+integration's setup, and artifact publication never adopts or publishes one. Publication also drops
+a reserved path from its own previous record and leaves the file alone, so an artifact moved to a
+`files` entry is never retired from under it; the files step never edits the artifact record. The
+accepted cost: where no harness setup follows, as in `workspace repair`, artifact inspection may
+still list the path until the scope's next harness setup. A collision is caught on the first create;
+in the other order, the files step meets an existing unrecorded file and refuses it unless it
+already holds the declared content (R4). Plugin contents the native CLIs place inside a tool home
+are not guarded.
 
 `workspace repair` today resolves its live template under its lock for git identity. It now resolves
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
@@ -179,11 +180,13 @@ log or command line. The applied set records only its name, never a digest: a di
 low-entropy secret is a fingerprint, and ownership needs only the path. Adoption compares the
 observed file with the resolved value in memory, so it needs no recorded digest either.
 
-Secret files exist only at the VM, admin and agent scopes. The forbidden roots keep every VM and
-account file out of each workspace's tree (within R3's bound), and `vm backup` and `workspace copy`
-archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:218-220`), so no
-archive reaches a secret file. A VM secret beneath `/etc/skel`, which every new account copies, is
-refused at load.
+Secret files exist only at the VM, admin and agent scopes, and `vm backup` and `workspace copy`
+archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:218-220`). A VM file
+is kept out of every workspace by the VM's containment check, and an account file by spelling, since
+homes lie under `/home` and the workspaces root may not (`config/validation.py:87`). So no archive
+reaches a secret file, within R3's bounds: a workspace that a rehome places inside a home (#1022) or
+a bind-mounted directory is not detected. A VM secret beneath `/etc/skel`, which every new account
+copies, is refused at load.
 
 Declaring a secret file is the operator's choice to hold that secret at rest on the VM, for the life
 of its scope. A new ADR amends ADR 0013: its decision stands for `env`, and secret files are an
@@ -238,8 +241,7 @@ acquiring, each setup already re-checks the rows and layers (template bindings a
 it prepared from. Files add:
 
 - **The applied set** is read only under the lock.
-- **The forbidden roots**, every other scope's root except those holding the scope's own, are built
-  from the rows read under the lock.
+- **The VM's forbidden places** are built from the rows read under the lock.
 - **`workspace repair`** re-checks its stored template binding and overlay, as `session create`
   does, since it now prepares files from them.
 
@@ -258,10 +260,9 @@ changes for `env` is only when a declaration takes effect, which is that follow-
 
 One implementation PR after the design merges, since the pieces are useless apart:
 
-- the `files` schema on the four templates, merge handling, and path validation at load and at
-  preparation;
-- the files step in each setup, the observe operation, ownership and adoption, the reserved paths,
-  and secret redaction;
+- the `files` schema on the four templates, merge handling, and path validation at load;
+- the files step in each setup, the observe operation with the VM's containment check, ownership and
+  adoption, the reserved paths that publication drops from its record, and secret redaction;
 - the `files` applied slice and the comparison;
 - the describe comparison, the `text` projection in describe and show, the warning, and the
   remedies;

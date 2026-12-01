@@ -26,14 +26,15 @@ One implementation PR after the design merges, as the HLA's Delivery section set
 pieces are useless apart. Each box is done when its LLD section is implemented, its tests in the
 LLD's test plan pass, and the repository's gates are green.
 
-- [ ] Schema: `files` on the four templates, merge, graph edges, and the key rules at load and at
-      preparation (LLD sections 2 and 4).
+- [ ] Schema: `files` on the four templates, merge, graph edges, and the key rules at load (LLD
+      section 2).
 - [ ] Applied set: the `files` key, its codec in backup and doctor, and the kind-neutral `compare`
       (LLD section 3).
-- [ ] Application: preparation and redactions, forbidden roots under the lock, the `observe`
-      operation with physical roots and owners, ownership and adoption, the reserved paths handed to
-      harness setup and artifact publication, removal with a checkpoint per change, in every create,
-      reinit and repair, with repair resolving its template before its gate (LLD sections 4 to 8).
+- [ ] Application: preparation and redactions, the VM's forbidden places under the lock, the
+      `observe` operation with physical roots and owners, ownership and adoption, the reserved paths
+      handed to harness setup and artifact publication, which drops them from its own record,
+      removal with a checkpoint per change, in every create, reinit and repair, with repair
+      resolving its template before its gate (LLD sections 4 to 8).
 - [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
       describe and show, the warning at the composition roots, the remedies (LLD section 9).
 - [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
