@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import sys
 from dataclasses import dataclass
+from posixpath import basename
 from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks.db import SessionMode
 from agentworks.errors import StateError
 from agentworks.execution.requests import Command
-from agentworks.execution.results import Completed, Result
+from agentworks.execution.results import Completed, NotDelivered, NotDeliveredReason, Result
 from agentworks.native_locks import NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import vm_exclusive
 from agentworks.output import Role
@@ -42,12 +44,19 @@ class RemovalGuest(RehomeGuest):
     def answer(self, call: Call) -> Result | None:
         request = call.request
         if isinstance(request, Command):
-            if request.argv == ("/usr/sbin/groupdel", "ws-ws1"):
+            program = basename(request.argv[0])
+            if program == "groupdel":
+                assert request.argv[1:] == (self.group.name,)
                 self.group.unlink()
                 return Result(Completed(0))
-            if request.argv[0].endswith("/gpasswd"):
+            if program == "usermod":
                 pytest.fail("fixture grant was revoked before the stale path refused")
-        return super().answer(call)
+        try:
+            return super().answer(call)
+        except OSError as error:
+            if not isinstance(request, Command) or request.cwd is None or error.filename != request.cwd:
+                raise
+            return Result(NotDelivered(NotDeliveredReason.REFUSED, "cwd"))
 
 
 @dataclass
@@ -199,7 +208,7 @@ def test_rehome_can_copy_a_dot_entry_without_removing_it(db: Database, tree: Wor
 def test_rehome_rechecks_the_parent_before_repairing_pid_evidence(
     db: Database, tree: WorkspaceTree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seed_live_session(db, name="s1", ws="ws1")
+    db.insert_session("s1", "ws1", "default", SessionMode.ADMIN)
     before = db.get_workspace("ws1"), db.get_session("s1")
 
     def confirm(*args: object, **kwargs: object) -> bool:
@@ -210,8 +219,6 @@ def test_rehome_rechecks_the_parent_before_repairing_pid_evidence(
         pytest.fail("PID evidence repair reached before the stale parent refused")
 
     monkeypatch.setattr("agentworks.output.confirm", confirm)
-    monkeypatch.setattr("agentworks.sessions.manager.observe_session_statuses", lambda *a, **k: {})
-    monkeypatch.setattr("agentworks.sessions.manager._needs_repair", lambda *a, **k: True)
     monkeypatch.setattr("agentworks.sessions.manager.ensure_pids_batch", fail)
 
     with pytest.raises(StateError) as caught:

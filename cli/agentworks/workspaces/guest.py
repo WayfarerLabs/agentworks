@@ -103,11 +103,6 @@ def script(source: str, *args: str, elevated: bool = False, deadline: float | No
     return Script(prefix + source, Shell.SH, elevated=elevated, deadline=deadline)
 
 
-_ENTER_WORKSPACE_PARENT = 'cd -P -- "$1" || exit 2'
-_WORKSPACE_PARENT_UNREACHABLE = 2
-"""The shell's explicit refusal to enter the parent, distinct from GNU rm's failure status of 1."""
-
-
 def require_legacy_workspace_parent(access: VMAccess, path: str, *, removing: bool = False) -> None:
     """Check a stored traversal's parent before teardown or before reporting a missing source."""
     if ".." not in path.split("/"):
@@ -118,8 +113,9 @@ def require_legacy_workspace_parent(access: VMAccess, path: str, *, removing: bo
             f"cannot remove workspace path {path!r} on VM '{access.vm_name}': its final component is {entry!r}",
             entity_kind="vm",
             entity_name=access.vm_name,
+            hint="Rehome to a suitable path without --remove-old to keep the original directory for inspection.",
         )
-    request = script(_ENTER_WORKSPACE_PARENT, parent, elevated=True, deadline=PROBE_DEADLINE)
+    request = Command(("/bin/true",), cwd=parent, elevated=True, deadline=PROBE_DEADLINE)
     _run_workspace_parent_request(access, path, request)
 
 
@@ -135,21 +131,20 @@ def remove_workspace_directory(access: VMAccess, path: str, *, deadline: float) 
         return
     stripped = path.rstrip("/")
     parent, entry = posixpath.split(stripped)
-    request = script(
-        f'{_ENTER_WORKSPACE_PARENT}\nexec rm -rf -- "$2"',
-        parent,
-        entry + path[len(stripped) :],
+    request = Command(
+        ("rm", "-rf", "--", entry + path[len(stripped) :]),
+        cwd=parent,
         elevated=True,
         deadline=deadline,
     )
     _run_workspace_parent_request(access, path, request)
 
 
-def _run_workspace_parent_request(access: VMAccess, path: str, request: Script) -> None:
+def _run_workspace_parent_request(access: VMAccess, path: str, request: Command) -> None:
     try:
         access.run(request, check=True)
-    except CommandFailed as error:
-        if error.status != _WORKSPACE_PARENT_UNREACHABLE:
+    except RequestRefused as error:
+        if error.code != "cwd":
             raise
         raise StateError(
             f"cannot enter the parent of workspace path {path!r} on VM '{access.vm_name}'",
