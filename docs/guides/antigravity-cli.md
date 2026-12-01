@@ -9,7 +9,8 @@ exact-conversation recovery.
 Add `antigravity` to the existing `[plugins] system` list in your Agentworks configuration. Enabling
 the plugin makes its resources available. Select its installer through an agent template to install
 the executable for that actual user. The bundled `example-antigravity` agent template uses the
-official user installer, which installs `agy` under `~/.local/bin`.
+official user installer, which installs `agy` under `~/.local/bin`, and activates the Antigravity
+user facet so artifacts routed to the user are delivered.
 
 ```sh
 agw resource list --kind harness-integration --include-disabled
@@ -113,8 +114,10 @@ counts are not used to establish that a conversation can resume.
 
 ## Native setup and artifacts
 
-Activate the `antigravity` user or workspace facet explicitly to deliver native artifacts. The user
-facet also accepts a generic JSON settings mapping:
+Activate the `antigravity` user or workspace facet explicitly to deliver native artifacts.
+Antigravity has no session carrier, so inputs that reach the session produce warnings instead. The
+bundled `example-antigravity` template activates the user facet. The user facet also accepts a
+generic JSON settings mapping:
 
 ```yaml
 apiVersion: agentworks/v1
