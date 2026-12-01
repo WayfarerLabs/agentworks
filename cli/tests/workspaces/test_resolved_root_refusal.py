@@ -1,14 +1,14 @@
 """A stored workspace path that resolves to ``/`` on the guest is refused before recursive work reads it.
 
 Lock planning names trees lexically, so a path reaching ``/`` through a
-symbolic link passes it; copy's source archive and rehome's path resolution
-refuse it on the guest.
+symbolic link passes it; copy, rehome, and repair refuse it on the guest.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -17,14 +17,23 @@ import pytest
 
 from agentworks.errors import StateError, ValidationError
 from agentworks.execution.errors import CommandFailed
+from agentworks.execution.requests import Command
 from agentworks.execution.results import Completed, Result
-from agentworks.workspaces.guest import RESOLVES_TO_ROOT_STATUS, archive_tree
+from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.workspaces.acls import repair_workspace_acl_commands
+from agentworks.workspaces.guest import RESOLVES_TO_ROOT_STATUS, archive_tree, repair_tree_command
 from agentworks.workspaces.manager import copy as copy_manager
 from agentworks.workspaces.manager import rehome
+from agentworks.workspaces.manager.repair import repair_workspace
 from tests.vm_access_support import Admin, RecordingVMAccess
+from tests.workspaces._lifecycle_support import Guest, reachable, repair_argv, route, seed_vm_only
+from tests.workspaces._lifecycle_support import make_config as make_config
+from tests.workspaces._lifecycle_support import stub_ssh_identity as stub_ssh_identity
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from agentworks.db import Database
 
 SHELLS = [
     pytest.param(("dash",), id="dash"),
@@ -72,6 +81,102 @@ def test_the_archive_program_archives_the_directory_it_entered(tmp_path: Path, s
     finished = _run_archive(shell, str(tmp_path / "front"), tmp_path)
     assert finished.returncode == 0
     assert finished.stdout.decode().strip() == f"tar in {os.path.realpath(tree)}"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("spelling", ["/", "front", "front/etc/.."])
+def test_every_repair_tree_request_refuses_root(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    shell: tuple[str, ...],
+    spelling: str,
+) -> None:
+    if sys.platform != "linux":
+        pytest.skip("runs Linux guest requests")
+    interpreter = shutil.which(shell[0])
+    if interpreter is None:
+        pytest.skip(f"{shell[0]} is not installed")
+    (tmp_path / "front").symlink_to("/")
+    path = str(tmp_path / spelling)
+    seed_vm_only(db)
+    db.insert_workspace("ws1", vm_name="box", workspace_path=path, template="default", linux_group="ws-ws1")
+    fake = Guest()
+    route(monkeypatch, fake)
+    reachable(monkeypatch, True)
+    repair_workspace(db, make_config(), "ws1", interaction=TtyInteractionPolicy.REFUSE)
+
+    # The recording guest lets us exercise every generated request in isolation,
+    # including requests after the first one would stop its phase.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    tools = {"chown", "chmod", "find", "setfacl", "getfacl"}
+    for name in tools:
+        stub = bin_dir / name
+        stub.write_text(f'#!{interpreter}\nprintf "%s\\n" "$0"\n')
+        stub.chmod(0o755)
+    tree_requests = [
+        request for request in fake.requests if isinstance(request, Command) and repair_argv(request)[0] in tools
+    ]
+    assert len(tree_requests) == 8
+    for request in tree_requests:
+        args = request.argv
+        if args[0] == "/bin/sh":
+            args = (interpreter, *shell[1:], *args[1:])
+        result = subprocess.run(args, cwd=request.cwd, env={"PATH": str(bin_dir)}, capture_output=True, check=False)
+        assert result.returncode == RESOLVES_TO_ROOT_STATUS, request.argv
+        assert result.stdout == b""
+
+
+def _guest_command(request: Command) -> str:
+    return subprocess.run(request.argv, cwd=request.cwd, capture_output=True, check=True, text=True).stdout
+
+
+@pytest.mark.skipif(sys.platform != "linux" or shutil.which("getfacl") is None, reason="requires getfacl on Linux")
+def test_repair_preserves_the_tools_final_symlink_behaviors(tmp_path: Path) -> None:
+    directory = tmp_path / "tree"
+    directory.mkdir()
+    child = directory / "child"
+    child.mkdir(mode=0o755)
+    link = tmp_path / "front"
+    link.symlink_to(directory)
+    owner = f"{os.getuid()}:{os.getgid()}"
+    for command in (
+        Command(("chown", "-R", "-c", owner, ".")),
+        Command(("chmod", "-c", "2770", ".")),
+        Command(("find", ".", "-type", "d", "-exec", "chmod", "-c", "g+s", "{}", "+")),
+    ):
+        _guest_command(repair_tree_command(str(link), command))
+    for command in repair_workspace_acl_commands(str(link)):
+        _guest_command(command)
+    snapshot = _guest_command(repair_tree_command(str(link), Command(("getfacl", "-R", "-n", "."))))
+
+    assert link.is_symlink()
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o2770
+    assert not child.stat().st_mode & stat.S_ISGID
+    assert snapshot.count("# file: ") == 1
+    assert "default:" not in snapshot
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("setfacl") is None or shutil.which("getfacl") is None,
+    reason="requires POSIX ACL tools on Linux",
+)
+def test_repair_acl_passes_prune_private_clones_at_the_root_and_below_it(tmp_path: Path) -> None:
+    workspace = tmp_path / "tree"
+    workspace.mkdir()
+    nested_clone = workspace / "tree.agentworks-clone-child"
+    nested_clone.mkdir()
+    top_clone = tmp_path / "tree.agentworks-clone-top"
+    top_clone.mkdir()
+    for tree in (workspace, top_clone):
+        for command in repair_workspace_acl_commands(str(tree)):
+            _guest_command(command)
+
+    assert "default:other::---" in _guest_command(Command(("getfacl", "-n", str(workspace))))
+    for clone in (nested_clone, top_clone):
+        assert "default:" not in _guest_command(Command(("getfacl", "-n", str(clone))))
 
 
 def _pack(status: int, tmp_path: Path) -> Path:

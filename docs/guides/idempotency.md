@@ -280,6 +280,9 @@ its repo-local git identity with the current template. It is not full template c
 establish complete lifecycle evidence, and never re-clones the repo or deletes workspace contents.
 Repair does revoke stale agent group memberships when database grants are removed.
 
+Before repairing the workspace directory's ownership, mode, SGID, or ACLs, repair checks the
+directory on the VM. These steps warn if the stored path resolves to the VM's filesystem root.
+
 ### Fully idempotent
 
 | Step                         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
