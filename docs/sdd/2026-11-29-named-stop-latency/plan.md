@@ -121,6 +121,22 @@ proof that a client started or a guest received a command.
 - Use actual observed costs to choose the smallest useful response. Native authority, absence proof,
   CAS, legacy/off-parent and interruption contracts remain unchanged during measurement.
 
+## Main refresh, 2026-12-01
+
+Main advanced to `5b9e4f3f1` with Antigravity PR1005. The artifact seed is refreshed onto that main
+without changing the accepted FRD or stop code. The earlier d261e9e5c independent PASS remains an
+artifact-only result for its original base, not a current-main latency result. Its requested direct
+ordinary-stop measurement packet was not executed; routing that separate packet remains open in
+Agention thread 2, ask 6.
+
+A newly built, non-editable current-main wheel matches all 579 source, wheel and installed payloads,
+with isolated import and launcher verification. Wheel SHA256:
+`88973d648c601bb84a8159d8a7651acd17f47698aab1adefbae22da0d9bfa1a5`; ordered payload SHA256:
+`893395055e4beceda32a338c1d12d4acd983965089b82730defd5e67687b0bfa`. This establishes only the
+refreshed artifact baseline. All earlier measurements, failures and limitations retain their actual
+heads, and the bespoke observer remains withheld. No measurement, optimization or final acceptance
+checkbox is completed by this refresh.
+
 ## Parallel measurement preparation: 2026-11-30
 
 A read-only source refresh at batch candidate `165ff1b22`, compared with preserved main `782cdd79d`,
