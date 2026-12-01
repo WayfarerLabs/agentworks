@@ -78,18 +78,19 @@ that a historical execution ran at a later commit.
 At d96b71075, the canonical local non-integration suite returned 0: 16,843 passed, 89 skipped and
 four existing SDK deprecation warnings in 998.42 seconds. JUnit reconciliation confirms all 68
 historical native failures actually ran and passed, without an exception or exclusion. Project
-review passed 184 focused cases; complexity passed 88; generic correctness passed 214 focused
-cases, four local Antigravity cases and one independent manifest oracle, plus real Ctrl-C and PTY
-probes. Counts overlap and are not summed. All three lanes are clear.
+review passed 184 focused cases; complexity passed 88; generic correctness passed 214 focused cases,
+four local Antigravity cases and one independent manifest oracle, plus real Ctrl-C and PTY probes.
+Counts overlap and are not summed. All three lanes are clear.
 
 Static, full file, locked-SDD, Rulesync, website Python160/Node103, four builds and both comparisons
-returned 0 at that exact tree. A fresh noneditable wheel matches all 580 source, wheel and installed
-payloads, isolated import and launcher. Its real installed CLI passed 39 session and 29 agent local
-cases with unchanged logical database fingerprints; real PTY, NO_COLOR and redirected renderer
-probes passed. No live backend or Windows workstation run is claimed by these local checks. Raw
-logs, original failures and ownership/cleanup evidence remain in the session's private namespace.
-The final plan-only update does not alter runtime, tests or package inputs. Its final hosted gates
-and normal independent handoff are still required; no earlier result is relabelled fresh.
+returned 0 at that exact tree. A fresh non-editable wheel matches all 580 source, wheel and
+installed payloads, isolated import and launcher. Its real installed CLI passed 39 session and 29
+agent local cases with unchanged logical database fingerprints; real PTY, NO_COLOR and redirected
+renderer probes passed. No live backend or Windows workstation run is claimed by these local checks.
+Raw logs, original failures and ownership/cleanup evidence remain in the session's private
+namespace. The final plan-only update does not alter runtime, tests or package inputs. Its final
+hosted gates and normal independent handoff are still required; no earlier result is relabelled
+fresh.
 
 ## Delivery
 
