@@ -1,6 +1,7 @@
 # Native lock hierarchy: plan
 
-Status: implemented and merged for 0.20.0, not yet locked. PR 2's last box did not run (#981).
+Status: locked. PR 2's last box and the simplification's last box did not run; see
+[locked.md](./locked.md).
 
 Three PRs: the design PR (#949) carrying the FRD, HLA, LLD and this plan, then two stacked
 implementation PRs, each green on its own. The first makes the shared-state fixes, guards and prompt
@@ -86,8 +87,10 @@ the core right-sized and three pieces built past "preventing the major collision
       account shared (exclusive for `--all`), membership adders hold their workspaces shared, and
       each race this admits is one `workspace repair` or a re-run of the same command fixes.
 - [x] HLA, LLD and collateral describe the simplified design.
-- [ ] Private review loop, integration testing on a live VM from a Linux workstation, and published
+- [x] Private review loop, integration testing on a live VM from a Linux workstation, and published
       feedback addressed.
+- [ ] Forced failures and cancellations of the grant-all passes on a live guest, and a macOS CI job
+      (#981).
 
 Done when the three pieces are retired, the lock tests pass in CI on Linux, macOS and Windows, and
 the tester has driven a workspace rehome, a grant and revoke, and a refused command naming its
@@ -95,4 +98,4 @@ holder, concurrently on a live VM.
 
 ## Closeout
 
-- [ ] Write `locked.md`.
+- [x] Write `locked.md`.
