@@ -229,10 +229,11 @@ acknowledges and joins the reporter before reporting that failure, without disca
 receipts. If Ctrl-C interrupts the terminator, the newline stays pending so the next emission or
 joined disposal can finish the line without suppressing the interrupt.
 
-After an ordinary stdout write or flush failure, the partial run is retired so a healthy stderr
-diagnostic or prompt can still proceed. The transcript can be incomplete: if stdout later recovers,
-its next successful write may continue that partial line. The phase still reports its original I/O
-failure; output recovery is not a reason to replace a target outcome or discard a receipt.
+If writing or flushing the terminating stdout newline fails, the partial run is retired so a healthy
+stderr diagnostic or prompt can still proceed. The transcript can be incomplete: if stdout later
+recovers, its next successful write may continue that partial line. The I/O failure stays attributed
+to the phase under the existing error precedence; recovery does not replace a target outcome or
+discard a receipt.
 
 The shared prepared-stop helper validates the original session/runtime snapshot, parent route and
 desired target before returning for an off parent. That path retains every runtime fingerprint field
