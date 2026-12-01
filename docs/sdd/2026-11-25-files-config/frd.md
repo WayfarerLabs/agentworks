@@ -1,6 +1,6 @@
 # Files config
 
-Status: accepted by the operator on 2026-11-28. R2 to R5 and R8 to R11 follow the operator's rulings
+Status: accepted by the operator on 2026-11-28. R1 to R5 and R8 to R11 follow the operator's rulings
 of 2026-11-25 to 2026-11-30.
 
 ## Purpose
