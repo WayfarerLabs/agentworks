@@ -367,6 +367,7 @@ def test_delete_nested_rejects_a_mismatched_vm_node(
     assert db.get_workspace("ws1") is not None  # nothing was deleted
 
 
+@pytest.mark.parametrize("path", ["/srv/ws1", "/srv/child/.."])
 def test_delete_without_vm_row_is_db_only_with_zero_gate(
     db: Database,
     make_config,  # noqa: ANN001
@@ -374,11 +375,13 @@ def test_delete_without_vm_row_is_db_only_with_zero_gate(
     guest: Guest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
+    path: str,
 ) -> None:
     """A workspace whose VM row is gone (drift) deletes DB-side only, with no
     boundary, no gate, and no request."""
     config = make_config()
     seed(db)
+    db.update_workspace_path("ws1", path)
     # Fabricate the drift: drop the VM row out from under the workspace
     # (FKs off for the surgery only).
     db._conn.execute("PRAGMA foreign_keys = OFF")

@@ -68,8 +68,8 @@ class WorkspaceTree:
     source: Path
     target: Path
 
-    def delete(self, db: Database) -> None:
-        delete_workspace(db, self.config, "ws1", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+    def delete(self, db: Database, *, yes: bool = True) -> None:
+        delete_workspace(db, self.config, "ws1", force=True, yes=yes, interaction=TtyInteractionPolicy.REFUSE)
 
     def rehome(self, db: Database, *, remove_old: bool = True, yes: bool = True) -> None:
         rehome_workspace(
@@ -107,12 +107,21 @@ def tree(
     return WorkspaceTree(guest, config, parent, climb, source, guest.home / "target")
 
 
+def _forbid_activation_and_prompt(monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        pytest.fail("activation or confirmation reached for a terminal dot removal")
+
+    monkeypatch.setattr(f"agentworks.workspaces.manager.{command}.gated_vm_boundary", fail)
+    monkeypatch.setattr("agentworks.output.confirm", fail)
+
+
 @pytest.mark.parametrize("dot_entry", [False, True])
 def test_delete_refuses_before_teardown(
     db: Database, tree: WorkspaceTree, monkeypatch: pytest.MonkeyPatch, dot_entry: bool
 ) -> None:
     if dot_entry:
         db.update_workspace_path("ws1", f"{tree.climb}/..")
+        _forbid_activation_and_prompt(monkeypatch, "delete")
     else:
         tree.climb.rmdir()
     seed_live_session(db, name="s1", ws="ws1")
@@ -136,7 +145,7 @@ def test_delete_refuses_before_teardown(
     monkeypatch.setattr(access, "answer", answer_under_lock)
 
     with pytest.raises(StateError) as caught:
-        tree.delete(db)
+        tree.delete(db, yes=not dot_entry)
 
     if not dot_entry:
         assert caught.value.hint is not None and str(tree.source) in caught.value.hint
@@ -184,12 +193,16 @@ def test_delete_accepts_a_missing_final_entry(db: Database, tree: WorkspaceTree,
 
 
 @pytest.mark.parametrize("entry", ["..", "."])
-def test_rehome_can_copy_a_dot_entry_without_removing_it(db: Database, tree: WorkspaceTree, entry: str) -> None:
+def test_rehome_can_copy_a_dot_entry_without_removing_it(
+    db: Database, tree: WorkspaceTree, monkeypatch: pytest.MonkeyPatch, entry: str
+) -> None:
     old = f"{tree.climb}/.." if entry == ".." else f"{tree.climb}/../{tree.source.name}/."
     db.update_workspace_path("ws1", old)
 
-    with pytest.raises(StateError):
-        tree.rehome(db)
+    with monkeypatch.context() as early:
+        _forbid_activation_and_prompt(early, "rehome")
+        with pytest.raises(StateError):
+            tree.rehome(db, yes=False)
 
     row = db.get_workspace("ws1")
     assert row is not None and row.workspace_path == old

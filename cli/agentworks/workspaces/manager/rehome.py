@@ -30,6 +30,7 @@ from agentworks.workspaces.guest import (
     path_occupied,
     remove_workspace_directory,
     require_legacy_workspace_parent,
+    require_removable_legacy_workspace_path,
     script,
     stored_workspace_path,
 )
@@ -136,7 +137,7 @@ def _refuse_unusable_paths(
 ) -> None:
     """Refuse a missing source, an occupied target, or paths the guest resolves into each other."""
     if remove_old:
-        require_legacy_workspace_parent(probe, old_path, removing=True)
+        require_legacy_workspace_parent(probe, old_path)
     if not _is_directory(probe, old_path):
         if not remove_old:
             require_legacy_workspace_parent(probe, old_path)
@@ -220,6 +221,8 @@ def _rehome_vm(
 
     request = workspace_rehome_request(ws, new_path)
     probe_locks(db.path, request)
+    if remove_old:
+        require_removable_legacy_workspace_path(old_path, vm_name=vm_name)
     registry = load_request_registry(config, live_database=db)
     with gated_vm_boundary(
         db,

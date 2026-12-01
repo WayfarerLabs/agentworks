@@ -103,18 +103,25 @@ def script(source: str, *args: str, elevated: bool = False, deadline: float | No
     return Script(prefix + source, Shell.SH, elevated=elevated, deadline=deadline)
 
 
-def require_legacy_workspace_parent(access: VMAccess, path: str, *, removing: bool = False) -> None:
+def require_removable_legacy_workspace_path(path: str, *, vm_name: str) -> None:
+    """Refuse a terminal dot entry in a legacy removal operand."""
+    if ".." not in path.split("/"):
+        return
+    entry = posixpath.basename(path.rstrip("/"))
+    if entry in (".", ".."):
+        raise StateError(
+            f"cannot remove workspace path {path!r} on VM '{vm_name}': its final component is {entry!r}",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint="Rehome to a suitable path without --remove-old to keep the original directory for inspection.",
+        )
+
+
+def require_legacy_workspace_parent(access: VMAccess, path: str) -> None:
     """Check a stored traversal's parent before teardown or before reporting a missing source."""
     if ".." not in path.split("/"):
         return
-    parent, entry = posixpath.split(path.rstrip("/"))
-    if removing and entry in (".", ".."):
-        raise StateError(
-            f"cannot remove workspace path {path!r} on VM '{access.vm_name}': its final component is {entry!r}",
-            entity_kind="vm",
-            entity_name=access.vm_name,
-            hint="Rehome to a suitable path without --remove-old to keep the original directory for inspection.",
-        )
+    parent = posixpath.dirname(path.rstrip("/"))
     request = Command(("/bin/true",), cwd=parent, elevated=True, deadline=PROBE_DEADLINE)
     _run_workspace_parent_request(access, path, request)
 
