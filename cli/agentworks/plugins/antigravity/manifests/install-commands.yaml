@@ -1,0 +1,11 @@
+# The official installer verifies its payload and installs agy for this user.
+apiVersion: agentworks/v1
+kind: user-install-command
+metadata:
+  name: antigravity
+  description: Antigravity CLI
+spec:
+  command: "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+  path:
+    - ~/.local/bin
+  test_exec: agy

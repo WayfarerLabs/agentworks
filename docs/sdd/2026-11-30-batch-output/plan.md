@@ -54,6 +54,20 @@ project reviewer agrees this is a non-gating failed-sink limitation, not a worki
 rendering LLD and permanent orchestration README explicitly retain this qualification and the
 original phase error. No requirements are changed and no general sink-recovery mechanism is added.
 
+## Prerequisite: 2026-12-01
+
+The authenticated operator requires fixing #996 first (Agention thread 4, message 8); no
+local-native exception is accepted. Deliver the existing native inventory/test-contract correction
+separately, without filtering production inventory or changing the output requirements. Main has
+advanced to 5b9e4f3f1 through Antigravity PR1005; its policy files are unchanged. Preserve all old
+gate results at their actual heads rather than calling the refreshed branch validated by the old
+runs.
+
+- [ ] Deliver and validate the complete #996 correction, then pick up its landed main state before
+      #1010 becomes ready.
+- [ ] Merge current main and rerun the output change's required gates and affected private reviews,
+      including actual native tests without a #996 exception.
+
 ## Delivery
 
 - [ ] Run project, complexity and generic correctness private reviews at one exact head, resolve

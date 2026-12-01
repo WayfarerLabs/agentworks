@@ -79,3 +79,9 @@ the draft status above; the preceding requirements are unchanged.
 - Question: "Accept the attached R1-R6 as this effort's governing requirements and authorize
   implementation in a new PR with up to 3 published feedback/fix rounds total?" Answer: "Accept and
   implement".
+
+2026-12-01, Agention thread 4, message 8, authenticated operator.
+
+- Question: "Authorize #1010's ready handoff with only the exact 68 residual #996 local-native cases
+  excepted, keeping raw failures disclosed and required hosted CI plus all other checks passing?"
+  Answer: "Require fixing #996 first".
