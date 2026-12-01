@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.errors import NotFoundError
+from agentworks.errors import NotFoundError, StateError
 from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, CaptureOutput, Command
 from agentworks.execution.results import Completed
@@ -260,6 +260,7 @@ def repair_workspace(
             else:
                 output.detail("OK: directory ownership and permissions")
         except REQUEST_FAILURES as e:
+            _refuse_root(e, ws_path, name)
             output.warn(f"permission fix failed: {describe_failure(e, log.sanitize)}")
 
         # 4. Fix ACLs
@@ -297,6 +298,7 @@ def repair_workspace(
             else:
                 output.detail("OK: ACLs")
         except REQUEST_FAILURES as e:
+            _refuse_root(e, ws_path, name)
             output.warn(f"ACL fix failed: {describe_failure(e, log.sanitize)}")
 
         # 5. Fix parent directory traversal. The walk seeds from the PARENT of
@@ -371,6 +373,16 @@ def repair_workspace(
             output.result(f"\nRepaired {fixes} issue(s){qualifier}")
         else:
             output.result(f"\nNo issues found{qualifier}")
+
+
+def _refuse_root(error: Exception, path: str, name: str) -> None:
+    if isinstance(error, CommandFailed) and error.status == RESOLVES_TO_ROOT_STATUS:
+        raise StateError(
+            f"workspace path {path!r} of workspace '{name}' resolves to '/' on VM '{error.vm_name}'",
+            entity_kind="workspace",
+            entity_name=name,
+            hint="Check that the stored path on the VM names the workspace's own directory below '/'.",
+        ) from error
 
 
 def _acl_snapshot(access: VMAccess, path: str) -> str | None:

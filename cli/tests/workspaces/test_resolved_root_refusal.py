@@ -26,7 +26,7 @@ from agentworks.workspaces.manager import copy as copy_manager
 from agentworks.workspaces.manager import rehome
 from agentworks.workspaces.manager.repair import repair_workspace
 from tests.vm_access_support import Admin, RecordingVMAccess
-from tests.workspaces._lifecycle_support import Guest, reachable, repair_argv, route, seed_vm_only
+from tests.workspaces._lifecycle_support import Guest, reachable, repair_argv, route, seed, seed_vm_only
 from tests.workspaces._lifecycle_support import make_config as make_config
 from tests.workspaces._lifecycle_support import stub_ssh_identity as stub_ssh_identity
 
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.db import Database
+    from tests.vm_access_support import Call
 
 SHELLS = [
     pytest.param(("dash",), id="dash"),
@@ -129,6 +130,34 @@ def test_every_repair_tree_request_refuses_root(
         assert result.stdout == b""
 
 
+@pytest.mark.parametrize("operation", ["chown", "getfacl", "setfacl"])
+def test_repair_reports_root_refusal_as_a_workspace_failure(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    guest = Guest()
+    recorder = route(monkeypatch, guest)
+    seed(db)
+    reachable(monkeypatch, True)
+
+    def answer(call: Call) -> Result:
+        argv = repair_argv(call.request)
+        if argv[:1] == (operation,) or (operation == "setfacl" and argv[:1] == ("find",) and operation in argv):
+            return Result(Completed(RESOLVES_TO_ROOT_STATUS))
+        return guest.answer(call)
+
+    recorder.answer = answer
+    with pytest.raises(StateError) as refused:
+        repair_workspace(db, make_config(), "ws1", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert refused.value.entity_kind == "workspace"
+    assert refused.value.entity_name == "ws1"
+    assert isinstance(refused.value.__cause__, CommandFailed)
+    assert refused.value.__cause__.status == RESOLVES_TO_ROOT_STATUS
+
+
 def _guest_command(request: Command) -> str:
     return subprocess.run(request.argv, cwd=request.cwd, capture_output=True, check=True, text=True).stdout
 
@@ -138,9 +167,11 @@ def test_repair_preserves_the_tools_final_symlink_behaviors(tmp_path: Path) -> N
     directory = tmp_path / "tree"
     directory.mkdir()
     child = directory / "child"
-    child.mkdir(mode=0o755)
+    child.mkdir()
+    child.chmod(0o755)
     link = tmp_path / "front"
     link.symlink_to(directory)
+    original_default = _guest_command(Command(("getfacl", "-n", str(directory)))).partition("\ndefault:")[2]
     owner = f"{os.getuid()}:{os.getgid()}"
     for command in (
         Command(("chown", "-R", "-c", owner, ".")),
@@ -154,9 +185,9 @@ def test_repair_preserves_the_tools_final_symlink_behaviors(tmp_path: Path) -> N
 
     assert link.is_symlink()
     assert stat.S_IMODE(directory.stat().st_mode) == 0o2770
-    assert not child.stat().st_mode & stat.S_ISGID
+    assert stat.S_IMODE(child.stat().st_mode) == 0o755
     assert snapshot.count("# file: ") == 1
-    assert "default:" not in snapshot
+    assert snapshot.partition("\ndefault:")[2] == original_default
 
 
 @pytest.mark.skipif(
@@ -170,13 +201,17 @@ def test_repair_acl_passes_prune_private_clones_at_the_root_and_below_it(tmp_pat
     nested_clone.mkdir()
     top_clone = tmp_path / "tree.agentworks-clone-top"
     top_clone.mkdir()
+    clones = (nested_clone, top_clone)
+    for clone in clones:
+        _guest_command(Command(("setfacl", "-d", "-m", "o::r-x", str(clone))))
+    snapshots = [Command(("getfacl", "-n", str(clone))) for clone in clones]
+    original_acls = [_guest_command(snapshot) for snapshot in snapshots]
     for tree in (workspace, top_clone):
         for command in repair_workspace_acl_commands(str(tree)):
             _guest_command(command)
 
     assert "default:other::---" in _guest_command(Command(("getfacl", "-n", str(workspace))))
-    for clone in (nested_clone, top_clone):
-        assert "default:" not in _guest_command(Command(("getfacl", "-n", str(clone))))
+    assert [_guest_command(snapshot) for snapshot in snapshots] == original_acls
 
 
 def _pack(status: int, tmp_path: Path) -> Path:

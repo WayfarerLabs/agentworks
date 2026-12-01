@@ -104,7 +104,7 @@ def script(source: str, *args: str, elevated: bool = False, deadline: float | No
 
 
 RESOLVES_TO_ROOT_STATUS = 3
-"""The status of :func:`archive_tree` when its directory resolves to ``/``; neither ``cd`` nor ``tar`` exits 3."""
+"""The status a guarded workspace tree request reserves for a directory that resolves to ``/``."""
 
 _REFUSE_ROOT = (
     'if [ . -ef / ]; then echo "refusing a workspace path that resolves to /" >&2; '
