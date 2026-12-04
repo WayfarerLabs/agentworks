@@ -22,6 +22,7 @@ from agentworks.workspaces.guest import (
     REQUEST_FAILURES,
     ensure_group,
     path_occupied,
+    remove_workspace_directory,
     script,
 )
 
@@ -288,9 +289,7 @@ def delete_vm_workspace(
                 )
                 return
         else:
-            admin.run(
-                Command(("rm", "-rf", "--", workspace_path), elevated=True, deadline=CLEANUP_DEADLINE), check=True
-            )
+            remove_workspace_directory(admin, workspace_path, deadline=CLEANUP_DEADLINE)
         _remove_group(admin, vm.name, linux_group)
     except AgentworksError as error:
         error.add_hint(
