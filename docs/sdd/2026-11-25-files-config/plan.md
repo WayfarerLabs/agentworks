@@ -30,12 +30,13 @@ LLD's test plan pass, and the repository's gates are green.
       section 2).
 - [ ] Applied set: the `files` key, its codec in backup and doctor, and the kind-neutral `compare`
       (LLD section 3).
-- [ ] Application: preparation and redactions, the VM's forbidden places under the lock, the
-      `observe` operation with the VM's containment check, ownership and adoption, the reserved
-      paths handed to harness setup and artifact publication, which drops them from its own record,
-      removal with a checkpoint per change, the warning for a written workspace file the clone does
-      not ignore, in every create, reinit and repair, with repair resolving its template before its
-      gate (LLD sections 4 to 8).
+- [ ] Application: preparation and redactions with each source captured once by the command's own
+      flow or batch coordinator, the VM's and each account's dotfiles forbidden places under the
+      lock, the `observe` operation with the VM's containment check, ownership and adoption, the
+      reserved paths handed to harness setup and artifact publication, which drops them from its own
+      record, removal with a checkpoint per change, the warning for a written workspace file the
+      clone does not ignore, in every create, reinit and repair, with repair resolving its template
+      before its gate (LLD sections 4 to 8).
 - [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
       describe and show, the warning at the composition roots, the remedies (LLD section 9).
 - [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
