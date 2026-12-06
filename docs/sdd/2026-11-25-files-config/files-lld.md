@@ -200,9 +200,9 @@ Harness setup and artifact publication choose their paths during setup, so they 
 - `content`: `{"kind": "plaintext", "sha256"}`, `{"kind": "secret", "name", "identity"}`, or
   `{"kind": "source", "source", "sha256"}`. A plaintext or source entry's `sha256` is the digest of
   the bytes written; a secret's `identity` is the device, inode and change time of the file the step
-  wrote or adopted, `[dev, ino, ctime_ns]`, which is no fingerprint of its value, so a secret still
-  records no digest (HLA, Secrets). Retirement compares them (section 8); the comparison reads only
-  the references.
+  wrote, adopted or healed, `[dev, ino, ctime_ns]`, which is no fingerprint of its value, so a
+  secret still records no digest (HLA, Secrets). Retirement compares them (section 8); the
+  comparison reads only the references.
 
 Entries sort by key, so equal sets encode identically.
 
@@ -446,11 +446,11 @@ ACL, traversal, membership) still run, and repair then exits non-zero by raising
 (`:98-140`), so a link on any component is reported as `link` (`ELOOP`, `:89-95`) and a file where a
 directory belongs as `other`. It reports the destination's state through `_stat`'s logic
 (`:214-241`): `absent`, `directory`, `other` or `file` with digest, mode, uid, gid, device, inode
-and change time, which the same `fstat` already reads (`:226-231`); an adopted or healed secret
-records that observed identity. The same request resolves the scope's owner and group names to the
-uid and gid the step compares against. `Files.observe(paths, forbidden, elevated)`
-(`execution/files.py:139-164` is its sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`),
-since its output carries digests.
+and change time, which the same `fstat` already reads (`:226-231`), taken before the digest is read,
+as `_stat` reads its mode before its digest (`:231-232`); an adopted or healed secret records that
+observed identity. The same request resolves the scope's owner and group names to the uid and gid
+the step compares against. `Files.observe(paths, forbidden, elevated)` (`execution/files.py:139-164`
+is its sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`), since its output carries digests.
 
 A link on any component, the root included, is refused: the file program would refuse that path at
 its first write (`execution/file_program.py:13-15`). A component's forbidden places are checked by
@@ -511,14 +511,14 @@ step meets an existing unrecorded file and refuses it unless it already holds th
 (R4). Plugin and marketplace contents are placed by the native CLI inside the tool home, at paths
 Agentworks does not choose; a declared file there is not guarded.
 
-| Recorded | Observed                                   | Declared: outcome                              | Undeclared: outcome                                                                                                                        |
-| -------- | ------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| no       | `absent`                                   | write                                          | (not applicable)                                                                                                                           |
-| no       | `file` holding the declared content        | adopt: record, rewrite if mode or owner differ | (not applicable)                                                                                                                           |
-| no       | anything else                              | refuse: no record of it (R4)                   | (not applicable)                                                                                                                           |
-| yes      | `file`                                     | rewrite when digest, mode or owner differ      | remove when it holds the recorded digest, or a secret the recorded identity; otherwise drop from the record with a warning, path untouched |
-| yes      | `absent`                                   | write                                          | drop from the record                                                                                                                       |
-| yes      | `link`, `directory`, `other`, or forbidden | refuse (R4)                                    | drop from the record with a warning, path untouched                                                                                        |
+| Recorded | Observed                                   | Declared: outcome                                                                                                             | Undeclared: outcome                                                                                                                        |
+| -------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| no       | `absent`                                   | write                                                                                                                         | (not applicable)                                                                                                                           |
+| no       | `file` holding the declared content        | adopt: record, rewrite if mode or owner differ                                                                                | (not applicable)                                                                                                                           |
+| no       | anything else                              | refuse: no record of it (R4)                                                                                                  | (not applicable)                                                                                                                           |
+| yes      | `file`                                     | rewrite when digest, mode or owner differ; otherwise no rewrite, the observed digest or a secret's observed identity recorded | remove when it holds the recorded digest, or a secret the recorded identity; otherwise drop from the record with a warning, path untouched |
+| yes      | `absent`                                   | write                                                                                                                         | drop from the record                                                                                                                       |
+| yes      | `link`, `directory`, `other`, or forbidden | refuse (R4)                                                                                                                   | drop from the record with a warning, path untouched                                                                                        |
 
 A refusal names the path and the scope, and says that removing the file lets Agentworks write it.
 
@@ -526,12 +526,17 @@ Retiring a recorded key removes the file only while it still holds the recorded 
 secret the recorded identity, so a file seen through an alias the step does not detect, or edited or
 replaced since, is dropped from the record with a warning and left in place, the outcome of a
 forbidden path. The change time makes that true for a secret too: a file edited in place, or
-recreated after a removal even on the freed inode, has a new change time, so its identity differs. A
-changed identity fails safe the same way, whether another writer edited or replaced the file or its
-device number changed after a reboot on some filesystems: a secret left behind so stays at rest
-until the operator removes it, and the warning names its path. One case remains, for `text` and
-`source` entries only: a file another scope holds with byte-identical content can still be removed,
-which that scope's next application writes back.
+recreated after a removal even on the freed inode, has a new change time once a clock tick has
+passed since the write, so its identity differs. The tick is coarse on some filesystems (about 4 ms
+for ext4 on Debian), so a writer acting within one tick of the rename, outside the lock, is not
+distinguished; writers that bypass the lock are outside the file program's threat model
+(`execution/file_program.py:17-18`). A changed identity fails safe the same way, whether another
+writer edited or replaced the file or its device number changed after a reboot on some filesystems:
+a secret left behind so stays at rest until the operator removes it, and the warning names its path.
+By design under R4, retirement can remove a file Agentworks did not write only when that file holds
+the recorded content: for `text` and `source`, a byte-identical file; for a secret, a file that held
+the declared value at an application while it was declared, since adoption and healing record its
+identity. If another scope holds it, that scope's next application writes it back.
 
 A file holds the declared content when its observed digest equals the digest of the bytes the step
 would write; for a secret that is the resolved value, hashed in memory and never recorded. An

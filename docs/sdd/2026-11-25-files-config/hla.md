@@ -188,11 +188,13 @@ A secret file's value is resolved with the scope's other setup secrets, before a
 the scope changes anything (R5). It goes to the guest on the file program's stdin, is added to the
 operation log's redactions with the other setup values, and appears in no record, inspection output,
 log or command line. The applied set records only its name and the device, inode and change time of
-the file written or adopted, never a digest: a digest of a low-entropy secret is a fingerprint,
-while a file's identity says nothing of its value. Retirement removes the file only while that
-identity still matches, so a file seen through an alias, edited or replaced since is left in place,
-with a warning naming it; an application that finds the file holding the declared value records its
-observed identity, so a lost checkpoint heals. Adoption compares the observed file with the resolved
+the file written, adopted or healed, never a digest: a digest of a low-entropy secret is a
+fingerprint, while a file's identity says nothing of its value. Retirement removes the file only
+while that identity still matches, so a file seen through an alias, edited or replaced since is left
+in place, with a warning naming it; an application that finds the file holding the declared value
+records its observed identity, so a lost checkpoint heals. As for every kind, retirement can remove
+a file Agentworks did not write only when it holds the recorded content: for a secret, a file that
+held the declared value while declared (R4). Adoption compares the observed file with the resolved
 value in memory, so it needs no recorded digest either.
 
 Secret files exist only at the VM, admin and agent scopes, and `vm backup` and `workspace copy`

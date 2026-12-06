@@ -31,15 +31,16 @@ LLD's test plan pass, and the repository's gates are green.
 - [ ] Applied set: the `files` key, its codec in backup and doctor, and the kind-neutral `compare`
       (LLD section 3).
 - [ ] Application: preparation and redactions with each source captured once by the command's own
-      flow or batch coordinator, the VM's and each account's dotfiles forbidden places under the
-      lock, the `observe` operation with the VM's containment check, ownership and adoption, the
-      reserved paths handed to harness setup and artifact publication, which drops them from its own
-      record, removal with a checkpoint per change, the warning for a written workspace file the
-      clone does not ignore, the agent dotfiles check against recorded VM files, and the file
-      program's changes (`_replace` reporting the written file's identity, `write` and `write_if`
-      returning it, `remove_if(identity=...)`, `observe` reporting identity), in every create,
-      reinit and repair, with repair resolving its template before its gate; and the retired
-      tmuxinator cleanup in `vm reinit` honoring a workspace's files record (LLD sections 4 to 8).
+      flow or batch coordinator, the forbidden places under the lock (the VM's, each account's
+      dotfiles destination, and each scope's setup-written list with the VM's `LOCK_PATH`), the
+      `observe` operation with the VM's containment check, ownership and adoption, the reserved
+      paths handed to harness setup and artifact publication, which drops them from its own record,
+      removal with a checkpoint per change, the warning for a written workspace file the clone does
+      not ignore, the agent dotfiles check against recorded VM files, and the file program's changes
+      (`_replace` reporting the written file's identity, `write` and `write_if` returning it,
+      `remove_if(identity=...)`, `observe` reporting identity), in every create, reinit and repair,
+      with repair resolving its template before its gate; and the retired tmuxinator cleanup in
+      `vm reinit` honoring a workspace's files record (LLD sections 4 to 8).
 - [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
       describe and show, the warning at the composition roots, the remedies (LLD section 9).
 - [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
