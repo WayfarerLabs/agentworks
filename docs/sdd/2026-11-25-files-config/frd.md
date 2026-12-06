@@ -1,7 +1,7 @@
 # Files config
 
 Status: accepted by the operator on 2026-11-28. R1 to R5 and R8 to R11 follow the operator's rulings
-of 2026-11-25 to 2026-11-30.
+of 2026-11-25 to 2026-12-03.
 
 ## Purpose
 
@@ -347,6 +347,8 @@ both guarantees, the operator chose "Drop workspace secrets" and wrote:]
 handling, so the workspace exclude entry and the story's "kept out of `git status`" go; no archive
 reaches a VM, admin or agent secret, since `vm backup` and `workspace copy` take only workspaces.]
 
+### 2026-12-03
+
 [Asked whether to drop the Git exclude entry for plain workspace files too, so that files land as
 declared and may show in `git status`, the operator chose "Drop it (my reading)" and wrote:]
 
@@ -360,5 +362,6 @@ refuses a file whose content differs from the declaration.", the operator chose:
 
 > Use that wording (recommended)
 
-[The lead's reading: the warning covers the workspace scope, whose root is the clone; it is
-best-effort, so a missing clone or a failed Git query means no warning, never a refusal.]
+[The lead's reading, sent to the operator: the warning covers the files the workspace step writes in
+a run, checked against the workspace's clone, and names each path; it is best-effort, so a missing
+clone or a failed Git query means no warning, never a refusal.]
