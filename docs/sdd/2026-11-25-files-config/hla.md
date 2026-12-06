@@ -67,11 +67,11 @@ set of its own and reuse the comparison and the warning.
 
 Each entry has exactly one content form:
 
-| Form     | Content                                                          | Content kind | Recorded reference  |
-| -------- | ---------------------------------------------------------------- | ------------ | ------------------- |
-| `text`   | literal text, with no interpolation                              | `plaintext`  | SHA-256 of the text |
-| `secret` | a declared secret, resolved through the configured sources       | `secret`     | the secret's name   |
-| `source` | a workstation file or a Git reference, as agent artifacts accept | `source`     | the source          |
+| Form     | Content                                                          | Content kind | Recorded reference                             |
+| -------- | ---------------------------------------------------------------- | ------------ | ---------------------------------------------- |
+| `text`   | literal text, with no interpolation                              | `plaintext`  | SHA-256 of the text                            |
+| `secret` | a declared secret, resolved through the configured sources       | `secret`     | the secret's name                              |
+| `source` | a workstation file or a Git reference, as agent artifacts accept | `source`     | the source and the digest of the bytes written |
 
 A `secret` entry is a graph edge like an `env` secret (`env_references`), so it auto-declares, and
 the command registers it by name with the resolver that resolves the scope's setup secrets. A
@@ -132,22 +132,25 @@ The step:
    component is refused, so an account or workspace path stays beneath its root. For a VM path the
    same request identifies the places it must not enter (`/home`, `/root`, the Agentworks trees, the
    workspaces root, each workspace, the admin's sudoers grant, each selected APT source's list and
-   an admin dotfiles checkout outside the home, with each account home recognized by identity too;
-   agent setup refuses an agent checkout outside its home that holds a recorded VM file) by path and
-   by device and inode, and a path at or beneath one, or whose way passes through one, is refused,
-   so neither a link nor a bind mount of one lets a VM file into another scope. A directory beneath
-   one of them, bind-mounted elsewhere, is not detected (R3). Account and workspace paths are not
-   checked against other scopes' roots: a workspace placed inside another workspace or a home, as
-   `workspace rehome` accepts today (#1022), is not detected, like a bind-mounted directory, and R4
-   still refuses an existing file whose content differs (R3). Nothing is written if any path fails.
+   an admin dotfiles checkout outside the home, with each account home recognized by identity too)
+   by path and by device and inode, and a desired path at or beneath one, or whose way passes
+   through one, is refused, so neither a link nor a bind mount of one lets a VM file into another
+   scope. A directory beneath one of them, bind-mounted elsewhere, is not detected (R3). Account and
+   workspace paths are not checked against other scopes' roots: a workspace placed inside another
+   workspace or a home, as `workspace rehome` accepts today (#1022), is not detected, like a
+   bind-mounted directory, and R4 still refuses an existing file whose content differs (R3). Agent
+   setup, before its dotfiles sync, refuses an agent checkout outside its home that holds a recorded
+   VM file. Nothing is written if a desired path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
-   path that is no longer a regular file is dropped from the record, untouched, with a warning.
+   path that is no longer a regular file, now lies in a place it may not enter, or no longer holds
+   its recorded digest is dropped from the record, untouched, with a warning.
 3. **Writes** each entry whose observed content, mode or owner differs from its declaration (an
    adopted file that already matches is only recorded; an unchanged secret is skipped by comparing
-   against the observed digest, a rotated one rewritten), and removes the files of entries no longer
-   declared.
+   against the observed digest, a rotated one rewritten), and removes the files of the entries no
+   longer declared that step 2 left, each only while it holds its recorded digest (a secret's, which
+   records none, against the observed digest).
 4. **Records** each change as it is confirmed, as artifact publication does, so a failure part way
    leaves at most one file the record does not show: the next application adopts it while it holds
    its declared content, and the LLD names the cases it does not converge from. A fresh agent or
@@ -237,11 +240,11 @@ unchanged, and the next application writes the new content.
 
 Each files step runs inside its setup's existing lock set, so files add no lock entities (R11):
 
-| Operation                              | Lock set                                                             | Covers                |
-| -------------------------------------- | -------------------------------------------------------------------- | --------------------- |
-| `vm create`, `vm reinit`               | the vm, exclusive                                                    | VM and admin files    |
-| `agent create`, `agent reinit`         | the agent's account, exclusive (and the workspaces it joins, shared) | the agent's files     |
-| `workspace create`, `workspace repair` | the workspace, exclusive (create also its tree)                      | the workspace's files |
+| Operation                              | Lock set                                                                                         | Covers                |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------- |
+| `vm create`, `vm reinit`               | the vm, exclusive                                                                                | VM and admin files    |
+| `agent create`, `agent reinit`         | the agent's account, exclusive (and the workspaces it joins, shared; the VM shared, as ancestor) | the agent's files     |
+| `workspace create`, `workspace repair` | the workspace, exclusive (create also its tree)                                                  | the workspace's files |
 
 Secrets and sources are resolved before the lock, so no lock is held while a source prompts. After
 acquiring, each setup already re-checks the rows and layers (template bindings and stored overlays)
