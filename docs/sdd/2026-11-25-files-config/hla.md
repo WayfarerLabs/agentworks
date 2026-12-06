@@ -81,18 +81,19 @@ loads, and the message points to `env` or an agent or admin file instead (R1).
 **Paths are checked when the declaration loads** (R3), with the rules of
 `sources.normalize_destination`: no empty, `.` or `..` component and no `~user`.
 
-| Scope     | Path form                      | Also refused                                                                                           |
-| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup rewrites each run |
-| Admin     | relative to the account home   | a leading `~`, or a home file Agentworks' setup rewrites each run                                      |
-| Agent     | relative to the account home   | as admin                                                                                               |
-| Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                           |
+| Scope     | Path form                      | Also refused                                                                                                       |
+| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup writes, `/etc/fstab` included |
+| Admin     | relative to the account home   | a leading `~`, or a home file Agentworks' setup rewrites each run                                                  |
+| Agent     | relative to the account home   | as admin                                                                                                           |
+| Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                                       |
 
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
 LLD names them. Paths are checked twice: at load, and where they land on the VM. The workspaces root
-comes from config and the existing workspaces and the admin's sudoers grant from the VM's rows, so a
-VM path is checked against them where it lands, and paths harness setup and artifact publication
-choose while they run are guarded there.
+comes from config and the existing workspaces and the admin's sudoers grant from the VM's rows, and
+an account's dotfiles destination is rendered from its declaration, so a VM path, or an account path
+beneath that destination, is checked where it lands, and paths harness setup and artifact
+publication choose while they run are guarded there.
 
 **Modes** are fixed by scope:
 
@@ -169,7 +170,9 @@ the native CLIs place inside a tool home are not guarded.
 
 `workspace repair` today resolves its live template under its lock for git identity. It now resolves
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
-apply its files without recreating it. Workspace files hold no secret, so repair's gate resolves
+apply its files without recreating it. Files resolve the binding strictly, with its stored overlay:
+when the base template is gone, the step changes nothing, keeps its record and says why, as describe
+reports that selection unverifiable. Workspace files hold no secret, so repair's gate resolves
 nothing new.
 
 ### Secrets
