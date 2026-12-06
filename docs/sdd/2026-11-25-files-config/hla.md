@@ -132,14 +132,14 @@ The step:
    component is refused, so an account or workspace path stays beneath its root. For a VM path the
    same request identifies the places it must not enter (`/home`, `/root`, the Agentworks trees, the
    workspaces root, each workspace, the admin's sudoers grant, each selected APT source's list and
-   an admin dotfiles checkout outside the home; an agent's checkout outside its home is not checked,
-   a stated limit) by path and by device and inode, and a path at or beneath one, or whose way
-   passes through one, is refused, so neither a link nor a bind mount of one lets a VM file into
-   another scope. A directory beneath one of them, bind-mounted elsewhere, is not detected (R3).
-   Account and workspace paths are not checked against other scopes' roots: a workspace placed
-   inside another workspace or a home, as `workspace rehome` accepts today (#1022), is not detected,
-   like a bind-mounted directory, and R4 still refuses an existing file whose content differs (R3).
-   Nothing is written if any path fails.
+   an admin dotfiles checkout outside the home, with each account home recognized by identity too;
+   agent setup refuses an agent checkout outside its home that holds a recorded VM file) by path and
+   by device and inode, and a path at or beneath one, or whose way passes through one, is refused,
+   so neither a link nor a bind mount of one lets a VM file into another scope. A directory beneath
+   one of them, bind-mounted elsewhere, is not detected (R3). Account and workspace paths are not
+   checked against other scopes' roots: a workspace placed inside another workspace or a home, as
+   `workspace rehome` accepts today (#1022), is not detected, like a bind-mounted directory, and R4
+   still refuses an existing file whose content differs (R3). Nothing is written if any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
