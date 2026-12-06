@@ -130,13 +130,14 @@ The step:
 1. **Observes each path** on the guest in one read-only request. A path with a symbolic link on any
    component is refused, so an account or workspace path stays beneath its root. For a VM path the
    same request identifies the places it must not enter (`/home`, `/root`, the Agentworks trees, the
-   workspaces root, each workspace and the admin's sudoers grant) by path and by device and inode,
-   and a path at or beneath one, or whose way passes through one, is refused, so neither a link nor
-   a bind mount of one lets a VM file into another scope. A directory beneath one of them,
-   bind-mounted elsewhere, is not detected (R3). Account and workspace paths are not checked against
-   other scopes' roots: a workspace placed inside another workspace or a home, as `workspace rehome`
-   accepts today (#1022), is not detected, like a bind-mounted directory, and R4 still refuses an
-   existing file whose content differs (R3). Nothing is written if any path fails.
+   workspaces root, each workspace, the admin's sudoers grant, each selected APT source's list and
+   an admin dotfiles checkout outside the home) by path and by device and inode, and a path at or
+   beneath one, or whose way passes through one, is refused, so neither a link nor a bind mount of
+   one lets a VM file into another scope. A directory beneath one of them, bind-mounted elsewhere,
+   is not detected (R3). Account and workspace paths are not checked against other scopes' roots: a
+   workspace placed inside another workspace or a home, as `workspace rehome` accepts today (#1022),
+   is not detected, like a bind-mounted directory, and R4 still refuses an existing file whose
+   content differs (R3). Nothing is written if any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
@@ -189,8 +190,8 @@ archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:21
 is kept out of every workspace by the VM's containment check, and an account file by spelling, since
 homes lie under `/home` and the workspaces root may not (`config/validation.py:87`). So no archive
 reaches a secret file, within R3's bounds: a workspace that a rehome places inside a home (#1022) or
-a bind-mounted directory is not detected. A VM secret beneath `/etc/skel`, which every new account
-copies, is refused at load.
+a bind-mounted directory is not detected. A VM secret beneath a skeleton source (`/etc/skel` or
+`/usr/etc/skel`), which every new account copies, is refused at load.
 
 Declaring a secret file is the operator's choice to hold that secret at rest on the VM, for the life
 of its scope. A new ADR amends ADR 0013: its decision stands for `env`, and secret files are an
