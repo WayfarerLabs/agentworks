@@ -108,7 +108,9 @@ every agent can read is a weaker boundary than one per account; the secrets guid
 
 Missing parent directories are created with the scope's directory mode. Removing a file leaves its
 parent directories in place. A workspace file lands where it is declared, inside a Git clone or not;
-Agentworks does not exclude it from Git (R3).
+Agentworks does not exclude it from Git. After its writes, the workspace's files step asks the
+clone's Git, as the admin who owns the clone, which of the paths it wrote are ignored, and warns,
+naming each one that is not; any Git failure means no warning, never a refusal (R3).
 
 ## Application
 
@@ -133,7 +135,7 @@ The step:
    bind-mounted elsewhere, is not detected (R3). Account and workspace paths are not checked against
    other scopes' roots: a workspace placed inside another workspace or a home, as `workspace rehome`
    accepts today (#1022), is not detected, like a bind-mounted directory, and R4 still refuses an
-   existing file whose content differs. Nothing is written if any path fails.
+   existing file whose content differs (R3). Nothing is written if any path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
