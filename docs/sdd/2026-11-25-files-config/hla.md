@@ -86,13 +86,13 @@ loads, and the message points to `env` or an agent or admin file instead (R1).
 | VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup rewrites each run |
 | Admin     | relative to the account home   | a leading `~`, or a home file Agentworks' setup rewrites each run                                      |
 | Agent     | relative to the account home   | as admin                                                                                               |
-| Workspace | relative to the workspace root | nothing more                                                                                           |
+| Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                           |
 
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
-LLD names them. Paths are checked twice: at load, and where they land on the VM. The workspaces
-root, the existing workspaces and the admin's sudoers grant come from the VM's rows, so a VM path is
-checked against them where it lands, and paths harness setup and artifact publication choose while
-they run are guarded there.
+LLD names them. Paths are checked twice: at load, and where they land on the VM. The workspaces root
+comes from config and the existing workspaces and the admin's sudoers grant from the VM's rows, so a
+VM path is checked against them where it lands, and paths harness setup and artifact publication
+choose while they run are guarded there.
 
 **Modes** are fixed by scope:
 
@@ -161,15 +161,11 @@ Harness setup chooses its paths only while it runs, so the files step, which run
 the scope's paths as reserved: writing a native settings or MCP document over one fails that
 integration's setup, and artifact publication never adopts or publishes one. Publication also drops
 a reserved path from its own previous record and leaves the file alone, so an artifact moved to a
-`files` entry is never retired from under it; the files step never edits the artifact record. The
-accepted cost: where no harness setup follows, artifact inspection may still list the path until the
-scope's next harness setup. A workspace's harness setup runs only at create
-(`workspaces/realize.py:147`), so after `workspace repair` that entry stays for the workspace's
-life, as any later change to its artifacts does; a session launch then sees the path as an ancestor
-artifact, which refuses only a session artifact at the same path. A collision is caught on the first
-create; in the other order, the files step meets an existing unrecorded file and refuses it unless
-it already holds the declared content (R4). Plugin contents the native CLIs place inside a tool home
-are not guarded.
+`files` entry is never retired from under it; the files step never edits the artifact record, at the
+cost the LLD's section 8 states for a workspace, whose stale artifact entry can last its life. A
+collision is caught on the first create; in the other order, the files step meets an existing
+unrecorded file and refuses it unless it already holds the declared content (R4). Plugin contents
+the native CLIs place inside a tool home are not guarded.
 
 `workspace repair` today resolves its live template under its lock for git identity. It now resolves
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
@@ -267,7 +263,8 @@ One implementation PR after the design merges, since the pieces are useless apar
 
 - the `files` schema on the four templates, merge handling, and path validation at load;
 - the files step in each setup, the observe operation with the VM's containment check, ownership and
-  adoption, the reserved paths that publication drops from its record, and secret redaction;
+  adoption, the reserved paths that publication drops from its record, secret redaction, and the
+  warning for a written workspace file the clone does not ignore;
 - the `files` applied slice and the comparison;
 - the describe comparison, the `text` projection in describe and show, the warning, and the
   remedies;

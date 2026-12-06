@@ -89,20 +89,20 @@ adds it beside its `env` line, attributing the declaring layer by provenance at 
 At load, through the table's validator: every key is printable, holds no backslash (as
 `preserve_bytes` patterns, `artifacts/declarations.py:52`), no empty, `.` or `..` component and no
 trailing `/`. That component rule is `normalize_destination`'s (`sources.py:214-226`), moved into a
-shared predicate both use; `_refuse_managed` (`sources.py:232-238`) becomes a predicate
-`managed_conflict(relative)` with each caller keeping its message.
+shared predicate both use. `_refuse_managed` (`sources.py:232-238`), which checks `MANAGED`, becomes
+a predicate `conflicts(relative, paths)` over a given set (is, holds or lies inside one of `paths`):
+the dotfiles destination passes `MANAGED`, files pass their scope's `SETUP_WRITTEN`, and each caller
+keeps its message.
 
 | Scope     | Key form                 | Refused at load                                                                  |
 | --------- | ------------------------ | -------------------------------------------------------------------------------- |
 | VM        | absolute                 | `/`; is or lies beneath `/home` or `/root`; is or lies inside an Agentworks tree |
 | Admin     | relative, no leading `~` | is, holds or lies inside `home_layout.SETUP_WRITTEN`                             |
 | Agent     | as admin                 | as admin                                                                         |
-| Workspace | relative                 | nothing more                                                                     |
+| Workspace | relative                 | is, holds or lies inside `workspaces/layout.SETUP_WRITTEN`                       |
 
-Account keys refuse `~` so that one file has one key. A workspace's `.git/config` and
-`.git/info/exclude` need no rule: the clone runs in `create_vm_workspace`, before the files step, so
-both exist first and R4 refuses a declaration whose content differs. The lists guard the major
-collisions, paths a later setup step rewrites on every run and an operator might plausibly declare:
+Account keys refuse `~` so that one file has one key. The lists guard the major collisions, paths a
+later setup step rewrites on every run and an operator might plausibly declare:
 
 - `home_layout.SETUP_WRITTEN`: `MANAGED` (`vms/home_layout.py:40`), the profile and rc files that
   receive source lines (`.profile`, `.bashrc`, `.zprofile`, `.zshrc`;
@@ -115,6 +115,11 @@ collisions, paths a later setup step rewrites on every run and an operator might
   `sessions/tmux.py:30`, `:44`), and `/etc/profile.d/agentworks-identity.sh` and `/etc/zsh/zprofile`
   (`vms/initializer/shell_env.py:359-360`). The two constants move here and `shell_env` imports
   them.
+- `workspaces/layout.SETUP_WRITTEN`: `.git/config`, where the clone's identity is written at create
+  and at every repair (`workspaces/backends/vm.py:202`, `workspaces/manager/repair.py:490`), and
+  `.git/info/exclude`, where artifact exclusions are written at create and again at rehome
+  (`artifacts/git_excludes.py:118-273`, `harness_setup/cleanup.py:35-42`). Other paths under `.git`
+  stay allowed.
 
 A path a later Agentworks change starts rewriting conflicts with a declared file until it is listed.
 
@@ -122,10 +127,11 @@ A VM `secret` key at or beneath `/etc/skel` is also refused at load: `useradd -m
 skeleton into every new account (`agents/initializer.py:84`), which would carry a root-only secret
 out of its scope. Plaintext skeleton files stay allowed.
 
-The places a VM key may not enter that only the VM's rows name, the workspaces root, the existing
-workspaces and the admin's sudoers grant, are checked where the key lands
-([section 5](#5-under-the-lock), [section 7](#7-observe)). Harness setup and artifact publication
-choose their paths during setup, so they are guarded there ([section 8](#8-ownership-and-removal)).
+The places a VM key may not enter that only the VM knows, the workspaces root from config
+(`config.paths.vm_workspaces`) and the existing workspaces and the admin's sudoers grant from the
+VM's rows, are checked where the key lands ([section 5](#5-under-the-lock),
+[section 7](#7-observe)). Harness setup and artifact publication choose their paths during setup, so
+they are guarded there ([section 8](#8-ownership-and-removal)).
 
 ## 3. The applied set
 
@@ -287,16 +293,18 @@ def apply_files(writer: Files, admin: Files, place: FilesPlace, desired, recorde
    already matches is recorded without a write.
 4. **Remove** each recorded key no longer declared: `remove_if(path, expected=<observed digest>)`
    (`execution/files.py:291-295`), with a checkpoint after each.
-5. **Warn** (workspace only) for each path step 3 wrote that the clone does not ignore (R3). One
-   best-effort request runs `git -C <root> check-ignore --stdin -z` as the admin, who owns the clone
+5. **Warn** (workspace only) about the paths step 3 wrote that the clone does not ignore (R3),
+   leaving out any under `.git/`, which `check-ignore` never lists. One best-effort request runs
+   `git -C <root> check-ignore --stdin -z` as the admin, who owns the clone
    (`workspaces/backends/vm.py:113`) and so is the user Git accepts, as repair's git identity step
    does (`workspaces/manager/repair.py:464-468`). The written keys, relative to the root, go
    NUL-separated on stdin (`Bytes`, `execution/requests.py:70`), and a deadline bounds the request.
-   Exit 0 or 1 is an answer: each written path the NUL-separated output does not list warns through
-   `output.warn_once` ([section 9](#9-pending-changes)), keyed `unignored:<workspace>:<key>`. Git
-   reports no tracked path as ignored, so a tracked file warns too, as `git status` would show it.
-   Any other outcome (no clone, so exit 128; no Git; a timeout or a failed request) warns nothing,
-   and the step never refuses or fails on it.
+   Exit 0 or 1 is an answer: the written paths the NUL-separated output does not list go in one
+   `output.warn`, naming each. Git reports no tracked path as ignored, so a tracked file warns too,
+   as `git status` would show it. Any other outcome (no clone, so exit 128; no Git; a timeout or a
+   failed request) warns nothing, and the step never refuses or fails on it. A path inside a
+   submodule makes Git exit 128 for the whole batch, so that run warns about none of its paths,
+   which is accepted for a best-effort warning.
 
 Parent modes are publication's (`artifacts/publication.py:299-303`): `0755` as root, `0700` in a
 home, `2770` in a workspace. VM files pass `group="root"`, so a file created under a setgid
@@ -333,7 +341,7 @@ ACL, traversal, membership) still run, and repair then exits non-zero by raising
 directory belongs as `other`. It reports the destination's state through `_stat`'s logic
 (`:214-241`): `absent`, `directory`, `other` or `file` with digest, mode, uid and gid, which the
 same `fstat` already reads (`:226-229`). The same request resolves the scope's owner and group names
-to the uid and gid the step compares against. `Files.observe(paths, roots, elevated)`
+to the uid and gid the step compares against. `Files.observe(paths, forbidden, elevated)`
 (`execution/files.py:139-164` is its sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`),
 since its output carries digests.
 
@@ -380,7 +388,10 @@ accepted cost: after a `workspace repair`, which runs no harness setup, artifact
 still list the path. A workspace's harness setup runs only at create (`workspaces/realize.py:147`),
 so the entry stays for the workspace's life, as any later change to its artifacts does. Session
 launch reads it as an ancestor artifact (`artifacts/routing.py:442-445`), which refuses only a
-session artifact at the same path (`artifacts/session.py:145-147`).
+session artifact at the same path (`artifacts/session.py:145-147`). The entry also keeps that path's
+artifact Git exclusion, which `workspace rehome` sets up again at the new path
+(`harness_setup/cleanup.py:35-42`, `_workspace_excludes`, `:83-98`), so a path taken from an
+artifact can stay excluded from Git.
 
 Since files run before harness setup in every operation, this catches a collision on the first
 create. In the other order, harness setup having written the path in an earlier operation, the files
@@ -505,18 +516,18 @@ Remedies: VM and admin files `agw vm reinit <vm>`, agent `agw agent reinit <agen
 Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support.py`,
 `tests/_initializer_support.py` and `tests/instance_state_support.py`.
 
-| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R1          | each model accepts the three forms and refuses zero or two; a workspace template or instance spec refuses a `secret` entry at load; a session template refuses `files`; layers merge by key; a secret entry yields an auto-declared secret edge attributed to its layer                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| R2          | in request order, VM then admin files precede `_preserve_ssh_host_keys`, agent files precede the profile write, workspace files precede native setup, repair's follow group membership; no scope's files appear in another's set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| R3          | the key table row by row, one path per list entry; a VM secret beneath `/etc/skel` refused at load; `observe` run locally on POSIX against a temporary tree reports links (root included), owners and identities; a VM key reaching a forbidden place, by spelling, through a linked root or through a bind-mounted alias, is refused, as is the admin's sudoers grant by exact name; an account or workspace key through a link is refused; a refusal issues no write; a workspace file the step writes warns, naming it, when the clone does not ignore it, and is silent when the clone ignores it, when there is no clone and when Git fails                                                                                        |
-| R4          | an unrecorded file holding the declared content, a secret's included, is recorded, and rewritten only when its mode or owner differ; an unrecorded differing file refuses with no write; a recorded file edited or re-owned on the guest is rewritten; a VM file under a setgid directory converges to `root:root`; a declared settings or MCP document fails that integration's setup on the first create; publication never adopts or publishes a reserved path, and drops one from its previous record without touching the file, so agent reinit's harness setup leaves a file the files step took from an artifact in place; the files step leaves the artifact record unchanged; an undeclared recorded link is dropped untouched |
-| R5          | a VM secret file is written `0600` as root's; the record, operation log, describe output and request arguments hold no secret value; an unresolvable secret refuses before the scope changes anything on the VM                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| R6          | an undeclared entry is removed and its parent directories kept; owner delete leaves no `files` record; a failure after each write or removal leaves each case section 8 names behaving as it says; a file the writer cannot open fails as a denial naming the path, with the earlier changes recorded                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| R7, R9      | describe and `agw resource show`, its raw declaration included, never print a `text` value; describe shows the record with modes, `match` or `drift` with each added, changed and removed path and the remedy, and connects to nothing; a rotated secret or changed source content is not drift; two compositions of one scope warn once; a batch `session start` of targets that share a scope with pending changes warns once for it, and its workers issue no pending-change warning                                                                                                                                                                                                                                                 |
-| R8          | codec round trip and canonical form; decode refuses a bad key, content kind or component; editing a template and running `agent shell` issues no file request and leaves the record unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| R10         | `compare` and `warn_pending` driven by plain dicts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| R11         | every command's lock request is unchanged by files; `workspace repair` re-checks its stored layers under its lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1          | each model accepts the three forms and refuses zero or two; a workspace template or instance spec refuses a `secret` entry at load; a session template refuses `files`; layers merge by key; a secret entry yields an auto-declared secret edge attributed to its layer                                                                                                                                                                                                                                                                                                                                                                                                            |
+| R2          | in request order, VM then admin files precede `_preserve_ssh_host_keys`, agent files precede the profile write, workspace files precede native setup, repair's follow group membership; no scope's files appear in another's set                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| R3          | the key table row by row, one path per list entry; a VM secret beneath `/etc/skel` refused at load; `observe` run locally on POSIX against a temporary tree reports links (root included), owners and identities; a VM key reaching a forbidden place, by spelling, through a linked root or through a bind-mounted alias, is refused, as is the admin's sudoers grant by exact name; an account or workspace key through a link is refused; a refusal issues no write; a written workspace file warns when Git exits 0 or 1 without listing it, is silent when Git lists it as ignored, and is silent on any other outcome                                                        |
+| R4          | an unrecorded file holding the declared content, a secret's included, is recorded, and rewritten only when its mode or owner differ; an unrecorded differing file refuses with no write; a recorded file edited or re-owned on the guest is rewritten; a VM file under a setgid directory converges to `root:root`; a declared settings or MCP document fails that integration's setup on the first create; publication never adopts or publishes a reserved path, and drops one from its previous record without touching the file, so agent reinit's harness setup leaves a file the files step took from an artifact in place; an undeclared recorded link is dropped untouched |
+| R5          | a VM secret file is written `0600` as root's; the record, operation log, describe output and request arguments hold no secret value; an unresolvable secret refuses before the scope changes anything on the VM                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| R6          | an undeclared entry is removed and its parent directories kept; owner delete leaves no `files` record; a failure after each write or removal leaves each case section 8 names behaving as it says; a file the writer cannot open fails as a denial naming the path, with the earlier changes recorded                                                                                                                                                                                                                                                                                                                                                                              |
+| R7, R9      | describe and `agw resource show`, its raw declaration included, never print a `text` value; describe shows the record with modes, `match` or `drift` with each added, changed and removed path and the remedy, and connects to nothing; a rotated secret or changed source content is not drift; two compositions of one scope warn once; a batch `session start` of targets that share a scope with pending changes warns once for it, and its workers issue no pending-change warning                                                                                                                                                                                            |
+| R8          | codec round trip and canonical form; decode refuses a bad key, content kind or component; editing a template and running `agent shell` issues no file request and leaves the record unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| R10         | `compare` and `warn_pending` driven by plain dicts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| R11         | every command's lock request is unchanged by files; `workspace repair` re-checks its stored layers under its lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 Repair pins: a refusal before the gate (missing workspace or VM) makes zero resolves and zero
 prompts, as repair promises today (`workspaces/manager/repair.py:107-108`), and captures no source.
