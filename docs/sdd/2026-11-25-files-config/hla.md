@@ -187,12 +187,13 @@ nothing new.
 A secret file's value is resolved with the scope's other setup secrets, before any lock and before
 the scope changes anything (R5). It goes to the guest on the file program's stdin, is added to the
 operation log's redactions with the other setup values, and appears in no record, inspection output,
-log or command line. The applied set records only its name and the device and inode of the file
-written or adopted, never a digest: a digest of a low-entropy secret is a fingerprint, while a
-file's identity says nothing of its value. Retirement removes the file only while that identity
-still matches, so a file seen through an alias or replaced since is left in place, with a warning
-naming it. Adoption compares the observed file with the resolved value in memory, so it needs no
-recorded digest either.
+log or command line. The applied set records only its name and the device, inode and change time of
+the file written or adopted, never a digest: a digest of a low-entropy secret is a fingerprint,
+while a file's identity says nothing of its value. Retirement removes the file only while that
+identity still matches, so a file seen through an alias, edited or replaced since is left in place,
+with a warning naming it; an application that finds the file holding the declared value records its
+observed identity, so a lost checkpoint heals. Adoption compares the observed file with the resolved
+value in memory, so it needs no recorded digest either.
 
 Secret files exist only at the VM, admin and agent scopes, and `vm backup` and `workspace copy`
 archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:218-220`). A VM file
