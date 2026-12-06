@@ -313,7 +313,10 @@ the command:
    recorded, and a Git source refuses a destination that is not its clone or brings the clone to its
    ref (`:400-417`), so a declared file there would fail that sync or be overwritten by it. The
    admin's rendered destination, when absolute and outside its home, is a forbidden place of the
-   `vm` component too, so a VM file cannot land in that checkout either.
+   `vm` component too, so a VM file cannot land in that checkout either. An agent's destination
+   outside its home is not added: VM setup does not resolve agents' templates, and an agent account
+   rarely owns a directory outside its home. A VM file declared inside such a checkout is a stated
+   limit, like R3's bounds.
 
 Workspace components have no forbidden places, nor do accounts beyond their dotfiles destination:
 their keys are relative, and the walk refuses a link on any component, so they stay beneath their
