@@ -124,8 +124,10 @@ later setup step rewrites on every run and an operator might plausibly declare:
   bootstrap appends a swap line to (`capabilities/vm_platform/bootstrap_script.py:215`), so it is
   shared and never a declared file's; and mise's apt key and source `MISE_GPG_KEY_PATH` and
   `MISE_SOURCE_FILE` (`vms/initializer/mise.py:28`, `:30`, written by
-  `vms/initializer/packages.py:193-197`). The list imports those constants rather than restating
-  them.
+  `vms/initializer/packages.py:193-197`); and tailscaled's unit drop-in `TAILSCALED_DROPIN_PATH`
+  (`vms/tailscale_dns.py:65`, made to match each run by `_ensure_tailscaled_dropin`, `:97-114`). A
+  file core writes only at bootstrap, such as the GRUB SVE setting, is not listed: nothing rewrites
+  it later. The list imports those constants rather than restating them.
 - `workspaces/layout.SETUP_WRITTEN`: `.git/config`, where the clone's identity is written at create
   and at every repair (`workspaces/backends/vm.py:202`, `workspaces/manager/repair.py:490`), and
   `.git/info/exclude`, where artifact exclusions are written at create and again at rehome
