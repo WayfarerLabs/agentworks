@@ -127,16 +127,19 @@ each run in its scope's place, and the trees Agentworks keeps there:
   `vms/initializer/packages.py:193-197`); tailscaled's unit drop-in `TAILSCALED_DROPIN_PATH`
   (`vms/tailscale_dns.py:65`, made to match each run by `_ensure_tailscaled_dropin`, `:97-114`); the
   retired sudoers fragments `RETIRED_SUDOERS_FRAGMENTS` (`vms/initializer/shell_env.py:364-369`),
-  which setup removes each run (`:557-573`, called at `vms/initializer/driver.py:467`); and the GRUB
-  SVE mask `SVE_NOSVE_GRUB_PATH` (`capabilities/vm_platform/bootstrap_script.py:65`), which
+  which setup removes each run (`:557-573`, called at `vms/initializer/driver.py:467`); the retired
+  sshd fragment and its pending name, `RETIRED_SSHD_ACCEPT_ENV_PATH` and
+  `RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH` (`vms/initializer/shell_env.py:361-362`), which
+  setup removes each run (`:510-554`, called at `vms/initializer/driver.py:466`); and the GRUB SVE
+  mask `SVE_NOSVE_GRUB_PATH` (`capabilities/vm_platform/bootstrap_script.py:65`), which
   `_apply_sve_mask` rewrites during reinit on an Apple-vz guest
   (`vms/initializer/ssh_keys.py:145-186`, called at `vms/initializer/driver.py:430`, after the VM
   files step). `vms/system_layout`, like `home_layout`, imports nothing: each constant moves into
   it, and its writers import it from there. `shell_env` moves the identity profile, zprofile,
-  skeleton seed and retired sudoers paths; `bootstrap_script` moves `SSH_PRESERVE_KEYS_PATH` and
-  `SVE_NOSVE_GRUB_PATH`, which it and `ssh_keys` import; `hardening` moves its sysctl and fstab
-  paths; `mise` moves its apt key and source paths, which it and `packages` import; and
-  `tailscale_dns` moves `TAILSCALED_DROPIN_DIR` and `TAILSCALED_DROPIN_PATH`.
+  skeleton seed, retired sudoers and retired sshd paths; `bootstrap_script` moves
+  `SSH_PRESERVE_KEYS_PATH` and `SVE_NOSVE_GRUB_PATH`, which it and `ssh_keys` import; `hardening`
+  moves its sysctl and fstab paths; `mise` moves its apt key and source paths, which it and
+  `packages` import; and `tailscale_dns` moves `TAILSCALED_DROPIN_DIR` and `TAILSCALED_DROPIN_PATH`.
 - `workspaces/layout.SETUP_WRITTEN`: `.git/config`, where the clone's identity is written at create
   and at every repair (`workspaces/backends/vm.py:202`, `workspaces/manager/repair.py:490`), and
   `.git/info/exclude`, where artifact exclusions are written at create and again at rehome
@@ -153,10 +156,11 @@ scope. The sources are one list, `vms/system_layout.SKELETON_SOURCES`: `/etc/ske
 `useradd` copies too. Other plaintext skeleton files stay allowed.
 
 The places a VM key may not enter that only the VM knows, the workspaces root from config
-(`config.paths.vm_workspaces`) and the existing workspaces and the admin's sudoers grant from the
-VM's rows, are checked where the key lands ([section 5](#5-under-the-lock),
-[section 7](#7-observe)). Harness setup and artifact publication choose their paths during setup, so
-they are guarded there ([section 8](#8-ownership-and-removal)).
+(`config.paths.vm_workspaces`), the existing workspaces and the admin's sudoers grant from the VM's
+rows, each selected APT source's list and an admin dotfiles checkout outside the home, are checked
+where the key lands ([section 5](#5-under-the-lock), [section 7](#7-observe)). Harness setup and
+artifact publication choose their paths during setup, so they are guarded there
+([section 8](#8-ownership-and-removal)).
 
 ## 3. The applied set
 
@@ -232,9 +236,8 @@ then captures each `source` once with `PackageCapture.capture` (`package_sources
 member, no directory, fetched on the workstation as artifact sources are), in the command's own
 flow, and the plan registers each secret by name with `resolver.register_name`
 (`secrets/resolver.py:128-144`), joining the command's one prompt. After `resolver.resolve()`,
-`plan.contents(captured, values)` gives each key's bytes, a `text` entry's from the plan's own text,
-(secrets encoded UTF-8, text and sources verbatim) and `plan.redactions(values)` the file secrets'
-values.
+`plan.contents(captured, values)` gives each key's bytes (a `text` entry's from the plan's own text,
+secrets encoded UTF-8, sources verbatim) and `plan.redactions(values)` the file secrets' values.
 
 The redactions join every operation log the step writes into, whether or not native setup inputs
 exist: `vms/manager/lifecycle.py:472-479`, `vms/manager/reinit.py:375-379`,
@@ -301,10 +304,8 @@ the command:
    `_resolve_apt_sources` resolved before the step (`vms/initializer/driver.py:411-416`). Each
    workspace path is read through `addressable_workspace_path` (`workspaces/guest.py:78-98`); a
    stored path it refuses, such as a tilde path an earlier release kept, has no boundary to check,
-   so the files step refuses, naming the workspace and that helper's remedy: deleting and recreating
-   a path that is not absolute (`:66-75`), since `workspace rehome` refuses one too
-   (`workspaces/manager/rehome.py:84`), or moving with `workspace rehome` a path with a `..`
-   component (`:95`);
+   so the files step propagates `addressable_workspace_path`'s refusal and remedy, naming the
+   workspace;
 3. for an `admin` or `agent` component whose declaration has a `dotfiles_source`, builds its one
    forbidden place: the dotfiles destination, rendered and expanded as setup renders it
    (`vms/initializer/driver.py:651-657`, `agents/initializer.py:408-414`, `sources.py:241-255`). A
@@ -341,7 +342,7 @@ class FilesPlace:
     root: str                   # "/", the account home, or the workspace's addressable path
     group: str | None           # "root" for the VM, the workspace row's linux_group, None for an account
     elevated: bool              # VM files only
-            forbidden: tuple[str, ...]  # section 5's forbidden places; empty for a workspace
+    forbidden: tuple[str, ...]  # section 5's forbidden places; empty for a workspace
 
 def apply_files(writer: Files, admin: Files, place: FilesPlace, desired, recorded,
                 checkpoint) -> AppliedComponent: ...
@@ -413,16 +414,17 @@ since its output carries digests.
 A link on any component, the root included, is refused: the file program would refuse that path at
 its first write (`execution/file_program.py:13-15`). A component's forbidden places are checked by
 spelling, and the VM's also by identity; either match refuses the key, naming the forbidden place.
-By spelling: a key at or beneath a forbidden place's path (`_inside`,
-`artifacts/native/layout.py:148-150`, moving to `execution/files.py` as `is_beneath`). This covers a
-place that is missing, such as a workspace directory awaiting repair, whose place the step would
-otherwise create, since `write_if` creates missing parents (`execution/file_program.py:291-292`). By
-identity: the request stats each existing forbidden place, following a link on the place itself, and
-the walk records the device and inode of each directory it passes below `/`; a key whose way passes
-through a place's identity is refused. A link to a forbidden directory, or a bind mount of one, such
-as the bind-mounted workspace storage the sample config describes
-(`cli/agentworks/sample-config.toml:79`), shares its identity and is caught. A bind mount of a
-directory beneath one, elsewhere, is not.
+They apply to desired keys only: a recorded key being removed goes through the ownership table
+alone, so a configuration change that newly forbids a recorded path never strands it. By spelling: a
+key at or beneath a forbidden place's path (`_inside`, `artifacts/native/layout.py:148-150`, moving
+to `execution/files.py` as `is_beneath`). This covers a place that is missing, such as a workspace
+directory awaiting repair, whose place the step would otherwise create, since `write_if` creates
+missing parents (`execution/file_program.py:291-292`). By identity: the request stats each existing
+forbidden place, following a link on the place itself, and the walk records the device and inode of
+each directory it passes below `/`; a key whose way passes through a place's identity is refused. A
+link to a forbidden directory, or a bind mount of one, such as the bind-mounted workspace storage
+the sample config describes (`cli/agentworks/sample-config.toml:79`), shares its identity and is
+caught. A bind mount of a directory beneath one, elsewhere, is not.
 
 ## 8. Ownership and removal
 
@@ -511,9 +513,12 @@ Reused from publication: a checkpoint after each change (`artifacts/publication.
 observed digest, refusing a directory at a file destination (`_observe`, `:284-289`), and parent
 modes.
 
-Removal leaves parent directories in place, as R6 asks only for files. A workspace delete that keeps
-the tree, as it does when the stored path is unknown (`workspaces/manager/delete.py:289-296`),
-leaves the declared files with the rest of the tree.
+Removal leaves parent directories in place, as R6 asks only for files. A known limit: `vm reinit`
+removes a workspace's `.tmuxinator.yml` that starts with the header releases up to 0.19 generated
+(`workspaces/retired_tmuxinator.py:11-13`, called at `vms/initializer/driver.py:716`), so a declared
+file there that begins with that header is removed too. A workspace delete that keeps the tree, as
+it does when the stored path is unknown (`workspaces/manager/delete.py:289-296`), leaves the
+declared files with the rest of the tree.
 
 ## 9. Pending changes
 
@@ -589,9 +594,9 @@ Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support
 | R3          | the key table row by row, with one tree and one file from the setup-written lists; a VM secret beneath each skeleton source refused at load; `observe` run locally on POSIX against a temporary tree reports links (root included), owners and identities; a VM key reaching a forbidden place, by spelling, through a linked root or through a bind-mounted alias, is refused, as is the admin's sudoers grant by exact name; an account or workspace key through a link is refused; a refusal issues no write; a written workspace file warns when Git exits 0 or 1 without listing it, is silent when Git lists it as ignored, and is silent on any other outcome; an account key at or beneath its rendered dotfiles destination is refused, for a local and for a Git source, and so is a VM key beneath the admin's absolute destination outside its home or at a selected APT source's list |
 | R4          | an unrecorded file holding the declared content, a secret's included, is recorded, and rewritten only when its mode or owner differ; an unrecorded differing file refuses with no write; a recorded file edited or re-owned on the guest is rewritten; a VM file under a setgid directory converges to `root:root`; a declared settings or MCP document fails that integration's setup on the first create; publication never adopts or publishes a reserved path, and drops one from its previous record without touching the file, so agent reinit's harness setup leaves a file the files step took from an artifact in place; an undeclared recorded link is dropped untouched                                                                                                                                                                                                                 |
 | R5          | a VM secret file is written `0600` as root's; the record, operation log, describe output and request arguments hold no secret value; an unresolvable secret refuses before the scope changes anything on the VM                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| R6          | an undeclared entry is removed and its parent directories kept; owner delete leaves no `files` record; a failure after each write or removal leaves each case section 8 names behaving as it says; a file the writer cannot open fails as a denial naming the path, with the earlier changes recorded; `workspace repair` of a workspace whose base template is gone, with a stored overlay, removes no file, keeps its record and warns; a component with no desired and no recorded entries sends no request, and a VM with files and a stored tilde workspace path refuses, naming the workspace                                                                                                                                                                                                                                                                                                |
+| R6          | an undeclared entry is removed and its parent directories kept; owner delete leaves no `files` record; a failure after each write or removal leaves each case section 8 names behaving as it says; a file the writer cannot open fails as a denial naming the path, with the earlier changes recorded; `workspace repair` of a workspace whose base template is gone, with a stored overlay, removes no file, keeps its record and warns; a component with no desired and no recorded entries sends no request, and a VM with files refuses a stored tilde workspace path and a stored path with a `..` component, naming the workspace                                                                                                                                                                                                                                                            |
 | R7, R9      | describe and `agw resource show`, its raw declaration included, never print a `text` value; describe shows the record with modes, `match` or `drift` with each added, changed and removed path and the remedy, and connects to nothing; a rotated secret or changed source content is not drift; two compositions of one scope warn once; a batch `session start` of targets that share a scope with pending changes warns once for it, and its workers issue no pending-change warning                                                                                                                                                                                                                                                                                                                                                                                                            |
-| R8          | codec round trip and canonical form; a `text` entry is written from the plan's text while its record holds only the digest; decode refuses a bad key, content kind or component; editing a template and running `agent shell` issues no file request and leaves the record unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| R8          | codec round trip and canonical form; a `text` entry is written from the plan's text; decode refuses a bad key, content kind or component; editing a template and running `agent shell` issues no file request and leaves the record unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | R10         | `compare` and `warn_pending` driven by plain dicts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | R11         | every command's lock request is unchanged by files; `workspace repair` re-checks its stored layers under its lock; a batch agent reinit captures each file source once, in the coordinator, and a worker whose rebuilt plan differs from its target's refuses under the lock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
