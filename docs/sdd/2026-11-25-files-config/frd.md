@@ -59,7 +59,8 @@ and the instance spec merge entries by key, as `env` and agent artifacts do.
 - **VM:** absolute paths, but none inside a user's home or a workspace root, which belong to those
   scopes. Written as root, so that system paths are reachable.
 - **Workspace:** paths relative to the workspace root, shared with the workspace's group. A file
-  lands where it is declared, inside a Git clone or not; Agentworks does not exclude it from Git.
+  lands where it is declared, inside a Git clone or not; Agentworks does not exclude it from Git,
+  but warns, naming the path, when it writes one where the workspace's clone does not ignore it.
 - **Admin and agent:** paths relative to that account's home, private to it. These are two scopes;
   they share only the shape of their place, as they share the harness `user` facet.
 
@@ -69,7 +70,9 @@ scope's root on the VM, as a harness tool home must beneath its account's home, 
 not resolve into a home or a workspace root. The check follows symbolic links and recognizes a root
 bind-mounted elsewhere; it does not detect a directory beneath a root bind-mounted elsewhere. A path
 that fails is refused, naming the path and the scope, and nothing is written. Because each scope has
-its own place, two scopes cannot declare the same file.
+its own place, two scopes cannot declare the same file, except where the VM aliases one scope's
+place into another's: a directory bind-mounted elsewhere, or a workspace placed inside another.
+There, R4 still refuses a file whose content differs from the declaration.
 
 ### R4. Agentworks changes only what it wrote
 
@@ -343,3 +346,19 @@ both guarantees, the operator chose "Drop workspace secrets" and wrote:]
 [The lead's reading: a secret entry at workspace scope is refused at load; files get no Git
 handling, so the workspace exclude entry and the story's "kept out of `git status`" go; no archive
 reaches a VM, admin or agent secret, since `vm backup` and `workspace copy` take only workspaces.]
+
+[Asked whether to drop the Git exclude entry for plain workspace files too, so that files land as
+declared and may show in `git status`, the operator chose "Drop it (my reading)" and wrote:]
+
+> Honestly, I feel like we should just warn if we detect we're dropping files into a repo where they
+> won't be ignored. That is, provided that isn't much complexity.
+
+[Asked whether to amend R3's last sentence to state its limit, as "Because each scope has its own
+place, two scopes cannot declare the same file, except where the VM aliases one scope's place into
+another's: a directory bind-mounted elsewhere, or a workspace placed inside another. There, R4 still
+refuses a file whose content differs from the declaration.", the operator chose:]
+
+> Use that wording (recommended)
+
+[The lead's reading: the warning covers the workspace scope, whose root is the clone; it is
+best-effort, so a missing clone or a failed Git query means no warning, never a refusal.]
