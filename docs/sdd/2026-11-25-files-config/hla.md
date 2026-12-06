@@ -145,12 +145,13 @@ The step:
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
    path that is no longer a regular file, now lies in a place it may not enter, or no longer holds
-   its recorded digest is dropped from the record, untouched, with a warning.
+   its recorded digest (for a secret, its recorded file identity) is dropped from the record,
+   untouched, with a warning.
 3. **Writes** each entry whose observed content, mode or owner differs from its declaration (an
    adopted file that already matches is only recorded; an unchanged secret is skipped by comparing
    against the observed digest, a rotated one rewritten), and removes the files of the entries no
-   longer declared that step 2 left, each only while it holds its recorded digest (a secret's, which
-   records none, against the observed digest).
+   longer declared that step 2 left, each only while it holds its recorded digest, or a secret its
+   recorded file identity.
 4. **Records** each change as it is confirmed, as artifact publication does, so a failure part way
    leaves at most one file the record does not show: the next application adopts it while it holds
    its declared content, and the LLD names the cases it does not converge from. A fresh agent or
@@ -186,9 +187,12 @@ nothing new.
 A secret file's value is resolved with the scope's other setup secrets, before any lock and before
 the scope changes anything (R5). It goes to the guest on the file program's stdin, is added to the
 operation log's redactions with the other setup values, and appears in no record, inspection output,
-log or command line. The applied set records only its name, never a digest: a digest of a
-low-entropy secret is a fingerprint, and ownership needs only the path. Adoption compares the
-observed file with the resolved value in memory, so it needs no recorded digest either.
+log or command line. The applied set records only its name and the device and inode of the file
+written or adopted, never a digest: a digest of a low-entropy secret is a fingerprint, while a
+file's identity says nothing of its value. Retirement removes the file only while that identity
+still matches, so a file seen through an alias or replaced since is left in place, with a warning
+naming it. Adoption compares the observed file with the resolved value in memory, so it needs no
+recorded digest either.
 
 Secret files exist only at the VM, admin and agent scopes, and `vm backup` and `workspace copy`
 archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:218-220`). A VM file
