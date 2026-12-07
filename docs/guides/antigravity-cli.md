@@ -162,5 +162,49 @@ server. Existing ownership, conflict and guarded retirement behavior applies; se
 [native harness setup](native-harness-setup.md#mcp-registrations).
 
 VM artifacts defer to a supported later scope. Session artifacts remain unhandled with explicit
-warnings; this integration advertises no session carrier. Native marketplaces and plugin management
-remain native operations.
+warnings. This integration advertises no session carrier.
+
+## Native user plugins
+
+Select packages in the administrator or agent template's user facet. Each package installs for that
+account under `~/.gemini/config/plugins/<manifest-name>/` and can affect every workspace where the
+account uses Antigravity. Add the selection to the template's `spec`.
+
+```yaml
+harness_integrations:
+  antigravity:
+    plugins:
+      - ./native-tools
+      - stripe@antigravity-plugins-partners
+```
+
+Create `native-tools` in the actual guest user's home before setup. Local directories can use an
+absolute path or an explicit `./`, `../` or `~/` prefix. A native package needs
+`.antigravity-plugin/plugin.json` or `plugin.json`. The nested manifest takes precedence. GitHub
+repositories use `https://github.com/<owner>/<repository>`, optionally ending in `.git`. Private
+repositories require working non-interactive Git access in the selected account. Keep credentials
+out of source strings.
+
+Bare catalog names select `antigravity-plugins-official`. Qualify names with
+`@antigravity-plugins-official` or `@antigravity-plugins-partners` to select either built-in catalog
+explicitly. Agentworks downloads the selected public archive from Google's published feed, checks
+its SHA-256 and manifest identity, and gives the captured directory to `agy plugin install`. This
+checks the publicly available package. The signed-in catalog can have a different selection. Plugin
+runtime, authorization and configuration use the actual user's native Antigravity settings. A plugin
+requiring variables can install disabled. Open `/plugin` as that user, complete configuration and
+retry setup.
+
+Selection lists append and deduplicate across template layers. Omission and `[]` inherit.
+`plugins: null` clears inherited selections. Setup retains intact owned packages without fetching
+moving sources again. It can adopt an enabled, matching native package after comparing the whole
+tree. A conflicting or edited package stays in place. Inspect it with `agy plugin list --json` as
+that account and reconcile its native state before retrying. A recreated account needs fresh
+ownership evidence.
+
+Removing a selection, withdrawing the integration, or changing sources for the same native name can
+uninstall the owned package. Native uninstall removes that plugin's import registration and its
+entire per-plugin configuration, including saved variables. Replacing its source starts with fresh
+configuration. Setup confirms package, inventory and metadata cleanup before recording withdrawal.
+If the package disappears with metadata remaining, inspect its entry in the native plugin UI and
+reconcile it before retrying. Finish other App or CLI plugin changes before setup: native install
+and uninstall offer no atomic guard against changes between inspection and mutation.

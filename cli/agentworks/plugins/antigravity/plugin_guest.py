@@ -1,0 +1,263 @@
+"""Native Antigravity plugin operations executed by the selected account's Python."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from types import FrameType
+
+# The guest launcher loads these two standard-library modules into its globals.
+if __package__:
+    from .plugin_catalog import catalog_capture
+    from .plugin_tree import document, manifest, opened, package_tree, unique
+
+
+def storage(root: Path, limits: dict[str, int]) -> int:
+    """Watch the whole operation's staging area, including Git's transport files."""
+    total = count = 0
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    count += 1
+                    if count > limits["members"] * 3 + 128:
+                        raise ValueError("staging directory entry limit reached")
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(Path(entry.path))
+                    else:
+                        total += info.st_size
+                        if total > limits["storage_bytes"]:
+                            raise ValueError("staging storage limit reached")
+        except FileNotFoundError:
+            # Git renames transient locks and packs during acquisition.
+            continue
+    return total
+
+
+def bounded_output(argv: list[str], cwd: Path, directory: Path, limit: int, env: dict[str, str] | None = None) -> bytes:
+    with tempfile.TemporaryFile(dir=directory) as stream:
+        # Bound the temporary output file while the read-only native command runs.
+        import resource
+
+        def limit_output() -> None:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit + 1, limit + 1))
+
+        subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=stream,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            cwd=cwd,
+            env=env,
+            preexec_fn=limit_output,
+        )
+        stream.seek(0)
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("command output exceeded its bound")
+    return data
+
+
+def checkout(url: str, package: Path, scratch: Path, limits: dict[str, int]) -> None:
+    env = {
+        **os.environ,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GCM_INTERACTIVE": "Never",
+    }
+    for key in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+    ):
+        env.pop(key, None)
+    args = [
+        "git",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "clone",
+        "--depth=1",
+        "--single-branch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--template=",
+        "--",
+        url,
+        str(package),
+    ]
+    with subprocess.Popen(
+        args,
+        cwd=scratch,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as proc:
+        try:
+            while proc.poll() is None:
+                storage(scratch, limits)
+                time.sleep(0.05)
+            if proc.returncode:
+                raise ValueError("Git acquisition failed")
+            storage(scratch, limits)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+    # A shallow clone intentionally omits submodule checkouts. Do not install
+    # such a tree as though it contained the complete declared package.
+    index_limit = min(limits["member_bytes"], limits["storage_bytes"] - storage(scratch, limits))
+    index = bounded_output(["git", "ls-files", "--stage", "-z"], package, scratch, index_limit, env)
+    if index.count(b"\0") > limits["members"] or any(row.startswith(b"160000 ") for row in index.split(b"\0")):
+        raise ValueError("unsupported Git package index")
+    shutil.rmtree(package / ".git")
+
+
+def capture(source: str, slot: Path, home: Path, scratch: Path, limits: dict[str, int]) -> dict[str, str]:
+    remaining = {**limits, "storage_bytes": limits["storage_bytes"] - storage(scratch, limits)}
+    expected = None
+    if source.startswith("https://"):
+        checkout(source, slot, scratch, limits)
+    elif source.startswith(("/", "./", "../", "~/")):
+        local = home / source.removeprefix("~/")
+        normalized = Path(os.path.abspath(local))
+        for boundary in (home / ".gemini/config/plugins", scratch):
+            if normalized.is_relative_to(boundary) or boundary.is_relative_to(normalized):
+                raise ValueError("source overlaps managed paths")
+        slot.mkdir(mode=0o755)
+        package_tree(local, remaining, slot)
+    else:
+        slot.mkdir(mode=0o755)
+        expected = catalog_capture(source, slot, remaining)
+    name, version = manifest(slot, limits["member_bytes"])
+    if expected is not None and (name, version) != expected:
+        raise ValueError("catalog manifest mismatch")
+    digest = package_tree(slot, remaining)
+    storage(scratch, limits)
+    return {"name": name, "digest": digest}
+
+
+def metadata(config: Path, name: str, limit: int) -> tuple[bool, bool]:
+    try:
+        imports = document(config / "import_manifest.json", limit, shared=True)
+    except FileNotFoundError:
+        imports = {"imports": None}
+    try:
+        settings = document(config / "config.json", limit, shared=True)
+    except FileNotFoundError:
+        settings = {}
+    rows = imports["imports"]
+    if rows is None:
+        rows = []
+    if not isinstance(rows, list):
+        raise ValueError("invalid imports")
+    names: set[str] = set()
+    for row in rows:
+        registered = row["name"]
+        if not isinstance(registered, str) or not isinstance(row["source"], str) or registered in names:
+            raise ValueError("ambiguous imports")
+        if registered == name and row["source"] != "antigravity":
+            raise ValueError("foreign import")
+        names.add(registered)
+    plugins = settings.get("plugins", {})
+    if not isinstance(plugins, dict) or any(not isinstance(v, dict) for v in plugins.values()):
+        raise ValueError("invalid plugin settings")
+    return name in names, name in plugins
+
+
+def observe(name: str, config: Path, scratch: Path, limits: dict[str, int]) -> dict[str, Any]:
+    path = config / "plugins" / name
+    imports, settings = metadata(config, name, limits["member_bytes"])
+    enabled = None
+    data = bounded_output(["agy", "plugin", "list", "--json"], scratch, scratch, limits["member_bytes"])
+    rows = json.loads(data, object_pairs_hook=unique)
+    if not isinstance(rows, list) or len(rows) > limits["members"]:
+        raise ValueError("invalid inventory")
+    seen: set[str] = set()
+    for row in rows:
+        item = row["name"]
+        if not isinstance(item, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", item) is None or item in seen:
+            raise ValueError("ambiguous inventory")
+        if (
+            row["path"] != str(config / "plugins" / item)
+            or not isinstance(row["enabled"], bool)
+            or not isinstance(row["source"], str)
+        ):
+            raise ValueError("invalid inventory entry")
+        seen.add(item)
+        if item == name:
+            if row["source"] != "antigravity":
+                raise ValueError("unverifiable inventory entry")
+            enabled = row["enabled"]
+    try:
+        with opened(path, directory=True):
+            pass
+    except FileNotFoundError:
+        digest = None
+    else:
+        digest = package_tree(path, limits)
+        if manifest(path, limits["member_bytes"])[0] != name:
+            raise ValueError("installed manifest mismatch")
+    return {"enabled": enabled, "digest": digest, "imported": imports, "configured": settings}
+
+
+def expired(signum: int, frame: FrameType | None) -> None:
+    raise TimeoutError("guest operation deadline expired")
+
+
+def main() -> None:
+    request = json.load(sys.stdin)
+    limits, op = request["limits"], request["op"]
+    signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, limits["seconds"])
+    os.environ.update(request["environment"])
+    home, scratch = Path(request["home"]), Path(request["scratch"])
+    if Path(os.environ["HOME"]) != home or not re.fullmatch(r"/tmp/agw-antigravity-[a-f0-9]{32}", str(scratch)):
+        raise ValueError("unverified account")
+    result: object = None
+    if op == "start":
+        scratch.mkdir(mode=0o700)
+    else:
+        info = scratch.lstat()
+        if not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.geteuid():
+            raise ValueError("unsafe staging directory")
+        if op == "finish":
+            shutil.rmtree(scratch)
+        elif op == "capture":
+            result = capture(request["source"], scratch / str(request["slot"]), home, scratch, limits)
+        elif op == "observe":
+            result = observe(request["name"], home / ".gemini/config", scratch, limits)
+        elif op in ("install", "enable", "uninstall"):
+            operand = str(scratch / str(request["slot"])) if op == "install" else request["name"]
+            result = subprocess.run(
+                ["agy", "plugin", op, operand],
+                cwd=scratch,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+        else:
+            raise ValueError("unknown guest operation")
+    print("\nAGW_PLUGIN=" + json.dumps(result))

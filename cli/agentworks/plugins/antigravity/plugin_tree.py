@@ -1,0 +1,149 @@
+"""Standard-library guest code for bounded native package and metadata observations.
+
+The adapter ships this source to the account's system Python. Directory descriptors
+pin each traversed parent during capture, including the initial absolute path.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import stat
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+_DIR = _FLAGS | getattr(os, "O_DIRECTORY", 0)
+
+
+@contextmanager
+def opened(path: Path, *, directory: bool = False) -> Iterator[int]:
+    if not path.is_absolute():
+        raise ValueError("invalid absolute path")
+    fd = os.open("/", _DIR)
+    try:
+        for i, part in enumerate(path.parts[1:], 2):
+            child = os.open(part, _DIR if directory or i < len(path.parts) else _FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON field")
+        result[key] = value
+    return result
+
+
+def finite(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("invalid JSON number")
+    return number
+
+
+def document(path: Path, limit: int, *, shared: bool = False) -> dict[str, Any]:
+    with opened(path) as fd:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or (shared and info.st_nlink != 1):
+            raise ValueError("unsafe metadata")
+        with os.fdopen(os.dup(fd), "rb") as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) != info.st_size or stamp(os.fstat(fd)) != stamp(info):
+            raise ValueError("metadata changed")
+        result = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=finite, parse_float=finite)
+        if not isinstance(result, dict):
+            raise ValueError("invalid metadata")
+        return result
+
+
+def stamp(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def package_tree(source: Path, limits: dict[str, int], copy: Path | None = None) -> str:
+    """Hash every entry and executable bit, optionally copying the exact observed bytes."""
+    digest = hashlib.sha256()
+    observed: dict[str, tuple[int, ...]] = {}
+    total = 0
+
+    def walk(fd: int, rel: str, depth: int, verify: bool) -> None:
+        nonlocal total
+        info = os.fstat(fd)
+        folder = stat.S_ISDIR(info.st_mode)
+        if not folder and not stat.S_ISREG(info.st_mode):
+            raise ValueError("unsupported plugin entry")
+        if verify:
+            if observed.get(rel) != stamp(info):
+                raise ValueError("plugin changed during capture")
+        else:
+            observed[rel] = stamp(info)
+            if len(observed) - 1 > limits["members"] or depth > limits["depth"]:
+                raise ValueError("plugin tree exceeds its bounds")
+            digest.update(json.dumps([rel, folder, info.st_mode & 0o111], separators=(",", ":")).encode() + b"\0")
+            if not folder:
+                total += info.st_size
+                if info.st_size > limits["member_bytes"] or total > min(limits["total_bytes"], limits["storage_bytes"]):
+                    raise ValueError("plugin bytes exceed capture bounds")
+                with os.fdopen(os.dup(fd), "rb") as stream:
+                    data = stream.read(info.st_size + 1)
+                if len(data) != info.st_size:
+                    raise ValueError("plugin changed during capture")
+                digest.update(hashlib.sha256(data).digest())
+                if copy:
+                    target = copy / rel
+                    with target.open("xb") as target_file:
+                        target_file.write(data)
+                    target.chmod(0o600 | (info.st_mode & 0o111))
+        if folder:
+            if copy and not verify and rel:
+                (copy / rel).mkdir(mode=0o700)
+            children: list[str] = []
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    if len(children) >= limits["members"] or entry.name.casefold() == ".git":
+                        raise ValueError("unsupported plugin directory")
+                    children.append(entry.name)
+            for name in sorted(children):
+                child_path = name if not rel else rel + "/" + name
+                child_info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if not (stat.S_ISREG(child_info.st_mode) or stat.S_ISDIR(child_info.st_mode)):
+                    raise ValueError("unsupported plugin entry")
+                child = os.open(name, _FLAGS, dir_fd=fd)
+                try:
+                    if stamp(child_info) != stamp(os.fstat(child)):
+                        raise ValueError("plugin entry changed during capture")
+                    walk(child, child_path, depth + 1, verify)
+                finally:
+                    os.close(child)
+            if copy and not verify and rel:
+                (copy / rel).chmod(0o600 | (info.st_mode & 0o111))
+        if stamp(os.fstat(fd)) != observed[rel]:
+            raise ValueError("plugin changed during capture")
+
+    for verify in (False, True):
+        with opened(source, directory=True) as fd:
+            walk(fd, "", 0, verify)
+    return digest.hexdigest()
+
+
+def manifest(package: Path, limit: int) -> tuple[str, object]:
+    try:
+        data = document(package / ".antigravity-plugin/plugin.json", limit)
+    except FileNotFoundError:
+        data = document(package / "plugin.json", limit)
+    name = data["name"]
+    if not isinstance(name, str):
+        raise ValueError("invalid manifest name")
+    return name, data.get("version")
