@@ -3,9 +3,10 @@
 Owner: effort lead `wf-agw-neon`. Base: `442c17a1537dd738a9e6a4ee0390f8436fbf21b0`.
 
 The operator requested building native `agy` plugin management from latest main on 2026-12-07.
-Requirements are drafted in [frd.md](frd.md); acceptance and governing-SDD designation are requested
-in Agention thread #519. Factual scouting continues independently. This plan does not record
-requirements as accepted or implementation as complete.
+Requirements are drafted in [frd.md](frd.md). The operator's authenticated build instruction is the
+implementation charter; the lead withdrew a separate coding-permission gate in Agention thread #519.
+Formal acceptance and governing-SDD designation are not claimed. This plan does not record
+implementation as complete.
 
 ## Vehicle and ownership
 
@@ -21,7 +22,7 @@ handoff interval and fixed-batch discipline. Final merge disposition is separate
 
 ## Requirements and architecture
 
-- [ ] Obtain operator acceptance of the FRD and governing-SDD designation.
+- [ ] Record the operator's requirements review and final disposition at the concrete handoff.
 - [x] Complete pinned-current-main code scouting and current native CLI protocol research.
 - [x] Write the HLA and any necessary ownership/command-protocol detail from observed facts.
 - [ ] Obtain independent design review and resolve material findings.

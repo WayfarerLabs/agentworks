@@ -1,6 +1,7 @@
 # Native plugin ownership protocol
 
-Owner: effort lead `wf-agw-neon`. Design response to the draft FRD, pending acceptance.
+Owner: effort lead `wf-agw-neon`. Design response to the operator's native-plugin build instruction.
+The FRD remains a reviewable draft; no separate coding-permission gate is imposed.
 
 ## Declaration and evidence
 
@@ -11,18 +12,33 @@ no leading native option, literal argv execution. A local relative path resolves
 account home. Normalize a bare marketplace selector to the official catalog so equivalent spellings
 do not create different ownership identities. Do not expose an unsupported marketplaces field.
 
+Repository requests use the documented credential-free HTTPS GitHub repository form. Reject user
+information, ports, query strings, fragments, unsupported schemes and ambiguous repository paths in
+configuration validation before core can persist the declaration. Errors do not echo rejected
+values. Private repository authentication stays with the actual account's normal Git environment.
+Preserve the old empty configuration serialization while retaining explicit null-clearing semantics;
+test actual pre-feature setup records through artifact routing, not only model construction.
+
 An owned installation uses the existing `NativeClaim`: role `plugin`, actual native name,
-destination identifying its exact account-scoped installation, normalized request in source, and
-whole-package SHA-256 in `sha256`. The source records the request whose installation Agentworks
-confirmed; it is not retrospective authentication of a package's historical origin. Do not store
-native file contents, configuration values, timestamps, component arrays or a second journal.
+destination identifying its exact account-scoped installation, versioned JSON source identity, and
+whole-package SHA-256 in `sha256`. The source identity contains the normalized request and original
+destination-generation fingerprint. Extract and reuse the existing core destination-identity helper
+from a neutral module. Its actual machine/user/home identity binds ownership across setup retries;
+core can otherwise retain old claims inside a newly identified record. Compare the generation before
+any adoption, absence handling, replacement or retirement. A mismatch retains prior claims,
+preserves current native content and reports incomplete even after another setup retry.
+
+The source records the request whose installation Agentworks confirmed; it is not retrospective
+authentication of a package's historical origin. Do not store native file contents, configuration
+values, timestamps, component arrays or a second journal.
 
 An observation combines bounded native inventory with guarded filesystem checks. Validate native and
 persisted names as safe single path components and literal command operands before use. The expected
 installation must be beneath the selected user's fixed personal plugins root. A package missing from
 list but still present on disk is not confirmed absent. Duplicate identities, unexpected paths,
 malformed/truncated output, symlinks, special files or unreadable state are unverifiable, not empty
-inventory.
+inventory. Also inspect the per-plugin import row and configuration-key presence in native metadata,
+returning only presence/absence, never configured values. Malformed metadata is unverifiable.
 
 The installed-tree digest covers every relative name, entry type, executable permission and file
 byte native uninstall can remove, including unlisted additional files. Compute it on the guest
@@ -35,18 +51,24 @@ Only metadata and the digest cross this observation boundary.
 1. Snapshot and validate any requested preferences mapping before native writes.
 2. Begin with the complete prior claim tuple, including unrelated MCP claims. If neither desired
    plugins nor prior plugin claims exist, skip plugin discovery and commands entirely.
-3. For an unchanged source request, use its prior native identity to inspect the actual installed
-   state without fetching a moving source again.
-4. For new local/GitHub sources, obtain one private guest package snapshot; a GitHub request uses
-   one non-interactive checkout as the actual account. Resolve the selected native manifest and
-   install from the same snapshot. Do not resolve a manifest from a path later reread for install.
-   Exclude repository transport metadata from the native package. No credential copying is needed.
+3. Establish the actual destination generation and validate persisted plugin claim identities. For
+   an intact unchanged source request with matching claim, use the prior native identity without
+   fetching a moving source again. Missing packages must go through full acquisition and resolution.
+4. For every physical local/GitHub install, including missing-package repair, obtain one private
+   guest package snapshot; a GitHub request uses one non-interactive checkout as the actual account.
+   Resolve the selected native manifest and install from the same snapshot. Do not resolve a
+   manifest from a path later reread for install. Exclude repository transport metadata from the
+   native package. No credential copying is needed.
 5. Reject source/destination overlap. Resolve all requested identities and detect duplicate native
    names before writing either identity. A failed new request must not cause uncertain previous
    associations to retire.
-6. Marketplace selectors use the native catalog's named destination. They do not register custom
-   catalogs or create a temporary authenticated account. Prove the documented name relationship in
-   authenticated live acceptance; report any unsupported relationship explicitly.
+6. For every physical public-catalog install, resolve the selected entry from the measured built-in
+   first-party feed, capture its exact archive, verify the full declared SHA-256 and safely extract
+   it within package bounds. Reject duplicate/ambiguous selected entries, unsupported source types,
+   unsafe archive paths, links, special entries, decompression overflow and incomplete reads.
+   Validate the selected native manifest name and version against the feed before mutation. Install
+   the exact captured native package through the local-directory interface. This does not invoke
+   signed-in native catalog installation or promise account-specific entitlement equivalence.
 
 Every temporary snapshot belongs to this setup operation, is private to the selected user and is
 cleaned on normal completion or handled failure. The installed copy, not staging, becomes the
@@ -57,16 +79,20 @@ deleting arbitrary native caches on a later run.
 
 For each unambiguous request:
 
-- If both inventory and filesystem confirm absence, invoke native install. Observe the actual name,
-  destination, package digest and state afterward. Checkpoint the complete new claim set only after
-  that observation confirms installation.
+- If inventory, filesystem and plugin-specific metadata confirm absence, invoke native install on
+  the exact resolved snapshot. Observe the actual name, destination, package digest and state
+  afterward. Require staged-versus-installed whole-package equality for every source before claiming
+  installation. A surviving manifest without a member is a partial copy, not success.
 - If an installation matches its existing request and confirmed package digest, retain it. A changed
-  declaration may replace that owned package only after resolving the new request and rechecking the
-  prior package.
-- A local/GitHub installation without a prior claim can be adopted only when the exact staged native
-  package demonstrates equivalence to the installed package and requested enabled state. Record
-  adoption before reporting it. Unknown origin, different bytes or an unobservable result stays
-  unowned and incomplete. An occupied marketplace name alone cannot establish equivalence.
+  declaration with the same native name uses guarded withdrawal followed by fresh installation, with
+  separate checkpoints. This intentionally clears the previous plugin's configuration rather than
+  transferring configured values to a different source. Prepare and validate the replacement first;
+  do not overwrite an occupied directory with native install.
+- An installation without a prior claim can be adopted only when the exact staged native package
+  demonstrates equivalence to the installed package and requested enabled state. Record adoption
+  before reporting it. Unknown origin, different bytes or an unobservable result stays unowned and
+  incomplete. Public-catalog requests need the same verified package comparison; a matching catalog
+  name or native format label is insufficient.
 - Confirm and checkpoint installation even if native setup leaves the plugin disabled. Then request
   native enablement as a separate action when required, and verify its result. A native
   configuration or authentication requirement leaves the installation claim available for repair; it
@@ -87,17 +113,23 @@ configuration. No credential values enter Agentworks state, transport logs or di
 guides must explain this effect alongside declarative withdrawal.
 
 On command failure, observe what can be established safely before deciding whether any mutation was
-confirmed. A claimed success needs a postcondition. Retain prior evidence and report incomplete when
-observation fails. Checkpoint exceptions propagate immediately and stop further writes.
+confirmed. A provably complete captured package can be recorded even when the native command
+returned an error, while the native failure still reports incomplete. Do not bless unexpected or
+partial bytes as the new baseline. Retain prior evidence and report incomplete when observation
+fails. Checkpoint exceptions propagate immediately and stop further writes.
 
 ## Withdrawal and composition
 
 For each safely resolved withdrawn plugin claim:
 
-1. If inventory and guarded filesystem both confirm absence, clear that claim.
-2. If the exact installed package still matches its claim, invoke native uninstall, then verify
-   absence in both places before clearing ownership.
-3. Otherwise preserve the package and claim and report the unresolved cleanup.
+1. Verify the claim's original placement generation. A different or unverifiable generation never
+   authorizes absence handling or deletion, including on repeated setup after home recreation.
+2. If inventory, guarded filesystem, import row and per-plugin configuration key all confirm
+   absence, clear that claim. Package absence alone cannot discard pending native metadata cleanup.
+3. If the exact installed package still matches its claim, invoke native uninstall, then verify all
+   four absence conditions before clearing ownership.
+4. Otherwise preserve the package, metadata and claim and report unresolved cleanup. A missing
+   package with surviving unprovable metadata can require explicit native recovery before retry.
 
 Do not retire an old package while a failed or ambiguous replacement could still address it. Never
 infer successful removal from native exit status alone. Native changes and checkpoint persistence

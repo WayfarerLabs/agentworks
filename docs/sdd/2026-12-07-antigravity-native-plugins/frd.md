@@ -16,15 +16,15 @@ record of its original scope.
 ## Requirements
 
 - **R1: Explicit user setup.** Extend activated Antigravity user facets with declarative native
-  plugin selection for the actual administrator or agent account. Empty selection performs no plugin
-  work. Match the existing native-plugin list inheritance conventions. Existing session, settings,
-  artifact and MCP behavior continues to work.
+  plugin selection for the actual administrator or agent account. Empty selection with no prior
+  plugin claims performs no plugin work. Match the existing native-plugin list inheritance
+  conventions. Existing session, settings, artifact and MCP behavior continues to work.
 - **R2: Native sources.** Support the installed CLI's documented plugin sources: official and
-  partner marketplace selectors, Git repository URLs and local plugin directories. Local paths refer
-  to the selected account's guest filesystem, consistent with existing native setup. Native names
-  and choices remain open. Do not expose custom marketplace registration unless the native CLI
-  actually provides it. Unsupported or unverifiable requests fail explicitly without claiming
-  successful installation.
+  partner public-catalog selectors, documented credential-free HTTPS GitHub repository URLs and
+  local plugin directories. Local paths refer to the selected account's guest filesystem, consistent
+  with existing native setup. Native names and choices remain open. Do not expose custom marketplace
+  registration unless the native CLI actually provides it. Unsupported or unverifiable requests fail
+  explicitly without claiming successful installation.
 - **R3: Convergence and ownership.** Observe actual installed identity before claiming success.
   Repeated setup leaves matching installations in place and enables requested owned plugins.
   Matching existing installations may be adopted with a notice. Preserve differing unowned or
@@ -47,7 +47,8 @@ record of its original scope.
   Withdrawal uses native uninstall, which can remove the owned plugin's own configuration, including
   its configured variables; preserve unrelated configuration and explain this boundary. Execute
   through the actual account's native executable and setup environment. Treat source strings as
-  literal data and reject native option injection.
+  literal data and reject native option injection. Reject credential-bearing repository URL forms
+  before declarations can enter persisted state.
 - **R6: Complete delivery.** Update permanent guides, sample configuration and affected discovery or
   schema collateral with behavior tests. Verify real native installation, inventory, idempotence,
   enablement, drift preservation, retirement and retry using isolated synthetic plugins, plus

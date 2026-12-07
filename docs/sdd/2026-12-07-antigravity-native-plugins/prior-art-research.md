@@ -89,6 +89,29 @@ attempting enablement and documenting plugin-specific configuration removal on w
 
 ## Source composition
 
+### Public-catalog package resolution
+
+The checksum-verified 1.5.25 binary embeds two first-party public package feeds as its default
+marketplace mappings. Both were fetched without credentials: the official feed had 28 packages and
+the partner feed 93. All observed entries contained a unique name, version and archive source object
+with `type`, HTTPS URL and full SHA-256. All archive URLs used `www.gstatic.com`.
+[Official package feed](https://www.gstatic.com/antigravity/plugins/marketplace.json),
+[partner package feed](https://www.gstatic.com/antigravity/plugins-partners/marketplace.json).
+
+The scout downloaded only Firebase and Stripe archives, verified their complete declared hashes and
+read their root manifests without execution. Both manifest names and versions matched their feed
+entries. Native read-only validation of the Stripe ZIP returned exit 0 with no findings and left the
+isolated profile empty. Named selectors did not work as native validator inputs. Supported
+help/reference/settings documentation did not expose a customization-root or staging override.
+
+This establishes an input source for a bounded package snapshot, not proof of account-authenticated
+selector installation or account-specific entitlements. The adapter will capture the published
+archive, verify its digest and manifest, then use the same local-directory install path as other
+snapshots. This resolves the pre-install identity gap without guessing a selector's manifest name or
+copying account credentials. Feed locations and source schema are an explicit upstream seam;
+unsupported or changed forms refuse before mutation. The feeds were observed as native defaults, not
+documented as a stable external API. Product-native and backend acceptance remain separate.
+
 The pinned-main code scout traced setup claim/checkpoint composition and existing native-plugin
 conventions. Two observed composition points require deliberate handling: MCP defaults to the prior
 claim tuple, so a later MCP checkpoint must receive updated plugin claims; Antigravity discovery's

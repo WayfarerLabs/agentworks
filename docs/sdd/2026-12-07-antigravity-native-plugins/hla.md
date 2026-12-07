@@ -17,8 +17,10 @@ become Antigravity behavior.
 
 Plugin declarations describe native installation requests. They do not turn a plugin's skills,
 agents, rules, hooks or MCP servers into individually owned artifacts. Native installation is
-distinct from authentication, configuration and tool usability. Empty plugin selection performs no
-native plugin commands or authentication work.
+distinct from authentication, configuration and tool usability. Empty plugin selection with no prior
+plugin claims performs no native plugin commands or authentication work. Omit the default empty
+plugins field from serialized configuration without dropping explicit null-clearing semantics, so
+unchanged historical settings-only setup records remain current.
 
 ## Ownership boundary
 
@@ -41,30 +43,44 @@ contents in stored setup state or diagnostics. Version numbers are not source pr
 package update must not become permission to remove unknown content.
 
 Keep the established source-list inheritance. Each confirmed plugin claim records the actual native
-name, exact personal installation destination, normalized non-secret source request and installed
-package digest. No second persistent receipt or database schema is needed. An unchanged desired
-selection uses its existing claim without acquiring the source again; this is selection management,
-not an implicit native updater.
+name, exact personal installation destination, normalized non-secret source request, original
+placement generation and installed package digest. Store request and generation in a versioned
+source identity using the existing source string. Reuse the core destination-identity calculation
+through a small neutral helper extraction, not a second generation algorithm or a new shared
+invocation contract. Reject generation mismatch before adoption, absence handling or cleanup, even
+when core has persisted a newer setup record around old claims. No second persistent receipt or
+database schema is needed. An intact unchanged desired selection uses its existing claim without
+acquiring the source again; this is selection management, not an implicit native updater.
 
-For new local/GitHub requests, obtain one private guest snapshot as the actual account. Read the
-native manifest name from those same files and pass that snapshot to native installation. Git
-acquisition uses the account's normal non-interactive environment, not copied credentials in an
-empty profile. Refuse a source overlapping its managed destination. Resolve duplicate native names
-before mutating either request. Accept native manifests, with `.antigravity-plugin/plugin.json`
-taking precedence over root `plugin.json`; other harness formats require a separate native migration
-and are outside this adapter's input contract.
+For every physical installation, including repair of a missing package, obtain one private guest
+snapshot as the actual account. Read the native manifest name from those same files and pass that
+snapshot to native installation. Git acquisition uses the account's normal non-interactive
+environment, not copied credentials in an empty profile. Refuse a source overlapping its managed
+destination. Resolve duplicate native names before mutating either request. Accept native manifests,
+with `.antigravity-plugin/plugin.json` taking precedence over root `plugin.json`; other harness
+formats require a separate native migration and are outside this adapter's input contract.
 
-Marketplace selectors address their named destination through the native catalog. An occupied
-unowned destination cannot be adopted from a matching name or format label. Fresh installation
-requires absence in both native inventory and the guarded filesystem. Authenticated marketplace
-installation and the selector-to-installed-name relationship remain live acceptance obligations.
-After interruption before the first confirmed claim, an occupied marketplace destination can require
-explicit native recovery because the measured metadata does not establish provenance.
+Resolve built-in public-catalog selectors through the first-party package feeds shipped in the
+measured native defaults. Capture the selected archive, verify its declared full SHA-256, safely
+extract it under the existing package bounds, and verify the actual native manifest against the
+selected feed entry. Install the exact inspected snapshot through native local-directory install. Do
+not infer manifest identity from the selector or duplicate the account-authenticated catalog
+installation path. The two feed locations are a small upstream protocol seam; changed schemas,
+unsupported sources or failed integrity checks refuse before native mutation. No private API,
+credential copying or signed-in entitlement equivalence is claimed.
 
-Local/GitHub adoption requires demonstrable package equivalence, not name equality. The exact
-protocol is in [ownership-lld.md](ownership-lld.md). A native or external update that changes
-package content is protected drift; retain the original claim and explain the unresolved observation
-rather than guessing a new origin or removing the updated files. Native version is descriptive only.
+Adoption and every confirmed install require demonstrable package equivalence to the captured
+source, not name equality or a merely present manifest. A failed or interrupted command cannot bless
+a partial package as the ownership baseline. The exact protocol is in
+[ownership-lld.md](ownership-lld.md). A native or external update that changes package content is
+protected drift; retain the original claim and explain the unresolved observation rather than
+guessing a new origin or removing the updated files. Native version is descriptive only.
+
+A same-name change of source is guarded withdrawal followed by fresh installation, with separate
+checkpoints. It clears the previous plugin's native configuration rather than transferring its
+configured values to a different source. Withdrawal is complete only after the package, native
+inventory, import row and per-plugin configuration key are confirmed absent. Native metadata probes
+report presence without returning configured values.
 
 Native install/uninstall has no measured conditional compare-and-mutate operation. Setup's own lock
 and bounded pre/post observations protect Agentworks work; they cannot guarantee atomicity against
