@@ -1,8 +1,15 @@
 # Enable the antigravity plugin and pair with an example-antigravity-* session.
+# It activates the Antigravity user facet, so artifacts routed to the user
+# (VM-level ones included) are delivered there. Antigravity has no session
+# carrier, so without the user facet they would only produce warnings.
 apiVersion: agentworks/v1
 kind: agent-template
 metadata:
   name: example-antigravity
-  description: Example agent with Antigravity CLI installed for its user
+  description: Example agent with Antigravity CLI installed and its user facet activated
 spec:
   user_install_commands: [antigravity]
+  harness_integrations:
+    # In a derived template, select packages with plugins: [./native-tools].
+    # Provision that directory in the agent's home before setup.
+    antigravity: {}
