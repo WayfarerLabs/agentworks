@@ -25,10 +25,17 @@ handoff interval and fixed-batch discipline. Final merge disposition is separate
 - [ ] Record the operator's requirements review and final disposition at the concrete handoff.
 - [x] Complete pinned-current-main code scouting and current native CLI protocol research.
 - [x] Write the HLA and any necessary ownership/command-protocol detail from observed facts.
-- [ ] Obtain independent design review and resolve material findings.
+- [x] Obtain independent design review and resolve material findings.
 
 Done when the user-visible scope and the identity, ownership, failure, configuration and scope
 boundaries are concrete enough to implement without guessing native behavior.
+
+Both independent project and complexity lanes returned clean design rechecks at
+`2ce1dbfc52c73adedfa6569d23cf630d13fde2da`. Their earlier findings corrected missing-package repair,
+partial-copy ownership, source changes, account-generation recovery, native metadata cleanup,
+historical empty configuration, credential-free sources and public-catalog transport boundaries.
+These are design verdicts, not implementation or backend acceptance. Implementation is delegated on
+the isolated `feat/antigravity-native-plugins-impl` branch.
 
 ## Implementation
 
