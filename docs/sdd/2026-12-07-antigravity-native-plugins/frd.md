@@ -41,14 +41,16 @@ record of its original scope.
   implicit workspace, machine or session plugin installation. Account-wide plugin installation must
   not be represented as workspace isolation.
 - **R5: Native authentication and configuration.** Provisioning does not wait for login or
-  interactive configuration. Preserve normal native authentication, configuration and approval
-  semantics, and explain any separate steps needed to make an installed plugin usable. Do not copy
-  or inspect credentials, resolve secrets into native plugin metadata, or change cloud permissions.
-  Withdrawal uses native uninstall, which can remove the owned plugin's own configuration, including
-  its configured variables; preserve unrelated configuration and explain this boundary. Execute
-  through the actual account's native executable and setup environment. Treat source strings as
-  literal data and reject native option injection. Reject credential-bearing repository URL forms
-  before declarations can enter persisted state.
+  interactive configuration. Public-catalog packages use verified public archive acquisition
+  followed by native local installation, not account-authenticated catalog installation. Preserve
+  native authentication, configuration and approval for plugin configuration and runtime use, and
+  explain any separate steps needed to make an installed plugin usable. Do not copy or inspect
+  credentials, resolve secrets into native plugin metadata, or change cloud permissions. Withdrawal
+  uses native uninstall, which can remove the owned plugin's own configuration, including its
+  configured variables; preserve unrelated configuration and explain this boundary. Execute through
+  the actual account's native executable and setup environment. Treat source strings as literal data
+  and reject native option injection. Reject credential-bearing repository URL forms before
+  declarations can enter persisted state.
 - **R6: Complete delivery.** Update permanent guides, sample configuration and affected discovery or
   schema collateral with behavior tests. Verify real native installation, inventory, idempotence,
   enablement, drift preservation, retirement and retry using isolated synthetic plugins, plus

@@ -25,8 +25,11 @@ whole-package SHA-256 in `sha256`. The source identity contains the normalized r
 destination-generation fingerprint. Extract and reuse the existing core destination-identity helper
 from a neutral module. Its actual machine/user/home identity binds ownership across setup retries;
 core can otherwise retain old claims inside a newly identified record. Compare the generation before
-any adoption, absence handling, replacement or retirement. A mismatch retains prior claims,
-preserves current native content and reports incomplete even after another setup retry.
+any adoption, absence handling, replacement or retirement. A positively different generation
+relinquishes obsolete plugin claims through a complete-tuple checkpoint, with a notice and no native
+mutation. Current content remains unowned and requires fresh equivalence before any requested
+adoption. A failed or unverifiable generation observation retains claims and reports incomplete.
+Bookkeeping release does not claim that former native effects were removed.
 
 The source records the request whose installation Agentworks confirmed; it is not retrospective
 authentication of a package's historical origin. Do not store native file contents, configuration
@@ -66,9 +69,19 @@ Only metadata and the digest cross this observation boundary.
    first-party feed, capture its exact archive, verify the full declared SHA-256 and safely extract
    it within package bounds. Reject duplicate/ambiguous selected entries, unsupported source types,
    unsafe archive paths, links, special entries, decompression overflow and incomplete reads.
+   Validate HTTPS, the exact `www.gstatic.com` host and supported ports before each request and
+   redirect; reject user information and a redirect outside that protocol/host before contacting it.
    Validate the selected native manifest name and version against the feed before mutation. Install
    the exact captured native package through the local-directory interface. This does not invoke
    signed-in native catalog installation or promise account-specific entitlement equivalence.
+
+Both HTTPS responses are bounded while streaming, including when Content-Length is absent or
+incorrect. Reuse the package limits: a feed is at most one member's byte limit, a compressed archive
+is at most the storage limit, and decompressed members obey the count, per-member, total-byte, depth
+and storage limits. Apply the acquisition deadline to opening, redirects and all reads, not only an
+initial network call. The current shared limits are 16 MiB per member, 64 MiB total, 128 MiB
+storage, 4,096 members, depth 32 and 120 seconds. Exceeding a bound refuses before native
+installation; never use a truncated response.
 
 Every temporary snapshot belongs to this setup operation, is private to the selected user and is
 cleaned on normal completion or handled failure. The installed copy, not staging, becomes the
@@ -122,8 +135,9 @@ fails. Checkpoint exceptions propagate immediately and stop further writes.
 
 For each safely resolved withdrawn plugin claim:
 
-1. Verify the claim's original placement generation. A different or unverifiable generation never
-   authorizes absence handling or deletion, including on repeated setup after home recreation.
+1. Verify the claim's original placement generation. A positively changed generation releases only
+   obsolete bookkeeping and preserves current native content. An unverifiable generation retains
+   evidence and reports incomplete. Neither condition authorizes current-home native deletion.
 2. If inventory, guarded filesystem, import row and per-plugin configuration key all confirm
    absence, clear that claim. Package absence alone cannot discard pending native metadata cleanup.
 3. If the exact installed package still matches its claim, invoke native uninstall, then verify all

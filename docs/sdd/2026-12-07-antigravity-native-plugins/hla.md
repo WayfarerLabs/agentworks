@@ -47,10 +47,12 @@ name, exact personal installation destination, normalized non-secret source requ
 placement generation and installed package digest. Store request and generation in a versioned
 source identity using the existing source string. Reuse the core destination-identity calculation
 through a small neutral helper extraction, not a second generation algorithm or a new shared
-invocation contract. Reject generation mismatch before adoption, absence handling or cleanup, even
-when core has persisted a newer setup record around old claims. No second persistent receipt or
-database schema is needed. An intact unchanged desired selection uses its existing claim without
-acquiring the source again; this is selection management, not an implicit native updater.
+invocation contract. When a different generation is positively established, relinquish obsolete
+plugin bookkeeping without touching the replacement home's native content; any desired adoption
+requires fresh proof. Failed generation observation retains claims and reports incomplete. This
+remains safe when core has persisted a newer setup record around old claims. No second persistent
+receipt or database schema is needed. An intact unchanged desired selection uses its existing claim
+without acquiring the source again; this is selection management, not an implicit native updater.
 
 For every physical installation, including repair of a missing package, obtain one private guest
 snapshot as the actual account. Read the native manifest name from those same files and pass that
