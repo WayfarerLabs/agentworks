@@ -18,9 +18,12 @@ configuration validation before core can persist the declaration. Errors do not 
 values. Private repository authentication stays with the actual account's normal Git environment.
 Canonicalize GitHub owner and repository case and the optional transport suffix before comparing
 requests, including requests loaded from older claims. Equivalent spellings must not authorize
-withdrawal or clear configured variables. Guest filesystem paths retain their case semantics.
-Preserve the old empty configuration serialization while retaining explicit null-clearing semantics;
-test actual pre-feature setup records through artifact routing, not only model construction.
+withdrawal or clear configured variables. Keep the validated declaration's original URL spelling for
+actual acquisition so the account's case-sensitive Git URL settings and rewrites still apply. The
+comparison key is not a rewritten transport URL and needs no additional persisted field. Guest
+filesystem paths retain their case semantics. Preserve the old empty configuration serialization
+while retaining explicit null-clearing semantics; test actual pre-feature setup records through
+artifact routing, not only model construction.
 
 An owned installation uses the existing `NativeClaim`: role `plugin`, actual native name,
 destination identifying its exact account-scoped installation, versioned JSON source identity, and
@@ -138,10 +141,12 @@ partial bytes as the new baseline. Retain prior evidence and report incomplete w
 fails. Checkpoint exceptions propagate immediately and stop further writes.
 
 Once the guest acknowledges an integer native exit status, protect only bounded post-observation and
-the confirmed ownership checkpoint from cooperative cancellation. Check cancellation immediately
-after that receipt scope, including when observation or persistence fails. Do not admit another
-native mutation or later preferences/MCP work. Unacknowledged results retain ordinary cancellation
-behavior. This receipt scope does not make the native command and checkpoint atomic.
+the confirmed ownership checkpoint from cooperative cancellation. Check cancellation on successful
+reconciliation and recoverable observation failure before another native mutation or later
+preferences/MCP work. Preserve fatal infrastructure and checkpoint errors through core's existing
+handler; they already stop the flow and must not be masked as ordinary cancellation. Unacknowledged
+results retain ordinary cancellation behavior. This receipt scope does not make the native command
+and checkpoint atomic.
 
 ## Withdrawal and composition
 

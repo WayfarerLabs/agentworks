@@ -120,7 +120,17 @@ pointers before replacement. The owner's coherent 13-module selection passed 442
 formatting, mypy and changed-guide checks exited zero. This is correction round one of the
 operator-authorized maximum of three, not a new requirements amendment.
 
-That correction candidate still needs the independent private rechecks, affected native acceptance
-and exact-head gates before another Ready handoff. The earlier green head and native report do not
-clear these new source changes. Final PR re-review, configured backend evidence and disposition
-remain separate work.
+The first private candidate `c4af30c1b0f8691069f2ab6cd9673991f0268e8b` passed three affected native
+scenarios in 43 commands, including actual acknowledged install/uninstall cancellation and
+independent SQLite queries. Cleanup was independently verified. Private rechecks found related
+edges: canonicalization changed Git's transport URL, the pointer check missed supported legacy or
+whitespace-prefixed forms, and pending cancellation masked a fatal checkpoint error. That
+candidate's native report remains historical evidence rather than final clearance.
+
+The original owner refined the same batch at `7857a12c4459dc75484d4e0561aaaf59b3f2a76b`, separating
+acquisition spelling from identity, retaining fatal checkpoint failures and recognizing the
+decoder-supported pointer forms. The coherent 13-module selection passed 444 tests; full Ruff,
+formatting, mypy and guide checks exited zero. New private rechecks, refined native acceptance and
+exact-head gates remain required before another Ready handoff. Final PR re-review, configured
+backend evidence and disposition remain separate work. These private refinements do not consume a
+second published correction round.

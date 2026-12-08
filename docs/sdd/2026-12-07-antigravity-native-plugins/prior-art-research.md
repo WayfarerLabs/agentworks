@@ -126,9 +126,26 @@ unverifiable existing installations before implementation starts.
 
 ## Sources and evidence quality
 
+Round-one private checks confirmed two relevant source boundaries. GitHub owner/repository identity
+is case insensitive, while Git URL-scoped settings and prefix rewrites can depend on the declared
+path spelling. An offline rewrite witness selected a fixture mirror for a mixed-case declaration and
+bypassed it after lowercasing. Keep the canonical ownership key separate from the acquisition URL;
+this needs no new persistent state.
+[GitHub repository identity](https://docs.github.com/en/rest/repos/repos#get-a-repository),
+[Git URL configuration](https://git-scm.com/docs/git-config).
+
+The Git LFS decoder recognizes current and historical version headers, trims outer Unicode
+whitespace and applies a 1,024-byte file cutoff. A modern-header-only check misses supported
+unresolved pointers. The adapter checks those header forms during its existing staged digest pass;
+ordinary installed-tree observation continues to hash actual bytes for guarded cleanup. This is a
+bounded completeness refusal, not a new Git LFS downloader.
+[Git LFS pointer decoder](https://github.com/git-lfs/git-lfs/blob/main/lfs/pointer.go).
+
 | Source                             | Role                                           | Limits                                                                                    |
 | ---------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Current main source at `442c17a15` | Authoritative existing Agentworks contracts    | Does not establish upstream native behavior                                               |
 | Google's plugins documentation     | Primary documented native interface            | Runtime protocol and failure behavior still need measurement                              |
 | Google's discovery documentation   | Primary documented native scope and precedence | Does not establish Agentworks ownership                                                   |
 | Isolated native 1.5.25 scout       | Measured local lifecycle and metadata          | No authenticated marketplace or successful GitHub install; no Agentworks backend coverage |
+| Git URL configuration              | Primary account routing behavior               | Offline witnesses do not test real credentials                                            |
+| Git LFS pointer decoder            | Primary supported pointer-header behavior      | Does not establish Antigravity runtime or backend behavior                                |
