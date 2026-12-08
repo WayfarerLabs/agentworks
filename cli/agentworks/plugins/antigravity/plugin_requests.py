@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 from typing import Annotated
 
@@ -22,14 +23,22 @@ def plugin_request(value: str) -> str:
     """Validate operator declarations before persistence, without quoting their contents."""
     if value.isprintable() and value == value.strip() and len(value) <= 4096:
         repo = _GITHUB.fullmatch(value)
-        if repo and repo[2].removesuffix(".git") not in ("", ".", ".."):
+        if repo and not value.endswith(".git.git") and repo[2].removesuffix(".git") not in ("", ".", ".."):
             return value.removesuffix(".git")
-        if value.startswith(("/", "./", "../", "~/")) and not value.startswith("//") and "://" not in value:
+        if value.startswith(("/", "./", "../", "~/")) and not value.startswith(("//", "~//")) and "://" not in value:
             return value
         selector = _CATALOG.fullmatch(value)
         if selector:
             return selector[1] + "@" + (selector[2] or "antigravity-plugins-official")
     raise ValueError("expected a guest directory, credential-free HTTPS GitHub repository, or built-in plugin selector")
+
+
+def account_request(request: str, home: str) -> str:
+    """Give all spellings of one guest directory the same claim identity."""
+    if request.startswith(("/", "./", "../", "~/")):
+        # The absolute spelling must still fit the persisted request field.
+        return plugin_request(posixpath.normpath(posixpath.join(home, request.removeprefix("~/"))))
+    return request
 
 
 PluginRequest = Annotated[str, AfterValidator(plugin_request)]

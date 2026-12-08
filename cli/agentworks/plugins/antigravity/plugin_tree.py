@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import stat
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -20,16 +21,18 @@ if TYPE_CHECKING:
 
 _FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 _DIR = _FLAGS | getattr(os, "O_DIRECTORY", 0)
+_TRAVERSE = getattr(os, "O_PATH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 
 
 @contextmanager
 def opened(path: Path, *, directory: bool = False) -> Iterator[int]:
     if not path.is_absolute():
         raise ValueError("invalid absolute path")
-    fd = os.open("/", _DIR)
+    fd = os.open("/", _TRAVERSE if len(path.parts) > 1 else _DIR)
     try:
         for i, part in enumerate(path.parts[1:], 2):
-            child = os.open(part, _DIR if directory or i < len(path.parts) else _FLAGS, dir_fd=fd)
+            flags = _TRAVERSE if i < len(path.parts) else _DIR if directory else _FLAGS
+            child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd
@@ -112,6 +115,8 @@ def package_tree(source: Path, limits: dict[str, int], copy: Path | None = None)
             children: list[str] = []
             with os.scandir(fd) as entries:
                 for entry in entries:
+                    if copy is not None and not rel and entry.name == ".git":
+                        continue
                     if len(children) >= limits["members"] or entry.name.casefold() == ".git":
                         raise ValueError("unsupported plugin directory")
                     children.append(entry.name)
@@ -144,6 +149,6 @@ def manifest(package: Path, limit: int) -> tuple[str, object]:
     except FileNotFoundError:
         data = document(package / "plugin.json", limit)
     name = data["name"]
-    if not isinstance(name, str):
+    if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name) is None:
         raise ValueError("invalid manifest name")
     return name, data.get("version")

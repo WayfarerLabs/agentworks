@@ -81,6 +81,8 @@ def checkout(url: str, package: Path, scratch: Path, limits: dict[str, int]) -> 
     env = {
         **os.environ,
         "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "/bin/false",
+        "SSH_ASKPASS": "/bin/false",
         "GCM_INTERACTIVE": "Never",
     }
     for key in (
@@ -139,12 +141,12 @@ def capture(source: str, slot: Path, home: Path, scratch: Path, limits: dict[str
     expected = None
     if source.startswith("https://"):
         checkout(source, slot, scratch, limits)
-    elif source.startswith(("/", "./", "../", "~/")):
-        local = home / source.removeprefix("~/")
-        normalized = Path(os.path.abspath(local))
+    elif source.startswith("/"):
+        local = Path(source)
         for boundary in (home / ".gemini/config/plugins", scratch):
-            if normalized.is_relative_to(boundary) or boundary.is_relative_to(normalized):
+            if local.is_relative_to(boundary) or boundary.is_relative_to(local):
                 raise ValueError("source overlaps managed paths")
+        manifest(local, limits["member_bytes"])
         slot.mkdir(mode=0o755)
         package_tree(local, remaining, slot)
     else:
@@ -222,6 +224,37 @@ def observe(name: str, config: Path, scratch: Path, limits: dict[str, int]) -> d
     return {"enabled": enabled, "digest": digest, "imported": imports, "configured": settings}
 
 
+def mutate(request: dict[str, Any], config: Path, scratch: Path, limits: dict[str, int]) -> int | None:
+    """Refuse stale preconditions inside the process about to invoke the native command."""
+    name, op, expected = request["name"], request["op"], request["digest"]
+    operand = name
+    try:
+        if op == "install":
+            slot = scratch / str(request["slot"])
+            if manifest(slot, limits["member_bytes"])[0] != name or package_tree(slot, limits) != expected:
+                return None
+            operand = str(slot)
+        current = observe(name, config, scratch, limits)
+        if op == "install":
+            if current != {"enabled": None, "digest": None, "imported": False, "configured": False}:
+                return None
+        elif current["digest"] != expected or not current["imported"] or current["enabled"] is None:
+            return None
+        elif op == "enable" and current["enabled"]:
+            return 0
+    except Exception:
+        # No command was invoked. Keep this distinct from an unknown command outcome.
+        return None
+    return subprocess.run(
+        ["agy", "plugin", op, operand],
+        cwd=scratch,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode
+
+
 def expired(signum: int, frame: FrameType | None) -> None:
     raise TimeoutError("guest operation deadline expired")
 
@@ -245,19 +278,20 @@ def main() -> None:
         if op == "finish":
             shutil.rmtree(scratch)
         elif op == "capture":
-            result = capture(request["source"], scratch / str(request["slot"]), home, scratch, limits)
-        elif op == "observe":
-            result = observe(request["name"], home / ".gemini/config", scratch, limits)
-        elif op in ("install", "enable", "uninstall"):
-            operand = str(scratch / str(request["slot"])) if op == "install" else request["name"]
-            result = subprocess.run(
-                ["agy", "plugin", op, operand],
+            slot = scratch / str(request["slot"])
+            result = capture(request["source"], slot, home, scratch, limits)
+            subprocess.run(
+                ["agy", "plugin", "validate", str(slot)],
                 cwd=scratch,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                check=False,
-            ).returncode
+                check=True,
+            )
+        elif op == "observe":
+            result = observe(request["name"], home / ".gemini/config", scratch, limits)
+        elif op in ("install", "enable", "uninstall"):
+            result = mutate(request, home / ".gemini/config", scratch, limits)
         else:
             raise ValueError("unknown guest operation")
     print("\nAGW_PLUGIN=" + json.dumps(result))

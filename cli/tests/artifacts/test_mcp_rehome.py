@@ -12,7 +12,7 @@ from agentworks.artifacts.native.mcp import MCP_CLAIM_ROLE
 from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.errors import ExternalError, StateError, UserAbort
 from agentworks.harness_setup.cleanup import _relocated_record
-from agentworks.harness_setup.dispatch import destination_id
+from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
 from agentworks.harness_setup.outcomes import Redactor

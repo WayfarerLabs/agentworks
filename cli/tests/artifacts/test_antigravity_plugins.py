@@ -9,14 +9,20 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING
 
 import pytest
-from pydantic import ValidationError
 
 from agentworks.artifacts.routing import inspect_owner_artifacts
+from agentworks.capabilities.harness_integration.settings import SettingsMapping
+from agentworks.errors import ConfigError, UserAbort
+from agentworks.execution import cancellation
+from agentworks.execution.requests import Bytes, Command, PythonProgram
+from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState
 from agentworks.harness_setup.state import write_native_setup
+from agentworks.plugins.antigravity.harness_integration import AntigravityIntegration
 from agentworks.plugins.antigravity.native_plugins import Guest
 from agentworks.plugins.antigravity.setup import AntigravityUserConfig, user_init
 from agentworks.schema import CapabilityConfig
@@ -48,6 +54,8 @@ document = read(settings, {'plugins': {}})
 options = document['plugins']
 op, arg = sys.argv[2:]
 behavior = os.environ.get('NATIVE_TEST', '')
+if op == 'validate':
+    sys.exit(1 if (Path(arg) / 'invalid-native').exists() else 0)
 if op == 'list':
     print(json.dumps([{'name': p.name, 'path': str(p), 'source': 'antigravity',
                        'enabled': options.get(p.name, {}).get('enabled', True)}
@@ -203,43 +211,26 @@ def test_protected_drift_and_missing_owned_renamed_source_collision(guest):
     assert history[-2:] == [(), (history[-1][0],)] and history[-1][0].identifier == "moved"
 
 
-def test_generation_release_requires_fresh_adoption_and_protects_next_withdrawal(guest):
+def test_generation_release_requires_fresh_adoption_and_protects_next_withdrawal(guest, monkeypatch):
     account, call, history, reports = guest
     source = package(account.home / "source")
     setup(call, "./source")
     owned = history[-1]
     installed = Path(owned[0].destination)
     (source / "content").write_text("different package")
-    recreated = replace(call, vm=replace(call.vm, created_at="different generation"))
+    recreated = replace(call, vm=replace(call.vm, created_at="different generation"), secrets={"fixture": "sample"})
+    notices: list[tuple[str, tuple[NativeClaim, ...]]] = []
+    monkeypatch.setattr("agentworks.output.info", lambda message: notices.append((message, history[-1])))
     setup(replace(recreated, prior=prior(claims=owned)), "./source")
     assert history[-1] == () and reports and installed.exists()
+    ((message, checkpoint),) = notices
+    assert checkpoint == () and "sample" not in message
     setup(replace(recreated, prior=prior(claims=history[-1])))
     assert installed.exists() and (account.home / "calls").read_text().count("\n") == 1
     (source / "content").write_text("payload")
     setup(recreated, "./source")
     assert history[-1][0].source != owned[0].source
     assert history[-1][0].sha256 == owned[0].sha256 and (account.home / "calls").read_text().count("\n") == 1
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        "https://token:private-value@github.com/owner/repo",
-        "https://github.com/owner/repo?token=private-value",
-        "https://github.com/owner/repo#private-value",
-        "https://github.com:443/owner/repo",
-        "git@github.com:owner/repo",
-        "http://github.com/owner/repo",
-        "--flag",
-        "name\n",
-        "thing@elsewhere",
-        "//host/path",
-    ],
-)
-def test_invalid_declarations_never_echo_source(entry):
-    with pytest.raises(ValidationError) as exc:
-        AntigravityUserConfig(plugins=[entry])
-    assert "private-value" not in str(exc.value)
 
 
 def test_legacy_empty_user_declaration_is_current_in_artifact_routing(db):
@@ -269,10 +260,22 @@ def test_git_checkout_uses_account_config_and_excludes_transport_metadata(guest)
         ["config", "--global", f"url.{repo.as_uri()}.insteadOf", "https://github.com/fixture/plugin"],
     ):
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
-    setup(
-        replace(call, environment={"GIT_CONFIG_GLOBAL": env["GIT_CONFIG_GLOBAL"]}),
-        "https://github.com/fixture/plugin.git",
+    git = account.home / ".local/bin/git"
+    git.write_text(
+        '#!/bin/sh\n[ "$GIT_ASKPASS" = /bin/false ] && [ "$SSH_ASKPASS" = /bin/false ] || exit 9\n'
+        'exec /usr/bin/git "$@"\n'
     )
+    git.chmod(0o755)
+    call = replace(call, environment={"GIT_CONFIG_GLOBAL": env["GIT_CONFIG_GLOBAL"], "GIT_ASKPASS": "fixture-ui"})
+    integration = AntigravityIntegration.for_setup(
+        owner_kind="agent",
+        owner_name="fixture",
+        facet="user",
+        config={"plugins": ["https://github.com/fixture/plugin.git"]},
+    )
+    integration.user_init(call)
+    integration.user_init(replace(call, prior=prior(claims=history[-1])))
+    assert len((account.home / "calls").read_text().splitlines()) == 1
     assert not reports
     path = Path(history[-1][0].destination)
     assert (path / "content").read_text() == "payload" and not (path / ".git").exists()
@@ -357,3 +360,139 @@ def test_install_uses_captured_bytes_when_original_directory_changes(guest, monk
     setup(call, "./source")
     assert not reports and history[-1][0].identifier == "sample"
     assert Path(history[-1][0].destination, "content").read_text() == "payload"
+
+
+def test_local_alias_changes_preserve_native_variables_and_canonical_ownership(guest):
+    account, call, history, reports = guest
+    source = package(account.home / "tools")
+    setup(call, "./tools")
+    settings = account.home / ".gemini/config/config.json"
+    saved = b'{"plugins":{"sample":{"variable":"private"}}}'
+    settings.write_bytes(saved)
+    setup(replace(call, prior=prior(claims=history[-1])), "~/tools", str(source), "./tools/")
+    assert not reports and len(history) == 1
+    assert json.loads(history[0][0].source)["request"] == str(source)
+    assert (account.home / "calls").read_text().count("\n") == 1 and settings.read_bytes() == saved
+
+
+@pytest.mark.parametrize("invalid", ["native", "preferences"])
+def test_invalid_replacement_preserves_package_claim_and_variables(guest, invalid):
+    account, call, history, reports = guest
+    package(account.home / "tools")
+    replacement = package(account.home / "other")
+    setup(call, "./tools")
+    old = history[-1][0]
+    settings = account.home / ".gemini/config/config.json"
+    before = b'{"plugins":{"sample":{"variable":"keep"}}}'
+    settings.write_bytes(before)
+    retry = replace(call, prior=prior(claims=(old,)))
+    if invalid == "native":
+        (replacement / "invalid-native").touch()
+        setup(retry, "./other")
+        assert reports
+    else:
+        source = account.root / "mapping.json"
+        source.write_text("{}")
+        dest = account.home / ".gemini/antigravity-cli/settings.json"
+        dest.parent.mkdir(parents=True)
+        dest.write_text("broken")
+        mapping = SettingsMapping(source=str(source), strategy="merge-preserve")
+        with pytest.raises(ConfigError):
+            user_init(retry, config=AntigravityUserConfig(plugins=["./other"], settings=mapping))
+    assert history == [(old,)] and settings.read_bytes() == before and Path(old.destination).is_dir()
+    assert len((account.home / "calls").read_text().splitlines()) == 1
+
+
+@pytest.mark.parametrize("kind", ["directory", "pointer"])
+def test_local_checkout_omits_root_git_transport_and_installed_git_is_drift(guest, kind):
+    account, call, history, reports = guest
+    src = package(account.home / "tools")
+    entry = src / ".git"
+    if kind == "directory":
+        entry.mkdir()
+        (entry / "config").write_text("private transport metadata")
+    else:
+        entry.write_text("gitdir: /another/checkout")
+    setup(call, "./tools")
+    assert not reports
+    installed = Path(history[-1][0].destination)
+    assert not (installed / ".git").exists()
+    (installed / ".git").touch()
+    setup(replace(call, prior=prior(claims=history[-1])))
+    assert reports and installed.exists() and len(history) == 1
+
+
+@pytest.mark.parametrize("phase", ["generation", "root", "start", "observe", "install"])
+def test_cancelled_plugin_setup_stops_independent_roles_and_cleans_confirmed_staging(guest, phase):
+    account, call, history, reports = guest
+    package(account.home / "tools")
+    source = account.root / "settings.json"
+    source.write_text("{}")
+    mapping = SettingsMapping(source=str(source), strategy="replace")
+    event = Event()
+    stages: list[Path] = []
+    access = account.access()
+
+    def answer(command):
+        req = command.request
+        if phase == "generation" and isinstance(req, Command) and req.argv == ("cat", "/etc/machine-id"):
+            event.set()
+            return Result(Unknown(UnknownReason.CONNECTION))
+        if isinstance(req, PythonProgram):
+            if phase == "root" and req.args and req.args[0] == "stat":
+                raise UserAbort("cancelled")
+            if isinstance(req.stdin, Bytes):
+                params = json.loads(req.stdin.data)
+                op = params.get("op")
+                if op == "start":
+                    stages.append(Path(params["scratch"]))
+                if op == phase:
+                    result = account.answer(command)
+                    event.set()
+                    if phase in ("observe", "install"):
+                        return Result(Unknown(UnknownReason.CONNECTION))
+                    return result
+        return account.answer(command)
+
+    access.answer = answer
+    with cancellation.bind(event), pytest.raises(UserAbort):
+        user_init(
+            replace(call, access=access, files=access.files(), artifacts=received(server())),
+            config=AntigravityUserConfig(plugins=["./tools"], settings=mapping),
+        )
+    assert not history and not reports and all(not path.exists() for path in stages)
+    assert not (account.home / ".gemini/config/mcp_config.json").exists()
+    assert not (account.home / ".gemini/antigravity-cli/settings.json").exists()
+    assert (account.home / "calls").exists() == (phase == "install")
+
+
+@pytest.mark.parametrize("op", ["install", "staging-changed", "uninstall", "enable"])
+def test_guest_mutation_refuses_intervening_changes(guest, monkeypatch, op):
+    account, call, history, reports = guest
+    package(account.home / "tools")
+    path = account.home / ".gemini/config/plugins/sample"
+    expected = "install" if op == "staging-changed" else op
+    if expected != "install":
+        setup(call, "./tools")
+        call = replace(call, prior=prior(claims=history[-1]))
+        if op == "enable":
+            (path.parent.parent / "config.json").write_text('{"plugins":{"sample":{"enabled":false}}}')
+    run = Guest.run
+
+    def changed(self, operation, **params):
+        if operation == expected:
+            if op == "staging-changed":
+                (Path(self.scratch) / str(params["slot"]) / "content").write_text("external")
+            elif op == "install":
+                package(path)
+            else:
+                (path / "content").write_text("external")
+        return run(self, operation, **params)
+
+    monkeypatch.setattr(Guest, "run", changed)
+    setup(call, *([] if op == "uninstall" else ["./tools"]))
+    assert reports and len(history) == (expected != "install")
+    if expected == "install":
+        assert not (account.home / "calls").exists()
+    else:
+        assert path.is_dir() and (account.home / "calls").read_text().count("\n") == 1

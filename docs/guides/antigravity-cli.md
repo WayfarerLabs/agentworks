@@ -180,10 +180,10 @@ harness_integrations:
 
 Create `native-tools` in the actual guest user's home before setup. Local directories can use an
 absolute path or an explicit `./`, `../` or `~/` prefix. A native package needs
-`.antigravity-plugin/plugin.json` or `plugin.json`. The nested manifest takes precedence. GitHub
-repositories use `https://github.com/<owner>/<repository>`, optionally ending in `.git`. Private
-repositories require working non-interactive Git access in the selected account. Keep credentials
-out of source strings.
+`.antigravity-plugin/plugin.json` or `plugin.json`. The nested manifest takes precedence. A
+checkout's root `.git` entry stays outside the installed package. GitHub repositories use
+`https://github.com/<owner>/<repository>`, optionally ending in `.git`. Private repositories require
+working non-interactive Git access in the selected account. Keep credentials out of source strings.
 
 Bare catalog names select `antigravity-plugins-official`. Qualify names with
 `@antigravity-plugins-official` or `@antigravity-plugins-partners` to select either built-in catalog
@@ -195,16 +195,17 @@ requiring variables can install disabled. Open `/plugin` as that user, complete 
 retry setup.
 
 Selection lists append and deduplicate across template layers. Omission and `[]` inherit.
-`plugins: null` clears inherited selections. Setup retains intact owned packages without fetching
-moving sources again. It can adopt an enabled, matching native package after comparing the whole
-tree. A conflicting or edited package stays in place. Inspect it with `agy plugin list --json` as
-that account and reconcile its native state before retrying. A recreated account needs fresh
-ownership evidence.
+`plugins: null` clears inherited selections. Equivalent guest path spellings select the same
+installation. Setup retains intact owned packages without fetching moving sources again. It can
+adopt an enabled, matching native package after comparing the whole tree. A conflicting or edited
+package stays in place. Inspect it with `agy plugin list --json` as that account and reconcile its
+native state before retrying. A recreated account needs fresh ownership evidence.
 
 Removing a selection, withdrawing the integration, or changing sources for the same native name can
 uninstall the owned package. Native uninstall removes that plugin's import registration and its
-entire per-plugin configuration, including saved variables. Replacing its source starts with fresh
-configuration. Setup confirms package, inventory and metadata cleanup before recording withdrawal.
-If the package disappears with metadata remaining, inspect its entry in the native plugin UI and
-reconcile it before retrying. Finish other App or CLI plugin changes before setup: native install
-and uninstall offer no atomic guard against changes between inspection and mutation.
+entire per-plugin configuration, including saved variables. Setup runs `agy plugin validate` on the
+captured replacement before withdrawal. Replacing the source starts with fresh configuration. Setup
+confirms package, inventory and metadata cleanup before recording withdrawal. If the package
+disappears with metadata remaining, inspect its entry in the native plugin UI and reconcile it
+before retrying. Finish other App or CLI plugin changes before setup. Native install and uninstall
+offer no atomic guard against changes between inspection and mutation.

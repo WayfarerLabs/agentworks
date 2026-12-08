@@ -69,11 +69,14 @@ def user_init(
     )
     validate_user_placement(application, invocation.home)
     application = check_discovery(invocation, application, root=root, preferences=prepared is not None)
-    claims = apply_plugins(invocation, () if retiring else config.plugins or ())
+    destination = guest_path(invocation.home) + "/.gemini/antigravity-cli/settings.json"
+    mapped = None
+    observed = None
     if prepared is not None:
-        destination = guest_path(invocation.home) + "/.gemini/antigravity-cli/settings.json"
         observed = invocation.files.read(destination)
         mapped = prepared.apply(observed, destination_path=destination)
+    claims = apply_plugins(invocation, () if retiring else config.plugins or ())
+    if mapped is not None:
         publish_config(
             invocation.files,
             destination,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import stat
 import sys
 import zipfile
@@ -13,9 +14,12 @@ from unittest.mock import Mock
 from urllib.request import Request
 
 import pytest
+from pydantic import ValidationError
 
+from agentworks.errors import ConfigError
 from agentworks.package_sources import CaptureLimits
 from agentworks.plugins.antigravity import plugin_catalog, plugin_guest
+from agentworks.plugins.antigravity.harness_integration import AntigravityIntegration
 from agentworks.plugins.antigravity.plugin_tree import package_tree
 from agentworks.plugins.antigravity.setup import AntigravityUserConfig
 from agentworks.schema.merge import merge_model
@@ -130,3 +134,69 @@ def test_plugin_template_merge_uses_native_list_inheritance(incoming, expected):
     merged, _ = merge_model(AntigravityUserConfig, {"plugins": ["a"]}, incoming)
     parsed = AntigravityUserConfig.model_validate(merged)
     assert parsed.plugins == ([s + "@antigravity-plugins-official" for s in expected] if expected else None)
+
+
+def test_local_source_preflight_reads_only_the_native_manifest(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    scratch = tmp_path / "scratch"
+    source.mkdir()
+    scratch.mkdir()
+    (source / "unrelated-private-file").write_text("fixture")
+    (source / "plugin.json").write_text('{"name":"/invalid"}')
+    monkeypatch.setattr(plugin_guest, "package_tree", lambda *args: pytest.fail("unexpected package traversal"))
+    with pytest.raises(ValueError):
+        plugin_guest.capture(str(source), scratch / "0", tmp_path, scratch, asdict(CaptureLimits()))
+    assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0 if hasattr(os, "geteuid") else True, reason="requires ordinary Linux permissions")
+def test_guest_tree_walk_accepts_search_only_ancestors_and_refuses_unreadable_package(tmp_path):
+    ancestor = tmp_path / "search-only"
+    source = ancestor / "package"
+    scratch = tmp_path / "scratch"
+    source.mkdir(parents=True)
+    scratch.mkdir()
+    payload = b'{"name":"sample"}'
+    (source / "plugin.json").write_bytes(payload)
+    ancestor.chmod(0o111)
+    try:
+        assert (source / "plugin.json").read_bytes() == payload
+        with pytest.raises(PermissionError):
+            list(ancestor.iterdir())
+        snapshot = plugin_guest.capture(str(source), scratch / "0", tmp_path, scratch, asdict(CaptureLimits()))
+        assert snapshot["name"] == "sample" and (scratch / "0/plugin.json").read_bytes() == payload
+        source.chmod(0o111)
+        with pytest.raises(PermissionError):
+            package_tree(source, asdict(CaptureLimits()))
+    finally:
+        ancestor.chmod(0o700)
+        source.chmod(0o700)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "https://token:private-value@github.com/owner/repo",
+        "https://github.com/owner/repo?token=private-value",
+        "https://github.com/owner/repo#private-value",
+        "https://github.com:443/owner/repo",
+        "git@github.com:owner/repo",
+        "http://github.com/owner/repo",
+        "--flag",
+        "name\n",
+        "thing@elsewhere",
+        "//host/path",
+    ],
+)
+def test_invalid_declarations_never_echo_source(entry):
+    with pytest.raises(ValidationError) as exc:
+        AntigravityUserConfig(plugins=[entry])
+    assert "private-value" not in str(exc.value)
+
+
+@pytest.mark.parametrize("source", ["~//other-account/tools", "https://github.com/owner/repo.git.git"])
+def test_ambiguous_sources_refused_at_facet_binding(source):
+    with pytest.raises(ConfigError):
+        AntigravityIntegration.for_setup(
+            owner_kind="agent", owner_name="fixture", facet="user", config={"plugins": [source]}
+        )

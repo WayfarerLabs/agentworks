@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass
 from functools import cache
@@ -15,13 +14,14 @@ from pydantic import AfterValidator, Field, ValidationError
 
 from agentworks import output
 from agentworks.capabilities.harness_integration.settings import parse_settings
-from agentworks.errors import AgentworksError
+from agentworks.errors import AgentworksError, UserAbort
+from agentworks.execution import cancellation
 from agentworks.execution.files import Absent, Directory, guest_path
 from agentworks.execution.requests import Bytes, CaptureOutput, DiscardOutput, PythonProgram
 from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.model import NativeClaim
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS
-from agentworks.plugins.antigravity.plugin_requests import PluginRequest, plugin_name
+from agentworks.plugins.antigravity.plugin_requests import PluginRequest, account_request, plugin_name
 from agentworks.schema import AgwModel
 
 if TYPE_CHECKING:
@@ -79,6 +79,7 @@ class Guest:
     scratch: str
 
     def run(self, op: str, **params: object) -> object:
+        cancellation.checkpoint()
         limits = DEFAULT_CAPTURE_LIMITS
         request = {
             "op": op,
@@ -102,11 +103,18 @@ class Guest:
                 stdout=CaptureOutput(16384),
                 stderr=DiscardOutput(),
             )
+            # A confirmed staging creation must reach its cleanup scope even
+            # when cancellation arrived as the guest acknowledged the directory.
+            if op != "start":
+                cancellation.checkpoint()
             if result.require_completed(self.call.access.vm_name) == 0:
                 (line,) = (line[11:] for line in result.stdout.splitlines() if line.startswith(b"AGW_PLUGIN="))
                 return json.loads(line)
+        except UserAbort:
+            raise
         except (AgentworksError, ValueError):
             pass
+        cancellation.checkpoint()
         raise Unverified(
             f"Antigravity plugin {op} could not be verified. Inspect the account's native plugins and retry."
         )
@@ -115,14 +123,19 @@ class Guest:
     def staging(self) -> Iterator[None]:
         self.run("start")
         try:
+            cancellation.checkpoint()
             yield
         except BaseException:
             # Cleanup must not mask a failed checkpoint or cancellation.
-            with suppress(Unverified):
+            with cancellation.shield(), suppress(Unverified, UserAbort):
                 self.run("finish")
             raise
         else:
-            self.run("finish")
+            try:
+                with cancellation.shield():
+                    self.run("finish")
+            finally:
+                cancellation.checkpoint()
 
     def observe(self, name: str) -> Observation:
         try:
@@ -140,14 +153,17 @@ class Guest:
                 check = "Check the guest directory, its native manifest, package limits and file types."
             else:
                 check = "Check the public catalog entry, archive checksum, native manifest and package limits."
-            raise Unverified(f"Antigravity plugin request {slot + 1} could not be captured. {check}") from None
+            raise Unverified(f"Could not capture and validate Antigravity plugin request {slot + 1}. {check}") from None
 
-    def mutate(self, op: str, name: str, slot: int | None = None) -> tuple[bool, Observation]:
+    def mutate(self, op: str, name: str, digest: str, slot: int | None = None) -> tuple[bool, Observation]:
         try:
-            status = self.run(op, name=name, slot=slot)
+            status = self.run(op, name=name, digest=digest, slot=slot)
         except Unverified:
-            status = None
-        return type(status) is int and status == 0, self.observe(name)
+            # An unacknowledged request may have invoked the native command.
+            return False, self.observe(name)
+        if type(status) is not int:
+            raise Unverified(f"Could not confirm the preconditions for {op} of {name!r}. Inspect the plugin and retry.")
+        return status == 0, self.observe(name)
 
 
 @dataclass(frozen=True)
@@ -187,23 +203,36 @@ class Plugins:
                 if origin.destination_id != self.generation:
                     obsolete.append(claim)
                     continue
-                if claim.destination != self.root + "/" + name or name in names or origin.request in by_request:
+                source = account_request(origin.request, self.call.home)
+                if claim.destination != self.root + "/" + name or name in names or source in by_request:
                     raise ValueError()
                 names.add(name)
-                by_request[origin.request] = claim
+                by_request[source] = claim
+        except UserAbort:
+            raise
         except (AgentworksError, ValueError):
             raise Unverified(
                 "Recorded native plugin ownership is unverifiable. Inspect the applied setup record."
             ) from None
         for claim in obsolete:
             self.checkpoint(claim)
+            output.info(
+                self.call.redactor.sanitize(
+                    f"Released prior account ownership for Antigravity plugin {claim.identifier!r}. "
+                    "Plugin content in the replacement account was preserved."
+                )
+            )
         return by_request
 
     def resolve(self, requests: Sequence[str], owners: dict[str, NativeClaim]) -> dict[str, Desired]:
         desired: dict[str, Desired] = {}
-        for slot, source in enumerate(dict.fromkeys(requests)):
+        try:
+            sources = dict.fromkeys(account_request(request, self.call.home) for request in requests)
+        except ValueError:
+            raise Unverified("A guest plugin path exceeds the request limit after home expansion.") from None
+        for slot, source in enumerate(sources):
             old = owners.get(source)
-            if old is not None and not self.guest.observe(old.identifier).absent:
+            if old is not None and self.directory_exists(old.destination):
                 assert old.sha256 is not None
                 entry = Desired(source, old.identifier, old.sha256, None)
             else:
@@ -222,7 +251,8 @@ class Plugins:
                 raise Unverified(
                     f"Inspect plugin {name!r}, its import and configuration in Antigravity before retrying cleanup."
                 )
-            success, observed = self.guest.mutate("uninstall", name)
+            assert claim.sha256 is not None
+            success, observed = self.guest.mutate("uninstall", name, claim.sha256)
         if not observed.absent:
             raise Unverified(
                 f"Antigravity cleanup of {name!r} is incomplete. Inspect its package, import and plugin settings."
@@ -241,7 +271,7 @@ class Plugins:
         adoption = False
         success = True
         if observed.absent and entry.slot is not None:
-            success, observed = self.guest.mutate("install", name, entry.slot)
+            success, observed = self.guest.mutate("install", name, entry.digest, entry.slot)
         elif owner is None:
             adoption = True
         elif not observed.matches(owner.sha256):
@@ -262,23 +292,36 @@ class Plugins:
         if claim != owner:
             self.checkpoint(owner, claim)
         if adoption:
-            output.info(f"Adopted matching Antigravity plugin {name!r} in the selected account.")
+            output.info(
+                self.call.redactor.sanitize(f"Adopted matching Antigravity plugin {name!r} in the selected account.")
+            )
         if not success:
             raise Unverified(f"Antigravity reported an install failure for {name!r}. Inspect native state and retry.")
         if not observed.enabled:
-            ok, enabled = self.guest.mutate("enable", name)
+            ok, enabled = self.guest.mutate("enable", name, entry.digest)
             if not (ok and enabled.enabled and enabled.matches(entry.digest)):
                 raise Unverified(f"Complete native configuration for {name!r} in Antigravity's /plugin UI, then retry.")
+
+    def directory_exists(self, path: str) -> bool:
+        try:
+            state = self.call.files.stat(path)
+        except UserAbort:
+            raise
+        except AgentworksError:
+            cancellation.checkpoint()
+            raise Unverified("Could not verify the native plugin directory in this account.") from None
+        cancellation.checkpoint()
+        if isinstance(state, Absent):
+            return False
+        if not isinstance(state, Directory):
+            raise Unverified("The native plugin destination is not a directory.")
+        return True
 
     def apply(self, requests: Sequence[str]) -> None:
         owners = self.owners()
         if not requests and not owners:
             return
-        try:
-            if not isinstance(self.call.files.stat(self.root), (Absent, Directory)):
-                raise Unverified("Antigravity's personal plugin root is not a safe directory.")
-        except AgentworksError:
-            raise Unverified("Could not verify Antigravity's personal plugin root in this account.") from None
+        self.directory_exists(self.root)
         with self.guest.staging():
             desired = self.resolve(requests, owners)
             by_name = {claim.identifier: claim for claim in owners.values()}
@@ -311,9 +354,11 @@ def apply_plugins(call: UserSetupInvocation, requests: Sequence[str]) -> tuple[N
         return claims
     try:
         generation = destination_id(call.vm, call.access, location=call.home, username=call.username)
-        if not re.fullmatch("[0-9a-f]{64}", generation):
-            raise Unverified()
-    except (AgentworksError, Unverified):
+        cancellation.checkpoint()
+    except UserAbort:
+        raise
+    except AgentworksError:
+        cancellation.checkpoint()
         call.report_incomplete("Could not verify Antigravity's account generation. Inspect the account and retry.")
         return claims
     plugins = Plugins(call, claims, generation)
