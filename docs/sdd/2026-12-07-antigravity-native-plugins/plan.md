@@ -174,6 +174,23 @@ The original owner delivered `f350727bd72ae191689512372ec96bcde5e322a3`. Its coh
 selection passed 456 tests, including 112 focused cases; full Ruff, formatting, mypy, Python 3.11
 guest checks and changed-guide checks exited zero.
 
-New independent private rechecks, exact-wheel native acceptance and hosted CI remain pending for
-this correction. The configured backend F1 retest follows a new Ready request after those checks.
-This is round two of the authorized maximum of three; final disposition remains open.
+All three private lanes returned no material findings at `7653adddcb6536167a428c5490ac386d56b6dff3`.
+Independent checks preserved the historical raw encoding across directory/file mode combinations and
+confirmed that only directory execute changes leave package equivalence intact. The raw staging
+guard, acknowledged-only comparison, actual raw claim and immediate enablement path were traced
+independently.
+
+The exact installed wheel from that head passed six native scenarios in 67 commands. ACL-free `027`
+and ACL-bearing `022` produced different raw stage/installed hashes while the package digests
+matched, and SQLite recorded the installed raw fingerprint. Repeat and disable/re-enable preserved
+configuration. A later installed directory execute-bit change blocked withdrawal; restoring it
+allowed complete removal. Preexisting raw-mismatched state stayed unowned, staged directory drift
+refused native publication, acknowledged transformed-install cancellation retained its claim, and
+the offline Git lifecycle passed. All 14 feature payloads matched Git, wheel and installed
+resources. Wheel SHA-256: `3e585673d6775b8d8e86dfcf316d146ffe09df4d7e0f76ccf09cca61cdacefb3`.
+Cleanup was independently verified. These are local namespace observations with controlled event
+timing, not actual managed account, SSH or terminal-interrupt acceptance.
+
+This record-only update leaves the CLI tree unchanged. Exact-head hosted CI and final PR-level
+re-review remain pending. The configured backend F1 retest follows a new Ready request after the
+gates pass. This is round two of the authorized maximum of three; final disposition remains open.
