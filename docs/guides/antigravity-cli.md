@@ -199,11 +199,12 @@ retry setup.
 
 Selection lists append and deduplicate across template layers. Omission and `[]` inherit.
 `plugins: null` clears inherited selections. Equivalent guest path spellings select the same
-installation. GitHub owner and repository names are case-insensitive. Setup retains intact owned
-packages without fetching moving sources again. It can adopt an enabled, matching native package
-after comparing the whole tree. A conflicting or edited package stays in place. Inspect it with
-`agy plugin list --json` as that account and reconcile its native state before retrying. A recreated
-account needs fresh ownership evidence.
+installation. GitHub owner and repository names are case-insensitive. For equivalent repository
+URLs, setup passes the first declared spelling to Git so the account’s URL-specific settings apply.
+Setup retains intact owned packages without fetching moving sources again. It can adopt an enabled,
+matching native package after comparing the whole tree. A conflicting or edited package stays in
+place. Inspect it with `agy plugin list --json` as that account and reconcile its native state
+before retrying. A recreated account needs fresh ownership evidence.
 
 Removing a selection, withdrawing the integration, or changing sources for the same native name can
 uninstall the owned package. Native uninstall removes that plugin's import registration and its

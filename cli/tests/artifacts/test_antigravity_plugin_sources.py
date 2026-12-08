@@ -159,6 +159,25 @@ def test_installed_tree_observation_fingerprints_unresolved_pointers(tmp_path):
     assert package_tree(tmp_path, limits) != digest
 
 
+@pytest.mark.parametrize("size", [1023, 1024])
+def test_capture_uses_git_lfs_small_file_boundary(tmp_path, size):
+    contents = (
+        b"ext-0-filter sha256:"
+        + b"0" * 64
+        + b"\nversion https://git-lfs.github.com/spec/v1\n"
+        + b"oid sha256:"
+        + b"a" * 64
+        + b"\nsize 1\n"
+    )
+    (tmp_path / "resource").write_bytes(contents.ljust(size))
+    limits = asdict(CaptureLimits())
+    if size < 1024:
+        with pytest.raises(ValueError):
+            package_tree(tmp_path, limits, reject_lfs_pointers=True)
+    else:
+        assert package_tree(tmp_path, limits, reject_lfs_pointers=True) == package_tree(tmp_path, limits)
+
+
 @pytest.mark.skipif(os.geteuid() == 0 if hasattr(os, "geteuid") else True, reason="requires ordinary Linux permissions")
 def test_guest_tree_walk_accepts_search_only_ancestors_and_refuses_unreadable_package(tmp_path):
     ancestor = tmp_path / "search-only"

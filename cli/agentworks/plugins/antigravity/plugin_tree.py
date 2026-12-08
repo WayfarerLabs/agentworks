@@ -75,6 +75,22 @@ def stamp(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def _lfs_pointer_header(data: bytes) -> bool:
+    # Git LFS trims Unicode whitespace and only inspects files below 1 KiB.
+    if len(data) >= 1024:
+        return False
+    for line in data.decode("utf-8", errors="replace").strip().split("\n"):
+        line = line.removesuffix("\r")
+        # The LFS decoder permits extension records before the version field.
+        if line and not line.startswith("ext-"):
+            return line in (
+                "version http://git-media.io/v/2",
+                "version https://hawser.github.com/spec/v1",
+                "version https://git-lfs.github.com/spec/v1",
+            )
+    return False
+
+
 def package_tree(
     source: Path, limits: dict[str, int], copy: Path | None = None, *, reject_lfs_pointers: bool = False
 ) -> str:
@@ -105,9 +121,7 @@ def package_tree(
                     data = stream.read(info.st_size + 1)
                 if len(data) != info.st_size:
                     raise ValueError("plugin changed during capture")
-                if reject_lfs_pointers and data.startswith(
-                    (b"version https://git-lfs.github.com/spec/v1\n", b"version https://git-lfs.github.com/spec/v1\r\n")
-                ):
+                if reject_lfs_pointers and _lfs_pointer_header(data):
                     raise ValueError("unresolved Git LFS pointer in captured plugin")
                 digest.update(hashlib.sha256(data).digest())
                 if copy:

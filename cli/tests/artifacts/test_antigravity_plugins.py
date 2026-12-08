@@ -249,13 +249,16 @@ def test_legacy_empty_user_declaration_is_current_in_artifact_routing(db):
     assert inspect_owner_artifacts(db, fixture.registry, cleared, "antigravity").status == "stale"
 
 
+_GIT_URL = "https://github.com/Fixture/Plugin.git"
+
+
 def git_checkout_call(account: LocalFixtureAccount, call: UserSetupInvocation, repo: Path) -> UserSetupInvocation:
     env = {**account.environment, "GIT_CONFIG_GLOBAL": str(account.home / "synthetic-gitconfig")}
     for args in (
         ["init", "--quiet"],
         ["add", "."],
         ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "fixture"],
-        ["config", "--global", f"url.{repo.as_uri()}.insteadOf", "https://github.com/fixture/plugin"],
+        ["config", "--global", f"url.{repo.as_uri()}.insteadOf", _GIT_URL],
     ):
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
     git = account.home / ".local/bin/git"
@@ -264,7 +267,14 @@ def git_checkout_call(account: LocalFixtureAccount, call: UserSetupInvocation, r
         'exec /usr/bin/git "$@"\n'
     )
     git.chmod(0o755)
-    return replace(call, environment={"GIT_CONFIG_GLOBAL": env["GIT_CONFIG_GLOBAL"], "GIT_ASKPASS": "fixture-ui"})
+    return replace(
+        call,
+        environment={
+            "GIT_CONFIG_GLOBAL": env["GIT_CONFIG_GLOBAL"],
+            "GIT_ASKPASS": "fixture-ui",
+            "GIT_ALLOW_PROTOCOL": "file",
+        },
+    )
 
 
 def test_git_checkout_uses_account_config_and_keeps_one_installation_across_case_edits(guest):
@@ -274,7 +284,7 @@ def test_git_checkout_uses_account_config_and_keeps_one_installation_across_case
         owner_kind="agent",
         owner_name="fixture",
         facet="user",
-        config={"plugins": ["https://github.com/Fixture/Plugin.git", "https://github.com/FIXTURE/plugin"]},
+        config={"plugins": [_GIT_URL, "https://github.com/FIXTURE/plugin"]},
     )
     integration.user_init(call)
     (owned,) = history[-1]
@@ -295,6 +305,13 @@ def test_git_checkout_uses_account_config_and_keeps_one_installation_across_case
     assert history == [(owned,), (owned,)] and not reports
     assert path.stat().st_ino == inode and (metadata / "import_manifest.json").read_bytes() == imports
     assert (metadata / "config.json").read_bytes() == saved and (account.home / "calls").read_text().count("\n") == 1
+    # A missing owned installation must acquire the declared transport again.
+    shutil.rmtree(path)
+    (metadata / "config.json").write_text('{"plugins":{}}')
+    (metadata / "import_manifest.json").write_text('{"imports":null}')
+    integration.user_init(replace(call, prior=prior(claims=history[-1])))
+    assert not reports and history[-1] == (owned,) and (path / "content").read_text() == "payload"
+    assert (account.home / "calls").read_text().count("\n") == 2
 
 
 @pytest.mark.parametrize("path", ["~/.gemini", "~/.gemini/config/plugins/source", "linked", "fifo"])
@@ -417,13 +434,16 @@ def test_invalid_replacement_preserves_package_claim_and_variables(guest, invali
         if invalid == "native":
             (replacement / "invalid-native").touch()
         else:
-            newline = b"\n" if invalid == "git-lfs-lf" else b"\r\n"
-            pointer = newline.join(
-                [b"version https://git-lfs.github.com/spec/v1", b"oid sha256:" + b"a" * 64, b"size 7", b""]
+            header = (
+                b"version http://git-media.io/v/2"
+                if invalid == "git-lfs-lf"
+                else b"version https://hawser.github.com/spec/v1"
             )
-            (replacement / "content").write_bytes(pointer)
+            newline = b"\n" if invalid == "git-lfs-lf" else b"\r\n"
+            pointer = newline.join([header, b"oid sha256:" + b"a" * 64, b"size 7", b""])
+            (replacement / "content").write_bytes("\u2003\n\t".encode() + pointer + b" ")
         if invalid == "git-lfs-lf":
-            setup(git_checkout_call(account, retry, replacement), "https://github.com/fixture/plugin")
+            setup(git_checkout_call(account, retry, replacement), _GIT_URL)
         else:
             setup(retry, "./other")
         assert reports
@@ -568,15 +588,17 @@ def test_acknowledged_mutation_reconciles_before_cancellation(guest, op, failure
                 return result
         return account.answer(command)
 
+    persist_error = OSError("checkpoint failure")
+
     def checkpoint(claims):
         assert event.is_set()
         cancellation.checkpoint()
         if failure == "checkpoint":
-            raise OSError("checkpoint failure")
+            raise persist_error
         call.checkpoint(claims)
 
     access.answer = answer
-    with cancellation.bind(event), pytest.raises(UserAbort):
+    with cancellation.bind(event), pytest.raises(OSError if failure == "checkpoint" else UserAbort) as raised:
         user_init(
             replace(
                 call,
@@ -595,10 +617,14 @@ def test_acknowledged_mutation_reconciles_before_cancellation(guest, op, failure
     operations = [line.split()[0] for line in (account.home / "calls").read_text().splitlines()]
     assert operations == (["install"] if op == "install" else ["install", op])
     assert package_dir.is_dir() == (op != "uninstall")
-    if failure:
-        assert not history
-        return
     options = json.loads(settings.read_bytes())["plugins"]
+    if failure:
+        if failure == "checkpoint":
+            assert raised.value is persist_error
+        assert not history and options["sample"]["enabled"] is False
+        setup(call, "./tools")
+        assert reports and not history and (account.home / "calls").read_text().count("\n") == 1
+        return
     if op == "uninstall":
         assert history[-1] == () and "sample" not in options
         assert json.loads((config / "import_manifest.json").read_bytes())["imports"] is None

@@ -41,7 +41,7 @@ def plugin_request(value: str) -> str:
         if repo:
             name = repo[2].lower().removesuffix(".git")
             if name not in ("", ".", "..") and not name.endswith(".git"):
-                return f"https://github.com/{repo[1].lower()}/{name}"
+                return value
         if value.startswith(("/", "./", "../", "~/")) and not value.startswith("//") and "://" not in value:
             _directory(value)
             return value
@@ -52,11 +52,16 @@ def plugin_request(value: str) -> str:
 
 
 def account_request(request: str, home: str) -> str:
-    """Give all spellings of one guest directory the same claim identity."""
+    """Anchor local acquisition paths at the actual account home."""
     if request.startswith(("/", "./", "../", "~/")):
         # The absolute spelling must still fit the persisted request field.
         return plugin_request(posixpath.normpath(posixpath.join(home, _directory(request))))
     return request
+
+
+def request_identity(source: str) -> str:
+    """Compare validated GitHub aliases independently of the account's Git transport spelling."""
+    return source.lower().removesuffix(".git") if source.startswith("https://") else source
 
 
 PluginRequest = Annotated[str, AfterValidator(plugin_request)]

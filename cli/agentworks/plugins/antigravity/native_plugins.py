@@ -21,7 +21,7 @@ from agentworks.execution.requests import Bytes, CaptureOutput, DiscardOutput, P
 from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.model import NativeClaim
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS
-from agentworks.plugins.antigravity.plugin_requests import PluginRequest, account_request, plugin_name
+from agentworks.plugins.antigravity.plugin_requests import PluginRequest, account_request, plugin_name, request_identity
 from agentworks.schema import AgwModel
 
 if TYPE_CHECKING:
@@ -178,8 +178,10 @@ class Guest:
         try:
             with guard:
                 yield self.observe(name)
-        finally:
+        except Unverified:
             cancellation.checkpoint()
+            raise
+        cancellation.checkpoint()
         if status != 0:
             raise Unverified(
                 f"Antigravity reported a native {op} failure for {name!r}. Inspect native state and retry."
@@ -223,7 +225,7 @@ class Plugins:
                 if origin.destination_id != self.generation:
                     obsolete.append(claim)
                     continue
-                source = account_request(origin.request, self.call.home)
+                source = request_identity(account_request(origin.request, self.call.home))
                 if claim.destination != self.root + "/" + name or name in names or source in by_request:
                     raise ValueError()
                 names.add(name)
@@ -246,18 +248,21 @@ class Plugins:
 
     def resolve(self, requests: Sequence[str], owners: dict[str, NativeClaim]) -> dict[str, Desired]:
         desired: dict[str, Desired] = {}
+        sources: dict[str, str] = {}
         try:
-            sources = dict.fromkeys(account_request(request, self.call.home) for request in requests)
+            for request in requests:
+                source = account_request(request, self.call.home)
+                sources.setdefault(request_identity(source), source)
         except ValueError:
             raise Unverified("A guest plugin path could not be resolved safely against this account's home.") from None
-        for slot, source in enumerate(sources):
-            old = owners.get(source)
+        for slot, (identity, source) in enumerate(sources.items()):
+            old = owners.get(identity)
             if old is not None and self.directory_exists(old.destination):
                 assert old.sha256 is not None
-                entry = Desired(source, old.identifier, old.sha256, None)
+                entry = Desired(identity, old.identifier, old.sha256, None)
             else:
                 snapshot = self.guest.capture(source, slot)
-                entry = Desired(source, snapshot.name, snapshot.digest, slot)
+                entry = Desired(identity, snapshot.name, snapshot.digest, slot)
             if entry.name in desired:
                 raise Unverified(f"Multiple Antigravity plugin requests resolve to {entry.name!r}; choose one source.")
             desired[entry.name] = entry
