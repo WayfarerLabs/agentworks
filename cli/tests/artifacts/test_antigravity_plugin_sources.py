@@ -194,9 +194,18 @@ def test_invalid_declarations_never_echo_source(entry):
     assert "private-value" not in str(exc.value)
 
 
-@pytest.mark.parametrize("source", ["~//other-account/tools", "https://github.com/owner/repo.git.git"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "./private-value/./../tools",
+        "/a/private-value/../tools",
+        "../a/../../tools",
+        "https://github.com/owner/repo.git.git",
+    ],
+)
 def test_ambiguous_sources_refused_at_facet_binding(source):
-    with pytest.raises(ConfigError):
+    with pytest.raises(ConfigError) as exc:
         AntigravityIntegration.for_setup(
             owner_kind="agent", owner_name="fixture", facet="user", config={"plugins": [source]}
         )
+    assert "private-value" not in str(exc.value)

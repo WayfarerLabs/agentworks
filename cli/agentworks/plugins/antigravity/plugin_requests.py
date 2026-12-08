@@ -19,13 +19,29 @@ def plugin_name(value: str) -> str:
     return value
 
 
+def _directory(value: str) -> str:
+    # A tilde anchors even a redundant separator at the guest home.
+    path = value[2:].lstrip("/") if value.startswith("~/") else value
+    named = False
+    for part in path.split("/"):
+        if part == "..":
+            if named:
+                # Collapsing a missing directory or link followed by ".." can
+                # change which native package owns the existing configuration.
+                raise ValueError("guest plugin paths accept '..' only before named components")
+        elif part not in ("", "."):
+            named = True
+    return path
+
+
 def plugin_request(value: str) -> str:
     """Validate operator declarations before persistence, without quoting their contents."""
     if value.isprintable() and value == value.strip() and len(value) <= 4096:
         repo = _GITHUB.fullmatch(value)
         if repo and not value.endswith(".git.git") and repo[2].removesuffix(".git") not in ("", ".", ".."):
             return value.removesuffix(".git")
-        if value.startswith(("/", "./", "../", "~/")) and not value.startswith(("//", "~//")) and "://" not in value:
+        if value.startswith(("/", "./", "../", "~/")) and not value.startswith("//") and "://" not in value:
+            _directory(value)
             return value
         selector = _CATALOG.fullmatch(value)
         if selector:
@@ -37,7 +53,7 @@ def account_request(request: str, home: str) -> str:
     """Give all spellings of one guest directory the same claim identity."""
     if request.startswith(("/", "./", "../", "~/")):
         # The absolute spelling must still fit the persisted request field.
-        return plugin_request(posixpath.normpath(posixpath.join(home, request.removeprefix("~/"))))
+        return plugin_request(posixpath.normpath(posixpath.join(home, _directory(request))))
     return request
 
 

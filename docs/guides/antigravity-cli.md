@@ -179,11 +179,12 @@ harness_integrations:
 ```
 
 Create `native-tools` in the actual guest user's home before setup. Local directories can use an
-absolute path or an explicit `./`, `../` or `~/` prefix. A native package needs
-`.antigravity-plugin/plugin.json` or `plugin.json`. The nested manifest takes precedence. A
-checkout's root `.git` entry stays outside the installed package. GitHub repositories use
-`https://github.com/<owner>/<repository>`, optionally ending in `.git`. Private repositories require
-working non-interactive Git access in the selected account. Keep credentials out of source strings.
+absolute path or an explicit `./`, `../` or `~/` prefix. Place any `..` components before the first
+directory name, as in `../../shared/tools`. A native package needs `.antigravity-plugin/plugin.json`
+or `plugin.json`. The nested manifest takes precedence. A checkout's root `.git` entry stays outside
+the installed package. GitHub repositories use `https://github.com/<owner>/<repository>`, optionally
+ending in `.git`. Private repositories require working non-interactive Git access in the selected
+account. Keep credentials out of source strings.
 
 Bare catalog names select `antigravity-plugins-official`. Qualify names with
 `@antigravity-plugins-official` or `@antigravity-plugins-partners` to select either built-in catalog

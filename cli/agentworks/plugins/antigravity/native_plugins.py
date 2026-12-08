@@ -229,7 +229,7 @@ class Plugins:
         try:
             sources = dict.fromkeys(account_request(request, self.call.home) for request in requests)
         except ValueError:
-            raise Unverified("A guest plugin path exceeds the request limit after home expansion.") from None
+            raise Unverified("A guest plugin path could not be resolved safely against this account's home.") from None
         for slot, source in enumerate(sources):
             old = owners.get(source)
             if old is not None and self.directory_exists(old.destination):

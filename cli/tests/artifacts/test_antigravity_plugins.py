@@ -369,13 +369,22 @@ def test_local_alias_changes_preserve_native_variables_and_canonical_ownership(g
     settings = account.home / ".gemini/config/config.json"
     saved = b'{"plugins":{"sample":{"variable":"private"}}}'
     settings.write_bytes(saved)
-    setup(replace(call, prior=prior(claims=history[-1])), "~/tools", str(source), "./tools/")
+    setup(replace(call, prior=prior(claims=history[-1])), "~/tools", "~///tools", str(source), "./tools/")
     assert not reports and len(history) == 1
     assert json.loads(history[0][0].source)["request"] == str(source)
     assert (account.home / "calls").read_text().count("\n") == 1 and settings.read_bytes() == saved
 
 
-@pytest.mark.parametrize("invalid", ["native", "preferences"])
+@pytest.mark.parametrize("parents", [1, 2])
+def test_leading_parent_directory_is_relative_to_the_guest_home(guest, parents):
+    account, call, history, reports = guest
+    source = package(account.home.parents[parents - 1] / "shared-tools")
+    setup(call, "../" * parents + "shared-tools")
+    assert not reports and json.loads(history[-1][0].source)["request"] == str(source)
+    assert Path(history[-1][0].destination, "content").read_bytes() == (source / "content").read_bytes()
+
+
+@pytest.mark.parametrize("invalid", ["native", "preferences", "missing-parent", "linked-parent"])
 def test_invalid_replacement_preserves_package_claim_and_variables(guest, invalid):
     account, call, history, reports = guest
     package(account.home / "tools")
@@ -390,7 +399,7 @@ def test_invalid_replacement_preserves_package_claim_and_variables(guest, invali
         (replacement / "invalid-native").touch()
         setup(retry, "./other")
         assert reports
-    else:
+    elif invalid == "preferences":
         source = account.root / "mapping.json"
         source.write_text("{}")
         dest = account.home / ".gemini/antigravity-cli/settings.json"
@@ -399,6 +408,21 @@ def test_invalid_replacement_preserves_package_claim_and_variables(guest, invali
         mapping = SettingsMapping(source=str(source), strategy="merge-preserve")
         with pytest.raises(ConfigError):
             user_init(retry, config=AntigravityUserConfig(plugins=["./other"], settings=mapping))
+    else:
+        candidate = "./intermediate/../other"
+        if invalid == "linked-parent":
+            different = account.root / "different"
+            package(different / "other", "external")
+            (different / "child").mkdir()
+            (account.home / "intermediate").symlink_to(different / "child", target_is_directory=True)
+            assert json.loads((account.home / candidate / "plugin.json").read_bytes())["name"] == "external"
+        else:
+            assert not (account.home / candidate).exists()
+        with pytest.raises(ConfigError):
+            integration = AntigravityIntegration.for_setup(
+                owner_kind="agent", owner_name="fixture", facet="user", config={"plugins": [candidate]}
+            )
+            integration.user_init(retry)
     assert history == [(old,)] and settings.read_bytes() == before and Path(old.destination).is_dir()
     assert len((account.home / "calls").read_text().splitlines()) == 1
 
