@@ -67,19 +67,19 @@ complete native or backend acceptance.
 
 ## Implementation and private validation evidence
 
-The implementation is published in draft PR #1029 at
-`db02ac205cbe2cd5b5ea7cd535a1a5dfc9c2433e`. Latest main was refreshed and incorporated at
-`d2343d3985cd65ec1705d7f7831952fa04fb60ac`. All three private lanes returned clean rechecks of
-that implementation. Earlier findings corrected source identity, replacement preflight,
-cancellation, traversal, close mutation guards and configuration preservation.
+The implementation is published in draft PR #1029 at `db02ac205cbe2cd5b5ea7cd535a1a5dfc9c2433e`.
+Latest main was refreshed and incorporated at `d2343d3985cd65ec1705d7f7831952fa04fb60ac`. All three
+private lanes returned clean rechecks of that implementation. Earlier findings corrected source
+identity, replacement preflight, cancellation, traversal, close mutation guards and configuration
+preservation.
 
 On that exact implementation, the coherent affected/adjacent test selection passed 500 tests. One
 existing supplementary-group case passed separately in a mapped fixture environment because the
 outer host's overflow group is not mapped. Full Ruff, formatting, mypy (1,281 files), file quality,
-rulesync, locked-SDD and CI's exact Typer isolation check exited zero. Website Node tests passed
-103 cases; deterministic double builds matched for both site bases. The initial Python website
-run failed 11 Chromium startup checks; an isolated mapped run passed all 160 cases. Full hosted
-Linux and Windows test matrices remain separate required evidence.
+rulesync, locked-SDD and CI's exact Typer isolation check exited zero. Website Node tests passed 103
+cases; deterministic double builds matched for both site bases. The initial Python website run
+failed 11 Chromium startup checks; an isolated mapped run passed all 160 cases. Full hosted Linux
+and Windows test matrices remain separate required evidence.
 
 The native acceptance lane installed the wheel built from that implementation, verified installed
 payloads and executed real user-facet dispatch, guest programs and SQLite checkpoints against
@@ -94,5 +94,5 @@ of fixture profiles, archives, mounts and process working directories.
 This lane used local namespace transport, not a managed backend or SSH. Official catalog archives,
 authenticated sources, native UI/runtime, distinct unprivileged account execution, live adoption,
 missing-package repair, generation rollover, checkpoint interruption and concurrent native changes
-remain unmeasured there. Git-specific withdrawal was not exercised after the 80-command limit;
-its disposable profile was removed. Unit or source review evidence does not close these gaps.
+remain unmeasured there. Git-specific withdrawal was not exercised after the 80-command limit; its
+disposable profile was removed. Unit or source review evidence does not close these gaps.
