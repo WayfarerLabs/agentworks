@@ -124,6 +124,28 @@ findings. The installed package's version alone cannot replace identity or conte
 bounded agy-specific ownership protocol must describe conservative handling of package changes and
 unverifiable existing installations before implementation starts.
 
+## Native directory creation and ownership
+
+The configured backend tester reproduced a valid local package ownership failure on both macOS and
+Windows controller routes to Lima, in admin and agent scopes. Native installation recreated `0755`
+source directories as `0750` under the managed `umask 027`. File bytes matched, but stage/raw native
+execute-bit hashes differed, so installation was not claimed and later withdrawal left it enabled.
+The report is pinned to the first Ready head `207193d87`; it supplies measured backend evidence, not
+authorization. The lead accepted it within the existing correction allowance.
+
+Two isolated native matrices then used 48 commands on `agy` 1.5.25 across 16 cases. ACL-free
+directories were created as `0755` under `022` and `0750` under `027`, independent of source mode.
+An inherited default ACL also produced `0750` under `022`; that control refutes a prediction based
+on umask alone. All 736 matched regular-file instances retained their full sampled modes, bytes and
+types. Exact production capture shapes and independent directory-creation controls were included.
+These observations do not infer the native copy implementation or promise future-version behavior.
+
+The design therefore separates initial package equivalence from recorded physical ownership.
+Normalize directory execute bits only when verifying an acknowledged fresh install, and preserve the
+full actual installed raw fingerprint for later checks. Keep unowned adoption and unknown receipt
+recovery conservative. Computing both hashes in the same existing walk avoids destination probes,
+account-policy changes and new persisted fields.
+
 ## Sources and evidence quality
 
 Round-one private checks confirmed two relevant source boundaries. GitHub owner/repository identity

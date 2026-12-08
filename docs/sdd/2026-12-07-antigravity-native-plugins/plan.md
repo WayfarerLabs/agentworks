@@ -5,9 +5,10 @@ Owner: effort lead `wf-agw-neon`. Base: `442c17a1537dd738a9e6a4ee0390f8436fbf21b
 The operator requested building native `agy` plugin management from latest main on 2026-12-07.
 Requirements are drafted in [frd.md](frd.md). The operator's authenticated build instruction is the
 implementation charter; the lead withdrew a separate coding-permission gate in Agention thread #519.
-Formal acceptance and governing-SDD designation are not claimed. The initial implementation, private
-validation and hosted CI are complete. Independent PR review identified three accepted corrections;
-round-one revalidation is underway. Backend validation and final disposition remain open.
+Formal acceptance and governing-SDD designation are not claimed. The initial implementation and
+round-one corrections have green hosted CI and completed source reviews. Configured backend testing
+identified a separate directory-permission ownership defect; round-two revalidation is underway.
+Final backend retesting and disposition remain open.
 
 ## Vehicle and ownership
 
@@ -144,6 +145,35 @@ SHA-256 was `59c3e3c41c31a85eeb7bb1cbaf6a82ceeb62a4b2caaa98d84dba887ce3f22cd9`. 
 independently verified. Local namespace transport, injected event timing and a controlled SQLite
 fault remain distinct from actual terminal interrupts, SSH and managed-backend evidence.
 
-This validation-record update leaves the CLI tree unchanged. Exact-head hosted CI remains required
-before re-handoff. Final PR-level re-review and configured backend validation remain open for the
-Ready request, followed by final disposition. No lock or final completion claim is made.
+The record-only commit `cc9c387d734444f81e8670e0c4581bdc1291a849` left that CLI tree unchanged. All
+ten jobs in CI run `47971456597` passed: each Linux Python version passed 17,152 tests with 273
+skipped; Windows passed 870 with 23 skipped. Independent PR re-review `6233623306` confirmed B1, I1
+and I2 fixed, with no new material checkpoint finding. Round one closed as a draft
+`review-requested` checkpoint, observed at 2026-12-08 02:53:38 UTC, because carried F1 still blocked
+merge intent. No lock or final completion claim was made.
+
+## Correction round two
+
+The configured integration tester published F1 at 02:07:54 UTC, after round one's fixed-batch
+freeze. Its real admin/agent tests on both controller routes found valid `0755` directories
+recreated as `0750` by native installation under managed `umask 027`; ownership verification failed
+and withdrawal left the enabled package. That mode path was unchanged by round one. The lead
+accepted F1 in critical reading `7503830601`; the checkpoint re-review reconfirmed it as carried
+rather than a new defect.
+
+Round two froze F1 alone after final input checks at 03:02 UTC. It answers the original 00:59:05 UTC
+Ready handoff, whose one-hour window had elapsed. An independent literal reading of the delivery
+rule confirmed that a new clock is not inferred for this carried report; feedback about the new
+checkpoint retains its own clock and later batch. The lead removed `review-requested` before source
+work. Refreshed main remained `d2343d3985cd65ec1705d7f7831952fa04fb60ac`.
+
+Permission research measured both ACL-bearing and ACL-free native creation. The lead's two-digest
+response received a bounded complexity review. It preserves exact staged guards, raw ownership and
+conservative unowned/unknown matching, with no public or persistent field or account-policy change.
+The original owner delivered `f350727bd72ae191689512372ec96bcde5e322a3`. Its coherent 13-module
+selection passed 456 tests, including 112 focused cases; full Ruff, formatting, mypy, Python 3.11
+guest checks and changed-guide checks exited zero.
+
+New independent private rechecks, exact-wheel native acceptance and hosted CI remain pending for
+this correction. The configured backend F1 retest follows a new Ready request after those checks.
+This is round two of the authorized maximum of three; final disposition remains open.

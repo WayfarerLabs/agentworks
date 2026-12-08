@@ -53,7 +53,23 @@ The installed-tree digest covers every relative name, entry type, executable per
 byte native uninstall can remove, including unlisted additional files. Compute it on the guest
 through a bounded standard-library helper under the selected access identity. Reuse existing capture
 limits where appropriate. Reaching a bound refuses the observation; do not hash a truncated prefix.
-Only metadata and the digest cross this observation boundary.
+Only bounded metadata and digests cross this observation boundary.
+
+The bounded walk computes two digests from one read of each file. Preserve the raw digest encoding
+byte for byte so existing claims remain valid. The package-equivalence digest substitutes zero for
+directory execute bits, including the root, while retaining every name, empty directory, type, file
+byte and regular-file execute bit. Both digests are ephemeral observation/capture data; only the
+actual installed raw digest enters the existing claim.
+
+| Evidence                      | Use                                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------- |
+| Exact staged raw digest       | Refuse a changed snapshot immediately before native install                  |
+| Package-equivalence digest    | Verify an acknowledged fresh install despite native directory creation modes |
+| Observed installed raw digest | Record ownership and guard immediate enable, repeats, drift and withdrawal   |
+
+Directory creation depends on destination umask and inherited ACL. Do not predict it from umask
+alone, hardcode a native mode, change account policy or omit directory permissions from recorded
+ownership. Raw fingerprints cover execute bits; they do not add read/write-bit or ACL ownership.
 
 ## Resolution before mutation
 
@@ -103,8 +119,11 @@ For each unambiguous request:
 
 - If inventory, filesystem and plugin-specific metadata confirm absence, invoke native install on
   the exact resolved snapshot. Observe the actual name, destination, package digest and state
-  afterward. Require staged-versus-installed whole-package equality for every source before claiming
-  installation. A surviving manifest without a member is a partial copy, not success.
+  afterward. An acknowledged integer native install status permits package-equivalence comparison
+  for that fresh physical install. Require matching inventory/import state and complete package
+  content, then checkpoint the observed installed raw digest. Native directory creation is the only
+  relaxed attribute; a surviving manifest without a member is a partial copy, not success. An
+  unacknowledged result retains exact raw comparison and explicit recovery when it cannot match.
 - If an installation matches its existing request and confirmed package digest, retain it. A changed
   declaration with the same native name uses guarded withdrawal followed by fresh installation, with
   separate checkpoints. This intentionally clears the previous plugin's configuration rather than
@@ -114,11 +133,17 @@ For each unambiguous request:
   demonstrates equivalence to the installed package and requested enabled state. Record adoption
   before reporting it. Unknown origin, different bytes or an unobservable result stays unowned and
   incomplete. Public-catalog requests need the same verified package comparison; a matching catalog
-  name or native format label is insufficient.
+  name or native format label is insufficient. This path retains raw equality, including directory
+  execute bits. Before the first claim, native directory creation and a preexisting manual
+  permission edit cannot be distinguished reliably, so differing directory permissions remain for
+  manual recovery rather than relaxed adoption.
 - Confirm and checkpoint installation even if native setup leaves the plugin disabled. Then request
   native enablement as a separate action when required, and verify its result. A native
   configuration or authentication requirement leaves the installation claim available for repair; it
-  never becomes an implicit login or secret-resolution flow.
+  never becomes an implicit login or secret-resolution flow. Pass the actual installed raw digest to
+  enablement, not the staged digest. Every existing-owned comparison remains raw, so a later
+  directory execute-bit change still blocks destructive cleanup even if package equivalence would
+  match.
 
 Read native shared metadata only to establish supported protocol and safe operation. Preserve
 unrelated registrations/configuration and treat native configuration requirements as separate from

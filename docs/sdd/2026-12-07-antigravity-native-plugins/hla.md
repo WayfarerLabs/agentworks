@@ -46,6 +46,14 @@ unsupported filesystem shapes. It must never read credentials or put native pack
 contents in stored setup state or diagnostics. Version numbers are not source proof. An external
 package update must not become permission to remove unknown content.
 
+Native directory creation can legitimately change directory execute bits under the destination's
+umask and inherited ACL. Keep the exact raw staged fingerprint as the pre-mutation guard. For an
+acknowledged fresh install only, compare a second package fingerprint that normalizes directory
+execute bits while retaining every path, type, file byte and file execute bit. Compute both in the
+same bounded walk, then record the actual installed raw fingerprint and use it for enablement and
+every later ownership check. Existing unowned adoption and unacknowledged recovery retain exact raw
+matching. No comparison digest is persisted and no account permission policy is changed.
+
 Keep the established source-list inheritance. Each confirmed plugin claim records the actual native
 name, exact personal installation destination, normalized non-secret source request, original
 placement generation and installed package digest. Store request and generation in a versioned
