@@ -75,7 +75,9 @@ def stamp(info: os.stat_result) -> tuple[int, ...]:
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def package_tree(source: Path, limits: dict[str, int], copy: Path | None = None) -> str:
+def package_tree(
+    source: Path, limits: dict[str, int], copy: Path | None = None, *, reject_lfs_pointers: bool = False
+) -> str:
     """Hash every entry and executable bit, optionally copying the exact observed bytes."""
     digest = hashlib.sha256()
     observed: dict[str, tuple[int, ...]] = {}
@@ -103,6 +105,10 @@ def package_tree(source: Path, limits: dict[str, int], copy: Path | None = None)
                     data = stream.read(info.st_size + 1)
                 if len(data) != info.st_size:
                     raise ValueError("plugin changed during capture")
+                if reject_lfs_pointers and data.startswith(
+                    (b"version https://git-lfs.github.com/spec/v1\n", b"version https://git-lfs.github.com/spec/v1\r\n")
+                ):
+                    raise ValueError("unresolved Git LFS pointer in captured plugin")
                 digest.update(hashlib.sha256(data).digest())
                 if copy:
                     target = copy / rel

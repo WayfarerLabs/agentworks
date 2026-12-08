@@ -38,8 +38,10 @@ def plugin_request(value: str) -> str:
     """Validate operator declarations before persistence, without quoting their contents."""
     if value.isprintable() and value == value.strip() and len(value) <= 4096:
         repo = _GITHUB.fullmatch(value)
-        if repo and not value.endswith(".git.git") and repo[2].removesuffix(".git") not in ("", ".", ".."):
-            return value.removesuffix(".git")
+        if repo:
+            name = repo[2].lower().removesuffix(".git")
+            if name not in ("", ".", "..") and not name.endswith(".git"):
+                return f"https://github.com/{repo[1].lower()}/{name}"
         if value.startswith(("/", "./", "../", "~/")) and not value.startswith("//") and "://" not in value:
             _directory(value)
             return value

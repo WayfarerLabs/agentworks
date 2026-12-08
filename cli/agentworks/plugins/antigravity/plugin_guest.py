@@ -155,7 +155,7 @@ def capture(source: str, slot: Path, home: Path, scratch: Path, limits: dict[str
     name, version = manifest(slot, limits["member_bytes"])
     if expected is not None and (name, version) != expected:
         raise ValueError("catalog manifest mismatch")
-    digest = package_tree(slot, remaining)
+    digest = package_tree(slot, remaining, reject_lfs_pointers=True)
     storage(scratch, limits)
     return {"name": name, "digest": digest}
 

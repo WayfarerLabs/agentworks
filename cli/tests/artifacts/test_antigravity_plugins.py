@@ -249,9 +249,7 @@ def test_legacy_empty_user_declaration_is_current_in_artifact_routing(db):
     assert inspect_owner_artifacts(db, fixture.registry, cleared, "antigravity").status == "stale"
 
 
-def test_git_checkout_uses_account_config_and_excludes_transport_metadata(guest):
-    account, call, history, reports = guest
-    repo = package(account.home / "repository")
+def git_checkout_call(account: LocalFixtureAccount, call: UserSetupInvocation, repo: Path) -> UserSetupInvocation:
     env = {**account.environment, "GIT_CONFIG_GLOBAL": str(account.home / "synthetic-gitconfig")}
     for args in (
         ["init", "--quiet"],
@@ -266,19 +264,37 @@ def test_git_checkout_uses_account_config_and_excludes_transport_metadata(guest)
         'exec /usr/bin/git "$@"\n'
     )
     git.chmod(0o755)
-    call = replace(call, environment={"GIT_CONFIG_GLOBAL": env["GIT_CONFIG_GLOBAL"], "GIT_ASKPASS": "fixture-ui"})
+    return replace(call, environment={"GIT_CONFIG_GLOBAL": env["GIT_CONFIG_GLOBAL"], "GIT_ASKPASS": "fixture-ui"})
+
+
+def test_git_checkout_uses_account_config_and_keeps_one_installation_across_case_edits(guest):
+    account, call, history, reports = guest
+    call = git_checkout_call(account, call, package(account.home / "repository"))
     integration = AntigravityIntegration.for_setup(
         owner_kind="agent",
         owner_name="fixture",
         facet="user",
-        config={"plugins": ["https://github.com/fixture/plugin.git"]},
+        config={"plugins": ["https://github.com/Fixture/Plugin.git", "https://github.com/FIXTURE/plugin"]},
     )
     integration.user_init(call)
-    integration.user_init(replace(call, prior=prior(claims=history[-1])))
-    assert len((account.home / "calls").read_text().splitlines()) == 1
-    assert not reports
-    path = Path(history[-1][0].destination)
+    (owned,) = history[-1]
+    path = Path(owned.destination)
+    inode = path.stat().st_ino
     assert (path / "content").read_text() == "payload" and not (path / ".git").exists()
+    metadata = path.parent.parent
+    imports = (metadata / "import_manifest.json").read_bytes()
+    saved = b'{"plugins":{"sample":{"variable":"keep"}}}'
+    (metadata / "config.json").write_bytes(saved)
+    # Claims written before GitHub identities were normalized can retain case.
+    origin = json.loads(owned.source)
+    assert origin["request"] == "https://github.com/fixture/plugin"
+    origin["request"] = "https://github.com/FIXTURE/PlugiN"
+    legacy = owned.model_copy(update={"source": json.dumps(origin)})
+    setup(replace(call, prior=prior(claims=(legacy,))), "https://github.com/fixture/PLUGIN.git")
+    integration.user_init(replace(call, prior=prior(claims=history[-1])))
+    assert history == [(owned,), (owned,)] and not reports
+    assert path.stat().st_ino == inode and (metadata / "import_manifest.json").read_bytes() == imports
+    assert (metadata / "config.json").read_bytes() == saved and (account.home / "calls").read_text().count("\n") == 1
 
 
 @pytest.mark.parametrize("path", ["~/.gemini", "~/.gemini/config/plugins/source", "linked", "fifo"])
@@ -384,7 +400,9 @@ def test_leading_parent_directory_is_relative_to_the_guest_home(guest, parents):
     assert Path(history[-1][0].destination, "content").read_bytes() == (source / "content").read_bytes()
 
 
-@pytest.mark.parametrize("invalid", ["native", "preferences", "missing-parent", "linked-parent"])
+@pytest.mark.parametrize(
+    "invalid", ["native", "git-lfs-lf", "lfs-crlf", "preferences", "missing-parent", "linked-parent"]
+)
 def test_invalid_replacement_preserves_package_claim_and_variables(guest, invalid):
     account, call, history, reports = guest
     package(account.home / "tools")
@@ -395,9 +413,19 @@ def test_invalid_replacement_preserves_package_claim_and_variables(guest, invali
     before = b'{"plugins":{"sample":{"variable":"keep"}}}'
     settings.write_bytes(before)
     retry = replace(call, prior=prior(claims=(old,)))
-    if invalid == "native":
-        (replacement / "invalid-native").touch()
-        setup(retry, "./other")
+    if invalid in ("native", "git-lfs-lf", "lfs-crlf"):
+        if invalid == "native":
+            (replacement / "invalid-native").touch()
+        else:
+            newline = b"\n" if invalid == "git-lfs-lf" else b"\r\n"
+            pointer = newline.join(
+                [b"version https://git-lfs.github.com/spec/v1", b"oid sha256:" + b"a" * 64, b"size 7", b""]
+            )
+            (replacement / "content").write_bytes(pointer)
+        if invalid == "git-lfs-lf":
+            setup(git_checkout_call(account, retry, replacement), "https://github.com/fixture/plugin")
+        else:
+            setup(retry, "./other")
         assert reports
     elif invalid == "preferences":
         source = account.root / "mapping.json"
@@ -423,7 +451,11 @@ def test_invalid_replacement_preserves_package_claim_and_variables(guest, invali
                 owner_kind="agent", owner_name="fixture", facet="user", config={"plugins": [candidate]}
             )
             integration.user_init(retry)
-    assert history == [(old,)] and settings.read_bytes() == before and Path(old.destination).is_dir()
+    assert (
+        history == [(old,)]
+        and settings.read_bytes() == before
+        and Path(old.destination, "content").read_bytes() == b"payload"
+    )
     assert len((account.home / "calls").read_text().splitlines()) == 1
 
 
@@ -488,6 +520,95 @@ def test_cancelled_plugin_setup_stops_independent_roles_and_cleans_confirmed_sta
     assert not (account.home / ".gemini/config/mcp_config.json").exists()
     assert not (account.home / ".gemini/antigravity-cli/settings.json").exists()
     assert (account.home / "calls").exists() == (phase == "install")
+
+
+@pytest.mark.parametrize(
+    ("op", "failure"),
+    [
+        ("install", None),
+        ("uninstall", None),
+        ("enable", None),
+        ("install", "observation"),
+        ("install", "checkpoint"),
+    ],
+)
+def test_acknowledged_mutation_reconciles_before_cancellation(guest, op, failure):
+    account, call, history, reports = guest
+    package(account.home / "tools")
+    package(account.home / "replacement")
+    package(account.home / "later", "later")
+    package_dir = account.home / ".gemini/config/plugins/sample"
+    config = package_dir.parent.parent
+    settings = config / "config.json"
+    if op != "install":
+        setup(call, "./tools")
+        call = replace(call, prior=prior(claims=history[-1]))
+        settings.write_text('{"plugins":{"sample":{"enabled":false}}}')
+    sources = ["./replacement" if op == "uninstall" else "./tools", "./later"]
+    mapping_source = account.root / "mapping.json"
+    mapping_source.write_text("{}")
+    mapping = SettingsMapping(source=str(mapping_source), strategy="replace")
+    env = {"NATIVE_TEST": "disabled"} if op == "install" else {}
+    event = Event()
+    after_receipt = []
+    access = account.access()
+
+    def answer(command):
+        req = command.request
+        if isinstance(req, PythonProgram) and isinstance(req.stdin, Bytes):
+            operation = json.loads(req.stdin.data).get("op")
+            if event.is_set():
+                after_receipt.append(operation)
+                if operation == "observe" and failure == "observation":
+                    return Result(Unknown(UnknownReason.CONNECTION))
+            if operation == op:
+                result = account.answer(command)
+                assert result is not None and result.stdout.strip() == b"AGW_PLUGIN=0"
+                event.set()
+                return result
+        return account.answer(command)
+
+    def checkpoint(claims):
+        assert event.is_set()
+        cancellation.checkpoint()
+        if failure == "checkpoint":
+            raise OSError("checkpoint failure")
+        call.checkpoint(claims)
+
+    access.answer = answer
+    with cancellation.bind(event), pytest.raises(UserAbort):
+        user_init(
+            replace(
+                call,
+                access=access,
+                files=access.files(),
+                checkpoint=checkpoint,
+                environment=env,
+                artifacts=received(server()),
+            ),
+            config=AntigravityUserConfig(plugins=sources, settings=mapping),
+        )
+    assert after_receipt == ["observe", "finish"] and not reports
+    assert not (config / "mcp_config.json").exists()
+    assert not (account.home / ".gemini/antigravity-cli/settings.json").exists()
+    assert not (package_dir.parent / "later").exists()
+    operations = [line.split()[0] for line in (account.home / "calls").read_text().splitlines()]
+    assert operations == (["install"] if op == "install" else ["install", op])
+    assert package_dir.is_dir() == (op != "uninstall")
+    if failure:
+        assert not history
+        return
+    options = json.loads(settings.read_bytes())["plugins"]
+    if op == "uninstall":
+        assert history[-1] == () and "sample" not in options
+        assert json.loads((config / "import_manifest.json").read_bytes())["imports"] is None
+    else:
+        assert len(history) == 1 and Path(history[-1][0].destination) == package_dir
+        assert options["sample"]["enabled"] == (op == "enable")
+    setup(replace(call, prior=prior(claims=history[-1])), sources[0])
+    operations = [line.split()[0] for line in (account.home / "calls").read_text().splitlines()]
+    assert operations == (["install", "uninstall", "install"] if op == "uninstall" else ["install", "enable"])
+    assert not reports and Path(history[-1][0].destination, "content").read_bytes() == b"payload"
 
 
 @pytest.mark.parametrize("op", ["install", "staging-changed", "uninstall", "enable"])

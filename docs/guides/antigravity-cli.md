@@ -184,7 +184,9 @@ directory name, as in `../../shared/tools`. A native package needs `.antigravity
 or `plugin.json`. The nested manifest takes precedence. A checkout's root `.git` entry stays outside
 the installed package. GitHub repositories use `https://github.com/<owner>/<repository>`, optionally
 ending in `.git`. Private repositories require working non-interactive Git access in the selected
-account. Keep credentials out of source strings.
+account. For repositories using Git LFS, configure the guest account to download file contents on
+clone. For a local checkout with unresolved pointers, run `git lfs pull` there before setup. Keep
+credentials out of source strings.
 
 Bare catalog names select `antigravity-plugins-official`. Qualify names with
 `@antigravity-plugins-official` or `@antigravity-plugins-partners` to select either built-in catalog
@@ -197,10 +199,11 @@ retry setup.
 
 Selection lists append and deduplicate across template layers. Omission and `[]` inherit.
 `plugins: null` clears inherited selections. Equivalent guest path spellings select the same
-installation. Setup retains intact owned packages without fetching moving sources again. It can
-adopt an enabled, matching native package after comparing the whole tree. A conflicting or edited
-package stays in place. Inspect it with `agy plugin list --json` as that account and reconcile its
-native state before retrying. A recreated account needs fresh ownership evidence.
+installation. GitHub owner and repository names are case-insensitive. Setup retains intact owned
+packages without fetching moving sources again. It can adopt an enabled, matching native package
+after comparing the whole tree. A conflicting or edited package stays in place. Inspect it with
+`agy plugin list --json` as that account and reconcile its native state before retrying. A recreated
+account needs fresh ownership evidence.
 
 Removing a selection, withdrawing the integration, or changing sources for the same native name can
 uninstall the owned package. Native uninstall removes that plugin's import registration and its

@@ -39,12 +39,13 @@ def zip_bytes(*entries: tuple[str, int, bytes]) -> bytes:
 
 
 @pytest.mark.parametrize("catalog", ["antigravity-plugins-official", "antigravity-plugins-partners"])
-@pytest.mark.parametrize("failure", ["", "checksum", "manifest", "ambiguous", "source"])
+@pytest.mark.parametrize("failure", ["", "checksum", "manifest", "ambiguous", "source", "lfs"])
 def test_capture_selects_verified_archive_and_compares_native_manifest(tmp_path, monkeypatch, catalog, failure):
+    payload = b"version https://git-lfs.github.com/spec/v1\n" if failure == "lfs" else b"example"
     raw = zip_bytes(
         ("plugin.json", stat.S_IFREG | 0o644, b'{"name":"other","version":"1"}'),
         (".antigravity-plugin/plugin.json", stat.S_IFREG | 0o644, b'{"name":"sample","version":"1"}'),
-        ("bin/tool", stat.S_IFREG | 0o755, b"example"),
+        ("bin/tool", stat.S_IFREG | 0o755, payload),
     )
     archive_url = "https://www.gstatic.com/antigravity/fixtures/sample.zip"
     source = {"type": "archive", "url": archive_url, "sha256": hashlib.sha256(raw).hexdigest()}
@@ -149,6 +150,15 @@ def test_local_source_preflight_reads_only_the_native_manifest(tmp_path, monkeyp
     assert list(scratch.iterdir()) == []
 
 
+def test_installed_tree_observation_fingerprints_unresolved_pointers(tmp_path):
+    resource = tmp_path / "resource"
+    resource.write_bytes(b"version https://git-lfs.github.com/spec/v1\n")
+    limits = asdict(CaptureLimits())
+    digest = package_tree(tmp_path, limits)
+    resource.write_bytes(resource.read_bytes() + b"oid sha256:" + b"a" * 64 + b"\nsize 16\n")
+    assert package_tree(tmp_path, limits) != digest
+
+
 @pytest.mark.skipif(os.geteuid() == 0 if hasattr(os, "geteuid") else True, reason="requires ordinary Linux permissions")
 def test_guest_tree_walk_accepts_search_only_ancestors_and_refuses_unreadable_package(tmp_path):
     ancestor = tmp_path / "search-only"
@@ -201,6 +211,7 @@ def test_invalid_declarations_never_echo_source(entry):
         "/a/private-value/../tools",
         "../a/../../tools",
         "https://github.com/owner/repo.git.git",
+        "https://github.com/Owner/Repo.Git.gIT",
     ],
 )
 def test_ambiguous_sources_refused_at_facet_binding(source):
