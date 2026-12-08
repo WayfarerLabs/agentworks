@@ -16,6 +16,9 @@ Repository requests use the documented credential-free HTTPS GitHub repository f
 information, ports, query strings, fragments, unsupported schemes and ambiguous repository paths in
 configuration validation before core can persist the declaration. Errors do not echo rejected
 values. Private repository authentication stays with the actual account's normal Git environment.
+Canonicalize GitHub owner and repository case and the optional transport suffix before comparing
+requests, including requests loaded from older claims. Equivalent spellings must not authorize
+withdrawal or clear configured variables. Guest filesystem paths retain their case semantics.
 Preserve the old empty configuration serialization while retaining explicit null-clearing semantics;
 test actual pre-feature setup records through artifact routing, not only model construction.
 
@@ -61,7 +64,10 @@ Only metadata and the digest cross this observation boundary.
    guest package snapshot; a GitHub request uses one non-interactive checkout as the actual account.
    Resolve the selected native manifest and install from the same snapshot. Do not resolve a
    manifest from a path later reread for install. Exclude repository transport metadata from the
-   native package. No credential copying is needed.
+   native package. Reject unresolved Git LFS pointers in the captured content before native
+   validation or replacement; an incomplete checkout cannot become a successful snapshot. Apply that
+   completeness check to local and catalog captures too, while retaining ordinary whole-tree
+   observations of installed bytes. No credential copying is needed.
 5. Reject source/destination overlap. Resolve all requested identities and detect duplicate native
    names before writing either identity. A failed new request must not cause uncertain previous
    associations to retire.
@@ -130,6 +136,12 @@ confirmed. A provably complete captured package can be recorded even when the na
 returned an error, while the native failure still reports incomplete. Do not bless unexpected or
 partial bytes as the new baseline. Retain prior evidence and report incomplete when observation
 fails. Checkpoint exceptions propagate immediately and stop further writes.
+
+Once the guest acknowledges an integer native exit status, protect only bounded post-observation and
+the confirmed ownership checkpoint from cooperative cancellation. Check cancellation immediately
+after that receipt scope, including when observation or persistence fails. Do not admit another
+native mutation or later preferences/MCP work. Unacknowledged results retain ordinary cancellation
+behavior. This receipt scope does not make the native command and checkpoint atomic.
 
 ## Withdrawal and composition
 

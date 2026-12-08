@@ -5,8 +5,9 @@ Owner: effort lead `wf-agw-neon`. Base: `442c17a1537dd738a9e6a4ee0390f8436fbf21b
 The operator requested building native `agy` plugin management from latest main on 2026-12-07.
 Requirements are drafted in [frd.md](frd.md). The operator's authenticated build instruction is the
 implementation charter; the lead withdrew a separate coding-permission gate in Agention thread #519.
-Formal acceptance and governing-SDD designation are not claimed. Implementation and private
-validation are complete; hosted CI, independent PR validation and final disposition remain open.
+Formal acceptance and governing-SDD designation are not claimed. The initial implementation, private
+validation and hosted CI are complete. Independent PR review identified three accepted corrections;
+round-one revalidation is underway. Backend validation and final disposition remain open.
 
 ## Vehicle and ownership
 
@@ -52,11 +53,11 @@ integration behavior remains covered.
 
 ## Validation and handoff
 
-- [ ] Run affected local behavior tests and required repository gates on a coherent exact head.
+- [x] Run affected local behavior tests and required repository gates on a coherent exact head.
 - [x] Complete independent private project, complexity and generic correctness/security reviews.
 - [x] Exercise actual generated setup against isolated native plugin fixtures and independently
       verify cleanup, keeping source/unit evidence distinct from native and backend observations.
-- [ ] Publish the complete feature head and pass full hosted CI before Ready.
+- [x] Publish the complete feature head and pass full hosted CI before Ready.
 - [ ] Complete a separate PR-level review and the configured independent backend validation handoff.
 - [ ] Critically read published findings and complete authorized feedback/fix rounds as needed.
 - [ ] Record final disposition and exact evidence, coverage gaps and remaining operator actions.
@@ -96,3 +97,30 @@ authenticated sources, native UI/runtime, distinct unprivileged account executio
 missing-package repair, generation rollover, checkpoint interruption and concurrent native changes
 remain unmeasured there. Git-specific withdrawal was not exercised after the 80-command limit; its
 disposable profile was removed. Unit or source review evidence does not close these gaps.
+
+## First handoff and correction round one
+
+The first Ready handoff was `207193d875642b61bc30d1544b9599da8b750ad2` at 2026-12-08 00:59:05 UTC.
+Full hosted CI run `47957003852` passed all ten jobs on that head. Each Linux Python 3.12, 3.13 and
+3.14 suite passed 17,139 tests with 273 skipped; Windows passed 870 with 23 skipped. The configured
+independent backend tester was requested through Ready, following the operator's handoff
+instruction.
+
+The separate PR-level source review found three material defects: case-only GitHub URL edits could
+clear saved variables, cancellation could discard an acknowledged install before its ownership
+checkpoint, and capture could accept unresolved Git LFS pointers. The lead independently reproduced
+the witnesses, accepted all three within the existing design and published the critical reading in
+PR review `6232444976`. Copilot reported quota exhaustion and supplied no source review.
+
+After the required one-hour window, the fixed batch remained those three items, with no additional
+published findings or inline threads. The lead verified draft state before edits. The original
+implementation owner delivered `c097320add92b95f0a1ef67740c1064c48f1d7f1`, preserving equivalent
+GitHub identities, reconciling acknowledged mutations before cancellation and refusing unresolved
+pointers before replacement. The owner's coherent 13-module selection passed 442 tests; full Ruff,
+formatting, mypy and changed-guide checks exited zero. This is correction round one of the
+operator-authorized maximum of three, not a new requirements amendment.
+
+That correction candidate still needs the independent private rechecks, affected native acceptance
+and exact-head gates before another Ready handoff. The earlier green head and native report do not
+clear these new source changes. Final PR re-review, configured backend evidence and disposition
+remain separate work.

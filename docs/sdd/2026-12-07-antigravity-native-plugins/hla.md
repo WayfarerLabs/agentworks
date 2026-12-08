@@ -36,6 +36,10 @@ affected request incomplete and retain prior ownership. Checkpoint failure stops
 native command and persistence are separate operations; the adapter does not promise transactional
 rollback of an external executable.
 
+Cancellation after an acknowledged native effect must not discard confirmed ownership. Finish its
+bounded verification and checkpoint under the existing receipt shield, then propagate cancellation
+before admitting another native mutation or independent setup write.
+
 The existing `NativeClaim` source and SHA-256 fields can represent an installation request plus
 confirmed package content. A content observation must be bounded, deterministic and fail closed for
 unsupported filesystem shapes. It must never read credentials or put native package/configuration
