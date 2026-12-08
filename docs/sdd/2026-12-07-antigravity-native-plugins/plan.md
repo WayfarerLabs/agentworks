@@ -130,7 +130,20 @@ candidate's native report remains historical evidence rather than final clearanc
 The original owner refined the same batch at `7857a12c4459dc75484d4e0561aaaf59b3f2a76b`, separating
 acquisition spelling from identity, retaining fatal checkpoint failures and recognizing the
 decoder-supported pointer forms. The coherent 13-module selection passed 444 tests; full Ruff,
-formatting, mypy and guide checks exited zero. New private rechecks, refined native acceptance and
-exact-head gates remain required before another Ready handoff. Final PR re-review, configured
-backend evidence and disposition remain separate work. These private refinements do not consume a
-second published correction round.
+formatting, mypy and guide checks exited zero. These private refinements do not consume a second
+published correction round.
+
+All three private lanes returned no material findings at `23043685eaec82a8d5e4e8303aead7b4102728ee`.
+The generic lane's optional pointer-format wording note is clarified in the research record. The
+installed wheel from that exact head passed the refined native acceptance in 43 further commands,
+for 86 in round one. The test proved the mixed-case Git route, equivalent-source stability, legacy
+pointer refusal, real acknowledged cancellation and a scoped SQLite trigger failure whose original
+error survived pending cancellation. A retry confirmed native absence before clearing the retained
+claim. All 14 feature payloads matched the Git blobs, wheel and installed resources. The wheel
+SHA-256 was `59c3e3c41c31a85eeb7bb1cbaf6a82ceeb62a4b2caaa98d84dba887ce3f22cd9`. Cleanup was
+independently verified. Local namespace transport, injected event timing and a controlled SQLite
+fault remain distinct from actual terminal interrupts, SSH and managed-backend evidence.
+
+This validation-record update leaves the CLI tree unchanged. Exact-head hosted CI remains required
+before re-handoff. Final PR-level re-review and configured backend validation remain open for the
+Ready request, followed by final disposition. No lock or final completion claim is made.

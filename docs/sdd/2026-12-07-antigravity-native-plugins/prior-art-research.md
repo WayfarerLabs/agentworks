@@ -134,12 +134,15 @@ this needs no new persistent state.
 [GitHub repository identity](https://docs.github.com/en/rest/repos/repos#get-a-repository),
 [Git URL configuration](https://git-scm.com/docs/git-config).
 
-The Git LFS decoder recognizes current and historical version headers, trims outer Unicode
-whitespace and applies a 1,024-byte file cutoff. A modern-header-only check misses supported
-unresolved pointers. The adapter checks those header forms during its existing staged digest pass;
-ordinary installed-tree observation continues to hash actual bytes for guarded cleanup. This is a
-bounded completeness refusal, not a new Git LFS downloader.
-[Git LFS pointer decoder](https://github.com/git-lfs/git-lfs/blob/main/lfs/pointer.go).
+The documented Git LFS pointer format requires files below 1,024 bytes. Its on-disk decoder enforces
+that limit and recognizes current and historical version headers with outer Unicode whitespace. The
+checkout stream decoder also tolerates some padded input outside the documented format. The
+adapter's completeness check follows the supported pointer format during its existing staged digest
+pass; ordinary installed-tree observation continues to hash actual bytes for guarded cleanup. This
+is a bounded completeness refusal, not a new Git LFS downloader.
+[Pointer format](https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md#the-pointer),
+[pointer decoder](https://github.com/git-lfs/git-lfs/blob/main/lfs/pointer.go),
+[checkout stream decoder](https://github.com/git-lfs/git-lfs/blob/main/commands/command_smudge.go).
 
 | Source                             | Role                                           | Limits                                                                                    |
 | ---------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
