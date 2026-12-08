@@ -13,7 +13,7 @@ import os
 import re
 import stat
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -91,11 +91,17 @@ def _lfs_pointer_header(data: bytes) -> bool:
     return False
 
 
+class TreeDigests(NamedTuple):
+    raw: str
+    package: str
+
+
 def package_tree(
     source: Path, limits: dict[str, int], copy: Path | None = None, *, reject_lfs_pointers: bool = False
-) -> str:
-    """Hash every entry and executable bit, optionally copying the exact observed bytes."""
+) -> TreeDigests:
+    """Hash the raw tree and its payload as installed with native-created directories."""
     digest = hashlib.sha256()
+    package = hashlib.sha256()
     observed: dict[str, tuple[int, ...]] = {}
     total = 0
 
@@ -112,7 +118,9 @@ def package_tree(
             observed[rel] = stamp(info)
             if len(observed) - 1 > limits["members"] or depth > limits["depth"]:
                 raise ValueError("plugin tree exceeds its bounds")
-            digest.update(json.dumps([rel, folder, info.st_mode & 0o111], separators=(",", ":")).encode() + b"\0")
+            execute = info.st_mode & 0o111
+            for hasher, bits in ((digest, execute), (package, 0 if folder else execute)):
+                hasher.update(json.dumps([rel, folder, bits], separators=(",", ":")).encode() + b"\0")
             if not folder:
                 total += info.st_size
                 if info.st_size > limits["member_bytes"] or total > min(limits["total_bytes"], limits["storage_bytes"]):
@@ -123,7 +131,9 @@ def package_tree(
                     raise ValueError("plugin changed during capture")
                 if reject_lfs_pointers and _lfs_pointer_header(data):
                     raise ValueError("unresolved Git LFS pointer in captured plugin")
-                digest.update(hashlib.sha256(data).digest())
+                content = hashlib.sha256(data).digest()
+                digest.update(content)
+                package.update(content)
                 if copy:
                     target = copy / rel
                     with target.open("xb") as target_file:
@@ -160,7 +170,7 @@ def package_tree(
     for verify in (False, True):
         with opened(source, directory=True) as fd:
             walk(fd, "", 0, verify)
-    return digest.hexdigest()
+    return TreeDigests(digest.hexdigest(), package.hexdigest())
 
 
 def manifest(package: Path, limit: int) -> tuple[str, object]:

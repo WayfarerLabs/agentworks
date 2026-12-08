@@ -201,10 +201,14 @@ Selection lists append and deduplicate across template layers. Omission and `[]`
 `plugins: null` clears inherited selections. Equivalent guest path spellings select the same
 installation. GitHub owner and repository names are case-insensitive. For equivalent repository
 URLs, setup passes the first declared spelling to Git so the account’s URL-specific settings apply.
-Setup retains intact owned packages without fetching moving sources again. It can adopt an enabled,
-matching native package after comparing the whole tree. A conflicting or edited package stays in
-place. Inspect it with `agy plugin list --json` as that account and reconcile its native state
-before retrying. A recreated account needs fresh ownership evidence.
+Antigravity creates package directories under the guest account’s umask and inherited access rules.
+After Antigravity acknowledges an install, setup verifies the complete tree, including each file's
+contents and executable bits, then records the installed directory and file executable bits for
+future checks. Setup retains intact owned packages without fetching moving sources again. Recovering
+from a lost install reply or adopting an existing enabled package also requires its directory
+executable bits to match the captured package. A conflicting or edited package stays in place.
+Inspect it with `agy plugin list --json` as that account and reconcile its native state before
+retrying. A recreated account needs fresh ownership evidence.
 
 Removing a selection, withdrawing the integration, or changing sources for the same native name can
 uninstall the owned package. Native uninstall removes that plugin's import registration and its

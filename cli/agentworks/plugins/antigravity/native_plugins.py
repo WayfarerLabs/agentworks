@@ -44,20 +44,30 @@ class Origin(AgwModel):
 class Snapshot(AgwModel):
     name: _Name
     digest: _Hash
+    package_digest: _Hash
 
 
 class Observation(AgwModel):
     enabled: bool | None
     digest: _Hash | None
+    package_digest: _Hash | None
     imported: bool
     configured: bool
 
     @property
     def absent(self) -> bool:
-        return self.digest is None and self.enabled is None and not self.imported and not self.configured
+        return (
+            self.digest is None
+            and self.package_digest is None
+            and self.enabled is None
+            and not self.imported
+            and not self.configured
+        )
 
-    def matches(self, digest: str | None) -> bool:
-        return digest is not None and self.digest == digest and self.enabled is not None and self.imported
+    def matches(self, digest: str | None, *, package_digest: str | None = None) -> bool:
+        if self.digest is None or self.enabled is None or not self.imported:
+            return False
+        return self.digest == digest if package_digest is None else self.package_digest == package_digest
 
 
 class Unverified(Exception):
@@ -160,7 +170,7 @@ class Guest:
             raise Unverified(f"Could not capture and validate Antigravity plugin request {slot + 1}. {check}") from None
 
     @contextmanager
-    def mutate(self, op: str, name: str, digest: str, slot: int | None = None) -> Iterator[Observation]:
+    def mutate(self, op: str, name: str, digest: str, slot: int | None = None) -> Iterator[tuple[Observation, bool]]:
         try:
             status = self.run(op, name=name, digest=digest, slot=slot)
         except Unverified:
@@ -177,7 +187,7 @@ class Guest:
         # Only the postcondition read and ownership checkpoint belong inside.
         try:
             with guard:
-                yield self.observe(name)
+                yield self.observe(name), status is not None
         except Unverified:
             cancellation.checkpoint()
             raise
@@ -194,6 +204,7 @@ class Desired:
     name: str
     digest: str
     slot: int | None
+    package_digest: str | None = None
 
 
 class Plugins:
@@ -262,7 +273,7 @@ class Plugins:
                 entry = Desired(identity, old.identifier, old.sha256, None)
             else:
                 snapshot = self.guest.capture(source, slot)
-                entry = Desired(identity, snapshot.name, snapshot.digest, slot)
+                entry = Desired(identity, snapshot.name, snapshot.digest, slot, snapshot.package_digest)
             if entry.name in desired:
                 raise Unverified(f"Multiple Antigravity plugin requests resolve to {entry.name!r}; choose one source.")
             desired[entry.name] = entry
@@ -270,7 +281,7 @@ class Plugins:
 
     def withdraw(self, claim: NativeClaim, observed: Observation) -> None:
         name = claim.identifier
-        effect: AbstractContextManager[Observation] = nullcontext(observed)
+        effect: AbstractContextManager[tuple[Observation, bool]] = nullcontext((observed, False))
         if not observed.absent:
             if not observed.matches(claim.sha256):
                 raise Unverified(
@@ -278,7 +289,7 @@ class Plugins:
                 )
             assert claim.sha256 is not None
             effect = self.guest.mutate("uninstall", name, claim.sha256)
-        with effect as removed:
+        with effect as (removed, _):
             if not removed.absent:
                 raise Unverified(
                     f"Antigravity cleanup of {name!r} is incomplete. Inspect its package, import and plugin settings."
@@ -293,7 +304,7 @@ class Plugins:
             owner = None
             observed = self.guest.observe(name)
         adoption = False
-        effect: AbstractContextManager[Observation] = nullcontext(observed)
+        effect: AbstractContextManager[tuple[Observation, bool]] = nullcontext((observed, False))
         if observed.absent and entry.slot is not None:
             effect = self.guest.mutate("install", name, entry.digest, entry.slot)
         elif owner is None:
@@ -302,16 +313,21 @@ class Plugins:
             raise Unverified(
                 f"Owned Antigravity plugin {name!r} changed. Inspect the installed package before retrying."
             )
-        with effect as installed:
-            if not installed.matches(entry.digest) or (adoption and not installed.enabled):
+        with effect as (installed, acknowledged):
+            # Only a confirmed install can explain native-created directory permissions.
+            package_digest = entry.package_digest if acknowledged else None
+            if not installed.matches(entry.digest, package_digest=package_digest) or (
+                adoption and not installed.enabled
+            ):
                 raise Unverified(
                     f"Plugin {name!r} does not match the requested package and registration. Inspect it and retry."
                 )
+            assert installed.digest is not None
             claim = NativeClaim(
                 role="plugin",
                 identifier=name,
                 destination=self.root + "/" + name,
-                sha256=entry.digest,
+                sha256=installed.digest,
                 source=Origin(version=1, request=entry.request, destination_id=self.generation).model_dump_json(),
             )
             if claim != owner:
@@ -321,8 +337,8 @@ class Plugins:
                 self.call.redactor.sanitize(f"Adopted matching Antigravity plugin {name!r} in the selected account.")
             )
         if not installed.enabled:
-            with self.guest.mutate("enable", name, entry.digest) as enabled:
-                if not (enabled.enabled and enabled.matches(entry.digest)):
+            with self.guest.mutate("enable", name, installed.digest) as (enabled, _):
+                if not (enabled.enabled and enabled.matches(installed.digest)):
                     raise Unverified(
                         f"Complete native configuration for {name!r} in Antigravity's /plugin UI, then retry."
                     )

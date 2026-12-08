@@ -64,7 +64,8 @@ def test_capture_selects_verified_archive_and_compares_native_manifest(tmp_path,
             plugin_guest.capture("sample@" + catalog, slot, tmp_path, tmp_path, limits)
     else:
         result = plugin_guest.capture("sample@" + catalog, slot, tmp_path, tmp_path, limits)
-        assert result == {"name": "sample", "digest": package_tree(slot, limits)}
+        digests = package_tree(slot, limits)
+        assert result == {"name": "sample", "digest": digests.raw, "package_digest": digests.package}
         assert (slot / "bin/tool").read_bytes() == b"example"
         assert (slot / "bin/tool").stat().st_mode & 0o111 == 0o111
 
@@ -148,6 +149,38 @@ def test_local_source_preflight_reads_only_the_native_manifest(tmp_path, monkeyp
     with pytest.raises(ValueError):
         plugin_guest.capture(str(source), scratch / "0", tmp_path, scratch, asdict(CaptureLimits()))
     assert list(scratch.iterdir()) == []
+
+
+@pytest.mark.parametrize("change", ["directory-mode", "file-mode", "empty-directory", "name", "type", "content"])
+def test_package_equivalence_and_legacy_claim_digest(tmp_path, change):
+    tmp_path.chmod(0o751)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    empty.chmod(0o710)
+    task = tmp_path / "task"
+    task.write_bytes(b"demo\0\n")
+    task.chmod(0o651)
+    limits = asdict(CaptureLimits())
+    before = package_tree(tmp_path, limits)
+    # Raw digest recorded with the shipping claim encoding at cc9c387d7.
+    assert before.raw == "631dc55704a196bc72638a3865e4ac5f046ba215b27a38d9491259717eb89009"
+    if change == "directory-mode":
+        tmp_path.chmod(0o750)
+        empty.chmod(0o700)
+    elif change == "file-mode":
+        task.chmod(0o641)
+    elif change == "empty-directory":
+        empty.rmdir()
+    elif change == "name":
+        empty.rename(tmp_path / "renamed")
+    elif change == "type":
+        empty.rmdir()
+        empty.touch()
+    else:
+        task.write_bytes(b"changed")
+    after = package_tree(tmp_path, limits)
+    assert before.raw != after.raw
+    assert (before.package == after.package) == (change == "directory-mode")
 
 
 def test_installed_tree_observation_fingerprints_unresolved_pointers(tmp_path):

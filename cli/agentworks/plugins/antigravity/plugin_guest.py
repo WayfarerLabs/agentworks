@@ -155,9 +155,9 @@ def capture(source: str, slot: Path, home: Path, scratch: Path, limits: dict[str
     name, version = manifest(slot, limits["member_bytes"])
     if expected is not None and (name, version) != expected:
         raise ValueError("catalog manifest mismatch")
-    digest = package_tree(slot, remaining, reject_lfs_pointers=True)
+    digest, package_digest = package_tree(slot, remaining, reject_lfs_pointers=True)
     storage(scratch, limits)
-    return {"name": name, "digest": digest}
+    return {"name": name, "digest": digest, "package_digest": package_digest}
 
 
 def metadata(config: Path, name: str, limit: int) -> tuple[bool, bool]:
@@ -216,12 +216,18 @@ def observe(name: str, config: Path, scratch: Path, limits: dict[str, int]) -> d
         with opened(path, directory=True):
             pass
     except FileNotFoundError:
-        digest = None
+        digest = package_digest = None
     else:
-        digest = package_tree(path, limits)
+        digest, package_digest = package_tree(path, limits)
         if manifest(path, limits["member_bytes"])[0] != name:
             raise ValueError("installed manifest mismatch")
-    return {"enabled": enabled, "digest": digest, "imported": imports, "configured": settings}
+    return {
+        "enabled": enabled,
+        "digest": digest,
+        "package_digest": package_digest,
+        "imported": imports,
+        "configured": settings,
+    }
 
 
 def mutate(request: dict[str, Any], config: Path, scratch: Path, limits: dict[str, int]) -> int | None:
@@ -231,12 +237,18 @@ def mutate(request: dict[str, Any], config: Path, scratch: Path, limits: dict[st
     try:
         if op == "install":
             slot = scratch / str(request["slot"])
-            if manifest(slot, limits["member_bytes"])[0] != name or package_tree(slot, limits) != expected:
+            if manifest(slot, limits["member_bytes"])[0] != name or package_tree(slot, limits).raw != expected:
                 return None
             operand = str(slot)
         current = observe(name, config, scratch, limits)
         if op == "install":
-            if current != {"enabled": None, "digest": None, "imported": False, "configured": False}:
+            if current != {
+                "enabled": None,
+                "digest": None,
+                "package_digest": None,
+                "imported": False,
+                "configured": False,
+            }:
                 return None
         elif current["digest"] != expected or not current["imported"] or current["enabled"] is None:
             return None

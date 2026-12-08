@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from threading import Event
 from typing import TYPE_CHECKING
@@ -22,8 +23,10 @@ from agentworks.execution.requests import Bytes, Command, PythonProgram
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState
 from agentworks.harness_setup.state import write_native_setup
+from agentworks.package_sources import CaptureLimits
 from agentworks.plugins.antigravity.harness_integration import AntigravityIntegration
 from agentworks.plugins.antigravity.native_plugins import Guest
+from agentworks.plugins.antigravity.plugin_tree import package_tree
 from agentworks.plugins.antigravity.setup import AntigravityUserConfig, user_init
 from agentworks.schema import CapabilityConfig
 from tests.artifacts._fixtures import received
@@ -68,11 +71,18 @@ if op == 'install':
     name = manifest(source)['name']
     dest = plugins / name
     plugins.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source, dest)
+    for directory, _, files in os.walk(source):
+        target = dest / Path(directory).relative_to(source)
+        target.mkdir(mode=0o755)
+        for filename in files:
+            shutil.copy2(Path(directory) / filename, target / filename)
+    if behavior == 'file-mode':
+        resource = dest / 'content'
+        resource.chmod(resource.stat().st_mode ^ 0o010)
     if behavior == 'partial':
         (dest / 'content').unlink()
     rows.append({'name': name, 'source': 'antigravity'})
-    if behavior == 'disabled':
+    if behavior in ('disabled', 'enableable'):
         options[name] = {'enabled': False}
 elif op == 'enable':
     if behavior == 'disabled':
@@ -95,6 +105,11 @@ def guest(tmp_path, db):
     if sys.platform != "linux":
         pytest.skip("Linux guest programs")
     account = LocalFixtureAccount(tmp_path / "account")
+    # Exercise native directory creation under the managed account umask.
+    with (account.home / ".profile").open("a") as profile:
+        profile.write("umask 027\n")
+    if "system.posix_acl_default" in os.listxattr(account.home):
+        os.removexattr(account.home, "system.posix_acl_default")
     agy = account.home / ".local/bin/agy"
     agy.parent.mkdir(parents=True)
     agy.write_text(_AGY)
@@ -111,6 +126,7 @@ def package(location: Path, name: str = "sample", *, nested: bool = False) -> Pa
     (location / "plugin.json").write_text(json.dumps({"name": "other" if nested else name, "version": "1"}))
     if nested:
         (location / ".antigravity-plugin").mkdir()
+        (location / ".antigravity-plugin").chmod(0o755)
         (location / ".antigravity-plugin/plugin.json").write_text(json.dumps({"name": name, "version": "1"}))
     (location / "content").write_text("payload")
     return location
@@ -123,28 +139,46 @@ def setup(call: UserSetupInvocation, *sources: str) -> None:
 def test_idempotence_composition_and_cleanup(guest):
     account, call, history, reports = guest
     source = package(account.home / "source", nested=True)
+    empty = source / "empty"
+    empty.mkdir()
+    empty.chmod(0o701)
+    (source / "content").chmod(0o651)
     config = AntigravityUserConfig(plugins=["./source"])
     user_init(replace(call, artifacts=received(server())), config=config)
     assert not reports
     assert [c.role for c in history[-1]] == ["plugin", "artifact-mcp-server"]
     claim, mcp = history[-1]
     assert claim.identifier == "sample" and Path(claim.destination, "content").read_text() == "payload"
+    installed = Path(claim.destination)
+    assert stat.S_IMODE((installed / ".antigravity-plugin").stat().st_mode) == 0o750
+    assert stat.S_IMODE((installed / "empty").stat().st_mode) == 0o750
+    assert (installed / "content").stat().st_mode & 0o111 == 0o011
+    limits = asdict(CaptureLimits())
+    recorded = package_tree(installed, limits)
+    original = package_tree(source, limits)
+    assert recorded.raw == claim.sha256 and recorded.raw != original.raw and recorded.package == original.package
     source.rename(account.home / "inaccessible")
     user_init(replace(call, artifacts=received(server()), prior=prior(claims=history[-1])), config=config)
     assert not reports and len((account.home / "calls").read_text().splitlines()) == 1
     user_init(replace(call, prior=prior(claims=history[-1])), config=config, retiring=True)
     assert history[-2:] == [(mcp,), ()]
     assert not Path(claim.destination).exists() and not reports
+    assert json.loads((installed.parent.parent / "import_manifest.json").read_bytes())["imports"] is None
+    assert "sample" not in json.loads((installed.parent.parent / "config.json").read_bytes())["plugins"]
 
 
-@pytest.mark.parametrize("mode", ["partial", "failed-install", "disabled"])
+@pytest.mark.parametrize("mode", ["partial", "file-mode", "failed-install", "disabled", "enableable"])
 def test_failed_command_owns_only_complete_package_and_stops_before_enable_on_failed_checkpoint(guest, mode):
     account, call, history, reports = guest
-    package(account.home / "source")
+    package(account.home / "source", nested=True)
     setup(replace(call, environment={"NATIVE_TEST": mode}), "~/source")
-    assert reports and bool(history) == (mode != "partial")
+    assert bool(reports) == (mode != "enableable")
+    assert bool(history) == (mode not in ("partial", "file-mode"))
     operations = [line.split()[0] for line in (account.home / "calls").read_text().splitlines()]
-    assert operations == (["install", "enable"] if mode == "disabled" else ["install"])
+    assert operations == (["install", "enable"] if mode in ("disabled", "enableable") else ["install"])
+    if mode == "enableable":
+        settings = account.home / ".gemini/config/config.json"
+        assert json.loads(settings.read_bytes())["plugins"]["sample"]["enabled"]
     if mode == "disabled":
         reports.clear()
         setup(replace(call, prior=prior(claims=history[-1])), "~/source")
@@ -162,6 +196,53 @@ def test_checkpoint_exception_stops_every_following_native_write(guest):
     with pytest.raises(OSError):
         setup(replace(call, checkpoint=fail, environment={"NATIVE_TEST": "disabled"}), "./one", "./two")
     assert (account.home / "calls").read_text().count("\n") == 1 and not reports
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_unacknowledged_install_and_unowned_adoption_require_raw_match(guest, matching):
+    account, call, history, reports = guest
+    src = package(account.home / "tools", nested=True)
+    (src / ".antigravity-plugin").chmod(0o750 if matching else 0o755)
+    access = account.access()
+
+    def answer(command):
+        result = account.answer(command)
+        req = command.request
+        if (
+            isinstance(req, PythonProgram)
+            and isinstance(req.stdin, Bytes)
+            and json.loads(req.stdin.data).get("op") == "install"
+        ):
+            assert result is not None and result.stdout.strip() == b"AGW_PLUGIN=0"
+            return Result(Unknown(UnknownReason.CONNECTION))
+        return result
+
+    access.answer = answer
+    setup(replace(call, access=access, files=access.files()), "./tools")
+    assert reports and bool(history) == matching
+    reports.clear()
+    history.clear()
+    setup(call, "./tools")
+    assert bool(history) == matching and bool(reports) != matching
+    setup(replace(call, prior=prior(claims=history[-1] if history else ())))
+    installed = account.home / ".gemini/config/plugins/sample"
+    assert installed.exists() != matching
+    assert (account.home / "calls").read_text().count("\n") == (2 if matching else 1)
+
+
+def test_owned_directory_mode_drift_blocks_repeat_and_withdrawal(guest):
+    account, call, history, reports = guest
+    package(account.home / "tools", nested=True)
+    setup(call, "./tools")
+    (owned,) = history[-1]
+    installed = Path(owned.destination)
+    directory = installed / ".antigravity-plugin"
+    directory.chmod(directory.stat().st_mode ^ 0o001)
+    retry = replace(call, prior=prior(claims=(owned,)))
+    setup(retry, "./tools")
+    setup(retry)
+    assert history == [(owned,)] and len(reports) == 2
+    assert installed.is_dir() and (account.home / "calls").read_text().count("\n") == 1
 
 
 def test_changed_source_with_same_manifest_withdraws_old_variables_before_install(guest):
@@ -554,7 +635,7 @@ def test_cancelled_plugin_setup_stops_independent_roles_and_cleans_confirmed_sta
 )
 def test_acknowledged_mutation_reconciles_before_cancellation(guest, op, failure):
     account, call, history, reports = guest
-    package(account.home / "tools")
+    package(account.home / "tools", nested=True)
     package(account.home / "replacement")
     package(account.home / "later", "later")
     package_dir = account.home / ".gemini/config/plugins/sample"
@@ -637,12 +718,12 @@ def test_acknowledged_mutation_reconciles_before_cancellation(guest, op, failure
     assert not reports and Path(history[-1][0].destination, "content").read_bytes() == b"payload"
 
 
-@pytest.mark.parametrize("op", ["install", "staging-changed", "uninstall", "enable"])
+@pytest.mark.parametrize("op", ["install", "staging-changed", "staging-chmod", "uninstall", "enable"])
 def test_guest_mutation_refuses_intervening_changes(guest, monkeypatch, op):
     account, call, history, reports = guest
     package(account.home / "tools")
     path = account.home / ".gemini/config/plugins/sample"
-    expected = "install" if op == "staging-changed" else op
+    expected = "install" if op.startswith("staging-") else op
     if expected != "install":
         setup(call, "./tools")
         call = replace(call, prior=prior(claims=history[-1]))
@@ -654,6 +735,9 @@ def test_guest_mutation_refuses_intervening_changes(guest, monkeypatch, op):
         if operation == expected:
             if op == "staging-changed":
                 (Path(self.scratch) / str(params["slot"]) / "content").write_text("external")
+            elif op == "staging-chmod":
+                slot = Path(self.scratch) / str(params["slot"])
+                slot.chmod(slot.stat().st_mode ^ 0o001)
             elif op == "install":
                 package(path)
             else:
