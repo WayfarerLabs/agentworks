@@ -24,13 +24,9 @@ def feature_conformance_error(impl: type[Feature]) -> str | None:
                 "or a model extending it, so the facet's private env slot always exists"
             )
     for facet in RETIRED_FEATURE_FACETS:
-        if impl.implements(facet) and not _overrides(impl, f"{facet}_retire"):
+        if impl.implements(facet) and not impl.overrides(f"{facet}_retire"):
             return (
                 f"it overrides {facet}_init without overriding {facet}_retire; a feature states what "
                 f"dropping its {facet} activation undoes, even when that is nothing"
             )
     return None
-
-
-def _overrides(impl: type[Feature], method: str) -> bool:
-    return getattr(impl, method) is not getattr(Feature, method)

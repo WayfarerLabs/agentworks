@@ -93,10 +93,14 @@ class Feature(Capability):
         return FeatureFacetConfig
 
     @classmethod
+    def overrides(cls, operation: str) -> bool:
+        """Whether this feature defines ``operation`` itself, where the base refuses."""
+        return getattr(cls, operation) is not getattr(Feature, operation)
+
+    @classmethod
     def implements(cls, facet: FeatureFacet) -> bool:
         """Whether this feature overrides the facet's init operation."""
-        method = f"{facet}_init"
-        return getattr(cls, method) is not getattr(Feature, method)
+        return cls.overrides(f"{facet}_init")
 
     @classmethod
     def require_implementation(cls, facet: FeatureFacet, *, owner_kind: str, owner_name: str) -> None:

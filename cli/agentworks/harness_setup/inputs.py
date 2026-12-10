@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
     from agentworks.secrets.orchestration import SecretTarget
-    from agentworks.secrets.resolver import Resolver
 
 _FACET: dict[SetupComponent, SetupFacet] = {
     "vm": "vm",
@@ -85,11 +84,6 @@ class SetupInputs:
             if reference.kind == "secret":
                 names.append(reference.name)
         return tuple(dict.fromkeys(names))
-
-    def register(self, resolver: Resolver, registry: Registry) -> None:
-        """Join the operation's eager resolution before mutation or log creation."""
-        for name in self.secret_names(registry):
-            resolver.register_name(name)
 
     def environment(self, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
         """Render setup's authored winners and supply its complete managed identity."""

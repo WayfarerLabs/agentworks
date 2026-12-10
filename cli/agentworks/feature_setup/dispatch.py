@@ -33,6 +33,7 @@ from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
     SetupFailure,
     SetupInfrastructureFailure,
+    collect_setup_failure,
     setup_repair_hint,
 )
 from agentworks.schema import RefOwner
@@ -149,30 +150,32 @@ def run_feature_setup(
         return report_incomplete
 
     def fail(name: str, error: AgentworksError, *, retirement: bool) -> None:
-        reason = invocation.redactor.sanitize(str(error)).strip() or type(error).__name__
-        current = mine[name]
-        settle(
-            name,
-            current.model_copy(
-                update={
-                    "complete": False,
-                    "pending_retirement": retirement,
-                    "incomplete_reasons": (*current.incomplete_reasons, reason),
-                }
-            ),
+        def record(reason: str) -> None:
+            current = mine[name]
+            settle(
+                name,
+                current.model_copy(
+                    update={
+                        "complete": False,
+                        "pending_retirement": retirement,
+                        "incomplete_reasons": (*current.incomplete_reasons, reason),
+                    }
+                ),
+            )
+
+        collect_setup_failure(
+            failures,
+            error,
+            owner_kind=inputs.kind,
+            owner_name=inputs.name,
+            facet=facet,
+            kind=_KIND,
+            entry=name,
+            repair=remediation,
+            redactor=invocation.redactor,
+            record=record,
+            log_warning=log_warning,
         )
-        failure = SetupFailure(
-            inputs.kind,
-            inputs.name,
-            facet,
-            _KIND,
-            name,
-            reason,
-            invocation.redactor.sanitize(f"{error.hint} {remediation}" if error.hint else remediation),
-        )
-        failures.append(failure)
-        if log_warning is not None:
-            log_warning(f"Setup failed for {inputs.kind}/{inputs.name} facet={facet} {failure.label}: {reason}")
 
     for name, feature in bound.items():
         previous = prior.get(name)
@@ -222,7 +225,7 @@ def run_feature_setup(
             retirement = _bind_retirement(registry, inputs, name, previous)
         except _RetirementBlocked as blocked:
             settle(name, mine[name].model_copy(update={"incomplete_reasons": (blocked.reason,)}))
-            output.warn(f"Retirement of feature {name} for {owner} remains pending: {blocked.reason} {remediation}")
+            output.warn(f"Retirement of feature {name} for {owner} remains pending. {blocked.reason} {remediation}")
             continue
         if retirement is None:
             settle(name, None)
@@ -310,13 +313,13 @@ def _bind_retirement(
         ensure_reference_enabled(registry, _KIND, name)
         implementation = feature_for(name)
     except (ConfigError, StateError):
-        raise _RetirementBlocked("enable the plugin that provides it.") from None
-    if getattr(implementation, f"{facet}_retire") is getattr(Feature, f"{facet}_retire"):
+        raise _RetirementBlocked("Enable the plugin that provides the feature.") from None
+    if not implementation.overrides(f"{facet}_retire"):
         return None
     prior_config = _recorded_config(implementation, inputs, previous)
     if prior_config is None:
         raise _RetirementBlocked(
-            "its recorded config no longer fits the feature; reactivate it with a current config, then remove it."
+            "Its recorded config no longer fits the feature. Reactivate it with a current config, then remove it."
         )
     return implementation(inputs.name, None, facet=facet, owner_kind=inputs.kind), prior_config
 

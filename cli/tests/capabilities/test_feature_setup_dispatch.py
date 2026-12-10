@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from agentworks.capabilities.feature.kinds import FeatureEntry
 from agentworks.capabilities.feature.setup import (
     FeatureInvocation,
     FeatureRetirement,
@@ -14,14 +15,19 @@ from agentworks.capabilities.feature.setup import (
     VMFeatureInvocation,
     WorkspaceFeatureInvocation,
 )
+from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.env.entry import EnvEntry
 from agentworks.env.identity import ResourceContext
 from agentworks.errors import ConfigError, StateError
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
+from agentworks.origin import Origin
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
+from agentworks.resources.graph import DisabledMark
+from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
+from agentworks.secrets.base import SecretDecl
 from agentworks.secrets.orchestration import SecretTarget
 from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles, operations
 from tests.nested_locks_support import run_feature_setup_held
@@ -45,6 +51,18 @@ def _env(**values: Any) -> dict[str, EnvEntry]:
     return {key: EnvEntry.model_validate(value) for key, value in values.items()}
 
 
+def _registry(*, disabled: bool = False) -> Registry:
+    """A finalized registry holding the double's row, disabled as a turned-off plugin leaves it when asked."""
+    registry = Registry.empty()
+    origin = Origin.built_in(source="fixture")
+    registry.add("harness-integration", "shell", HarnessIntegrationEntry("shell", origin), origin)
+    registry.add("feature", "double", FeatureEntry("double", origin), origin)
+    registry.add("secret", "scope-secret", SecretDecl(name="scope-secret", description="Scope env secret"), origin)
+    marks = {("feature", "double"): DisabledMark(reason="fixture", source="fixture")} if disabled else {}
+    registry.finalize(enablement_sources=[lambda resources: marks])
+    return registry
+
+
 class Case:
     """One owner component with its scope env, run through the engine."""
 
@@ -61,7 +79,9 @@ class Case:
     def inputs(self, activations: dict[str, CapabilityConfig]) -> FeatureInputs:
         return FeatureInputs(self.kind, "owner", self.component, activations, self.target)  # type: ignore[arg-type]
 
-    def run(self, activations: dict[str, CapabilityConfig], *, buffered: bool = False) -> FeatureSetupState:
+    def run(
+        self, activations: dict[str, CapabilityConfig], *, buffered: bool = False, registry: Any = None
+    ) -> FeatureSetupState:
         inputs = self.inputs(activations)
         common: dict[str, Any] = {
             "vm": self.vm,
@@ -81,7 +101,7 @@ class Case:
             invocation = UserFeatureInvocation(**common, username="worker", home="/home/worker")
         return run_feature_setup_held(
             self.db,
-            Mock(),
+            Mock() if registry is None else registry,
             inputs,
             invocation,
             values=_VALUES,
@@ -149,6 +169,19 @@ def test_scope_env_private_env_and_secrets_reach_only_their_own_invocation(case:
     assert second.secrets == {}
     # A value narrowed out of ``secrets`` is still redacted.
     assert "scope-private" not in second.redactor.sanitize("leaked scope-private")
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_reserved_name_in_private_env_resolves_no_secret_and_renders_no_template(case: Case) -> None:
+    reserved = {"AGENTWORKS_A": {"secret": "never-resolved"}, "AGENTWORKS_B": "${agw:session_name}"}
+    activations = _activations(double={"env": {**reserved, "KEPT": "x"}})
+    inputs = case.inputs(activations)
+    assert inputs.secret_names(_registry()) == ("scope-secret",)
+    inputs.validate_context(_registry(), {"vm_name": "box"})
+    case.run(activations)
+    (observed,) = DoubleFeature.observed
+    assert cast("FeatureInvocation", observed.invocation).private_environment == {"KEPT": "x"}
+    assert case.failures == []
 
 
 @pytest.mark.parametrize("component", ["agent"])
@@ -298,13 +331,13 @@ def test_a_failed_retirement_stays_pending_and_is_retried(case: Case) -> None:
 
 @pytest.mark.parametrize("component", ["agent"])
 @pytest.mark.parametrize("obstacle", ["disabled", "config"])
-def test_a_retirement_that_cannot_run_stays_pending_without_failing(case: Case, obstacle: str, monkeypatch) -> None:
+def test_a_retirement_that_cannot_run_stays_pending_without_failing(case: Case, obstacle: str) -> None:
     case.run(_activations(double={"label": "applied"}))
     DoubleFeature.observed.clear()
+    registry = None
     if obstacle == "disabled":
-        monkeypatch.setattr(
-            "agentworks.feature_setup.dispatch.feature_for", lambda name: (_ for _ in ()).throw(ConfigError("gone"))
-        )
+        # A registry whose feature row is disabled, as a plugin the operator turned off leaves it.
+        registry = _registry(disabled=True)
     else:
         stored = read_feature_setup(case.db, "agent", "owner").records[0]
         write_feature_setup(
@@ -314,7 +347,7 @@ def test_a_retirement_that_cannot_run_stays_pending_without_failing(case: Case, 
             FeatureSetupState(records=(stored.model_copy(update={"config": {"no_longer_a_field": True}}),)),
             operation="fixture",
         )
-    case.run({})
+    case.run({}, registry=registry)
     (record,) = case.records()
     assert record.pending_retirement and record.incomplete_reasons
     assert DoubleFeature.observed == [] and case.failures == []

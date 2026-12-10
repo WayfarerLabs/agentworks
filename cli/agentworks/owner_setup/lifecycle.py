@@ -7,7 +7,7 @@ set. Install commands run without this setup environment.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol, TypedDict
 
 import agentworks.execution as execution
@@ -52,7 +52,6 @@ if TYPE_CHECKING:
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
     from agentworks.feature_setup.model import FeatureComponent
-    from agentworks.harness_setup.model import NativeClaim
     from agentworks.native_locks import NativeLockSet
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
@@ -325,14 +324,6 @@ class _Execution(TypedDict):
     redactor: Redactor
 
 
-class _HarnessStart(TypedDict):
-    """What a harness setup invocation carries before its engine fills each entry's own."""
-
-    secrets: Mapping[str, str]
-    prior: None
-    checkpoint: Callable[[tuple[NativeClaim, ...]], None]
-
-
 class _UserIdentity(TypedDict):
     username: str
     home: str
@@ -354,7 +345,7 @@ def _apply(
     files: Files,
     context: ResourceContext,
     feature: Callable[[_Execution], FeatureInvocation],
-    harness: Callable[[_Execution, _HarnessStart], SetupInvocation],
+    harness: Callable[[_Execution], SetupInvocation],
     values: Mapping[str, str],
     logger: SetupLog,
     held: NativeLockSet,
@@ -398,15 +389,18 @@ def _apply(
             db,
             registry,
             plan.harness,
-            harness(
-                _Execution(
-                    vm=vm,
-                    access=access,
-                    files=files,
-                    environment=plan.harness.environment(values, context),
-                    redactor=redactor,
+            # The harness engine narrows ``secrets`` to each entry's own.
+            replace(
+                harness(
+                    _Execution(
+                        vm=vm,
+                        access=access,
+                        files=files,
+                        environment=plan.harness.environment(values, context),
+                        redactor=redactor,
+                    )
                 ),
-                _HarnessStart(secrets=values, prior=None, checkpoint=lambda claims: None),
+                secrets=values,
             ),
             operation=operation,
             failures=failures,
@@ -421,8 +415,8 @@ def _vm_feature(shared: _Execution) -> FeatureInvocation:
     return VMFeatureInvocation(**shared)
 
 
-def _vm_harness(shared: _Execution, start: _HarnessStart) -> SetupInvocation:
-    return VMSetupInvocation(**shared, **start)
+def _vm_harness(shared: _Execution) -> SetupInvocation:
+    return VMSetupInvocation(**shared)
 
 
 def apply_vm_setup(
@@ -458,7 +452,7 @@ def apply_vm_setup(
             files=files,
             context=context,
             feature=_vm_feature if for_vm else lambda shared: UserFeatureInvocation(**shared, **admin),
-            harness=_vm_harness if for_vm else lambda shared, start: UserSetupInvocation(**shared, **start, **admin),
+            harness=_vm_harness if for_vm else lambda shared: UserSetupInvocation(**shared, **admin),
             values=values,
             logger=logger,
             held=held,
@@ -502,7 +496,7 @@ def apply_agent_setup(
         files=access.files(),
         context=context,
         feature=lambda shared: UserFeatureInvocation(**shared, **user),
-        harness=lambda shared, start: UserSetupInvocation(**shared, **start, **user),
+        harness=lambda shared: UserSetupInvocation(**shared, **user),
         values=values,
         logger=logger,
         held=held,
@@ -548,7 +542,7 @@ def apply_workspace_setup(
         files=access.files(),
         context=context,
         feature=lambda shared: WorkspaceFeatureInvocation(**shared, **workspace),
-        harness=lambda shared, start: WorkspaceSetupInvocation(**shared, **start, **workspace),
+        harness=lambda shared: WorkspaceSetupInvocation(**shared, **workspace),
         values=values,
         logger=logger,
         held=held,

@@ -305,6 +305,7 @@ def _report_instance_state(
         decode_stored_overlay,
     )
     from agentworks.legacy_claude import LegacyClaudeContextRequired
+    from agentworks.owner_setup.outcomes import setup_repair_hint
     from agentworks.ssh_identity import SSHIdentityReadError, read_private_ssh_identity
     from agentworks.vms.applied_state import (
         UnsupportedAppliedStateVersionError,
@@ -492,8 +493,8 @@ def _report_instance_state(
                     else "feature setup recorded",
                     InstanceStateHealthFactType.COVERAGE,
                     metadata,
-                    hint="Rerun the owner's setup (vm reinit or agent reinit) to finish or retire its features."
-                    if unfinished
+                    hint=setup_repair_hint(metadata.instance_kind, metadata.instance_name)
+                    if unfinished and metadata.instance_kind is not None and metadata.instance_name is not None
                     else None,
                 )
         except (

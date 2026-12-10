@@ -389,7 +389,8 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
         )
         resolver = Resolver(MagicMock(), registry, interaction=TtyInteractionPolicy.REFUSE)
         try:
-            inputs.register(resolver, registry)
+            for secret_name in inputs.secret_names(registry):
+                resolver.register_name(secret_name)
             assert tuple(resolver._decls) == ("env-secret", "config-secret")
             assert resolver._decls["env-secret"] is registry.lookup("secret", "env-secret")
             assert not resolver.resolved
@@ -579,7 +580,8 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
         session=SessionConfig(),
     )
     resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)
-    inputs.register(resolver, registry)
+    for secret_name in inputs.secret_names(registry):
+        resolver.register_name(secret_name)
     resolver.resolve()
     assert resolver.values == {}
     assert inputs.environment(resolver.values, context) == {

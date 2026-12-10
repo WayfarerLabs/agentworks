@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
     from agentworks.secrets.orchestration import SecretTarget
-    from agentworks.secrets.resolver import Resolver
 
 _FACET: dict[FeatureComponent, FeatureFacet] = {
     "vm": "vm",
@@ -64,7 +63,9 @@ class FeatureInputs:
             ensure_reference_enabled(registry, FEATURE_ACTIVATIONS.kind, name)
             implementation = feature_for(name)
             implementation.require_implementation(self.facet, owner_kind=self.kind, owner_name=self.name)
-            bound[name] = implementation(self.name, selected.config, facet=self.facet, owner_kind=self.kind)
+            bound[name] = implementation(
+                self.name, _without_reserved_env(selected.config), facet=self.facet, owner_kind=self.kind
+            )
         return bound
 
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
@@ -82,11 +83,6 @@ class FeatureInputs:
             names.extend(feature.secret_names())
         return tuple(dict.fromkeys(names))
 
-    def register(self, resolver: Resolver, registry: Registry) -> None:
-        """Join the operation's eager resolution before mutation or log creation."""
-        for name in self.secret_names(registry):
-            resolver.register_name(name)
-
     def environment(self, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
         """The scope env every facet operation of this component inherits."""
         return setup_environment(self.target, values, context)
@@ -100,15 +96,23 @@ class FeatureInputs:
         """
         entries = _private_env(feature)
         plaintext = render_plaintext(entries, runtime_values(context), field=self._private_env_field(name))
-        return {
-            key: plaintext[key] if entry.secret is None else values[entry.secret]
-            for key, entry in entries.items()
-            # As in a scope's env, a name in core's identity namespace has no effect.
-            if not key.startswith("AGENTWORKS_")
-        }
+        return {key: plaintext[key] if entry.secret is None else values[entry.secret] for key, entry in entries.items()}
 
     def _private_env_field(self, name: str) -> str:
         return f"{self.kind}/{self.name}.features.{name}.env"
+
+
+def _without_reserved_env(config: Mapping[str, object]) -> Mapping[str, object]:
+    """An activation's config without private env entries in core's identity namespace.
+
+    As in a scope's env (``owner_setup.scope_env``), such an entry has no
+    effect: it is dropped here, before its template is validated or its
+    secret joins the operation's resolution.
+    """
+    env = config.get("env")
+    if not isinstance(env, dict):
+        return config
+    return {**config, "env": {key: entry for key, entry in env.items() if not str(key).startswith("AGENTWORKS_")}}
 
 
 def _private_env(feature: Feature) -> dict[str, EnvEntry]:

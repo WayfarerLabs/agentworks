@@ -31,6 +31,7 @@ from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
     SetupFailure,
     SetupInfrastructureFailure,
+    collect_setup_failure,
     sanitize_setup_error,
     setup_repair_hint,
 )
@@ -353,21 +354,32 @@ def run_setup(
         except SetupInfrastructureFailure as error:
             raise error.original from None
         except RECOVERABLE_SETUP_ERRORS as error:
-            reason = invocation.redactor.sanitize(str(error)).strip() or type(error).__name__
-            hint = invocation.redactor.sanitize(f"{error.hint} {remediation}" if error.hint else remediation)
-            current = current.model_copy(
-                update={
-                    "complete": False,
-                    "pending_cleanup": block is None,
-                    "incomplete_reasons": (*current.incomplete_reasons, reason),
-                }
+
+            def record_failure(reason: str, *, retiring: bool = block is None) -> None:
+                nonlocal current, state
+                current = current.model_copy(
+                    update={
+                        "complete": False,
+                        "pending_cleanup": retiring,
+                        "incomplete_reasons": (*current.incomplete_reasons, reason),
+                    }
+                )
+                state = replace_setup_record(state, current)
+                persist(state)
+
+            collect_setup_failure(
+                failures,
+                error,
+                owner_kind=inputs.kind,
+                owner_name=inputs.name,
+                facet=facet,
+                kind="harness-integration",
+                entry=name,
+                repair=remediation,
+                redactor=invocation.redactor,
+                record=record_failure,
+                log_warning=log_warning,
             )
-            state = replace_setup_record(state, current)
-            persist(state)
-            failure = SetupFailure(inputs.kind, inputs.name, facet, "harness-integration", name, reason, hint)
-            failures.append(failure)
-            if log_warning is not None:
-                log_warning(f"Setup failed for {inputs.kind}/{inputs.name} facet={facet} {failure.label}: {reason}")
             continue
         owned = publication.files
         artifact_inputs = tuple(item.identity for item in artifacts.items())

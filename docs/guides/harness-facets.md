@@ -175,12 +175,13 @@ declarations and stored overlays have a dedicated [migration guide](migrating-cl
 
 ## Core setup and the environment
 
-At each owner, core prepares environment and captures selected bundles and direct declarations
-before harness integration setup. The integration receives the applicable inputs and applies native
-configuration and artifacts or defers artifacts to a later facet. VM/admin setup completes before
-the final authorized-key and successful VM initialization checkpoint. Agent setup follows core user
-initialization; workspace setup follows directory and repository creation. Creating pending
-resources during session creation runs their owning setup before the session launches.
+At each owner, core prepares environment and captures selected bundles and direct declarations, then
+runs the owner's [features](features.md), before harness integration setup. The integration receives
+the applicable inputs and applies native configuration and artifacts or defers artifacts to a later
+facet. VM/admin setup completes before the final authorized-key and successful VM initialization
+checkpoint. Agent setup follows core user initialization; workspace setup follows directory and
+repository creation. Creating pending resources during session creation runs their owning setup
+before the session launches.
 
 Active setup receives environment from the scopes that already exist for that owner:
 
@@ -205,10 +206,10 @@ VM. It is not produced by merging setup configs. Environment values follow their
 artifact handling does not consume or reroute those values. Launched workloads also receive
 `AGENTWORKS_SESSION_UUID` and `AGENTWORKS_RUN_ID`, identifying their managed logical session and
 current run independently of the reusable session display name and native conversation ID. The
-pipeline is core environment and artifacts, then [features](features.md), then harness integration.
-MCP credential references stay unresolved for the native runtime. This prepared env map is not proof
-that a name is absent from the later login-shell environment; artifact handling does not add a
-credential-presence probe. Automatic hint emission is future work.
+session pipeline is core environment and artifacts, then harness integration. MCP credential
+references stay unresolved for the native runtime. This prepared env map is not proof that a name is
+absent from the later login-shell environment; artifact handling does not add a credential-presence
+probe. Automatic hint emission is future work.
 
 ## Artifact handling across facets
 

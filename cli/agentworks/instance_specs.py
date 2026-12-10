@@ -801,6 +801,9 @@ def _malformed_stored_overlay(record: DesiredOverlayRecord, detail: str) -> Stat
 
 
 def _validate_json_tree(value: object) -> None:
+    from agentworks.capabilities.activations import setup_activation_fields
+
+    activation_fields = {field.name for field in setup_activation_fields()}
     pending: list[tuple[object, tuple[str, ...]]] = [(value, ())]
     while pending:
         item, path = pending.pop()
@@ -808,7 +811,7 @@ def _validate_json_tree(value: object) -> None:
             # Each call validates one owning component. Null opts out of an
             # activation or clears that component's inherited artifact selections.
             if (
-                (len(path) == 2 and path[0] in ("features", "harness_integrations"))
+                (len(path) == 2 and path[0] in activation_fields)
                 or path in (("artifacts", "declare"), ("artifacts", "bundles"))
                 or path == ("harness_integration", "enabled_workarounds")
                 or (len(path) == 3 and path[0] == "harness_integrations" and path[2] in ("marketplaces", "plugins"))

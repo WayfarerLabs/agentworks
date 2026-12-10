@@ -28,6 +28,9 @@ ahead of the tuple and raises the original. An engine catches this tuple and doe
 list of error types.
 
 `setup_repair_hint` names the operation that reruns one owner component's setup.
+`collect_setup_failure` is how an engine turns an entry's recoverable error into a `SetupFailure`:
+it sanitizes the reason, appends that repair sentence to the error's hint, has the engine persist
+the reason against the entry, then collects the failure and logs it.
 
 `Redactor` and the `sanitize_setup_*` functions bound guest-derived text to something safe to print
 and persist. Text an entry quotes from a guest goes through them before it reaches a failure, a

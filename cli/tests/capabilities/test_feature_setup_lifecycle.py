@@ -14,7 +14,7 @@ from agentworks.capabilities.feature.setup import FeatureInvocation, UserFeature
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.env.entry import EnvEntry
-from agentworks.errors import StateError
+from agentworks.errors import AgentworksError, StateError
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
@@ -339,7 +339,7 @@ def test_preparation_refuses_a_bad_activation_before_the_secret_boundary(
     config = configs[problem]
     if problem == "unimplemented":
         monkeypatch.setattr(DoubleFeature, "implements", classmethod(lambda cls, facet: False))
-    with pytest.raises(Exception) as refused:  # noqa: PT011
+    with pytest.raises(AgentworksError):
         plan = prepare_agent_setup(
             db,
             registry,
@@ -349,9 +349,6 @@ def test_preparation_refuses_a_bad_activation_before_the_secret_boundary(
         )
         assert plan is not None
         plan.secret_names(registry)
-    from agentworks.errors import AgentworksError
-
-    assert isinstance(refused.value, AgentworksError)
     assert DoubleFeature.observed == []
 
 

@@ -10,10 +10,8 @@ from agentworks.errors import StateError
 from agentworks.feature_setup.state import UnsupportedFeatureSetupVersionError, decode_feature_setup
 from agentworks.instance_description import (
     InstanceStateDescription,
-    InstanceStateIssue,
-    InstanceStateIssueCode,
     LifecycleEvidence,
-    UnconsumedRecord,
+    with_unreadable_applied_record,
 )
 from agentworks.resources.render import sanitize_fact_line
 
@@ -36,24 +34,9 @@ def include_feature_setup(
     try:
         features = decode_feature_setup(selected)
     except UnsupportedFeatureSetupVersionError:
-        return replace(
-            state,
-            lifecycle_evidence=(*state.lifecycle_evidence, LifecycleEvidence(key, "unavailable")),
-            unconsumed_records=(
-                *state.unconsumed_records,
-                UnconsumedRecord("applied-state", key, selected.payload.payload_version, selected.recorded_at),
-            ),
-            issues=(
-                *state.issues,
-                InstanceStateIssue(InstanceStateIssueCode.APPLIED_RECORD_UNSUPPORTED, record_key=key),
-            ),
-        )
+        return with_unreadable_applied_record(state, selected, unsupported=True)
     except StateError:
-        return replace(
-            state,
-            lifecycle_evidence=(*state.lifecycle_evidence, LifecycleEvidence(key, "unavailable")),
-            issues=(*state.issues, InstanceStateIssue(InstanceStateIssueCode.APPLIED_RECORD_MALFORMED, record_key=key)),
-        )
+        return with_unreadable_applied_record(state, selected, unsupported=False)
     summaries: list[JsonValue] = [
         {
             "feature": sanitize_fact_line(record.feature)[:128],
