@@ -119,7 +119,12 @@ def test_scope_env_private_env_and_secrets_reach_only_their_own_invocation(case:
         _activations(
             double={
                 "token": "token-secret",
-                "env": {"PRIVATE": {"secret": "env-secret"}, "HOME_DIR": "${agw:user_home_dir}/x", "SCOPE": "shadow"},
+                "env": {
+                    "PRIVATE": {"secret": "env-secret"},
+                    "HOME_DIR": "${agw:user_home_dir}/x",
+                    "SCOPE": "shadow",
+                    "AGENTWORKS_VM": "forged",
+                },
             },
             second={},
         )

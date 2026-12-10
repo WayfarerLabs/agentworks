@@ -106,6 +106,9 @@ invocation.access.run(
 )
 ```
 
+A name beginning `AGENTWORKS_` has no effect in a private env block, as in any scope's `env`: core
+owns that namespace, so the entry is not delivered.
+
 What core guarantees about a secret-backed private value: it is resolved only by an operation that
 runs that facet; it is delivered only to that activation's invocation; it is never written to
 applied state (the applied record stores the activation's config without `env`); and it is in the

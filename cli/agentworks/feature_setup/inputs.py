@@ -100,7 +100,12 @@ class FeatureInputs:
         """
         entries = _private_env(feature)
         plaintext = render_plaintext(entries, runtime_values(context), field=self._private_env_field(name))
-        return {key: plaintext[key] if entry.secret is None else values[entry.secret] for key, entry in entries.items()}
+        return {
+            key: plaintext[key] if entry.secret is None else values[entry.secret]
+            for key, entry in entries.items()
+            # As in a scope's env, a name in core's identity namespace has no effect.
+            if not key.startswith("AGENTWORKS_")
+        }
 
     def _private_env_field(self, name: str) -> str:
         return f"{self.kind}/{self.name}.features.{name}.env"
