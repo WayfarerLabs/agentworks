@@ -273,6 +273,24 @@ def _start_session_slice(
                 agent_name=resolved_agent_name,
                 linux_user=linux_user,
             )
+            # Before anything of the session exists: a feature that refuses the launch leaves no
+            # row, grant or runtime, and the create unwinds as it does for any core failure here.
+            launch = _mgr._run_session_features(
+                registry,
+                session_node.features,
+                session_env=session_env,
+                values=secret_values,
+                vm=vm,
+                ws=ws,
+                session_name=name,
+                session_template=template,
+                mode=mode,
+                agent_name=resolved_agent_name,
+                linux_user=linux_user,
+                access=agent_access or admin_access,
+                redactions=logger.redactions,
+            )
+            session_env = launch.environment
             prepared_artifacts = prepare_session_artifacts(
                 db,
                 registry,
@@ -283,6 +301,7 @@ def _start_session_slice(
                 agent_name=resolved_agent_name,
                 access=agent_access or admin_access,
                 environment=session_env,
+                emitted_hints=launch.hints,
                 # The start stages sanitize probe diagnostics with everything the operation log redacts.
                 redactions=logger.redactions,
                 linux_user=linux_user,
@@ -314,7 +333,7 @@ def _start_session_slice(
 
             # Op-start RunContext for the harness_integration's start op: mirrors
             # the runup readiness ctx above (targets), plus the scoped
-            # secrets (the session node's declared union, empty for the
+            # secrets (the harness integration's own declared ones, empty for the
             # built-in shell harness_integration; ScopedSecrets never delivers).
             # The integration renders its declared template fields before
             # returning the completed command. The op runs BEFORE the insert
@@ -327,7 +346,11 @@ def _start_session_slice(
                 operation_scope=scope,
                 admin_access=admin_access,
                 agent_access=agent_access,
-                secrets=ScopedSecrets(secret_values, session_node.secret_refs()),
+                # The harness integration's own secrets: a session feature's never reach it.
+                secrets=ScopedSecrets(
+                    secret_values,
+                    tuple(ref.name for ref in session_node.harness_integration.config_secret_refs()),
+                ),
             )
             template_values = _mgr._session_context_values(db, vm, ws, name, mode, resolved_agent_name)
             session_node.harness_integration.prepare_context(template_values, intent=HarnessLaunchIntent.CREATE)

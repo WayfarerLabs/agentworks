@@ -115,13 +115,14 @@ agent uses, and disappears when the activation is retired.
 
 ## PR 6: Session facet
 
-- [ ] `features` on session templates: field, merge in the session walk, references, validation; the
+- [x] `features` on session templates: field, merge in the session walk, references, validation; the
       session host joins the descriptor with `session_init`
-- [ ] Session nodes hold bound feature instances; their secret references join session resolution;
+- [x] Session nodes hold bound feature instances; their secret references join session resolution;
       plugin gate and unimplemented-facet refusal at node build
-- [ ] Session invocation and its run on create, start and restart, with emission applied
-- [ ] Failure refuses the launch and leaves a running session intact
-- [ ] Tests per the LLD; guide updated
+- [x] Session invocation and its run on create, start and restart, with emission applied
+- [x] Failure refuses the launch and leaves a running session intact
+- [x] Tests per the LLD; guide updated
+- [x] Draft PR opened (#1036), review dispositions recorded in its description
 
 Done when a session template activating the test double runs it before every launch, its emission
 reaches that launch, and a failing facet leaves no new runtime.

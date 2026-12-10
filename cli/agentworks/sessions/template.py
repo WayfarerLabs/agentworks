@@ -19,7 +19,7 @@ from pydantic import Field
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
-from agentworks.schema import CapabilityBlock, RefOwner, ResourceRef
+from agentworks.schema import CapabilityBlock, CapabilityConfig, NonEmptyStr, RefOwner, ResourceRef
 from agentworks.schema.reference import RefRelationship
 from agentworks.sessions.layouts import AW_SESSION_VERTICAL_LAYOUT, TmuxLayout
 
@@ -40,7 +40,9 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective session declaration."""
+    from agentworks.capabilities.activations import activation_references
     from agentworks.capabilities.config import capability_config_model
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
     from agentworks.resources.reference import ResourceReference, sourced_references
     from agentworks.schema import filled_defaults
     from agentworks.schema.extract import extract_reference_paths
@@ -63,6 +65,11 @@ def effective_references(
     by_env = {key: declared_by for key in resolved.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(resolved.env, source, by_env))
     refs.extend(artifact_references(resolved.artifacts, source, provenance))
+    refs.extend(
+        activation_references(
+            resolved.features, field=FEATURE_ACTIVATIONS, facet="session", source=source, provenance=provenance
+        )
+    )
     if integration is None:
         return tuple(refs)
     refs.append(
@@ -80,6 +87,29 @@ def effective_references(
         for path, reference in extract_reference_paths(model, blob):
             refs.extend(sourced_references((reference,), source, owner(("harness_integration_config", *path))))
     return tuple(refs)
+
+
+def validate_effective_features(
+    effective: ResolvedSessionTemplate | EffectiveSessionTemplate,
+    source: tuple[str, str],
+    provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
+    *,
+    location: SourceLocation | None = None,
+) -> None:
+    """Validate the merged feature activations of one session declaration against each session facet's model."""
+    from agentworks.capabilities.activations import validate_activations
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
+    from agentworks.sessions.templates import EffectiveSessionTemplate
+
+    resolved = effective.resolved if isinstance(effective, EffectiveSessionTemplate) else effective
+    validate_activations(
+        resolved.features,
+        field=FEATURE_ACTIVATIONS,
+        facet="session",
+        source=source,
+        provenance=provenance,
+        location=location,
+    )
 
 
 def validate_effective_harness(
@@ -174,6 +204,11 @@ class SessionTemplate(DeclaredResource):
     artifacts: ArtifactsConfig | None = None
     """Bundle selections and direct artifact definitions at this scope; omission inherits."""
 
+    features: dict[NonEmptyStr, CapabilityConfig | None] | None = None
+    """Features explicitly activated for this session, run in the order declared before every
+    launch: create, start and restart. Entries merge by feature name and facet config; an
+    empty map inherits. A null entry disables that feature."""
+
     env: EnvTable = Field(default_factory=dict)
     """Environment variables exported in this session, as a plaintext value
     or a ``{secret: <name>}`` reference per key. Merged
@@ -237,6 +272,12 @@ class SessionTemplate(DeclaredResource):
             self.name,
         )
         effective = layered.value
+        validate_effective_features(
+            effective,
+            ("session-template", self.name),
+            layered.provenance,
+            location=self.error_location,
+        )
         validate_effective_harness(
             effective,
             ("session-template", self.name),

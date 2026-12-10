@@ -203,6 +203,24 @@ def _execute_session_start(
         agent_name=session.agent_name,
         linux_user=linux_user,
     )
+    # Before the new launch has anything and before the old runtime is touched: a feature that
+    # refuses the launch leaves a running session as it was.
+    launch = _mgr._run_session_features(
+        registry,
+        session_node.features,
+        session_env=session_env,
+        values=secret_values,
+        vm=vm,
+        ws=ws,
+        session_name=name,
+        session_template=template,
+        mode=SessionMode(session.mode),
+        agent_name=session.agent_name,
+        linux_user=linux_user,
+        access=session_access,
+        redactions=logger.redactions,
+    )
+    session_env = launch.environment
 
     prepared_artifacts = prepare_session_artifacts(
         db,
@@ -214,6 +232,7 @@ def _execute_session_start(
         agent_name=session.agent_name,
         access=session_access,
         environment=session_env,
+        emitted_hints=launch.hints,
         # The start stages sanitize probe diagnostics with everything the operation log redacts.
         redactions=logger.redactions,
         session_uuid=session.session_uuid,
@@ -241,7 +260,10 @@ def _execute_session_start(
         operation_scope=scope,
         admin_access=admin_access,
         agent_access=None if is_admin else session_access,
-        secrets=ScopedSecrets(graph_secret_values, session_node.secret_refs()),
+        # The harness integration's own secrets: a session feature's never reach it.
+        secrets=ScopedSecrets(
+            graph_secret_values, tuple(ref.name for ref in session_node.harness_integration.config_secret_refs())
+        ),
     )
     template_values = _mgr._session_context_values(db, vm, ws, name, SessionMode(session.mode), session.agent_name)
     session_node.harness_integration.prepare_context(template_values, intent=intent)

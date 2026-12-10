@@ -143,6 +143,9 @@ feature's setup is an imperative effect, whose undo is a different action and ge
   an owner read as stale and never changes which secrets an operation resolves. Emitted hints are
   stored in the same record and joined to the owner's captured artifact inputs with the feature as
   producer, so harness integrations handle them as declared hints; a declared hint of the same name
-  wins. A session facet is later work.
+  wins.
+- The session facet runs before every launch of a session that activates the feature, keeps no
+  record and has no retirement, because its contract forbids effects that need cleanup. Its emission
+  lasts for that launch, and its failure refuses the launch.
 - The author contract is `cli/agentworks/capabilities/feature/README.md`; the operator guide is
   `docs/guides/features.md`.

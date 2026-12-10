@@ -16,7 +16,6 @@ from agentworks.artifacts.routing import session_artifacts
 from agentworks.artifacts.state import capture_owner, read_captures
 from agentworks.errors import StateError
 from agentworks.feature_setup.hints import capture_with_emitted_hints
-from agentworks.feature_setup.model import FeatureRecord
 from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.state import read_native_setup
 from agentworks.owner_setup.lifecycle import apply_agent_setup, prepare_agent_setup, prepare_workspace_setup
@@ -35,8 +34,9 @@ pytestmark = pytest.mark.usefixtures("vm_access_recorder", "doubles")
 _DECLARED = ArtifactsConfig(declare=ArtifactDefinitions(hints={"shared": HintArtifactSpec(text="declared text")}))
 
 
-def _record(feature: str, **hints: str) -> FeatureRecord:
-    return FeatureRecord(component="agent", feature=feature, config={}, complete=True, emitted_hints=hints)
+def _record(feature: str, **hints: str) -> tuple[str, dict[str, str]]:
+    """One feature and the hints it emitted, as an owner's records or a session's launch supply them."""
+    return (feature, hints)
 
 
 # -- Joining a capture --------------------------------------------------------
@@ -82,14 +82,12 @@ def test_a_declared_hint_beats_an_emitted_one_and_a_later_feature_beats_an_earli
 def test_a_capture_the_codec_refuses_fails_naming_the_owner(registry) -> None:
     declared = capture_owner(registry, "vm", "box", "admin", ArtifactsConfig())
     # A record as only a damaged store could hold it: acceptance normalizes line endings.
-    stored = FeatureRecord(component="admin", feature="double", config={}, emitted_hints={"note": "a\r\nb"})
+    stored = _record("double", note="a\r\nb")
     with pytest.raises(StateError) as refused:
         capture_with_emitted_hints(declared, (stored,))
     assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", "box")
     # The admin component's well-formed hint joins the VM's admin capture like any other owner's.
-    joined = capture_with_emitted_hints(
-        declared, (FeatureRecord(component="admin", feature="double", config={}, emitted_hints={"note": "ok"}),)
-    )
+    joined = capture_with_emitted_hints(declared, (_record("double", note="ok"),))
     assert joined.inputs.hints["note"].origin.owner == declared.inputs.owner
 
 

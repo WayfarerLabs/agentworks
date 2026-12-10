@@ -132,6 +132,7 @@ KINDS = {
         resolve=resolve_session,
         declared={
             "description": "Prod debugging",
+            "features": {"unseated": CapabilityConfig.model_validate({})},
             "env": _ENV,
             "artifacts": ArtifactsConfig(bundles=["team"]),
             "harness_integration": CapabilityBlock.of("shell", command="htop"),

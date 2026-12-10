@@ -94,13 +94,73 @@ session that launches without what it activated is silent degradation.
 ## Inspection
 
 `agw session describe` lists the session's activated features from its template. There is no applied
-record to show. A launch's operation log records the facet's requests like any other.
+record to show. A launch's operation log records the facet's requests like any other. The human
+rendering gains a `Features:` line; the JSON shape is closed, so it gains no key and carries the
+features in `instance_state`'s resolved declaration, where the `features` map already appears.
+
+## As built
+
+- `capabilities/feature/base.py` adds `session` to the facets and `session_init`;
+  `capabilities/feature/setup.py` adds `SessionFeatureInvocation` (session name, username, home,
+  workspace name and root). `feature_setup/session.py` holds the binding, the plaintext context
+  check and `run_session_features`.
+- The session nodes hold the bound features (`sessions/nodes.py`). The node factories thread no
+  registry, so each caller binds first (`bind_session_features`, which gates each feature's plugin,
+  validates its config and refuses one without a session facet, sharing `bind_feature` with owner
+  setup) and passes the result as a required argument.
+- A node's secret references are now its harness integration's and its features'. The harness
+  `start` context is still scoped to the harness integration's own, so a session feature's secret
+  never reaches the integration (`_create_roll.py`, `_execute.py`).
+- Each activation's plaintext private env is rendered against the session's context values beside
+  the harness integration's `prepare_context`, before the secret boundary.
+- `sessions/manager/_env.py` `_run_session_features` builds the invocation and is called from create
+  and from start and restart at the points above. Emission is validated by the same
+  `accepted_emission` as owner emission, the secret equality check included, with the launch's
+  redactor.
+- An emitted env name replaces the composed value unless the session template's own `env` authors
+  it. Emitted hints join the session's capture through the same join as an owner's
+  (`feature_setup/hints.py`), with the feature as producer, before ancestor routes are joined.
+- `report_incomplete` from a session facet is a warning only: there is no record to hold a reason.
+- A stored session spec that activates a feature is bound, and so gated and validated, when the spec
+  is accepted (`sessions/manager/_spec.py`) and again at launch (`_runtime.py`).
+- A feature's failure keeps its error type out of `run_session_features` and through session create:
+  the error is sanitized in place and gains the feature and the session, and it names the session as
+  its entity unless the feature named one. Any `AgentworksError` is treated so, not only the four
+  recoverable setup types, except an operator's abort, which passes untouched. On start and restart
+  the runtime-state layer reports every failure as a state error, as it did before.
+- A session's activations are validated before binding, so a bad field is reported under
+  `features.<feature>` in the session, at spec acceptance and at launch.
+
+## Risks
+
+- **A batch start is not isolated per session at binding.** When sessions are started together, one
+  session whose features cannot bind (a disabled plugin, a feature without a session facet) fails
+  the preparation of the batch, as one whose harness integration cannot be built does today
+  (`runtime_state/_session_batch_prepare.py:84`). Not changed here.
+- **Shared emitted names warn at every launch.** Two session features emitting one env name warn
+  each time, since a session facet keeps no record to compare a collision against.
 
 ## Tests
 
-With the test double: runs before `start` on create, start and restart; sees the composed env and
-its own private env; emitted env reaches the pane env and `start`; emitted hints reach the session's
-artifact context; failure on create leaves no session row and unwinds owners the command created;
-failure on restart leaves the old runtime running; two sessions of one agent launched together both
-run it; a session feature's secret joins the one boundary resolution on create, start, restart and
-batch restore; an unimplemented session facet is refused before any secret is resolved.
+With the test double, through create, start and restart on a real config, registry and resolver:
+
+- It runs before the harness `start` on create, start and restart, and on restart before the old
+  runtime is torn down. It sees the composed env and its own private env and secrets.
+- Emitted env reaches the pane env and the harness's artifact context; emitted hints reach the
+  session's artifact context and its stored capture; a hint the session template declares beats an
+  emitted one; two features emitting one env name warn.
+- Failure on create leaves no session row and unwinds a workspace the same command created; the
+  error keeps its type and names the session. Failure on restart leaves the old runtime running. An
+  emission core refuses also refuses the launch.
+- Two sessions of one user created one after the other each run it with their own identity. Core
+  keeps no shared state for the facet, so running concurrently is the feature author's obligation,
+  which the feature README states; it is not exercised here.
+- A session feature's secrets join the one boundary resolution on create, start and restart. Batch
+  restore is covered by the same path: `runtime_state/_session_batch_start.py:189` is the sole
+  caller of `execute_session_start` besides the single start, and it prepares each session through
+  the same node.
+- The harness integration's `start` context refuses a secret only a session feature declares.
+- An unimplemented session facet, a disabled plugin and a private env placeholder that cannot render
+  are each refused before any secret is resolved; a stored spec that activates a feature the session
+  cannot run is not accepted.
+- An agent-mode session's facet runs with the agent's access and username.

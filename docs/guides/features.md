@@ -3,14 +3,15 @@
 ## What a feature is
 
 A feature is a named unit of setup that depends on no harness: signing a command-line tool in, for
-example. Features are code, shipped by system plugins. A feature can act at up to three levels,
+example. Features are code, shipped by system plugins. A feature can act at up to four levels,
 called facets:
 
-| Facet       | Sets up                     | Runs as   | Activated on                            |
-| ----------- | --------------------------- | --------- | --------------------------------------- |
-| `vm`        | a VM                        | the admin | a `vm-template`                         |
-| `user`      | the VM's admin, or an agent | that user | an `admin-template` or `agent-template` |
-| `workspace` | a workspace, when created   | the admin | a `workspace-template`                  |
+| Facet       | Sets up                     | Runs as            | Activated on                            |
+| ----------- | --------------------------- | ------------------ | --------------------------------------- |
+| `vm`        | a VM                        | the admin          | a `vm-template`                         |
+| `user`      | the VM's admin, or an agent | that user          | an `admin-template` or `agent-template` |
+| `workspace` | a workspace, when created   | the admin          | a `workspace-template`                  |
+| `session`   | one launch of a session     | the session's user | a `session-template`                    |
 
 A feature implements the facets it needs and no others. Anything specific to one harness belongs in
 that harness integration's config, not in a feature. `agw resource explain feature` lists the
@@ -62,6 +63,34 @@ provides checks for it and reports what is missing.
 
 Setup is repeatable. A reinit runs every activated feature again, so a feature converges on its
 config each time.
+
+## Session features
+
+A `session-template` activates features in its own `features` map, beside its one
+`harness_integration`. They run before every launch of the session: `agw session create`,
+`agw session start` and `agw session restart`, and when sessions are started again with their VM.
+Each runs as the session's user, after the session's env is composed and before the harness
+integration starts, in the order the template declares them.
+
+A session feature differs from the other facets in four ways:
+
+- **Nothing is recorded and nothing is retired.** A session feature is for a check or a refresh a
+  launch needs, not for setup that lasts. Removing the activation simply stops it running.
+- **What it emits lasts for that one launch.** Emitted env joins the launch's env, unless the
+  session template itself authors the name, and emitted hints join the session's artifacts. Neither
+  is stored as env for later launches, so `agw env show --session` shows the session's env without
+  it.
+- **A failure refuses the launch.** The error names the feature and the session. A session being
+  created is not created, and resources the same command created for it are removed as for any other
+  failed create. On start and restart the session is left as it was, still running if it was
+  running.
+- **Its secrets are resolved at every launch.** A secret named in a session feature's config or
+  private `env` is asked for each time the session starts. Keep a long-lived secret in a `user`
+  feature and use a session feature for short-lived ones.
+
+Several sessions of one user can launch at the same time, so a session feature may run concurrently
+with itself. On a restart it runs while the previous run of the session is still up.
+`agw session describe` lists a session's features.
 
 ## Feature environment
 

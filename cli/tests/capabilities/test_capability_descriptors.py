@@ -328,14 +328,17 @@ def test_manifest_sections_match_the_decoders_host_surfaces() -> None:
     this is a literal.
     """
     expected = {
-        "vm-site": ("vm-platform", "platform", None),
-        "git-credential": ("git-credential-provider", "provider", None),
-        "session-template": ("harness-integration", "harness_integration", "session"),
-        "secret-source": ("secret-backend", "backend", None),
+        "vm-site": {("vm-platform", "platform", None)},
+        "git-credential": {("git-credential-provider", "provider", None)},
+        "session-template": {
+            ("harness-integration", "harness_integration", "session"),
+            ("feature", "features", "session"),
+        },
+        "secret-source": {("secret-backend", "backend", None)},
     }
-    for kind, fields in expected.items():
-        [(descriptor, host)] = hosted_capabilities(kind)
-        assert (descriptor.kind, host.naming_field, host.facet) == fields
+    for kind, surfaces in expected.items():
+        found = [(descriptor.kind, host.naming_field, host.facet) for descriptor, host in hosted_capabilities(kind)]
+        assert len(found) == len(surfaces) and set(found) == surfaces
     hosts = [(h.host_kind, h.naming_field) for d in _descriptors() for h in d.manifest_sections]
     assert len(hosts) == len(set(hosts))
 

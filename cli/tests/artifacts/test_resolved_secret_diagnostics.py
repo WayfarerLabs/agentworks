@@ -73,6 +73,7 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
         environment={"TOKEN": secret},
         secret_target=SecretTarget(vm={}),
         linux_user="worker",
+        emitted_hints=(),
         redactions=(secret,),
     )
     plan = NativeSessionArtifacts(
@@ -203,6 +204,7 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
         environment={"OWNER_VALUE": environment},
         secret_target=SecretTarget(vm={}),
         linux_user="worker",
+        emitted_hints=(),
         redactions=(environment, undeclared, logged),
     )
 
