@@ -39,9 +39,9 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.workspaces.templates import ResolvedTemplate
 
@@ -215,7 +215,7 @@ def realize_workspace(
             # ordering rationale, and KI handling live with the helper.
             materialize_grant_all_agents(db, config, vm, name, logger=log)
 
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
+    from agentworks.owner_setup.outcomes import setup_completion_suffix
 
     setup_suffix = setup_completion_suffix(native_setup)
     output.info(f"Workspace '{name}' created{setup_suffix}")

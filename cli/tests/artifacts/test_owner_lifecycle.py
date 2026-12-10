@@ -382,8 +382,8 @@ def test_same_declaration_reinit_migrates_recorded_guidance_packages(owner, monk
     from agentworks.execution.files import Files
     from agentworks.harness_setup.dispatch import destination_id
     from agentworks.harness_setup.model import NativeSetupState, SetupRecord
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.harness_setup.state import write_native_setup
+    from agentworks.owner_setup.outcomes import SetupFailure
 
     owner.db.insert_agent("agent", "vm", "worker")
     declaration = CapabilityConfig()

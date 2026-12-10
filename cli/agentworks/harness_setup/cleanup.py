@@ -10,8 +10,8 @@ from agentworks.artifacts.native.mcp import MCP_CLAIM_ROLE
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.execution.files import guest_path
 from agentworks.harness_setup.dispatch import destination_id
-from agentworks.harness_setup.outcomes import Redactor
 from agentworks.harness_setup.state import read_native_setup, replace_setup_record, write_native_setup
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.workspaces.guest import stored_workspace_path
 
 if TYPE_CHECKING:

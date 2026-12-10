@@ -86,8 +86,8 @@ if TYPE_CHECKING:
     from agentworks.execution.files import Files
     from agentworks.git_credentials import CredentialRequest
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.vms.admin import AdminConfig
     from agentworks.vms.templates import ResolvedVMTemplate

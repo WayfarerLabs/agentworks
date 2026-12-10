@@ -50,9 +50,9 @@ if TYPE_CHECKING:
     from agentworks.db import AgentRow, Database, VMRow
     from agentworks.git_credentials import CredentialRequest
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
 
     from .templates import ResolvedAgentTemplate
@@ -237,7 +237,7 @@ def realize_agent(
 
         sync_ssh_config(config, db)
 
-        from agentworks.harness_setup.outcomes import setup_completion_suffix
+        from agentworks.owner_setup.outcomes import setup_completion_suffix
 
         setup_suffix = setup_completion_suffix(native_setup)
         output.info(f"Agent '{name}' created on VM '{vm.name}' (user: {agent.linux_user}){setup_suffix}")

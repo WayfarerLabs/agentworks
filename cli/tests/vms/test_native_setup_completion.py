@@ -14,8 +14,8 @@ from agentworks.db import InitStatus, ProvisioningStatus, VMStatus
 from agentworks.debian import DebianRelease
 from agentworks.errors import StateError
 from agentworks.execution.results import Completed, Result
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.output import Role
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import CapturedOutput, fake_installed_programs, pin_wsl2_unsupported, seed_vm_trust
@@ -131,7 +131,7 @@ def test_vm_reports_native_failures_only_after_command_completion(
             run()
         assert caught.value.__cause__ is None
         for failure in expected:
-            assert failure.integration in str(caught.value)
+            assert failure.entry in str(caught.value)
             assert failure.reason in str(caught.value)
             assert failure.hint is not None and failure.hint in str(caught.value)
     else:

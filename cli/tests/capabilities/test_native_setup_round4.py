@@ -18,9 +18,9 @@ from agentworks.capabilities.harness_integration.setup import UserSetupInvocatio
 from agentworks.errors import ConfigError, ConnectivityError, ExternalError, StateError
 from agentworks.execution.oplog import OperationLogFile
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure, describe_setup_failures, sanitize_setup_diagnostic
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.origin import Origin
+from agentworks.owner_setup.outcomes import SetupFailure, describe_setup_failures, sanitize_setup_diagnostic
 from tests.artifacts.test_routing import graph
 from tests.capabilities.test_native_setup_dispatch import setup_case as setup_case
 from tests.native_setup_fixtures import LocalFixtureAccount

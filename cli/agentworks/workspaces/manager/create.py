@@ -12,10 +12,10 @@ from agentworks import output
 from agentworks.agents.grants import MAX_WORKSPACE_NAME_LENGTH
 from agentworks.db.projections import project_session_mode
 from agentworks.errors import AlreadyExistsError, NotFoundError
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.list_sorting import nullable_sort_value, sort_rows
 from agentworks.name_filters import validate_name_filters
 from agentworks.naming import validate_name
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.path_rendering import format_host_path
 from agentworks.programs import resolve_program
 from agentworks.workspaces.manager._common import _guard_vm_status, _resolve_vm, _workspace_scope

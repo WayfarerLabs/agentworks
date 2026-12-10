@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 from agentworks import output
 from agentworks.db import DatabaseDriverError, VMStatus
 from agentworks.errors import AgentworksError, StateError, UserAbort
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
 from agentworks.native_locks import NativeLockBusyError, probe_locks
 from agentworks.orchestration.batch import dispatch
 from agentworks.orchestration.progress import preparing
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
 from agentworks.recheck import agent_fields, require_unchanged, require_vm_unchanged
 from agentworks.secrets.policy import TtyInteractionPolicy
 

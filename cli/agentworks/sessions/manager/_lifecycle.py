@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 @contextmanager
 def _redacted_launch_errors(redactions: Iterable[str]) -> Iterator[None]:
     """Sanitize operation failures before the CLI renders or logs them."""
-    from agentworks.harness_setup.outcomes import sanitize_setup_error
+    from agentworks.owner_setup.outcomes import sanitize_setup_error
 
     values = tuple(redactions)
     try:

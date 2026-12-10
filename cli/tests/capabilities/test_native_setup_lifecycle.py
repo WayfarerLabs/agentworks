@@ -21,11 +21,11 @@ from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.native_locks import NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import vm_exclusive
 from agentworks.origin import Origin
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget

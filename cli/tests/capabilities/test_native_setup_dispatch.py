@@ -22,8 +22,8 @@ from agentworks.db import Database
 from agentworks.errors import ExternalError, StateError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import Redactor, SetupFailure
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
+from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
@@ -180,7 +180,7 @@ def test_failure_checkpoints_prefix_and_retry_completes(setup_case):
     failures.add("first")
     observed: list[SetupFailure] = []
     run_setup_held(db, Mock(), inputs, invocation, failures=observed, operation="agent-reinit")
-    assert [failure.integration for failure in observed] == ["first"]
+    assert [failure.entry for failure in observed] == ["first"]
     state = read_native_setup(db, "agent", "agent")
     assert [record.integration for record in state.records] == ["first", "second"]
     assert state.records[1].complete

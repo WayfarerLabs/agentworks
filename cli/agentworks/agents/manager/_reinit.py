@@ -39,11 +39,11 @@ if TYPE_CHECKING:
     from agentworks.execution.oplog import OperationLogFile
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.harness_setup.model import NativeSetupState
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
     from agentworks.manifests import ManifestSet
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.node import Node
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
     from agentworks.vms.nodes import LiveVMNode

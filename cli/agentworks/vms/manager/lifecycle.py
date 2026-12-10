@@ -42,8 +42,8 @@ from agentworks.errors import (
 )
 from agentworks.execution import trust
 from agentworks.execution.errors import TrustMissing, VMNotReady
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.naming import validate_vm_name
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 
 if TYPE_CHECKING:
     from typing import NoReturn
@@ -713,8 +713,8 @@ def create_vm(
     if vm.init_status == InitStatus.PARTIAL.value:
         output.result(f"VM '{vm_name}' is ready (with warnings, see above)")
     else:
-        from agentworks.harness_setup.outcomes import setup_completion_suffix
         from agentworks.harness_setup.state import read_native_setup
+        from agentworks.owner_setup.outcomes import setup_completion_suffix
 
         suffix = setup_completion_suffix(read_native_setup(db, "vm", vm_name))
         output.result(f"VM '{vm_name}' is ready{suffix}.")

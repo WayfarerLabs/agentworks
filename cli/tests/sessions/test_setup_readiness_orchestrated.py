@@ -13,10 +13,10 @@ from agentworks.capabilities.harness_integration.setup import SetupEvidence, Set
 from agentworks.db import Database, SessionStatus
 from agentworks.errors import AgentworksError, StateError
 from agentworks.harness_setup.model import NativeSetupState, SetupFacet, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure, describe_setup_failures, raise_setup_failures
 from agentworks.harness_setup.readiness import RequiredSetupMissingError
 from agentworks.harness_setup.state import write_native_setup
 from agentworks.instance_specs import persist_creation_overlay
+from agentworks.owner_setup.outcomes import SetupFailure, describe_setup_failures, raise_setup_failures
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
 from agentworks.sessions import manager

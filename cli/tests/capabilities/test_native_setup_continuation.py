@@ -13,8 +13,8 @@ from agentworks.capabilities.harness_integration import harness_integration_for
 from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.errors import ConnectivityError, ExternalError, StateError, UserAbort
 from agentworks.execution.oplog import OperationLogFile
-from agentworks.harness_setup.outcomes import Redactor, SetupFailure, raise_setup_failures
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup, write_native_setup
+from agentworks.owner_setup.outcomes import Redactor, SetupFailure, raise_setup_failures
 from tests.capabilities.test_native_setup_dispatch import setup_case as setup_case
 from tests.nested_locks_support import run_setup_held
 
@@ -25,12 +25,15 @@ def test_multiple_failures_keep_execution_and_report_order(setup_case):
     failures: list[SetupFailure] = []
     state = run_setup_held(db, Mock(), inputs, invocation, failures=failures, operation="agent-reinit")
     assert events == [("first", False), ("second", False)]
-    assert [item.integration for item in failures] == ["first", "second"]
+    assert [item.entry for item in failures] == ["first", "second"]
     assert all(not item.complete and item.claims and item.incomplete_reasons for item in state.records)
     with pytest.raises(StateError) as caught:
         raise_setup_failures(failures)
     rendered = str(caught.value)
-    assert rendered.index("integration=first") < rendered.index("integration=second")
+    assert [item.entry for line in rendered.splitlines() for item in failures if item.entry in line] == [
+        "first",
+        "second",
+    ]
     assert all(item.reason in rendered and item.hint is not None and item.hint in rendered for item in failures)
     raise_setup_failures([])
 
@@ -152,7 +155,7 @@ def test_invalid_claim_output_retains_previous_claims_and_stops_publication(setu
     state = run_setup_held(db, Mock(), inputs, invocation, failures=failures, operation="agent-reinit")
     assert state.records[0].claims == previous and not state.records[0].complete
     assert state.records[1].complete and publish.call_count == 1
-    assert [item.integration for item in failures] == ["first"]
+    assert [item.entry for item in failures] == ["first"]
 
 
 def test_invalid_application_is_not_published(setup_case, monkeypatch):

@@ -378,8 +378,8 @@ def _execute_session_start(
             redactions=logger.redactions,
         )
 
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
     from agentworks.harness_setup.state import read_native_setup
+    from agentworks.owner_setup.outcomes import setup_completion_suffix
 
     suffix = setup_completion_suffix(read_native_setup(db, "session", name))
     output.result(f"Session '{name}' {operation}ed{suffix}")

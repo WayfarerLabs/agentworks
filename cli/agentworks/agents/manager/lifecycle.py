@@ -19,8 +19,8 @@ from agentworks.errors import (
     StateError,
     UserAbort,
 )
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.naming import validate_name
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.vms.manager import gated_vm_boundary
 
 from ._common import MAX_AGENT_NAME_LENGTH, _require_vm, agent_is_unused, agent_scope

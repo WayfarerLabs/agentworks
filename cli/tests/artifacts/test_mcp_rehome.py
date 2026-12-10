@@ -15,9 +15,9 @@ from agentworks.harness_setup.cleanup import _relocated_record
 from agentworks.harness_setup.dispatch import destination_id
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import Redactor
 from agentworks.harness_setup.readiness import evaluate_setup
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
