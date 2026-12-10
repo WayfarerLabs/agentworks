@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.capabilities.base import RunContext
-from agentworks.harness_setup.outcomes import raise_setup_failures, setup_completion_suffix
 from agentworks.instance_specs import report_overlay_outcome
 from agentworks.native_locks import probe_locks
+from agentworks.owner_setup.outcomes import raise_setup_failures, setup_completion_suffix
 from agentworks.recheck import require_vm_unchanged
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 

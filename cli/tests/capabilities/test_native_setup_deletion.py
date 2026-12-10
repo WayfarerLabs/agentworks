@@ -54,7 +54,7 @@ def deletion(db, tmp_path, monkeypatch):
     monkeypatch.setattr("agentworks.workspaces.manager.delete.gated_vm_boundary", admitting_boundary)
     # Session teardown and console cleanup run on the admin's access.
     install_access_recorder(monkeypatch)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *a: "fixture")
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.site_platform_name", lambda *a: "fixture")
     monkeypatch.setattr("agentworks.harness_setup.dispatch.destination_id", lambda *a, **kw: "a" * 64)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.agents.grants.revoke_workspace_grants", lambda *a, **k: None)

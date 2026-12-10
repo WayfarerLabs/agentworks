@@ -206,9 +206,12 @@ artifact routing with those rules at every phase, and pulling them apart is a ha
 effort does not fold in. What is shared outright:
 
 - `owner_setup/outcomes.py` (moved whole from `harness_setup/outcomes.py`): `SetupFailure`, its
-  reporting, `Redactor`, and one new function that classifies an exception as recoverable for the
-  entry or fatal for the operation. Both engines call it, so the boundary cannot drift.
-  `SetupFailure` names its entry, not its "integration".
+  reporting, `Redactor`, and `RECOVERABLE_SETUP_ERRORS`, the error types that fail one entry and not
+  the operation. Both engines catch that tuple, so the list cannot drift. The same types raised by
+  core's own work inside an entry (persisting state, reporting a warning) must abort; the harness
+  engine wraps those, and the feature engine shares that wrapper if it has such callbacks.
+  `SetupFailure` names its entry, not its "integration", and gains the entry's kind when the feature
+  kind lands, since a feature and an integration may share a name; the rendered failure names both.
 - One failure test suite parameterized over both engines.
 
 ### One composition point per owner

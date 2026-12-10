@@ -1,4 +1,9 @@
-"""Effective integration activation merging, validation, and dependency projection."""
+"""Effective capability activation merging, validation, and dependency projection.
+
+A template host activates capabilities of one kind through a map field keyed
+by capability name. ``ActivationField`` names such a field and its kind; the
+functions here serve every kind activated that way.
+"""
 
 from __future__ import annotations
 
@@ -11,11 +16,11 @@ from agentworks.schema.extract import extract_reference_paths
 from agentworks.value_provenance import longest_prefix_value
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from pydantic import BaseModel
 
-    from agentworks.capabilities.descriptor import Facet
+    from agentworks.capabilities.descriptor import ActivationField, Facet
     from agentworks.resources.inheritance import LayerContribution, LayerSource
     from agentworks.source_location import SourceLocation
     from agentworks.value_provenance import ProvenancePath
@@ -27,35 +32,56 @@ def merge_activation_layer(
     authored: dict[str, object],
     *,
     facet: Facet,
+    fields: Sequence[ActivationField],
 ) -> tuple[dict[str, object], tuple[LayerContribution, ...]]:
-    """Merge a host layer and dispatch each activation to its own facet model."""
-    from agentworks.resources.inheritance import LayerContribution, LayerContributionKind
+    """Merge a host layer and dispatch each activation to its own facet model.
 
-    field = "harness_integrations"
-    base = cast("Mapping[str, object]", previous.get(field, {}))
-    incoming = cast("Mapping[str, object]", authored.get(field, {}))
+    ``fields`` names every activation field of the host. They are held out of
+    the host model's merge together, then each is merged against its own kind.
+    """
+    from agentworks.resources.inheritance import LayerContributionKind
+
+    held_out = {field.name for field in fields}
     merged, host_operations = merge_model(
         model,
-        {key: value for key, value in previous.items() if key != field},
-        {key: value for key, value in authored.items() if key != field},
+        {key: value for key, value in previous.items() if key not in held_out},
+        {key: value for key, value in authored.items() if key not in held_out},
     )
-    if any(op.kind is LayerContributionKind.RESET_PREFIX and not op.path for op in host_operations):
-        base = {}
+    host_reset = any(op.kind is LayerContributionKind.RESET_PREFIX and not op.path for op in host_operations)
+    raw = cast("dict[str, object]", merged)
+    operations = list(host_operations)
+    for field in fields:
+        base = {} if host_reset else cast("Mapping[str, object]", previous.get(field.name, {}))
+        incoming = cast("Mapping[str, object]", authored.get(field.name, {}))
+        raw[field.name], changes = _merge_activation_field(field, base, incoming, facet=facet)
+        operations.extend(changes)
+    return raw, tuple(operations)
+
+
+def _merge_activation_field(
+    field: ActivationField,
+    base: Mapping[str, object],
+    incoming: Mapping[str, object],
+    *,
+    facet: Facet,
+) -> tuple[dict[str, CapabilityConfig], list[LayerContribution]]:
+    from agentworks.resources.inheritance import LayerContribution
+
     activations = {
         name: value if isinstance(value, CapabilityConfig) else CapabilityConfig.model_validate(value)
         for name, value in base.items()
     }
-    operations = list(host_operations)
+    operations: list[LayerContribution] = []
     for name, value in incoming.items():
         config = value.config if isinstance(value, CapabilityConfig) else value
-        path = (field, name)
+        path = (field.name, name)
         if value is None:
             activations.pop(name, None)
             operations.append(LayerContribution.reset_prefix(*path))
             if not activations:
-                operations.append(LayerContribution.replacement(field))
+                operations.append(LayerContribution.replacement(field.name))
             continue
-        capability_model = capability_config_model("harness-integration", name, facet=facet)
+        capability_model = capability_config_model(field.kind, name, facet=facet)
         changes: tuple[LayerContribution, ...]
         if capability_model is None:
             result = config
@@ -68,33 +94,31 @@ def merge_activation_layer(
             )
         operations.extend(changes)
         activations[name] = CapabilityConfig.model_validate(result)
-    raw = cast("dict[str, object]", merged)
-    raw[field] = activations
-    return raw, tuple(operations)
+    return activations, operations
 
 
 def activation_references(
     activations: Mapping[str, CapabilityConfig],
     *,
+    field: ActivationField,
     facet: Facet,
     source: tuple[str, str],
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
-    field: str = "harness_integrations",
 ) -> tuple[ResourceReference, ...]:
     """Project selected capabilities and attribute config edges to each field's declarer."""
     refs: list[ResourceReference] = []
     for name, config in activations.items():
-        prefix = (field, name)
+        prefix = (field.name, name)
         refs.append(
             ResourceReference(
-                kind="harness-integration",
+                kind=field.kind,
                 name=name,
-                usage=f"the {facet} harness integration",
+                usage=f"the {facet} {field.kind.replace('-', ' ')}",
                 source=source,
                 declared_by=_declarer(provenance, prefix),
             )
         )
-        model = capability_config_model("harness-integration", name, facet=facet)
+        model = capability_config_model(field.kind, name, facet=facet)
         if model is None:
             continue
         blob = filled_defaults(model, config.config, RefOwner(kind=source[0], name=source[1]))
@@ -106,29 +130,29 @@ def activation_references(
 def validate_activations(
     activations: Mapping[str, CapabilityConfig],
     *,
+    field: ActivationField,
     facet: Facet,
     source: tuple[str, str],
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
     location: SourceLocation | None = None,
-    field: str = "harness_integrations",
 ) -> None:
     """Validate effective operator-authored configs with per-field declaring owners."""
     for name, config in activations.items():
-        prefix = (field, name)
+        prefix = (field.name, name)
         local: dict[ProvenancePath, RefOwner] = {}
         declaring = _declarer(provenance, prefix)
         if declaring is not None:
-            local[()] = _owner(declaring, field, name)
+            local[()] = _owner(declaring, field.name, name)
         for path, layers in provenance.items():
             if layers and path[: len(prefix)] == prefix:
                 last = layers[-1]
-                local[path[len(prefix) :]] = _owner((last.resource_kind, last.name), field, name)
+                local[path[len(prefix) :]] = _owner((last.resource_kind, last.name), field.name, name)
         validate_capability_config(
-            kind="harness-integration",
+            kind=field.kind,
             name=name,
             facet=facet,
             config=config.config,
-            owner=_owner(source, field, name),
+            owner=_owner(source, field.name, name),
             provenance=local,
             location=location,
         )

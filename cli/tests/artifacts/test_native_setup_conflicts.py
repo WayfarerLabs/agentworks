@@ -36,8 +36,8 @@ def test_setup_conflict_cause_and_hint_survive_redacted_persistence_and_inspecti
     from agentworks.artifacts.routing import ArtifactOwnerView
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.harness_setup.model import NativeSetupState, SetupRecord
-    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.harness_setup.state import read_native_setup, write_native_setup
+    from agentworks.owner_setup.outcomes import Redactor
     from agentworks.plugins.claude.artifacts import outer_artifacts
     from agentworks.schema import CapabilityConfig
     from agentworks.secrets.orchestration import SecretTarget

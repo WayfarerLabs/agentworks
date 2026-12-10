@@ -39,7 +39,8 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective VM declaration."""
-    from agentworks.capabilities.harness_integration.activations import activation_references
+    from agentworks.capabilities.activations import activation_references
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.resources.reference import ResourceReference as _ResourceReq
     from agentworks.value_provenance import longest_prefix_value
 
@@ -78,7 +79,15 @@ def effective_references(
             source_kind=source[0],
         )
     )
-    refs.extend(activation_references(effective.harness_integrations, facet="vm", source=source, provenance=provenance))
+    refs.extend(
+        activation_references(
+            effective.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
+            facet="vm",
+            source=source,
+            provenance=provenance,
+        )
+    )
     return tuple(refs)
 
 
@@ -229,12 +238,14 @@ class VMTemplate(DeclaredResource):
 
     def validate_config(self, context: FinalizeContext) -> None:
         """Validate the effective native integration activations for this resource."""
-        from agentworks.capabilities.harness_integration.activations import validate_activations
+        from agentworks.capabilities.activations import validate_activations
+        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
         from agentworks.vms.templates import effective_template_with_provenance
 
         layered = effective_template_with_provenance({**context.rows_of("vm-template"), self.name: self}, self.name)
         validate_activations(
             layered.value.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
             facet="vm",
             source=("vm-template", self.name),
             provenance=layered.provenance,

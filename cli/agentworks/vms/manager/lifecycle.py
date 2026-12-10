@@ -42,8 +42,8 @@ from agentworks.errors import (
 )
 from agentworks.execution import trust
 from agentworks.execution.errors import TrustMissing, VMNotReady
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.naming import validate_vm_name
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 
 if TYPE_CHECKING:
     from typing import NoReturn
@@ -321,7 +321,7 @@ def create_vm(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_vm_setup
+    from agentworks.owner_setup.lifecycle import prepare_vm_setup
 
     setup_inputs = prepare_vm_setup(db, registry, name=vm_name, template=vm_tmpl, admin=admin)
     for setup_input in setup_inputs:
@@ -385,7 +385,7 @@ def create_vm(
         init_stack.enter_context(termination_as_interrupt())
         # The name is locked before its row exists, so two creates of one name refuse each other.
         vm_lock = init_stack.enter_context(native_locks(db.path, vm_exclusive(vm_name)))
-        from agentworks.harness_setup.lifecycle import require_prepared_setup
+        from agentworks.owner_setup.lifecycle import require_prepared_setup
 
         require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_inputs)
         with output.section("Provisioning"):
@@ -713,8 +713,8 @@ def create_vm(
     if vm.init_status == InitStatus.PARTIAL.value:
         output.result(f"VM '{vm_name}' is ready (with warnings, see above)")
     else:
-        from agentworks.harness_setup.outcomes import setup_completion_suffix
         from agentworks.harness_setup.state import read_native_setup
+        from agentworks.owner_setup.outcomes import setup_completion_suffix
 
         suffix = setup_completion_suffix(read_native_setup(db, "vm", vm_name))
         output.result(f"VM '{vm_name}' is ready{suffix}.")

@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 from agentworks.errors import AgentworksError, StateError, UserAbort
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.native_locks import NativeLockBusyError
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.recheck import agent_fields, require_unchanged, vm_fields
 
 if TYPE_CHECKING:

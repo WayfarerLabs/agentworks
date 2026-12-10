@@ -167,7 +167,8 @@ def _merge_template(
 ) -> tuple[AdminConfig, tuple[LayerContribution, ...]]:
     """Merge only fields explicitly authored by this admin declaration."""
     from agentworks.artifacts.declarations import ArtifactsConfig
-    from agentworks.capabilities.harness_integration.activations import merge_activation_layer
+    from agentworks.capabilities.activations import merge_activation_layer
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.env.entry import EnvEntry
     from agentworks.instance_overlay_codec import OVERLAY_EXCLUDED_FIELDS
 
@@ -180,7 +181,9 @@ def _merge_template(
         exclude=set(OVERLAY_EXCLUDED_FIELDS),
         exclude_unset=True,
     )
-    merged, operations = merge_activation_layer(type(layer), previous, authored, facet="user")
+    merged, operations = merge_activation_layer(
+        type(layer), previous, authored, facet="user", fields=(HARNESS_INTEGRATION_ACTIVATIONS,)
+    )
     raw = merged
     defaults = type(target)(name=target.name).model_dump(
         mode="python",

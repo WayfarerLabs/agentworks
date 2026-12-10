@@ -23,9 +23,9 @@ from agentworks.execution.files import guest_path
 from agentworks.execution.requests import Script, Shell
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import Redactor, sanitize_setup_diagnostic
 from agentworks.harness_setup.state import read_native_setup, replace_setup_record, write_native_setup
 from agentworks.linux_users import managed_home
+from agentworks.owner_setup.outcomes import Redactor, sanitize_setup_diagnostic
 from agentworks.schema import CapabilityConfig
 from agentworks.vms.home_layout import AGENTWORKS_ARTIFACTS
 

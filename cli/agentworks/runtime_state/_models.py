@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 from agentworks.errors import AgentworksError, StateError
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.intent_restore import restore_command, restore_wording, while_recorded
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping

@@ -345,7 +345,7 @@ def _build_session_graph(
         allow_transient_auto_declare=True,
     )
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
+    from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
 
     if pending_workspace is not None:
         assert workspace_tmpl is not None

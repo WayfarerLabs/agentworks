@@ -22,8 +22,8 @@ from agentworks.db import Database
 from agentworks.errors import ExternalError, StateError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import Redactor, SetupFailure
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
+from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
@@ -180,7 +180,7 @@ def test_failure_checkpoints_prefix_and_retry_completes(setup_case):
     failures.add("first")
     observed: list[SetupFailure] = []
     run_setup_held(db, Mock(), inputs, invocation, failures=observed, operation="agent-reinit")
-    assert [failure.integration for failure in observed] == ["first"]
+    assert [failure.entry for failure in observed] == ["first"]
     state = read_native_setup(db, "agent", "agent")
     assert [record.integration for record in state.records] == ["first", "second"]
     assert state.records[1].complete
@@ -686,14 +686,14 @@ def test_a_failed_integration_reaches_the_operation_log_through_a_lifecycle_entr
     setup_case, monkeypatch, tmp_path
 ):
     from agentworks.execution.oplog import OperationLogFile
-    from agentworks.harness_setup.lifecycle import apply_agent_setup
+    from agentworks.owner_setup.lifecycle import apply_agent_setup
     from tests.vm_access_support import install_access_recorder
 
     db, inputs, _, _, failures = setup_case
     failures.add("first")
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path / "logs")
     install_access_recorder(monkeypatch)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *args: "fixture")
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.site_platform_name", lambda *args: "fixture")
     logger = OperationLogFile("agent", "agent-reinit")
     observed: list[SetupFailure] = []
     with holding_vm(db, "vm") as held:

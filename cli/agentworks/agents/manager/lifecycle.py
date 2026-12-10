@@ -19,8 +19,8 @@ from agentworks.errors import (
     StateError,
     UserAbort,
 )
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.naming import validate_name
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.vms.manager import gated_vm_boundary
 
 from ._common import MAX_AGENT_NAME_LENGTH, _require_vm, agent_is_unused, agent_scope
@@ -167,7 +167,7 @@ def create_agent(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup
+    from agentworks.owner_setup.lifecycle import prepare_agent_setup
     from agentworks.recheck import layer_inputs
 
     # The VM's layers the setup is prepared from, compared again under the set.

@@ -25,8 +25,8 @@ from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.errors import ExternalError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure
 from agentworks.origin import Origin
+from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.schema import CapabilityConfig
 from agentworks.vms.templates import ResolvedVMTemplate
 from tests.artifacts.test_routing import graph

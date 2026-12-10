@@ -27,11 +27,11 @@ from agentworks.errors import StateError
 from agentworks.execution.files import Files
 from agentworks.harness_setup import dispatch
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.lifecycle import prepare_vm_setup
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.origin import Origin
+from agentworks.owner_setup.lifecycle import prepare_vm_setup
+from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS
 from agentworks.plugins.codex import harness_integration as codex
 from agentworks.plugins.codex.artifacts import session_artifacts

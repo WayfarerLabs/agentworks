@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 from agentworks.db import DatabaseOpenPlan, SchemaState, VMStatus, inspect_schema, open_database_safely
 from agentworks.errors import StateError
 from agentworks.execution import cancellation
-from agentworks.harness_setup.outcomes import raise_setup_failures, sanitize_setup_diagnostic
 from agentworks.orchestration.secrets import ScopedSecrets
+from agentworks.owner_setup.outcomes import raise_setup_failures, sanitize_setup_diagnostic
 from agentworks.recheck import require_request_unchanged, require_unchanged
 
 from ._reinit import execute_setup, prepare_candidate, prepare_setup, validate_completion, validate_setup

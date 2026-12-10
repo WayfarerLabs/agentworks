@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, ConfigError, ConnectivityError, ExternalError, StateError
 from agentworks.secrets.redaction import secret_redaction_forms
 from agentworks.terminal import sanitize_fact_line
 
@@ -111,14 +111,24 @@ class Redactor:
 
 @dataclass(frozen=True)
 class SetupFailure:
-    """One failed integration attempt, with sanitized runtime diagnostics."""
+    """One failed setup entry of an owner's facet, with sanitized runtime diagnostics."""
 
     owner_kind: str
     owner_name: str
     facet: str
-    integration: str
+    entry: str
     reason: str
     hint: str | None = None
+
+
+RECOVERABLE_SETUP_ERRORS = (ConfigError, StateError, ExternalError, ConnectivityError)
+"""What fails one setup entry without failing the operation, when the entry raises it.
+
+An engine records such an error against the entry and goes on to the next;
+anything else propagates and aborts the operation. The same types raised by
+core's own work inside an entry (persisting state, reporting a warning) are
+not the entry's failure, so an engine keeps those out of this check.
+"""
 
 
 def setup_completion_suffix(state: NativeSetupState | None) -> str:
@@ -138,7 +148,7 @@ def describe_setup_failures(failures: list[SetupFailure]) -> str:
         detail = (
             f"{sanitize_setup_diagnostic(failure.owner_kind)}/{sanitize_setup_diagnostic(failure.owner_name)} "
             f"facet={sanitize_setup_diagnostic(failure.facet)}{scope} "
-            f"integration={sanitize_setup_diagnostic(failure.integration)}: "
+            f"integration={sanitize_setup_diagnostic(failure.entry)}: "
             f"{sanitize_setup_diagnostic(failure.reason)}"
         )
         if failure.hint:

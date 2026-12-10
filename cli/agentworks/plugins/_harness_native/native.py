@@ -29,7 +29,7 @@ from agentworks.errors import ConfigError, StateError
 from agentworks.execution.errors import PathRefusal, PathRefused
 from agentworks.execution.files import Absent, Directory, guest_path
 from agentworks.harness_setup.model import NativeClaim
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.plugins._harness_native.native_cli import (
     NativeCLI,
     NativeMarket,

@@ -819,7 +819,7 @@ def _trim_captured_output(
     workload's own error message lands), and caps each line to
     ``max_line_chars`` characters.
     """
-    from agentworks.harness_setup.outcomes import normalize_setup_diagnostic
+    from agentworks.owner_setup.outcomes import normalize_setup_diagnostic
     from agentworks.secrets.redaction import secret_redaction_forms
 
     values = tuple(redactions)

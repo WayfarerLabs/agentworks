@@ -21,8 +21,8 @@ from agentworks.capabilities.base import RunContext
 from agentworks.db import SYSTEM_SLUG_KEY, InitStatus, ProvisioningStatus
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.linux_users import managed_home
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.recheck import require_unchanged, vm_fields
 from agentworks.vms import contract
 
@@ -255,7 +255,7 @@ def reinit_vm(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_vm_setup
+    from agentworks.owner_setup.lifecycle import prepare_vm_setup
 
     setup_inputs = prepare_vm_setup(db, registry, name=name, template=reinit_vm_tmpl, admin=admin)
     for setup_input in setup_inputs:
@@ -445,8 +445,8 @@ def reinit_vm(
         output.result(f"VM '{name}' reinitialized (with warnings, see above)")
         output.info(f"Log: {logger.display_path}")
     else:
-        from agentworks.harness_setup.outcomes import setup_completion_suffix
         from agentworks.harness_setup.state import read_native_setup
+        from agentworks.owner_setup.outcomes import setup_completion_suffix
 
         suffix = setup_completion_suffix(read_native_setup(db, "vm", name))
         output.result(f"VM '{name}' reinitialized{suffix}.")

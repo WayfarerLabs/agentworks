@@ -45,8 +45,8 @@ def run_parallel_session_batch(
 ) -> None:
     """Prepare all common prerequisites, attempt every target, then aggregate frozen receipts."""
     from agentworks.bootstrap import load_request_registry
-    from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
     from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
+    from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
     from agentworks.resources.declaration_inputs import declaration_inputs
     from agentworks.secrets.resolver import Resolver
 
@@ -106,7 +106,7 @@ def run_parallel_session_batch(
                         states=states,
                     )
         except BaseException as error:
-            from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
+            from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
 
             redactions: list[str] = []
             resources.callback(redactions.clear)

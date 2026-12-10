@@ -24,8 +24,8 @@ from agentworks.capabilities.harness_integration.settings import parse_settings
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure
 from agentworks.harness_setup.state import write_native_setup
+from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget

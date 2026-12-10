@@ -39,11 +39,11 @@ if TYPE_CHECKING:
     from agentworks.execution.oplog import OperationLogFile
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.harness_setup.model import NativeSetupState
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
     from agentworks.manifests import ManifestSet
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.node import Node
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
     from agentworks.vms.nodes import LiveVMNode
@@ -203,8 +203,8 @@ def accept_candidate(db: Database, candidate: ReinitCandidate) -> tuple[ReinitCa
 def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> ReinitSetup:
     """Build this flow's local graph and source-free required-name footprint."""
     from agentworks.agents.nodes import agent_template_node, live_agent_node
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup
     from agentworks.orchestration.walk import walk
+    from agentworks.owner_setup.lifecycle import prepare_agent_setup
     from agentworks.vms.nodes import live_vm_node
 
     with db.snapshot():
@@ -279,7 +279,7 @@ def execute_setup(
     from agentworks.agents.initializer import create_agent_on_vm
     from agentworks.capabilities.base import RunContext
     from agentworks.git_credentials import credential_requests
-    from agentworks.harness_setup.lifecycle import apply_agent_setup, require_prepared_setup
+    from agentworks.owner_setup.lifecycle import apply_agent_setup, require_prepared_setup
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
