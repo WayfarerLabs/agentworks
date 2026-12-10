@@ -333,7 +333,7 @@ def _start_session_slice(
 
             # Op-start RunContext for the harness_integration's start op: mirrors
             # the runup readiness ctx above (targets), plus the scoped
-            # secrets (the session node's declared union, empty for the
+            # secrets (the harness integration's own declared ones, empty for the
             # built-in shell harness_integration; ScopedSecrets never delivers).
             # The integration renders its declared template fields before
             # returning the completed command. The op runs BEFORE the insert

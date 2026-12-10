@@ -7,16 +7,14 @@ launch it ran before.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.capabilities.feature import feature_for
 from agentworks.env.render import render_plaintext
-from agentworks.errors import StateError
+from agentworks.errors import AgentworksError, StateError
 from agentworks.feature_setup.emission import accepted_emission
-from agentworks.feature_setup.inputs import private_env, render_private_environment, without_reserved_env
-from agentworks.owner_setup.outcomes import RECOVERABLE_SETUP_ERRORS
+from agentworks.feature_setup.inputs import bind_feature, private_env, render_private_environment
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -28,30 +26,19 @@ if TYPE_CHECKING:
     from agentworks.schema import CapabilityConfig
 
 
-def ensure_session_features_enabled(registry: Registry, activations: Mapping[str, CapabilityConfig]) -> None:
-    """Refuse a session that activates a feature whose plugin is disabled, before its node is built."""
-    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
-    from agentworks.resources.access import ensure_reference_enabled
-
-    for name in activations:
-        ensure_reference_enabled(registry, FEATURE_ACTIVATIONS.kind, name)
-
-
-def bind_session_features(session_name: str, activations: Mapping[str, CapabilityConfig]) -> tuple[Feature, ...]:
+def bind_session_features(
+    registry: Registry, session_name: str, activations: Mapping[str, CapabilityConfig]
+) -> tuple[Feature, ...]:
     """Validate each of a session's activations and bind it to its feature, in declaration order.
 
-    Refuses an invalid config and a feature that does not implement the
-    session facet. It mutates nothing and resolves no secret, so it runs
-    before the launch's secret boundary.
+    Refuses a feature whose plugin is disabled, an invalid config and a
+    feature that does not implement the session facet. It mutates nothing
+    and resolves no secret, so it runs before the launch's secret boundary.
     """
-    bound = []
-    for name, selected in activations.items():
-        implementation = feature_for(name)
-        implementation.require_implementation("session", owner_kind="session", owner_name=session_name)
-        bound.append(
-            implementation(session_name, without_reserved_env(selected.config), facet="session", owner_kind="session")
-        )
-    return tuple(bound)
+    return tuple(
+        bind_feature(registry, name, selected, facet="session", owner_kind="session", owner_name=session_name)
+        for name, selected in activations.items()
+    )
 
 
 def validate_session_feature_context(features: tuple[Feature, ...], values: Mapping[str, str]) -> None:
@@ -64,10 +51,10 @@ def validate_session_feature_context(features: tuple[Feature, ...], values: Mapp
 class SessionEmission:
     """What a launch's session features produced, for that launch alone."""
 
-    environment: dict[str, str]
-    """The launch env: the composed session env with what the features emitted."""
+    environment: dict[str, str] = field(repr=False)
+    """The launch env: the composed session env, resolved secrets included, with what the features emitted."""
 
-    hints: tuple[tuple[str, Mapping[str, str]], ...] = ()
+    hints: tuple[tuple[str, Mapping[str, str]], ...] = field(repr=False)
     """Each feature's emitted hints, in declaration order, for the session's artifact capture."""
 
 
@@ -86,18 +73,20 @@ def run_session_features(
     private env, its own secrets from ``values``, and an environment that
     holds what the features before it emitted. An emitted name replaces the
     composed value unless the session's own template authors it
-    (``authored``).
+    (``authored``). When two features emit one name the later wins, with a
+    warning at every launch: a session facet keeps no record to compare a
+    collision against.
 
-    A feature that fails refuses the launch: the error names the feature
-    and the session, and nothing of the launch exists yet. Unlike owner
-    setup there is no independent work to protect, and a session that
-    starts without what it activated would be silent degradation. A reason
-    a feature reports through ``report_incomplete`` is a warning only,
-    since a session facet has no record to hold it.
+    A feature that fails refuses the launch: its error keeps its type and
+    gains the feature and the session, and nothing of the launch exists
+    yet. Unlike owner setup there is no independent work to protect, and a
+    session that starts without what it activated would be silent
+    degradation. A reason a feature reports through ``report_incomplete``
+    is a warning only, since a session facet has no record to hold it.
     """
     session = invocation.session_name
-    environment = dict(invocation.environment)
-    hints: list[tuple[str, Mapping[str, str]]] = []
+    # Before any feature runs: the launch resolved what the session's node declared, so a gap
+    # here is a caller's error and nothing should have happened on the VM when it surfaces.
     for feature in features:
         if any(name not in values for name in feature.secret_names()):
             raise StateError(
@@ -105,6 +94,10 @@ def run_session_features(
                 entity_kind="session",
                 entity_name=session,
             )
+    environment = dict(invocation.environment)
+    hints: list[tuple[str, Mapping[str, str]]] = []
+    emitter: dict[str, str] = {}
+    for feature in features:
         call = replace(
             invocation,
             environment=dict(environment),
@@ -114,15 +107,20 @@ def run_session_features(
         )
         try:
             emitted = accepted_emission(feature.session_init(call), invocation.redactor)
-        except RECOVERABLE_SETUP_ERRORS as error:
-            reason = invocation.redactor.sanitize(str(error)).rstrip(".")
-            hint = invocation.redactor.sanitize(error.hint) if error.hint else None
-            raise StateError(
-                f"feature '{feature.name}' refused the launch of session '{session}': {reason}",
-                entity_kind="session",
-                entity_name=session,
-                hint=hint,
-            ) from None
+        except AgentworksError as error:
+            # The error keeps its type, for whatever its caller decides by it. It is sanitized in
+            # place and then says which feature refused which session's launch.
+            invocation.redactor.sanitize_error(error)
+            error.args = (f"feature '{feature.name}' refused the launch of session '{session}': {error}",)
+            error.entity_kind, error.entity_name = "session", session
+            raise
+        for name in emitted.env:
+            if name in emitter and name not in authored:
+                output.warn(
+                    f"Features {emitter[name]} and {feature.name} for session {session} both emit env {name}. "
+                    f"{feature.name} is declared later, so its value is used"
+                )
+            emitter[name] = feature.name
         environment.update({name: value for name, value in emitted.env.items() if name not in authored})
         if emitted.hints:
             hints.append((feature.name, emitted.hints))

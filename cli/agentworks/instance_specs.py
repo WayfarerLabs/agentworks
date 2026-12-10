@@ -39,7 +39,10 @@ _LEGACY_VM_RECORD_PAYLOAD_VERSION = 1
 _VM_RECORD_PAYLOAD_VERSION = 2
 _VM_COMPONENT_PAYLOAD_VERSION = 1
 _STORED_LAYER_FACETS: dict[str, Facet] = {"agent": "user", "workspace": "workspace"}
-"""The facet each non-VM stored layer's activations validate at (a VM's admin layer is ``user``)."""
+"""The facet each non-VM stored layer's activations validate at (a VM's admin layer is ``user``).
+
+A session's stored layer is not here: its feature activations are bound, and so validated,
+when the spec is accepted and again at every launch (``sessions.manager._spec``, ``_runtime``)."""
 
 
 @dataclass(frozen=True)

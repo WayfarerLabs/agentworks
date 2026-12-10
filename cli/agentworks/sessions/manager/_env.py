@@ -438,12 +438,10 @@ def _run_session_features(
     A feature that fails raises, which refuses the launch.
     """
     from agentworks.capabilities.feature.setup import SessionFeatureInvocation
-    from agentworks.feature_setup.session import SessionEmission, run_session_features
+    from agentworks.feature_setup.session import run_session_features
     from agentworks.linux_users import managed_home
     from agentworks.owner_setup.outcomes import Redactor
 
-    if not features:
-        return SessionEmission(session_env)
     invocation = SessionFeatureInvocation(
         vm=vm,
         access=access,

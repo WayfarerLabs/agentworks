@@ -17,7 +17,8 @@ from agentworks.capabilities.feature import Feature, FeatureEmission
 from agentworks.capabilities.feature.setup import SessionFeatureInvocation
 from agentworks.capabilities.harness_integration import ShellIntegration
 from agentworks.db import Database, InitStatus, SessionMode, SessionStatus
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, ExternalError, StateError
+from agentworks.execution.access import Agent
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager as session_manager
@@ -85,12 +86,20 @@ def launch(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
         events: list[str] = []
         pane_env: dict[str, str] = {}
         contexts: list[Any] = []
+        harness_reads: list[str] = []
 
-        def config(self, features: dict[str, Any], *, plugins: str = '"proxmox", "doubles"') -> Any:
+        def config(
+            self,
+            features: dict[str, Any],
+            *,
+            plugins: str = '"proxmox", "doubles"',
+            artifacts: dict[str, Any] | None = None,
+        ) -> Any:
             template = {
                 "harness_integration": {"name": "shell"},
                 "env": {"AUTHORED": "session", "API_KEY": {"secret": "api-key"}},
                 "features": features,
+                **({} if artifacts is None else {"artifacts": artifacts}),
             }
             manifests = [
                 proxmox_site(),
@@ -114,7 +123,7 @@ def launch(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
             )
 
     result = Launch()
-    result.events, result.pane_env, result.contexts = [], {}, []
+    result.events, result.pane_env, result.contexts, result.harness_reads = [], {}, [], []
     _patch_session_ops(monkeypatch, result.events, result.pane_env)
 
     class Guest(_Target):
@@ -132,9 +141,15 @@ def launch(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
     start = ShellIntegration.start
     prepare = ShellIntegration.prepare_artifacts
 
-    def recording_start(self: Any, *args: Any, **kwargs: Any) -> Any:
+    def recording_start(self: Any, ctx: Any, *args: Any, **kwargs: Any) -> Any:
         DoubleFeature.observed.append(cast("Any", type("Observed", (), {"feature": "shell", "operation": "start"})()))
-        return start(self, *args, **kwargs)
+        # What the harness integration is handed when it asks for a secret only a feature declares.
+        try:
+            ctx.secret("feature-token")
+            result.harness_reads.append("delivered")
+        except AgentworksError:
+            result.harness_reads.append("refused")
+        return start(self, ctx, *args, **kwargs)
 
     def recording_prepare(self: Any, context: Any) -> Any:
         result.contexts.append(context)
@@ -201,6 +216,8 @@ def test_create_runs_session_features_before_the_harness_starts_and_applies_what
     # Every secret joined the one boundary resolution, once.
     resolved = [name for batch in resolve_counter for name in batch]
     assert sorted(name for name in resolved if name in _SECRETS) == sorted(_SECRETS)
+    # The harness integration is refused a secret only a session feature declares.
+    assert launch.harness_reads == ["refused"]
     # No private value is kept in the session's state.
     stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("session", "s1"))
     assert not any(value in stored for value in _SECRETS.values())
@@ -221,8 +238,10 @@ def test_a_feature_that_fails_on_create_refuses_the_launch_and_leaves_no_session
             db, config, name="s1", workspace="ws1", admin=True, interaction=TtyInteractionPolicy.REFUSE
         )
 
-    message = str(refused.value)
-    assert "double" in message and "s1" in message and "token-private" not in message
+    # The feature's own error type survives, naming the session, with the secret it quoted redacted.
+    assert isinstance(refused.value, ExternalError)
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("session", "s1")
+    assert "token-private" not in str(refused.value)
     # Nothing after the failing feature ran, and nothing of the session exists.
     assert operations() == [("double", "session_init")]
     assert db.get_session("s1") is None and "tmux_create" not in launch.events
@@ -261,6 +280,7 @@ def test_start_and_restart_run_session_features_before_the_old_runtime_is_touche
     assert launch.pane_env["FROM_FIRST"] == "one"
     resolved = [name for batch in resolve_counter for name in batch]
     assert sorted(name for name in resolved if name in _SECRETS) == sorted(_SECRETS)
+    assert launch.harness_reads == ["refused"]
 
 
 def test_a_feature_that_fails_on_restart_leaves_the_running_session_untouched(db: Database, launch: Any) -> None:
@@ -314,6 +334,7 @@ def test_a_session_nodes_secret_references_are_its_harness_integrations_and_its_
 ) -> None:
     """What every launch path resolves and preflight predicts: create, start, restart and the batch restore."""
     from agentworks.bootstrap import load_request_registry
+    from agentworks.feature_setup.session import bind_session_features
     from agentworks.sessions.nodes import live_session_node
     from agentworks.sessions.templates import resolve_template
     from agentworks.vms.nodes import live_vm_node
@@ -326,12 +347,14 @@ def test_a_session_nodes_secret_references_are_its_harness_integrations_and_its_
     vm, workspace = db.get_vm("box"), db.get_workspace("ws1")
     assert row is not None and vm is not None and workspace is not None
     vm_node = live_vm_node(db, config, registry, vm)
+    template = resolve_template(registry, "default")
     node = live_session_node(
         row,
-        resolve_template(registry, "default"),
+        template,
         agent=None,
         workspace=live_workspace_node(workspace, vm_node),
         vm=vm_node,
+        features=bind_session_features(registry, "s1", template.features),
     )
 
     assert set(node.secret_refs()) == {"feature-token", "private-token"}
@@ -364,3 +387,128 @@ def test_two_sessions_of_one_user_each_run_their_own_launch(db: Database, launch
 
     assert [invocation.session_name for invocation in _invocations()] == ["s1", "s2"]
     assert [invocation.environment["AGENTWORKS_SESSION"] for invocation in _invocations()] == ["s1", "s2"]
+
+
+@pytest.mark.parametrize("operation", ["create_session", "start_session"])
+def test_a_private_env_placeholder_that_cannot_render_is_refused_before_any_secret_resolves(
+    db: Database, launch: Any, resolve_counter: list[list[str]], monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    config = launch.config({"double": {"token": "feature-token", "env": {"BAD": "${agw:not_a_value}"}}})
+    options: dict[str, Any] = {"workspace": "ws1", "admin": True}
+    if operation == "start_session":
+        launch.running_session()
+        monkeypatch.setattr(session_manager, "check_session_status", lambda *a, **k: SessionStatus.STOPPED)
+        monkeypatch.setattr(
+            session_manager,
+            "observe_session_statuses",
+            lambda sessions, **kwargs: {session.name: SessionStatus.STOPPED for session in sessions},
+        )
+        options = {}
+
+    with pytest.raises(AgentworksError):
+        getattr(session_manager, operation)(db, config, name="s1", interaction=TtyInteractionPolicy.REFUSE, **options)
+
+    assert resolve_counter == [] and DoubleFeature.observed == []
+    assert "tmux_create" not in launch.events
+
+
+@pytest.mark.parametrize(
+    ("feature", "plugins"),
+    [("user-only", '"proxmox", "doubles"'), ("double", '"proxmox"')],
+    ids=["no-facet", "disabled"],
+)
+def test_a_spec_that_activates_a_feature_the_session_cannot_run_is_not_accepted(
+    db: Database, launch: Any, feature: str, plugins: str
+) -> None:
+    import json
+
+    config = launch.config({}, plugins=plugins)
+    launch.running_session()
+
+    with pytest.raises(AgentworksError):
+        session_manager.restart_session(
+            db,
+            config,
+            name="s1",
+            spec=json.dumps({"features": {feature: {}}}),
+            yes=True,
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+
+    assert db.instance_state.get_desired_overlay("session", "s1") is None
+    assert "kill" not in launch.events and "tmux_create" not in launch.events
+
+
+def test_a_failing_feature_unwinds_the_workspace_the_same_create_made(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = launch.config({"double": {"fail": "refused"}})
+
+    def realize_workspace(db_: Any, config_: Any, registry: Any, **kwargs: Any) -> None:
+        db_._conn.execute(
+            "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group) VALUES (?, ?, ?, ?)",
+            # At the path the create planned and locked.
+            (kwargs["name"], kwargs["vm"].name, f"{config_.paths.vm_workspaces}/{kwargs['name']}", "ws-s1"),
+        )
+        db_._conn.commit()
+        launch.events.append("workspace_created")
+
+    monkeypatch.setattr("agentworks.workspaces.realize.realize_workspace", realize_workspace)
+
+    with pytest.raises(AgentworksError):
+        session_manager.create_session(
+            db,
+            config,
+            name="s1",
+            new_workspace=True,
+            admin=True,
+            vm_name="box",
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+
+    # The workspace existed when the feature ran, and the failed create took it away again.
+    assert "workspace_created" in launch.events and operations() == [("double", "session_init")]
+    assert db.get_workspace("s1") is None and db.get_session("s1") is None
+
+
+def test_an_agent_sessions_features_run_as_the_agent(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = launch.config({"double": {}})
+    db.insert_agent("a1", "box", "agt-a1", template="default")
+    monkeypatch.setattr("agentworks.agents.grants.add_to_workspace_group", lambda *a, **k: None)
+
+    session_manager.create_session(
+        db, config, name="s1", workspace="ws1", agent="a1", interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    (invocation,) = _invocations()
+    assert (invocation.username, invocation.home) == ("agt-a1", "/home/agt-a1")
+    assert invocation.access.identity == Agent("a1", "agt-a1")
+    assert invocation.environment["AGENTWORKS_SESSION_KIND"] == "agent"
+
+
+def test_a_hint_the_session_template_declares_beats_one_a_feature_emits(db: Database, launch: Any) -> None:
+    declared = {"declare": {"hints": {"note": {"text": "declared by the operator"}}}}
+    config = launch.config({"double": {"emit_hints": {"note": "emitted", "other": "emitted too"}}}, artifacts=declared)
+
+    session_manager.create_session(
+        db, config, name="s1", workspace="ws1", admin=True, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    (context,) = launch.contexts
+    hints = {item.content.name: item for item in context.inputs.items()}
+    assert (hints["note"].content.text.strip(), hints["note"].origin.producer) == ("declared by the operator", "core")
+    assert [item.origin.producer for item in hints["note"].replacements] == ["feature/double"]
+    assert hints["other"].origin.producer == "feature/double"
+
+
+def test_two_session_features_emitting_one_name_warn_at_the_launch(db: Database, launch: Any, captured_output) -> None:
+    config = launch.config({"double": {"emit_env": {"SHARED": "first"}}, "second": {"emit_env": {"SHARED": "second"}}})
+
+    session_manager.create_session(
+        db, config, name="s1", workspace="ws1", admin=True, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    assert launch.pane_env["SHARED"] == "second"
+    assert len([warning for warning in captured_output.warnings if "SHARED" in warning]) == 1

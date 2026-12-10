@@ -209,7 +209,7 @@ def _execute_session_start(
         registry,
         session_node.features,
         session_env=session_env,
-        values={**secret_values, **graph_secret_values},
+        values=secret_values,
         vm=vm,
         ws=ws,
         session_name=name,

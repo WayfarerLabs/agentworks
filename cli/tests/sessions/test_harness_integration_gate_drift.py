@@ -31,7 +31,6 @@ import agentworks
 _ROOT = Path(agentworks.__file__).parent
 _FACTORIES = frozenset({"pending_session_node", "live_session_node"})
 _GATE = frozenset({"ensure_harness_integration_enabled"})
-_FEATURE_GATE = frozenset({"ensure_session_features_enabled"})
 
 
 @dataclass
@@ -40,7 +39,6 @@ class _FuncReport:
     lineno: int
     calls_factory: bool = False
     calls_gate: bool = False
-    calls_feature_gate: bool = False
 
 
 def _local_names(tree: ast.AST, wanted: frozenset[str]) -> frozenset[str]:
@@ -72,7 +70,6 @@ def _per_function_reports(source: str) -> list[_FuncReport]:
     tree = ast.parse(source)
     factory_names = _local_names(tree, _FACTORIES)
     gate_names = _local_names(tree, _GATE)
-    feature_gate_names = _local_names(tree, _FEATURE_GATE)
     reports: list[_FuncReport] = []
 
     def visit(node: ast.AST, current: _FuncReport | None) -> None:
@@ -84,8 +81,6 @@ def _per_function_reports(source: str) -> list[_FuncReport]:
                 current.calls_factory = True
             if _is_call_to(node, gate_names, _GATE):
                 current.calls_gate = True
-            if _is_call_to(node, feature_gate_names, _FEATURE_GATE):
-                current.calls_feature_gate = True
         for child in ast.iter_child_nodes(node):
             visit(child, current)
 
@@ -139,24 +134,6 @@ def test_every_session_factory_caller_gates_the_harness_integration() -> None:
         "the drift guard found fewer than the two known session-node factory call sites; the scan has "
         "drifted from HEAD (factory rename, import change?) and is no longer protecting anything."
     )
-
-
-def test_every_session_factory_caller_gates_the_sessions_features() -> None:
-    """The node factories bind the template's features without a registry, so each caller gates their plugins."""
-    offenders = [
-        f"{path.relative_to(_ROOT).as_posix()}:{report.name} (line {report.lineno})"
-        for path in _ROOT.rglob("*.py")
-        if "session_node" in (source := path.read_text(encoding="utf-8"))
-        for report in _per_function_reports(source)
-        if report.calls_factory and not report.calls_feature_gate
-    ]
-    assert not offenders, (
-        "a function builds a session node without gating the template's features in the same function body. Call "
-        "ensure_session_features_enabled(registry, template.features) before the factory call:\n" + "\n".join(offenders)
-    )
-    ungated = "from agentworks.sessions.nodes import live_session_node\ndef f():\n    live_session_node(x)\n"
-    (report,) = _per_function_reports(ungated)
-    assert report.calls_factory and not report.calls_feature_gate
 
 
 def test_guard_is_not_vacuous() -> None:

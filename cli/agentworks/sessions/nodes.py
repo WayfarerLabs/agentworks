@@ -419,6 +419,7 @@ def pending_session_node(
     admin: bool,
     workspace: WorkspaceNode,
     vm: LiveVMNode,
+    features: tuple[Feature, ...],
 ) -> PendingSessionNode:
     """Build the pending ``session/<name>`` node.
 
@@ -432,13 +433,12 @@ def pending_session_node(
     cannot check whether the template's harness integration is a disabled plugin. Every
     caller MUST call ``ensure_harness_integration_enabled(registry, template.harness_integration)``
     first; the drift guard ``test_every_session_factory_caller_gates_the_harness_integration``
-    pins that a future caller cannot silently bypass it. The same holds for
-    the template's features and ``ensure_session_features_enabled``.
+    pins that a future caller cannot silently bypass it.
 
-    The template's features are bound here, which validates each config and
-    refuses a feature that does not implement the session facet."""
-    from agentworks.feature_setup.session import bind_session_features
-
+    ``features`` are the template's activations as the caller bound them
+    (``bind_session_features``, which needs the registry this factory does
+    not thread). They are required, so no caller builds a session node
+    without deciding them."""
     if (agent is not None) == admin:
         raise StateError(
             f"session '{name}': exactly one of an agent node or "
@@ -465,7 +465,7 @@ def pending_session_node(
         workspace,
         vm,
         harness_integration_state=harness_integration_state,
-        features=bind_session_features(name, template.features),
+        features=features,
     )
 
 
@@ -476,6 +476,7 @@ def live_session_node(
     agent: AgentNode | None,
     workspace: WorkspaceNode,
     vm: LiveVMNode,
+    features: tuple[Feature, ...],
 ) -> LiveSessionNode:
     """Build the live ``session/<name>`` node from its row, with the
     same one-object target wiring as the pending factory.
@@ -491,13 +492,12 @@ def live_session_node(
     cannot check whether the template's harness integration is a disabled plugin. Every
     caller MUST call ``ensure_harness_integration_enabled(registry, template.harness_integration)``
     first; the drift guard ``test_every_session_factory_caller_gates_the_harness_integration``
-    pins that a future caller cannot silently bypass it. The same holds for
-    the template's features and ``ensure_session_features_enabled``.
+    pins that a future caller cannot silently bypass it.
 
-    The template's features are bound here, which validates each config and
-    refuses a feature that does not implement the session facet."""
-    from agentworks.feature_setup.session import bind_session_features
-
+    ``features`` are the template's activations as the caller bound them
+    (``bind_session_features``, which needs the registry this factory does
+    not thread). They are required, so no caller builds a session node
+    without deciding them."""
     if row.agent_name is not None:
         if agent is None:
             raise StateError(
@@ -534,5 +534,5 @@ def live_session_node(
         workspace,
         vm,
         harness_integration_state=harness_integration_state,
-        features=bind_session_features(row.name, template.features),
+        features=features,
     )

@@ -54,20 +54,14 @@ class FeatureInputs:
         """
         from agentworks.capabilities.activations import validate_activations
         from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
-        from agentworks.resources.access import ensure_reference_enabled
 
         validate_activations(
             self.activations, field=FEATURE_ACTIVATIONS, facet=self.facet, source=(self.kind, self.name), provenance={}
         )
-        bound = {}
-        for name, selected in self.activations.items():
-            ensure_reference_enabled(registry, FEATURE_ACTIVATIONS.kind, name)
-            implementation = feature_for(name)
-            implementation.require_implementation(self.facet, owner_kind=self.kind, owner_name=self.name)
-            bound[name] = implementation(
-                self.name, without_reserved_env(selected.config), facet=self.facet, owner_kind=self.kind
-            )
-        return bound
+        return {
+            name: bind_feature(registry, name, selected, facet=self.facet, owner_kind=self.kind, owner_name=self.name)
+            for name, selected in self.activations.items()
+        }
 
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
         """Check the scope's and each activation's authored plaintext env before any secret resolves."""
@@ -99,6 +93,23 @@ class FeatureInputs:
 
     def _private_env_field(self, name: str) -> str:
         return f"{self.kind}/{self.name}.features.{name}.env"
+
+
+def bind_feature(
+    registry: Registry, name: str, selected: CapabilityConfig, *, facet: FeatureFacet, owner_kind: str, owner_name: str
+) -> Feature:
+    """Bind one activation to its feature, for any facet, mutating nothing.
+
+    Refuses a feature whose plugin is disabled, a facet the feature does
+    not implement, and a config the facet's model refuses.
+    """
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
+    from agentworks.resources.access import ensure_reference_enabled
+
+    ensure_reference_enabled(registry, FEATURE_ACTIVATIONS.kind, name)
+    implementation = feature_for(name)
+    implementation.require_implementation(facet, owner_kind=owner_kind, owner_name=owner_name)
+    return implementation(owner_name, without_reserved_env(selected.config), facet=facet, owner_kind=owner_kind)
 
 
 def render_private_environment(

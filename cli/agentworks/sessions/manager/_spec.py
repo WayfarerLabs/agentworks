@@ -58,7 +58,7 @@ def _validate_candidate(
     """Validate the session as ``overlay`` would declare it; return it as it publishes."""
     from agentworks.bootstrap import load_request_registry
     from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
-    from agentworks.feature_setup.session import bind_session_features, ensure_session_features_enabled
+    from agentworks.feature_setup.session import bind_session_features
     from agentworks.instance_specs import ensure_effective_references_enabled
     from agentworks.resources.access import ensure_recipe_enabled
     from agentworks.resources.live_publish import project_session_live_resource
@@ -88,9 +88,9 @@ def _validate_candidate(
     ensure_effective_references_enabled(registry, pending.outbound)
     ensure_recipe_enabled(registry, "session-template", session.template)
     ensure_harness_integration_enabled(registry, layered.value.harness_integration)
-    ensure_session_features_enabled(registry, layered.value.features)
-    # Binding validates each activation's config and refuses a feature without a session facet.
-    bind_session_features(session.name, layered.value.features)
+    # Binding gates each feature's plugin, validates its config and refuses a feature without a
+    # session facet, so a spec that could not launch is not accepted.
+    bind_session_features(registry, session.name, layered.value.features)
     harness_integration_for(layered.value.harness_integration).validate_launch_config(
         layered.value.harness_integration_config, intent=intent
     )
