@@ -206,10 +206,12 @@ VM. It is not produced by merging setup configs. Environment values follow their
 artifact handling does not consume or reroute those values. Launched workloads also receive
 `AGENTWORKS_SESSION_UUID` and `AGENTWORKS_RUN_ID`, identifying their managed logical session and
 current run independently of the reusable session display name and native conversation ID. The
-session pipeline is core environment and artifacts, then harness integration. MCP credential
+session pipeline is core environment, then the session's [features](features.md#session-features),
+then artifacts, then harness integration. A session feature can add env and hints to that one
+launch, and one that fails refuses the launch before anything of it exists. MCP credential
 references stay unresolved for the native runtime. This prepared env map is not proof that a name is
 absent from the later login-shell environment; artifact handling does not add a credential-presence
-probe. Automatic hint emission is future work.
+probe.
 
 ## Artifact handling across facets
 
