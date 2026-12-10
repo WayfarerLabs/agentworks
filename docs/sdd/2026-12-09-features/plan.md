@@ -78,6 +78,7 @@ Done when the tree has no behavior difference, the suite and linters pass, and n
 - [x] Collateral: `capabilities/feature/README.md`, `docs/guides/features.md` and its shipped topic,
       `docs/guides/azure.md`, the kind and plugin enumerations the HLA lists, sample config
 - [x] ADR: the feature kind, one kind with facets, the private-input boundary, the retirement rule
+- [x] Draft PR opened (#1033), review dispositions recorded in its description
 - [ ] Live validation of the Azure sign-in on an authorized test bed, or the gap reported
 
 Done when an agent template activating `azure` signs that agent's `az` in during agent create and
