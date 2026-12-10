@@ -122,7 +122,7 @@ agent uses, and disappears when the activation is retired.
 - [x] Session invocation and its run on create, start and restart, with emission applied
 - [x] Failure refuses the launch and leaves a running session intact
 - [x] Tests per the LLD; guide updated
-- [x] Draft PR opened (#), review dispositions recorded in its description
+- [x] Draft PR opened (#1036), review dispositions recorded in its description
 
 Done when a session template activating the test double runs it before every launch, its emission
 reaches that launch, and a failing facet leaves no new runtime.
