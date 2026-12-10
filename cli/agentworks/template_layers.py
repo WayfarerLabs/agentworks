@@ -28,7 +28,8 @@ def merge_resolved_template_layer[T](
     domain meaning of absence.
     """
     from agentworks.artifacts.declarations import ArtifactsConfig
-    from agentworks.capabilities.harness_integration.activations import merge_activation_layer
+    from agentworks.capabilities.activations import merge_activation_layer
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.env.entry import EnvEntry
     from agentworks.instance_overlay_codec import OVERLAY_EXCLUDED_FIELDS
 
@@ -52,7 +53,9 @@ def merge_resolved_template_layer[T](
         exclude_unset=True,
     )
     authored = {name: value for name, value in dumped.items() if name in merge_field_names and value is not None}
-    raw, operations = merge_activation_layer(type(declaration), previous, authored, facet=facet)
+    raw, operations = merge_activation_layer(
+        type(declaration), previous, authored, facet=facet, fields=(HARNESS_INTEGRATION_ACTIVATIONS,)
+    )
     for field in merge_fields:
         if field.name not in raw:
             raw[field.name] = _field_default(field)

@@ -34,7 +34,8 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective workspace declaration."""
-    from agentworks.capabilities.harness_integration.activations import activation_references
+    from agentworks.capabilities.activations import activation_references
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.value_provenance import longest_prefix_value
 
     def owner(key: str) -> tuple[str, str] | None:
@@ -45,7 +46,13 @@ def effective_references(
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     refs.extend(
-        activation_references(effective.harness_integrations, facet="workspace", source=source, provenance=provenance)
+        activation_references(
+            effective.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
+            facet="workspace",
+            source=source,
+            provenance=provenance,
+        )
     )
     return tuple(refs)
 
@@ -125,7 +132,8 @@ class WorkspaceTemplate(DeclaredResource):
 
     def validate_config(self, context: FinalizeContext) -> None:
         """Validate the effective native integration activations for this resource."""
-        from agentworks.capabilities.harness_integration.activations import validate_activations
+        from agentworks.capabilities.activations import validate_activations
+        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
         from agentworks.workspaces.templates import effective_template_with_provenance
 
         layered = effective_template_with_provenance(
@@ -133,6 +141,7 @@ class WorkspaceTemplate(DeclaredResource):
         )
         validate_activations(
             layered.value.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
             facet="workspace",
             source=("workspace-template", self.name),
             provenance=layered.provenance,

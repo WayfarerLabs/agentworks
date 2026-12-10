@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from agentworks.capabilities.activations import ActivationField
 from agentworks.capabilities.descriptor import (
     FACETS,
     CapabilityKindDescriptor,
@@ -111,6 +112,11 @@ def _readiness(name: str, impl: Any) -> Readiness:
     """Always ready: a harness integration has no host-support concept (it
     runs wherever the session's transport reaches)."""
     return Readiness.ready()
+
+
+HARNESS_INTEGRATION_ACTIVATIONS = ActivationField(kind="harness-integration", name="harness_integrations")
+"""The template-host field that activates harness integrations for the vm,
+user and workspace facets."""
 
 
 HARNESS_INTEGRATION_DESCRIPTOR = CapabilityKindDescriptor(

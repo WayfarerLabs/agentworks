@@ -9,8 +9,9 @@ from pydantic import BaseModel
 
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict_with_provenance as resolve_agent
+from agentworks.capabilities.activations import validate_activations
 from agentworks.capabilities.descriptor import Facet
-from agentworks.capabilities.harness_integration.activations import validate_activations
+from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.errors import ConfigError, StateError
 from agentworks.instance_specs import parse_instance_spec, parse_vm_instance_specs
@@ -108,6 +109,7 @@ def test_effective_validation_rejects_wrong_facet_fields_and_inner_selectors() -
         with pytest.raises(ConfigError):
             validate_activations(
                 {"shell": CapabilityConfig.model_validate(config)},
+                field=HARNESS_INTEGRATION_ACTIVATIONS,
                 facet="vm",
                 source=("vm-template", "vm"),
                 provenance={},
@@ -202,7 +204,8 @@ def test_setup_activation_participates_in_capability_enablement(enabled: bool) -
 def test_map_entries_merge_through_facet_models_and_keep_field_owners(model, resolve, kind) -> None:
     from pydantic import Field
 
-    from agentworks.capabilities.harness_integration.activations import activation_references
+    from agentworks.capabilities.activations import activation_references
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.schema import MergeStrategy
 
     class Nested(AgwModel):
@@ -263,7 +266,11 @@ def test_map_entries_merge_through_facet_models_and_keep_field_owners(model, res
             }
         }
         refs = activation_references(
-            layered.value.harness_integrations, facet=facet, source=(kind, "child"), provenance=layered.provenance
+            layered.value.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
+            facet=facet,
+            source=(kind, "child"),
+            provenance=layered.provenance,
         )
         assert {ref.name: ref.declarer for ref in refs if ref.kind == "secret"} == {
             "base-token": (kind, "base"),
@@ -280,7 +287,11 @@ def test_map_entries_merge_through_facet_models_and_keep_field_owners(model, res
         invalid = resolve({"base": invalid_parent, "child": child}, "child")
         with pytest.raises(ConfigError) as error:
             validate_activations(
-                invalid.value.harness_integrations, facet=facet, source=(kind, "child"), provenance=invalid.provenance
+                invalid.value.harness_integrations,
+                field=HARNESS_INTEGRATION_ACTIVATIONS,
+                facet=facet,
+                source=(kind, "child"),
+                provenance=invalid.provenance,
             )
         assert f"{kind}/base.harness_integrations.merge-fixture" in str(error.value)
         assert "settings.tokens.left" in str(error.value)
@@ -306,7 +317,8 @@ def test_authored_activations_require_nonempty_keys_and_config_tables(model, val
 def test_null_removes_inherited_activation_and_readding_starts_fresh(model, resolve, kind, facet) -> None:
     from pydantic import Field
 
-    from agentworks.capabilities.harness_integration.activations import activation_references
+    from agentworks.capabilities.activations import activation_references
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
 
     class Config(AgwModel):
         tokens: dict[str, Annotated[str, SecretRef(usage="fixture token")]] = Field(default_factory=dict)
@@ -354,7 +366,11 @@ def test_null_removes_inherited_activation_and_readding_starts_fresh(model, reso
         disabled = resolve(templates, "empty")
         assert disabled.value.harness_integrations == {"shell": CapabilityConfig()}
         refs = activation_references(
-            disabled.value.harness_integrations, facet=facet, source=(kind, "empty"), provenance=disabled.provenance
+            disabled.value.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
+            facet=facet,
+            source=(kind, "empty"),
+            provenance=disabled.provenance,
         )
         assert [(ref.kind, ref.name) for ref in refs] == [("harness-integration", "shell")]
         assert not any(path[:2] == ("harness_integrations", "nullable-fixture") for path in disabled.provenance)
@@ -362,7 +378,11 @@ def test_null_removes_inherited_activation_and_readding_starts_fresh(model, reso
         assert list(enabled.value.harness_integrations) == ["shell", "nullable-fixture"]
         assert enabled.value.harness_integrations["nullable-fixture"].config == {}
         refs = activation_references(
-            enabled.value.harness_integrations, facet=facet, source=(kind, "again"), provenance=enabled.provenance
+            enabled.value.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
+            facet=facet,
+            source=(kind, "again"),
+            provenance=enabled.provenance,
         )
         assert not any(ref.kind == "secret" for ref in refs)
         assert next(ref for ref in refs if ref.name == "nullable-fixture").declarer == (kind, "again")
