@@ -320,8 +320,8 @@ A plugin contributes implementations of existing capability kinds only:
   `session-template`'s config).
 - **`git-credential-provider`**: how declared inputs become scoped HTTPS credential material.
 - **`secret-backend`**: where a secret's value is read from.
-- **`feature`**: harness-independent setup of a VM, user or workspace (paired with a template's
-  `features` entry).
+- **`feature`**: harness-independent setup of a VM, user or workspace, or preparation of a session
+  launch (paired with a vm, admin, agent, workspace or session template's `features` entry).
 
 Each impl subclasses the kind's nominal capability base class and exposes `name` / `description`
 class attributes. Registration checks that conformance before seating anything; see

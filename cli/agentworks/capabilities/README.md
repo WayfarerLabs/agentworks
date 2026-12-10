@@ -99,9 +99,10 @@ shipped providers.
 ### Feature
 
 A feature is a named unit of setup that depends on no harness, such as signing a command-line tool
-in. A vm-template, admin-template, agent-template or workspace-template activates features by name
-under `features`, and the owning operation runs them in declaration order before harness
-integrations. Core ships no built-in feature; system plugins provide them.
+in. A vm-template, admin-template, agent-template, workspace-template or session-template activates
+features by name under `features`. The owning operation runs them in declaration order before
+harness integrations, and a session's run before each launch of the session. Core ships no built-in
+feature; system plugins provide them.
 
 For the author contract, see the [feature README](feature/README.md).
 
@@ -294,9 +295,9 @@ emitting its schema. Decode checks the host shape; finalize validates effective 
 selected capability's own model. Hosts do not duplicate the field definitions of their capabilities.
 
 A **facet** is a scoped part of a capability: the operations and configuration it offers for that
-level. The term applies to capabilities generally. Harness integrations offer all four facets and
-features offer the three setup facets (vm, user and workspace); this does not require other
-capability kinds to acquire facets.
+level. The term applies to capabilities generally. Harness integrations and features each offer all
+four facets (vm, user, workspace and session); this does not require other capability kinds to
+acquire facets.
 
 `config_for(facet=None)` is how the core asks which config a capability offers. Ordinary
 capabilities declare `config_model`; their single config ignores the selector, and existing
