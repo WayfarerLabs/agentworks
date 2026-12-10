@@ -111,8 +111,8 @@ is used:
 
 - features declared later on the same owner, and the owner's harness integrations, in the same
   create or reinit;
-- for a VM's emission, the admin in the same run, and every agent and workspace on the VM at their
-  next create or reinit;
+- for a VM's emission, the admin in the same run, every agent on the VM at its next create or
+  reinit, and every workspace created afterwards;
 - sessions at their next launch, `agw vm exec` and `agw vm shell`, `agw agent exec` and
   `agw agent shell`, and console panes.
 
@@ -120,7 +120,8 @@ At one scope, an entry you author in a template's `env` beats an emitted one of 
 whether yours is a literal or a secret. Across scopes the usual order holds (session, then agent or
 admin, then workspace, then VM), so an agent's emitted value replaces one you authored on the VM.
 When two features on one owner emit the same name, the one declared later wins and the operation
-warns. `agw env show` shows the winning value and, for an emitted one, the feature it came from.
+warns the first time, and again if the winner changes. `agw env show` shows the winning value and,
+for an emitted one, the feature it came from.
 
 How long an emitted value lasts:
 
@@ -138,6 +139,11 @@ feature's author is responsible for emitting none: treat emitted env as visible 
 runs in the scope. Emitted env does not change which secrets an operation resolves: a secret you
 authored is still resolved, and may still prompt, when an emitted value of the same name at an inner
 scope is the one used.
+
+If an owner's feature setup record cannot be read (it is damaged, or a newer release wrote it),
+sessions, exec, shells and panes for that owner refuse with an error naming the owner, because the
+env its setup relies on is unknown. `agw env show` still shows authored env, with a warning. Run
+`agw doctor` to inspect the record.
 
 ## Repair and removal
 
