@@ -120,8 +120,8 @@ At one scope, an entry you author in a template's `env` beats an emitted one of 
 whether yours is a literal or a secret. Across scopes the usual order holds (session, then agent or
 admin, then workspace, then VM), so an agent's emitted value replaces one you authored on the VM.
 When two features on one owner emit the same name, the one declared later wins and the operation
-warns the first time, and again if the winner changes. `agw env show` shows the winning value and,
-for an emitted one, the feature it came from.
+warns when that first happens, and again when the features emitting the name or their order change.
+`agw env show` shows the winning value and, for an emitted one, the feature it came from.
 
 How long an emitted value lasts:
 
@@ -141,9 +141,10 @@ authored is still resolved, and may still prompt, when an emitted value of the s
 scope is the one used.
 
 If an owner's feature setup record cannot be read (it is damaged, or a newer release wrote it),
-sessions, exec, shells and panes for that owner refuse with an error naming the owner, because the
-env its setup relies on is unknown. `agw env show` still shows authored env, with a warning. Run
-`agw doctor` to inspect the record.
+sessions, exec, shells and panes that would receive that owner's env refuse with an error naming the
+owner, because the env its setup relies on is unknown. For a VM's record that is everything on the
+VM, including creating an agent or a workspace there. `agw env show` still shows authored env, with
+a warning. Run `agw doctor` to inspect the record.
 
 ## Repair and removal
 

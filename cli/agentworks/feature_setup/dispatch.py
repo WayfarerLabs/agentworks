@@ -192,51 +192,55 @@ def run_feature_setup(
         own = {key: value for item in earlier for key, value in mine[item].emitted_env.items()}
         return inputs.environment(values, context, ancestors.with_scope(EMITTED_SCOPE[inputs.component], own))
 
-    for position, (name, feature) in enumerate(bound.items()):
-        previous = prior.get(name)
-        attempted = _applied_config(feature.config)
-        # Until this attempt completes, an existing record keeps the config and the emission it
-        # holds. A failed init undoes what it added, so they still describe what is on the VM. An
-        # init that succeeded and then returned an emission core refuses is recorded the same way,
-        # although its own effect may be on the VM: the next successful run replaces both.
-        settle(
-            name,
-            FeatureRecord(
-                component=inputs.component,
-                feature=name,
-                config=attempted if previous is None else previous.config,
-                emitted_env={} if previous is None else previous.emitted_env,
-            ),
-        )
-        call = replace(
-            invocation,
-            environment=environment(tuple(bound)[:position]),
-            report_incomplete=reporter(name),
-            secrets={secret: values[secret] for secret in feature.secret_names()},
-            private_environment=private[name],
-            prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
-        )
-        try:
-            if isinstance(call, VMFeatureInvocation):
-                emission: object = feature.vm_init(call)
-            elif isinstance(call, UserFeatureInvocation):
-                emission = feature.user_init(call)
-            else:
-                emission = feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
-            emitted = accepted_env(emission, invocation.redactor)
-        except SetupInfrastructureFailure as error:
-            raise error.original from None
-        except RECOVERABLE_SETUP_ERRORS as error:
-            fail(name, error, retirement=False)
-            continue
-        current = mine[name]
-        settle(
-            name,
-            current.model_copy(
-                update={"complete": not current.incomplete_reasons, "config": attempted, "emitted_env": emitted}
-            ),
-        )
-    _warn_of_changed_shared_names(owner, tuple(prior.values()), tuple(mine[name] for name in bound))
+    try:
+        for position, (name, feature) in enumerate(bound.items()):
+            previous = prior.get(name)
+            attempted = _applied_config(feature.config)
+            # Until this attempt completes, an existing record keeps the config and the emission it
+            # holds. A failed init undoes what it added, so they still describe what is on the VM. An
+            # init that succeeded and then returned an emission core refuses is recorded the same way,
+            # although its own effect may be on the VM: the next successful run replaces both.
+            settle(
+                name,
+                FeatureRecord(
+                    component=inputs.component,
+                    feature=name,
+                    config=attempted if previous is None else previous.config,
+                    emitted_env={} if previous is None else previous.emitted_env,
+                ),
+            )
+            call = replace(
+                invocation,
+                environment=environment(tuple(bound)[:position]),
+                report_incomplete=reporter(name),
+                secrets={secret: values[secret] for secret in feature.secret_names()},
+                private_environment=private[name],
+                prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
+            )
+            try:
+                if isinstance(call, VMFeatureInvocation):
+                    emission: object = feature.vm_init(call)
+                elif isinstance(call, UserFeatureInvocation):
+                    emission = feature.user_init(call)
+                else:
+                    emission = feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
+                emitted = accepted_env(emission, invocation.redactor)
+            except SetupInfrastructureFailure as error:
+                raise error.original from None
+            except RECOVERABLE_SETUP_ERRORS as error:
+                fail(name, error, retirement=False)
+                continue
+            current = mine[name]
+            settle(
+                name,
+                current.model_copy(
+                    update={"complete": not current.incomplete_reasons, "config": attempted, "emitted_env": emitted}
+                ),
+            )
+    finally:
+        # Also when a later entry aborts the operation: an unbuffered run has already stored what
+        # settled, so the next run would find the collision standing and never mention it.
+        _warn_of_changed_shared_names(owner, tuple(prior.values()), tuple(mine[name] for name in bound if name in mine))
 
     retirement_environment = environment(tuple(bound)) if retiring else {}
 
@@ -318,8 +322,8 @@ def _warn_of_changed_shared_names(
 ) -> None:
     """Warn of an env name several features now emit, unless the same features already did in that order.
 
-    A standing collision is what ``agw env show`` reports; repeating it on
-    every owning operation would teach the operator to ignore the warning.
+    ``agw env show`` shows which feature's value is in use; repeating the
+    warning on every owning operation would teach the operator to ignore it.
     """
     known = _shared_names(before)
     for name, features in _shared_names(after).items():

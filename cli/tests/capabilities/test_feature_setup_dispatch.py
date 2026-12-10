@@ -368,6 +368,30 @@ def test_a_later_feature_wins_a_shared_name_and_the_operation_warns(case: Case, 
 
 
 @pytest.mark.parametrize("component", ["agent"])
+def test_a_shared_name_is_warned_of_even_when_the_operation_then_aborts(
+    case: Case, captured_output: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentworks.feature_setup import dispatch
+
+    stored = dispatch.write_feature_setup
+
+    def store_then_abort(db: Any, kind: str, name: str, state: Any, **kwargs: Any) -> None:
+        stored(db, kind, name, state, **kwargs)
+        if sum("NAME" in record.emitted_env for record in state.records) == 2:
+            raise RuntimeError("aborted after the collision was stored")
+
+    activations = _activations(double={"emit_env": {"NAME": "first"}}, second={"emit_env": {"NAME": "second"}})
+    monkeypatch.setattr(dispatch, "write_feature_setup", store_then_abort)
+    with pytest.raises(RuntimeError):
+        case.run(activations)
+    assert len(captured_output.warnings) == 1
+    # The next run finds the collision already standing, so the aborted one had to be the one to say it.
+    monkeypatch.setattr(dispatch, "write_feature_setup", stored)
+    case.run(activations)
+    assert len(captured_output.warnings) == 1
+
+
+@pytest.mark.parametrize("component", ["agent"])
 @pytest.mark.parametrize(
     "emission",
     [

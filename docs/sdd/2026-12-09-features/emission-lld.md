@@ -103,7 +103,8 @@ which won; nothing else reports it.
 
 Several features on one owner emitting the same name: declaration order, later wins, and the owning
 operation warns, naming them. It warns only when the collision is new or its emitters or their order
-changed since the owner's previous records; a standing collision is `agw env show`'s to report.
+changed since the owner's previous records, and also when the operation then aborts; `agw env show`
+shows which feature's value is in use.
 
 ### Composition
 

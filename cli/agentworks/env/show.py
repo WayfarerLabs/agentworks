@@ -133,7 +133,7 @@ def show_env(
         )
     except StateError as error:
         sources = {}
-        detail = " ".join(part for part in (str(error).rstrip("."), error.hint) if part)
+        detail = ". ".join(part for part in (str(error).rstrip("."), error.hint) if part)
         output.warn(f"Env that features emitted is not shown: {detail.rstrip('.')}")
     emitted = emitted_winners(
         emitted_layers(sources),
