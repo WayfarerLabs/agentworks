@@ -133,7 +133,8 @@ reaches that launch, and a failing facet leaves no new runtime.
       facet can hold a port forward and interact with the operator; what happens in batches and
       without a terminal. Written up as an LLD before any code:
       [interactive-login-lld.md](interactive-login-lld.md)
-- [ ] The finding reported to the operator, with the decisions the LLD lists
+- [x] The finding reported to the operator, with the decisions the LLD lists
+- [x] Draft PR opened (#1037)
 - [ ] Implementation, only if the operator rules for it: a live spike first, then the scoped forward
       in the transport, the operator-run sign-in, and the `interactive` auth method
 
