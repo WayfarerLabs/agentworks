@@ -94,7 +94,34 @@ session that launches without what it activated is silent degradation.
 ## Inspection
 
 `agw session describe` lists the session's activated features from its template. There is no applied
-record to show. A launch's operation log records the facet's requests like any other.
+record to show. A launch's operation log records the facet's requests like any other. The human
+rendering gains a `Features:` line; the JSON shape is closed, so it gains no key and carries the
+features in `instance_state`'s resolved declaration, where the `features` map already appears.
+
+## As built
+
+- `capabilities/feature/base.py` adds `session` to the facets and `session_init`;
+  `capabilities/feature/setup.py` adds `SessionFeatureInvocation` (session name, username, home,
+  workspace name and root). `feature_setup/session.py` holds the gate, the binding, the plaintext
+  context check and `run_session_features`.
+- The session nodes hold the bound features (`sessions/nodes.py`). Binding happens in the node
+  factories, which thread no registry, so each caller gates the features' plugins first
+  (`ensure_session_features_enabled`), and a drift guard pins that, as for the harness integration.
+- A node's secret references are now its harness integration's and its features'. The harness
+  `start` context is still scoped to the harness integration's own, so a session feature's secret
+  never reaches the integration (`_create_roll.py`, `_execute.py`).
+- Each activation's plaintext private env is rendered against the session's context values beside
+  the harness integration's `prepare_context`, before the secret boundary.
+- `sessions/manager/_env.py` `_run_session_features` builds the invocation and is called from create
+  and from start and restart at the points above. Emission is validated by the same
+  `accepted_emission` as owner emission, the secret equality check included, with the launch's
+  redactor.
+- An emitted env name replaces the composed value unless the session template's own `env` authors
+  it. Emitted hints join the session's capture through the same join as an owner's
+  (`feature_setup/hints.py`), with the feature as producer, before ancestor routes are joined.
+- `report_incomplete` from a session facet is a warning only: there is no record to hold a reason.
+- A stored session spec that activates a feature is validated and bound when the spec is accepted
+  (`sessions/manager/_spec.py`) and again at launch (`_runtime.py`).
 
 ## Tests
 
