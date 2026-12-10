@@ -257,9 +257,9 @@ def reinit_vm(
 
     from agentworks.owner_setup.lifecycle import prepare_vm_setup
 
-    setup_inputs = prepare_vm_setup(db, registry, name=name, template=reinit_vm_tmpl, admin=admin)
-    for setup_input in setup_inputs:
-        setup_input.register(resolver, registry)
+    setup_plans = prepare_vm_setup(db, registry, name=name, template=reinit_vm_tmpl, admin=admin)
+    for setup_plan in setup_plans:
+        setup_plan.register(resolver, registry)
 
     scope = OperationScope(
         level=ScopeLevel.VM,
@@ -375,7 +375,7 @@ def reinit_vm(
             logger = OperationLogFile(
                 name,
                 "vm-reinit",
-                redactions=tuple(dict.fromkeys((*git_redactions, *(resolver.values.values() if setup_inputs else ())))),
+                redactions=tuple(dict.fromkeys((*git_redactions, *resolver.values.values()))),
             )
             home = managed_home(vm.admin_username)
 
@@ -411,7 +411,7 @@ def reinit_vm(
                         operation=_mgr.VMInitializationOperation.VM_REINIT,
                         setup_failures=setup_failures,
                         legacy_conversion=legacy_conversion,
-                        setup_inputs=setup_inputs,
+                        setup_plans=setup_plans,
                         setup_values=resolver.values,
                         held=vm_lock,
                     )
@@ -445,10 +445,10 @@ def reinit_vm(
         output.result(f"VM '{name}' reinitialized (with warnings, see above)")
         output.info(f"Log: {logger.display_path}")
     else:
-        from agentworks.harness_setup.state import read_native_setup
+        from agentworks.owner_setup.lifecycle import read_applied_setup
         from agentworks.owner_setup.outcomes import setup_completion_suffix
 
-        suffix = setup_completion_suffix(read_native_setup(db, "vm", name))
+        suffix = setup_completion_suffix(read_applied_setup(db, "vm", name))
         output.result(f"VM '{name}' reinitialized{suffix}.")
 
 

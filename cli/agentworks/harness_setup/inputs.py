@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING, cast
 from agentworks.artifacts.declarations import ArtifactsConfig
 from agentworks.capabilities.config import validate_capability_config
 from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
-from agentworks.env.compose import compose_env
-from agentworks.env.identity import ResourceContext, agentworks_identity_env
+from agentworks.owner_setup.scope_env import setup_environment, setup_environment_target
 from agentworks.schema import RefOwner
 
 if TYPE_CHECKING:
@@ -20,6 +19,7 @@ if TYPE_CHECKING:
 
     from agentworks.artifacts.state import CapturedArtifacts
     from agentworks.db.instance_state import InstanceKind
+    from agentworks.env.identity import ResourceContext
     from agentworks.harness_setup.model import SetupComponent, SetupFacet
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
@@ -59,12 +59,7 @@ class SetupInputs:
         scopes on ``target`` for declaration hashes and ancestor ownership.
         """
 
-        from agentworks.secrets.orchestration import SecretTarget
-
-        return SecretTarget(
-            vm={key: entry for key, entry in self.target.effective_env().items() if not key.startswith("AGENTWORKS_")},
-            label=self.target.label,
-        )
+        return setup_environment_target(self.target)
 
     def secret_names(self, registry: Registry) -> tuple[str, ...]:
         """Validate authored setup inputs and collect their source-free footprint."""
@@ -98,11 +93,7 @@ class SetupInputs:
 
     def environment(self, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
         """Render setup's authored winners and supply its complete managed identity."""
-        merged = compose_env(values=values, ctx=context, vm=self.environment_target.vm)
-        return {
-            **{name: value for name, value in merged.items() if not name.startswith("AGENTWORKS_")},
-            **agentworks_identity_env(context),
-        }
+        return setup_environment(self.target, values, context)
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
         """Capture config, reference names, and freshness hashes without storing env values."""

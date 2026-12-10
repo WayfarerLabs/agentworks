@@ -1,0 +1,313 @@
+"""The feature engine: what each facet receives, what it records, and how activations retire."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import Mock
+
+import pytest
+
+from agentworks.capabilities.feature.setup import (
+    FeatureInvocation,
+    FeatureRetirement,
+    UserFeatureInvocation,
+    VMFeatureInvocation,
+    WorkspaceFeatureInvocation,
+)
+from agentworks.env.entry import EnvEntry
+from agentworks.env.identity import ResourceContext
+from agentworks.errors import ConfigError, StateError
+from agentworks.feature_setup.inputs import FeatureInputs
+from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
+from agentworks.owner_setup.outcomes import Redactor, SetupFailure
+from agentworks.schema import CapabilityConfig
+from agentworks.secrets.orchestration import SecretTarget
+from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles, operations
+from tests.nested_locks_support import run_feature_setup_held
+from tests.vm_access_support import Admin, RecordingVMAccess
+
+if TYPE_CHECKING:
+    from agentworks.db import Database
+    from agentworks.feature_setup.model import FeatureComponent
+
+__all__ = ["doubles"]
+
+_COMPONENTS = ["vm", "admin", "agent", "workspace"]
+_VALUES = {"scope-secret": "scope-private", "token-secret": "token-private", "env-secret": "env-private"}
+
+
+def _activations(**configs: dict[str, Any]) -> dict[str, CapabilityConfig]:
+    return {name: CapabilityConfig.model_validate(config) for name, config in configs.items()}
+
+
+def _env(**values: Any) -> dict[str, EnvEntry]:
+    return {key: EnvEntry.model_validate(value) for key, value in values.items()}
+
+
+class Case:
+    """One owner component with its scope env, run through the engine."""
+
+    def __init__(self, db: Database, component: FeatureComponent) -> None:
+        self.db = db
+        self.component = component
+        self.kind = "vm" if component in ("vm", "admin") else component
+        self.vm = db.get_vm("box") or db.insert_vm("box", site="local", hostname="box", admin_username="admin")
+        self.access = RecordingVMAccess([], Admin())
+        self.context = ResourceContext(vm_name="box", platform="fixture", site="local", user="worker")
+        self.target = SecretTarget(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
+        self.failures: list[SetupFailure] = []
+
+    def inputs(self, activations: dict[str, CapabilityConfig]) -> FeatureInputs:
+        return FeatureInputs(self.kind, "owner", self.component, activations, self.target)  # type: ignore[arg-type]
+
+    def run(self, activations: dict[str, CapabilityConfig], *, buffered: bool = False) -> FeatureSetupState:
+        inputs = self.inputs(activations)
+        common: dict[str, Any] = {
+            "vm": self.vm,
+            "access": self.access,
+            "files": self.access.files(),
+            "environment": inputs.environment(_VALUES, self.context),
+            "redactor": Redactor(_VALUES.values()),
+        }
+        invocation: FeatureInvocation
+        if inputs.facet == "vm":
+            invocation = VMFeatureInvocation(**common)
+        elif inputs.facet == "workspace":
+            invocation = WorkspaceFeatureInvocation(
+                **common, workspace_name="owner", root="/work/owner", linux_group="workspace"
+            )
+        else:
+            invocation = UserFeatureInvocation(**common, username="worker", home="/home/worker")
+        return run_feature_setup_held(
+            self.db,
+            Mock(),
+            inputs,
+            invocation,
+            values=_VALUES,
+            context=self.context,
+            operation="fixture-setup",
+            failures=self.failures,
+            buffered=buffered,
+        )
+
+    def records(self) -> tuple[FeatureRecord, ...]:
+        return read_feature_setup(self.db, self.kind, "owner").of(self.component)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def case(db: Database, doubles: type[DoubleFeature], component: FeatureComponent) -> Case:
+    return Case(db, component)
+
+
+@pytest.mark.parametrize("component", _COMPONENTS)
+def test_each_facet_runs_its_own_operation_with_its_owner_identity(case: Case, component: str) -> None:
+    case.run(_activations(double={}))
+    (observed,) = DoubleFeature.observed
+    facet = {"vm": "vm", "admin": "user", "agent": "user", "workspace": "workspace"}[component]
+    assert observed.operation == f"{facet}_init" and observed.owner == (case.kind, "owner")
+    expected = {"vm": VMFeatureInvocation, "user": UserFeatureInvocation, "workspace": WorkspaceFeatureInvocation}
+    assert type(observed.invocation) is expected[facet]
+    (record,) = case.records()
+    assert record.complete and not record.pending_retirement and record.emitted_env == record.emitted_hints == {}
+    assert case.failures == []
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_scope_env_private_env_and_secrets_reach_only_their_own_invocation(case: Case) -> None:
+    case.run(
+        _activations(
+            double={
+                "token": "token-secret",
+                "env": {"PRIVATE": {"secret": "env-secret"}, "HOME_DIR": "${agw:user_home_dir}/x", "SCOPE": "shadow"},
+            },
+            second={},
+        )
+    )
+    first, second = (cast("FeatureInvocation", item.invocation) for item in DoubleFeature.observed)
+
+    # Both inherit the scope env, with core's identity values.
+    for invocation in (first, second):
+        assert invocation.environment["SCOPE"] == "scope-value"
+        assert invocation.environment["SCOPE_SECRET"] == "scope-private"
+        assert invocation.environment["AGENTWORKS_VM"] == "box"
+
+    # Private env is rendered beside the scope env and no request forwards it by default.
+    assert first.private_environment == {"PRIVATE": "env-private", "HOME_DIR": "/home/worker/x", "SCOPE": "shadow"}
+    assert first.request_environment() == dict(first.environment)
+    assert "env-private" not in first.request_environment().values()
+    assert first.request_environment({"TOKEN": first.private_environment["PRIVATE"]})["TOKEN"] == "env-private"
+    assert second.private_environment == {}
+
+    # Each invocation holds only its own activation's secrets.
+    assert first.secrets == {"token-secret": "token-private", "env-secret": "env-private"}
+    assert second.secrets == {}
+    # A value narrowed out of ``secrets`` is still redacted.
+    assert "scope-private" not in second.redactor.sanitize("leaked scope-private")
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_no_private_value_reaches_applied_state(case: Case, db: Database) -> None:
+    case.run(
+        _activations(
+            double={
+                "token": "token-secret",
+                "label": "kept",
+                "env": {"A": "literal-private", "B": {"secret": "env-secret"}},
+            }
+        )
+    )
+    (record,) = case.records()
+    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(mode="json", exclude={"env"})
+    stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("agent", "owner"))
+    assert "literal-private" not in stored and "env-private" not in stored and "token-private" not in stored
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_features_run_in_declaration_order_and_records_follow_it(case: Case) -> None:
+    case.run(_activations(second={}, double={}))
+    assert operations() == [("second", "user_init"), ("double", "user_init")]
+    assert [record.feature for record in case.records()] == ["second", "double"]
+    DoubleFeature.observed.clear()
+    case.run(_activations(double={}, second={}))
+    assert operations() == [("double", "user_init"), ("second", "user_init")]
+    assert [record.feature for record in case.records()] == ["double", "second"]
+
+
+@pytest.mark.parametrize("component", ["vm", "agent"])
+def test_reinit_converges_on_the_same_record(case: Case) -> None:
+    first = case.run(_activations(double={"label": "a"}))
+    second = case.run(_activations(double={"label": "a"}))
+    assert first == second and len(DoubleFeature.observed) == 2
+    case.run(_activations(double={"label": "b"}))
+    assert case.records()[0].config["label"] == "b"
+
+
+@pytest.mark.parametrize("component", _COMPONENTS)
+@pytest.mark.parametrize("problem", ["unknown-field", "unimplemented", "unresolved-secret"])
+def test_every_activation_is_bound_before_the_first_runs(case: Case, problem: str, monkeypatch) -> None:
+    bad: dict[str, Any] = {"unknown": 1} if problem == "unknown-field" else {}
+    if problem == "unimplemented":
+        monkeypatch.setattr(DoubleFeature, "implements", classmethod(lambda cls, facet: cls.name != "second"))
+    if problem == "unresolved-secret":
+        bad = {"token": "never-resolved"}
+    with pytest.raises((ConfigError, StateError)):
+        case.run(_activations(double={}, second=bad))
+    assert DoubleFeature.observed == [] and case.records() == () and case.failures == []
+    assert case.access.requests() == []
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_fresh_owner_buffers_its_records(case: Case) -> None:
+    state = case.run(_activations(double={}), buffered=True)
+    assert [record.feature for record in state.records] == ["double"] and state.records[0].complete
+    assert case.records() == ()
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_reported_incomplete_setup_is_recorded_without_failing(case: Case) -> None:
+    case.run(_activations(double={"incomplete": "needs token-private attention"}))
+    (record,) = case.records()
+    assert not record.complete and len(record.incomplete_reasons) == 1
+    assert "token-private" not in record.incomplete_reasons[0]
+    assert case.failures == []
+    # The next attempt starts from no reasons.
+    case.run(_activations(double={}))
+    assert case.records()[0].complete and case.records()[0].incomplete_reasons == ()
+
+
+@pytest.mark.parametrize("component", _COMPONENTS)
+@pytest.mark.parametrize("part", ["env", "hints"])
+def test_a_non_empty_emission_is_refused_and_nothing_is_stored(case: Case, part: str) -> None:
+    case.run(_activations(double={f"emit_{part}": {"NAME": "value"}}, second={}))
+    first, second = case.records()
+    assert not first.complete and first.emitted_env == first.emitted_hints == {}
+    assert second.complete
+    assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
+
+
+# -- Retirement ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("component", ["vm", "admin", "agent"])
+def test_a_dropped_activation_retires_after_desired_features_with_its_applied_config(case: Case) -> None:
+    case.run(_activations(double={"label": "applied", "token": "token-secret", "env": {"A": "x"}}, second={}))
+    DoubleFeature.observed.clear()
+    case.run(_activations(second={}))
+    facet = "vm" if case.component == "vm" else "user"
+    assert operations() == [("second", f"{facet}_init"), ("double", f"{facet}_retire")]
+    retirement = cast("FeatureRetirement", DoubleFeature.observed[1].invocation)
+    assert retirement.prior_config == DoubleConfig(label="applied", token="token-secret")
+    # A retirement inherits the scope env and receives no secrets.
+    assert retirement.environment["SCOPE"] == "scope-value" and retirement.secrets == {}
+    assert [record.feature for record in case.records()] == ["second"]
+    assert case.failures == []
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_dropped_activations_retire_in_their_prior_order(case: Case) -> None:
+    case.run(_activations(second={}, double={}))
+    DoubleFeature.observed.clear()
+    case.run({})
+    assert operations() == [("second", "user_retire"), ("double", "user_retire")]
+    assert case.records() == ()
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_failed_retirement_stays_pending_and_is_retried(case: Case) -> None:
+    case.run(_activations(double={"fail": "cannot undo token-private"}))
+    assert [failure.entry for failure in case.failures] == ["double"]
+    case.failures.clear()
+    case.run({})
+    (record,) = case.records()
+    assert record.pending_retirement and not record.complete
+    assert "token-private" not in " ".join(record.incomplete_reasons)
+    assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
+    DoubleFeature.observed.clear()
+    case.run({})
+    assert operations() == [("double", "user_retire")]
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize("obstacle", ["disabled", "config"])
+def test_a_retirement_that_cannot_run_stays_pending_without_failing(case: Case, obstacle: str, monkeypatch) -> None:
+    case.run(_activations(double={"label": "applied"}))
+    DoubleFeature.observed.clear()
+    if obstacle == "disabled":
+        monkeypatch.setattr(
+            "agentworks.feature_setup.dispatch.feature_for", lambda name: (_ for _ in ()).throw(ConfigError("gone"))
+        )
+    else:
+        stored = read_feature_setup(case.db, "agent", "owner").records[0]
+        write_feature_setup(
+            case.db,
+            "agent",
+            "owner",
+            FeatureSetupState(records=(stored.model_copy(update={"config": {"no_longer_a_field": True}}),)),
+            operation="fixture",
+        )
+    case.run({})
+    (record,) = case.records()
+    assert record.pending_retirement and record.incomplete_reasons
+    assert DoubleFeature.observed == [] and case.failures == []
+
+
+@pytest.mark.parametrize("component", ["workspace"])
+def test_a_workspace_activation_is_never_retired(case: Case) -> None:
+    case.run(_activations(double={}))
+    DoubleFeature.observed.clear()
+    case.run({})
+    assert DoubleFeature.observed == [] and [record.feature for record in case.records()] == ["double"]
+
+
+@pytest.mark.parametrize("component", ["vm"])
+def test_one_owners_components_keep_separate_records(case: Case, db: Database) -> None:
+    case.run(_activations(double={"label": "vm"}))
+    admin = Case(db, "admin")
+    admin.run(_activations(double={"label": "admin"}))
+    assert [(r.component, r.config["label"]) for r in read_feature_setup(db, "vm", "owner").records] == [
+        ("vm", "vm"),
+        ("admin", "admin"),
+    ]
+    admin.run({})
+    assert [r.component for r in read_feature_setup(db, "vm", "owner").records] == ["vm"]

@@ -15,7 +15,7 @@ from agentworks.db import AppliedStateKey, InitStatus
 from agentworks.db.instance_state import InstanceStateRepository
 from agentworks.debian import DebianRelease
 from agentworks.errors import ConfigError
-from agentworks.harness_setup.inputs import SetupInputs
+from agentworks.owner_setup.lifecycle import OwnerSetupPlan
 from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.ssh_identity import VerifiedSSHIdentity, read_private_ssh_identity
 from agentworks.vms.applied_state import (
@@ -76,7 +76,7 @@ def _run(
     private_key: Path | None = None,
     phase_b: Callable[[], AuthorizedKeysOutcome] | None = None,
     legacy_conversion=None,
-    setup_inputs: tuple[SetupInputs, ...] = (),
+    setup_plans: tuple[OwnerSetupPlan, ...] = (),
     setup_failures: list[SetupFailure] | None = None,
 ) -> _Logger:
     private = private_key or tmp_path / "id_ed25519"
@@ -111,7 +111,7 @@ def _run(
             debian_release=DebianRelease.TRIXIE,
             operation=operation,
             setup_failures=[] if setup_failures is None else setup_failures,
-            setup_inputs=setup_inputs,
+            setup_plans=setup_plans,
             legacy_conversion=legacy_conversion,
             held=held,
         )
@@ -275,7 +275,7 @@ def test_native_failures_still_reconcile_keys_and_checkpoint_partial_ssh_proof(
         outcome,
         private_key=private,
         phase_b=reconcile_keys,
-        setup_inputs=(MagicMock(),),
+        setup_plans=(MagicMock(),),
         setup_failures=failures,
     )
 
@@ -313,7 +313,7 @@ def test_fatal_setup_failure_stops_before_terminal_keys(
             VMInitializationOperation.VM_REINIT,
             AuthorizedKeysUnproven(),
             phase_b=keys,
-            setup_inputs=(MagicMock(),),
+            setup_plans=(MagicMock(),),
             setup_failures=failures,
         )
 

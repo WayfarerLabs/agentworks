@@ -229,10 +229,8 @@ def test_create_and_reinit_loggers_receive_all_git_credential_inputs(
     agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
-    assert captured == [
-        ("box", "agent-create", ("ghtok",)),
-        ("box", "agent-reinit", ("ghtok",)),
-    ]
+    assert [entry[:2] for entry in captured] == [("box", "agent-create"), ("box", "agent-reinit")]
+    assert all("ghtok" in redactions for _, _, redactions in captured)
 
 
 # -- the derived graph --------------------------------------------------------

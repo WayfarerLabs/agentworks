@@ -172,9 +172,9 @@ def create_agent(
 
     # The VM's layers the setup is prepared from, compared again under the set.
     layers = layer_inputs(db, vm)
-    setup_inputs = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl)
-    if setup_inputs is not None:
-        setup_inputs.register(resolver, registry)
+    setup_plan = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl)
+    if setup_plan is not None:
+        setup_plan.register(resolver, registry)
 
     scope = OperationScope(
         level=ScopeLevel.AGENT,
@@ -254,7 +254,7 @@ def create_agent(
                 credential_requests=credential_ops,
                 credential_redactions=git_redactions,
                 setup_failures=setup_failures,
-                setup_inputs=setup_inputs,
+                setup_plan=setup_plan,
                 setup_values=resolver.values,
                 grant_all_workspaces=grant_all_workspaces,
                 overlay=overlay,

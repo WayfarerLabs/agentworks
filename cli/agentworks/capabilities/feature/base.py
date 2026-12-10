@@ -108,6 +108,10 @@ class Feature(Capability):
             entity_name=owner_name,
         )
 
+    def secret_names(self) -> tuple[str, ...]:
+        """The secrets this activation's config references, those of its private env among them."""
+        return tuple(dict.fromkeys(reference.name for reference in self._secret_refs))
+
     def vm_init(self, invocation: VMFeatureInvocation) -> FeatureEmission:
         """Apply this feature to the VM, idempotently. Refuses unless overridden."""
         raise self._unimplemented("vm", owner_kind=self.owner_kind, owner_name=self.owner_name)

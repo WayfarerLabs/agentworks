@@ -16,8 +16,8 @@ if TYPE_CHECKING:
 
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.db import AgentRow, Database, VMRow
-    from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.native_locks import LockRequest
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.resources.declaration_inputs import DeclarationInputs
 
     from ._reinit import ReinitSetup
@@ -33,7 +33,7 @@ class AgentTarget:
     declaration: tuple[object, ...]
     template: ResolvedAgentTemplate
     layers: tuple[object, ...] | None
-    inputs: SetupInputs | None
+    plan: OwnerSetupPlan | None
     secret_names: tuple[str, ...]
     declaration_inputs: DeclarationInputs = field(repr=False)
     blocked: str | None = None
@@ -67,7 +67,7 @@ def snapshot(setup: ReinitSetup, *, blocked: str | None = None) -> AgentTarget:
         candidate.declaration,
         candidate.template,
         setup.layers,
-        setup.inputs,
+        setup.plan,
         setup.secret_names,
         candidate.declaration_inputs,
         blocked,

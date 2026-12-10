@@ -13,6 +13,7 @@ from agentworks.terminal import sanitize_fact_line
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from agentworks.feature_setup.model import FeatureSetupState
     from agentworks.harness_setup.model import NativeSetupState
 
 # Remove complete terminal strings and escape sequences before the shared scalar
@@ -164,10 +165,23 @@ def setup_repair_hint(component: str, owner_name: str) -> str:
     return f"Run 'agw {'agent' if component == 'agent' else 'vm'} reinit {owner_name}'."
 
 
-def setup_completion_suffix(state: NativeSetupState | None) -> str:
-    """Distinguish a usable core owner from unfinished native application."""
-    return (
-        "; harness setup incomplete" if state is not None and any(not item.complete for item in state.records) else ""
+@dataclass(frozen=True)
+class AppliedSetup:
+    """The records an owner's setup produced; a part is absent when its engine did not run."""
+
+    features: FeatureSetupState | None = None
+    harness: NativeSetupState | None = None
+
+
+def setup_completion_suffix(applied: AppliedSetup | None) -> str:
+    """Distinguish a usable core owner from unfinished setup, naming each engine with unfinished records."""
+    if applied is None:
+        return ""
+    parts = (("feature", applied.features), ("harness", applied.harness))
+    return "".join(
+        f"; {label} setup incomplete"
+        for label, state in parts
+        if state is not None and any(not item.complete for item in state.records)
     )
 
 

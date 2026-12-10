@@ -35,7 +35,8 @@ class DoubleConfig(FeatureFacetConfig):
     token: Annotated[str, SecretRef(usage="the double's token")] | None = None
     label: str = ""
     fail: str | None = None
-    """Raise an external error with this message: from init, or from retire when it is the prior config."""
+    """Raise an external error with this message: from init, quoting the private env and secrets the
+    invocation holds, or from retire when it is the prior config."""
     incomplete: str | None = None
     emit_env: dict[str, str] = Field(default_factory=dict)
     emit_hints: dict[str, str] = Field(default_factory=dict)
@@ -72,7 +73,9 @@ class DoubleFeature(Feature):
         if config.incomplete is not None:
             invocation.report_incomplete(config.incomplete)
         if config.fail is not None:
-            raise ExternalError(config.fail)
+            # Quote what the facet was given, as a tool echoing its input would.
+            quoted = " ".join((*invocation.private_environment.values(), *invocation.secrets.values()))
+            raise ExternalError(f"{config.fail}: {quoted}")
         return FeatureEmission(env=config.emit_env, hints=config.emit_hints)
 
     def _retire(self, operation: str, invocation: FeatureRetirement) -> None:

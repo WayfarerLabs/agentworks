@@ -33,6 +33,7 @@ from agentworks.workspaces.templates import ResolvedTemplate
 from tests.conftest import _StubRegistry
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.nested_locks_support import holding_vm, run_setup_held
+from tests.owner_setup_support import harness_inputs
 from tests.vm_access_support import RecordingVMAccess
 
 # Every access a command builds is the recording fake: these tests run no ssh.
@@ -87,7 +88,7 @@ def test_common_capture_without_activation_and_vm_admin_separation(owner):
     assert [item.component for item in prepared] == ["vm", "admin"]
     assert not read_captures(owner.db, "vm", "vm")
     invocations = []
-    for inputs in prepared:
+    for inputs in map(harness_inputs, prepared):
         invocation = (
             VMSetupInvocation(
                 vm=owner.vm,
@@ -157,12 +158,15 @@ def test_vm_admin_capture_shares_revision_and_refreshes_next_operation(owner, mo
     monkeypatch.setattr(PackageCapture, "capture", capture_then_advance)
 
     def prepare() -> tuple[SetupInputs, ...]:
-        return prepare_vm_setup(
-            owner.db,
-            owner.registry,
-            name="vm",
-            template=ResolvedVMTemplate("default", artifacts=owner.artifacts),
-            admin=AdminConfig(artifacts=owner.artifacts),
+        return tuple(
+            harness_inputs(plan)
+            for plan in prepare_vm_setup(
+                owner.db,
+                owner.registry,
+                name="vm",
+                template=ResolvedVMTemplate("default", artifacts=owner.artifacts),
+                admin=AdminConfig(artifacts=owner.artifacts),
+            )
         )
 
     captured = [item.artifact_snapshot for item in prepare()]
@@ -210,7 +214,7 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
     monkeypatch.setattr(captures, "write_capture", commit)
     if component == "agent":
         template = ResolvedAgentTemplate("default", artifacts=owner.artifacts)
-        inputs = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="new", template=template)
+        plan = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="new", template=template)
 
         def realize() -> object:
             return realize_agent(
@@ -223,12 +227,12 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
                 template=template,
                 credential_requests=(),
                 credential_redactions=(),
-                setup_inputs=inputs,
+                setup_plan=plan,
                 held=held,
             )
     else:
         workspace_template = ResolvedTemplate("default", artifacts=owner.artifacts)
-        inputs = prepare_workspace_setup(owner.db, owner.registry, vm=owner.vm, name="new", template=workspace_template)
+        plan = prepare_workspace_setup(owner.db, owner.registry, vm=owner.vm, name="new", template=workspace_template)
 
         def realize() -> object:
             return realize_workspace(
@@ -239,11 +243,12 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
                 name="new",
                 vm=owner.vm,
                 template=workspace_template,
-                setup_inputs=inputs,
+                setup_plan=plan,
                 held=held,
             )
 
-    assert inputs is not None and inputs.artifact_snapshot is not None
+    inputs = harness_inputs(plan)
+    assert inputs.artifact_snapshot is not None
     assert not read_captures(owner.db, component, "new")
     if fail_commit:
         with holding_vm(owner.db, owner.vm.name) as held, pytest.raises((StateError, ExternalError)):
@@ -263,13 +268,11 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
 def test_reinit_refreshes_source_and_failed_capture_cannot_publish_old_success(owner):
     owner.db.insert_agent("agent", "vm", "worker")
     template = ResolvedAgentTemplate("default", artifacts=owner.artifacts)
-    first = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template)
-    assert first is not None
+    first = harness_inputs(prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template))
     run_setup_held(owner.db, owner.registry, first, user_call(owner), failures=[], operation="agent-init")
     old = read_captures(owner.db, "agent", "agent")["agent"]
     owner.source.write_text("changed source\n")
-    second = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template)
-    assert second is not None
+    second = harness_inputs(prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template))
     assert read_captures(owner.db, "agent", "agent")["agent"] == old
     run_setup_held(owner.db, owner.registry, second, user_call(owner), failures=[], operation="agent-reinit")
     current = read_captures(owner.db, "agent", "agent")["agent"]
@@ -295,8 +298,7 @@ def test_owned_effect_removal_retains_pending_cleanup_without_blocking_descendan
         artifacts=owner.artifacts,
         harness_integrations={"shell": CapabilityConfig.model_validate({})},
     )
-    inputs = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template)
-    assert inputs is not None
+    inputs = harness_inputs(prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template))
     run_setup_held(owner.db, owner.registry, inputs, user_call(owner), failures=[], operation="agent-init")
     previous = read_native_setup(owner.db, "agent", "agent").records[0]
     assert previous.complete and len(previous.artifact_files) == 2
@@ -311,8 +313,7 @@ def test_owned_effect_removal_retains_pending_cleanup_without_blocking_descendan
     owner.config.agent_templates["configured"] = AgentTemplate(
         name="configured", artifacts=updated.artifacts, harness_integrations=updated.harness_integrations
     )
-    removal = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=updated)
-    assert removal is not None
+    removal = harness_inputs(prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=updated))
     run_setup_held(owner.db, owner.registry, removal, user_call(owner), failures=[], operation="agent-reinit")
     state = read_native_setup(owner.db, "agent", "agent")
     view = inspect_owner_artifacts(owner.db, owner.registry, replace(removal, artifact_snapshot=None), "shell")
@@ -353,8 +354,7 @@ def test_repeated_owner_setup_does_not_rewrite_unchanged_native_files(owner, mon
     template = ResolvedAgentTemplate(
         "default", artifacts=owner.artifacts, harness_integrations={"shell": CapabilityConfig.model_validate({})}
     )
-    first = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template)
-    assert first is not None
+    first = harness_inputs(prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template))
     run_setup_held(owner.db, owner.registry, first, user_call(owner), failures=[], operation="agent-init")
     previous = read_native_setup(owner.db, "agent", "agent").records[0]
 
@@ -362,8 +362,7 @@ def test_repeated_owner_setup_does_not_rewrite_unchanged_native_files(owner, mon
         raise AssertionError("unchanged native files must not be republished")
 
     monkeypatch.setattr(Files, "write_if", unexpected_write)
-    second = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template)
-    assert second is not None
+    second = harness_inputs(prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template))
     run_setup_held(owner.db, owner.registry, second, user_call(owner), failures=[], operation="agent-reinit")
     current = read_native_setup(owner.db, "agent", "agent").records[0]
     assert current.complete and current.artifact_files == previous.artifact_files
@@ -391,8 +390,8 @@ def test_same_declaration_reinit_migrates_recorded_guidance_packages(owner, monk
         update={"declare": ArtifactDefinitions(rules={"review": RuleArtifactSpec(text="Read before review.")})}
     )
     template = ResolvedAgentTemplate("default", artifacts=config, harness_integrations={"codex": declaration})
-    inputs = prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template)
-    assert inputs is not None and inputs.artifact_snapshot is not None
+    inputs = harness_inputs(prepare_agent_setup(owner.db, owner.registry, vm=owner.vm, name="agent", template=template))
+    assert inputs.artifact_snapshot is not None
     call = user_call(owner)
     binary = owner.target.root / "bin/codex"
     binary.parent.mkdir()

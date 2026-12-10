@@ -16,6 +16,7 @@ from agentworks.capabilities.feature import Feature, FeatureEmission
 from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
 from agentworks.errors import ConfigError, StateError
 from agentworks.instance_specs import parse_instance_spec, parse_vm_instance_specs
+from agentworks.manifests.reference import implementation_reference, kind_reference
 from agentworks.manifests.spec_model import spec_model
 from agentworks.plugins import Plugin, PluginError, register_plugin
 from agentworks.resources.graph import FinalizeContext
@@ -170,6 +171,15 @@ def test_live_publish_validates_feature_activations(doubles) -> None:
     layered = resolve_agent({"t": template}, "t")
     with pytest.raises(ConfigError):
         project_agent_live_resource(name="a", vm_name="vm", template_name="t", layered=layered)
+
+
+def test_the_field_reference_documents_each_facet_and_its_host_field(doubles) -> None:
+    facets = {entry.name: entry for entry in implementation_reference("feature", "double").spec}
+    assert set(facets) == {"vm", "user", "workspace"}
+    assert all({"env", "token"} <= {child.name for child in entry.children} for entry in facets.values())
+    for host in ("vm-template", "admin-template", "agent-template", "workspace-template"):
+        field = next(entry for entry in kind_reference(host).spec if entry.name == "features")
+        assert [arm.target for arm in field.alternatives if arm.name == "double"] == ["feature/double"]
 
 
 # -- The private env slot on a config model -----------------------------------

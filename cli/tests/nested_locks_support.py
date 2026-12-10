@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from agentworks.db import Database
+    from agentworks.feature_setup.model import FeatureSetupState
     from agentworks.harness_setup.model import NativeSetupState
     from agentworks.native_locks import NativeLockSet
 
@@ -33,3 +34,12 @@ def holding_vm(db: Database, vm_name: str) -> AbstractContextManager[NativeLockS
     from agentworks.native_locks.rows import vm_exclusive
 
     return native_locks(db.path, vm_exclusive(vm_name))
+
+
+def run_feature_setup_held(db: Database, *args: Any, **kwargs: Any) -> FeatureSetupState:
+    """``feature_setup.dispatch.run_feature_setup`` under its owner's lock (``feature_setup_request``)."""
+    from agentworks.feature_setup.dispatch import feature_setup_request, run_feature_setup
+
+    invocation = args[2] if len(args) > 2 else kwargs["invocation"]
+    with native_locks(db.path, feature_setup_request(invocation)) as held:
+        return run_feature_setup(db, *args, held=held, **kwargs)

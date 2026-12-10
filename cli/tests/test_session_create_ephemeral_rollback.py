@@ -208,8 +208,10 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
 ) -> None:
     """Pending setup joins the eager boundary and reaches the realizer unchanged."""
     from agentworks.harness_setup.inputs import SetupInputs
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.secrets.orchestration import SecretTarget
     from agentworks.sessions.manager import create_session
+    from tests.owner_setup_support import harness_plan
 
     db = Database(tmp_path / "test.db")
     db.insert_vm("vm1", "lima", "h", admin_username="admin")
@@ -218,7 +220,10 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
     db._conn.commit()
     _install_session_prep_stubs(monkeypatch)
 
-    prepared = {kind: SetupInputs(kind, "s1", kind, {}, SecretTarget(vm={})) for kind in ("agent", "workspace")}
+    prepared = {
+        kind: harness_plan(SetupInputs(kind, "s1", kind, {}, SecretTarget(vm={})))  # type: ignore[arg-type]
+        for kind in ("agent", "workspace")
+    }
     for kind, inputs in prepared.items():
         monkeypatch.setattr(
             f"agentworks.owner_setup.lifecycle.prepare_{kind}_setup",
@@ -226,7 +231,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
         )
     registered = []
     resolved: list[dict[str, str]] = []
-    original_register = SetupInputs.register
+    original_register = OwnerSetupPlan.register
     original_resolve = Resolver.resolve
 
     def register(self, resolver, registry):
@@ -239,7 +244,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
         original_resolve(self)
         resolved.append(self.values)
 
-    monkeypatch.setattr(SetupInputs, "register", register)
+    monkeypatch.setattr(OwnerSetupPlan, "register", register)
     monkeypatch.setattr(Resolver, "resolve", resolve)
     seam_kwargs: dict[str, dict[str, object]] = {}
 
@@ -282,7 +287,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
         )
 
     for kind, kwargs in seam_kwargs.items():
-        assert kwargs["setup_inputs"] is prepared[kind]
+        assert kwargs["setup_plan"] is prepared[kind]
         assert kwargs["setup_values"] == resolved[0]
         assert "resolver" not in kwargs
     assert set(seam_kwargs) == {"agent", "workspace"}

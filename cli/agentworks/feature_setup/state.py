@@ -1,0 +1,73 @@
+"""Domain codec and replacement of feature setup instance evidence."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+from pydantic import ValidationError
+
+from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
+from agentworks.errors import StateError
+from agentworks.feature_setup.model import FeatureComponent, FeatureSetupState
+
+if TYPE_CHECKING:
+    from agentworks.db import Database
+    from agentworks.db.instance_state import InstanceKind, JsonObject
+
+_VERSION = 1
+_COMPONENTS: dict[str, frozenset[FeatureComponent]] = {
+    "vm": frozenset({"vm", "admin"}),
+    "agent": frozenset({"agent"}),
+    "workspace": frozenset({"workspace"}),
+}
+
+
+class UnsupportedFeatureSetupVersionError(StateError):
+    """This release cannot interpret the stored feature setup domain payload."""
+
+
+def encode_feature_setup(state: FeatureSetupState) -> VersionedPayload:
+    """Encode typed evidence; it holds no env or secret values."""
+    return VersionedPayload(_VERSION, cast("JsonObject", state.model_dump(mode="json")))
+
+
+def decode_feature_setup(record: AppliedStateSlice) -> FeatureSetupState:
+    """Validate persisted evidence without echoing malformed input contents."""
+    if record.key is not AppliedStateKey.FEATURE_SETUP or record.instance_kind not in _COMPONENTS:
+        raise TypeError("feature setup requires its matching owner slice")
+    if record.payload.payload_version != _VERSION:
+        raise UnsupportedFeatureSetupVersionError(
+            "feature setup evidence requires a different Agentworks version",
+            hint="Use a release that understands this feature setup record. The stored evidence was retained.",
+        )
+    try:
+        state = FeatureSetupState.model_validate(record.payload.value)
+        if any(item.component not in _COMPONENTS[record.instance_kind] for item in state.records):
+            raise ValueError("component does not belong to this owner")
+    except (ValidationError, ValueError, RecursionError):
+        raise StateError("stored feature setup evidence is malformed") from None
+    return state
+
+
+def read_feature_setup(db: Database, kind: InstanceKind, name: str) -> FeatureSetupState:
+    """Read one owner's slice; an owner with none has no feature evidence."""
+    for record in db.instance_state.get_applied_slices(kind, name):
+        if record.key is AppliedStateKey.FEATURE_SETUP:
+            return decode_feature_setup(record)
+    return FeatureSetupState()
+
+
+def write_feature_setup(
+    db: Database,
+    kind: InstanceKind,
+    name: str,
+    state: FeatureSetupState,
+    *,
+    operation: str,
+) -> None:
+    """Replace only this domain slice; all other applied keys remain intact."""
+    if any(record.component not in _COMPONENTS.get(kind, ()) for record in state.records):
+        raise StateError("feature setup component does not belong to its owner")
+    db.instance_state.replace_applied_slices(
+        kind, name, operation, {AppliedStateKey.FEATURE_SETUP: encode_feature_setup(state)}
+    )

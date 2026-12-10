@@ -279,11 +279,11 @@ def create_workspace(
 
     # The VM's layers the setup is prepared from, compared again under the set.
     layers = layer_inputs(db, vm)
-    setup_inputs = prepare_workspace_setup(
+    setup_plan = prepare_workspace_setup(
         db, registry, vm=vm, name=ws_name, template=template, root=pending_workspace.workspace_path
     )
-    if setup_inputs is not None:
-        setup_inputs.register(resolver, registry)
+    if setup_plan is not None:
+        setup_plan.register(resolver, registry)
 
     scope = _workspace_scope(db, vm, ws_name)
 
@@ -332,7 +332,7 @@ def create_workspace(
             vm=vm,
             template=template,
             setup_failures=setup_failures,
-            setup_inputs=setup_inputs,
+            setup_plan=setup_plan,
             setup_values=resolver.values,
             overlay=overlay,
             held=held,

@@ -41,6 +41,7 @@ class AppliedStateKey(StrEnum):
     SSH_IDENTITY = "ssh-identity"
     HARNESS_NATIVE_SETUP = "harness-native-setup"
     ARTIFACT_INPUTS = "artifact-inputs"
+    FEATURE_SETUP = "feature-setup"
 
 
 class InstanceRecordDiagnostic(StrEnum):
@@ -68,10 +69,15 @@ _APPLIED_KEYS_BY_KIND: dict[InstanceKind, frozenset[AppliedStateKey]] = {
             AppliedStateKey.SSH_IDENTITY,
             AppliedStateKey.HARNESS_NATIVE_SETUP,
             AppliedStateKey.ARTIFACT_INPUTS,
+            AppliedStateKey.FEATURE_SETUP,
         }
     ),
-    "workspace": frozenset({AppliedStateKey.HARNESS_NATIVE_SETUP, AppliedStateKey.ARTIFACT_INPUTS}),
-    "agent": frozenset({AppliedStateKey.HARNESS_NATIVE_SETUP, AppliedStateKey.ARTIFACT_INPUTS}),
+    "workspace": frozenset(
+        {AppliedStateKey.HARNESS_NATIVE_SETUP, AppliedStateKey.ARTIFACT_INPUTS, AppliedStateKey.FEATURE_SETUP}
+    ),
+    "agent": frozenset(
+        {AppliedStateKey.HARNESS_NATIVE_SETUP, AppliedStateKey.ARTIFACT_INPUTS, AppliedStateKey.FEATURE_SETUP}
+    ),
     "session": frozenset({AppliedStateKey.HARNESS_NATIVE_SETUP, AppliedStateKey.ARTIFACT_INPUTS}),
 }
 _INSTANCE_KINDS = frozenset(_APPLIED_KEYS_BY_KIND)
