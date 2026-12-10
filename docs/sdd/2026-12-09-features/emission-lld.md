@@ -24,7 +24,8 @@ Core validates an emission at the boundary where it arrives from feature code, b
   against prose refuses legitimate text (a tenant ID an operator happens to keep as a secret). That
   emitted values and hints carry no credential is the author's contract, stated in the feature
   README and review-enforced.
-- Hint names are valid artifact entry names; hint text is bounded (16 KiB).
+- Hint names are valid artifact entry names; hint text is non-blank UTF-8 without NUL, bounded (16
+  KiB), and stored with its line endings normalized as a declared hint's text is captured.
 
 A violation fails that feature's entry like any other recoverable facet failure and stores nothing.
 
@@ -38,9 +39,9 @@ kind's change makes it unconditional.
 The feature's applied record carries `emitted_env` and `emitted_hints`. Each field arrives with the
 change that consumes it, defaulted, so a record written before then still decodes; until core
 consumes a part of an emission, it refuses a non-empty one loudly instead of dropping it. The
-payload version rises with each field (`emitted_env` is version 2), and every earlier version stays
-readable, so a release from before the field refuses the newer record as unsupported instead of
-misreading it.
+payload version rises with each field (`emitted_env` is version 2, `emitted_hints` version 3), and
+every earlier version stays readable, so a release from before the field refuses the newer record as
+unsupported instead of misreading it.
 
 - **Success** replaces the record's emission with what the facet returned, including when the facet
   reported an entry incomplete and still returned.
@@ -196,21 +197,35 @@ descendants and sessions resolve routes to them from the persisted capture
 Hints come from the owner's feature records after this run, so a feature that failed contributes its
 kept hint, consistent with env.
 
+As built: `feature_setup/hints.py` (`capture_with_emitted_hints`) builds the extended capture in
+`owner_setup/lifecycle.py` `_apply`, between the two engines. `AppliedSetup.capture` carries it
+back, and `persist_buffered_setup` writes that one. The extended capture is checked against the
+capture codec before harness setup runs; one that cannot be persisted aborts the operation with an
+error naming the owner. Nothing new is read from persisted state to build it: the records are the
+ones this run's feature engine returned.
+
 ### Consequences handled
 
-- **An owner with only features.** `_needed` (`harness_setup/lifecycle.py:64`) returns true when the
-  owner has feature activations or records; otherwise a feature-only owner gets no capture and its
-  hints route nowhere.
+- **An owner with only features.** `_needed` (`harness_setup/lifecycle.py:64`, now `_plan` in
+  `owner_setup/lifecycle.py`) returns true when the owner has feature activations or records;
+  otherwise a feature-only owner gets no capture and its hints route nowhere. Consequence: such an
+  owner keeps a capture, empty once its last activation is retired, and so keeps preparing a harness
+  part with nothing in it, as an owner whose last declared artifact was removed does.
 - **Freshness.** `declaration_digest` (`artifacts/state.py:63`) hashes declared specs only and stays
   that way. Every owning operation recaptures and features run in every owning operation, so
   emission is rebuilt each time.
 - **Name collisions.** A declared hint of the same name wins. Declared replacements are computed
   inside capture (`artifacts/capture.py:120-128`), before emission exists, so the append step has
   its own code: it drops the emitted entry and attaches a replacement record to the declared one.
+  Between two features of one owner emitting the same name, the later in declaration order wins and
+  keeps a replacement record of the earlier; unlike env, the operation does not warn, because the
+  replacement is recorded and `agw artifact show` reports it.
 - **Retirement.** A hint that stops being emitted is absent from the next capture and is retired by
   the receiving integrations as a removed declaration is.
 - **Inspection.** `agw artifact show` labels an entry by producer. Without that, an emitted entry
-  prints as a direct declaration, or as a removed one (`artifacts/inspection.py:331`, `:456`).
+  prints as a direct declaration, or as a removed one (`artifacts/inspection.py:331`, `:456`). An
+  emitted entry prints as `feature/<name>/<entry>` with the state `emitted`, and the JSON projection
+  carries `producer` on every artifact.
 
 ### Session facet
 

@@ -194,12 +194,12 @@ init that fails undoes what that attempt added.
 
 - **State.** A new closed key, `AppliedStateKey.FEATURE_SETUP`, with records keyed by
   `(component, feature)` holding: completion; pending retirement; current incomplete reasons; the
-  config that last completed, without `env`; and the env the facet last emitted (payload version 2).
-  Emitted hints join the record with the change that consumes them. No destination identity and no
-  declaration hash: their readers in the harness engine are artifact cleanup and staleness
-  (`harness_setup/dispatch.py:268`, `readiness.py:69`), and features have neither. A separate key,
-  not a discriminator on harness records, because five of the harness record's twelve fields are
-  artifact evidence and a feature sharing a name with an integration must not collide.
+  config that last completed, without `env`; and the env and hints the facet last emitted (payload
+  versions 2 and 3). No destination identity and no declaration hash: their readers in the harness
+  engine are artifact cleanup and staleness (`harness_setup/dispatch.py:268`, `readiness.py:69`),
+  and features have neither. A separate key, not a discriminator on harness records, because five of
+  the harness record's twelve fields are artifact evidence and a feature sharing a name with an
+  integration must not collide.
 - **Inputs.** Built before the command's secret boundary, like `SetupInputs`: effective activations,
   the scope's env target and the reference footprint. With neither activations nor prior records for
   a component, nothing is prepared and no secret is resolved.
