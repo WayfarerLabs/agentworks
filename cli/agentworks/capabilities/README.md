@@ -33,10 +33,11 @@ is no separately distributed plugin API today.
 
 ## Currently Implemented Capabilities
 
-Four capability kinds ship today, and between them they cover most of what it takes to stand an
-agent up on a machine and let it work: where it runs, what it runs, how it gets its secrets, and how
-it authenticates to git hosts. Each kind is an independent extension point with its own shipped
-options, allowing an operator to enable only those needed in a particular environment.
+Five capability kinds ship today, and between them they cover most of what it takes to stand an
+agent up on a machine and let it work: where it runs, what it runs, how it gets its secrets, how it
+authenticates to git hosts, and what else is set up for it. Each kind is an independent extension
+point with its own shipped options, allowing an operator to enable only those needed in a particular
+environment.
 
 `agw resource explain <capability-kind>` lists the implementations available in an install; naming
 one documents its config. The per-kind READMEs below cover implementation details.
@@ -94,6 +95,15 @@ validation; later it validates and routes payloads and fully reconciles each adm
 Agentworks-owned Git state during initialization. See
 [`git_credential/README.md`](git_credential/README.md) for what a provider must provide and the
 shipped providers.
+
+### Feature
+
+A feature is a named unit of setup that depends on no harness, such as signing a command-line tool
+in. A vm-template, admin-template, agent-template or workspace-template activates features by name
+under `features`, and the owning operation runs them in declaration order before harness
+integrations. Core ships no built-in feature; system plugins provide them.
+
+For the author contract, see the [feature README](feature/README.md).
 
 ## Technical Overview
 
@@ -284,8 +294,9 @@ emitting its schema. Decode checks the host shape; finalize validates effective 
 selected capability's own model. Hosts do not duplicate the field definitions of their capabilities.
 
 A **facet** is a scoped part of a capability: the operations and configuration it offers for that
-level. The term applies to capabilities generally. Harness integrations are the current consumer of
-the four-facet contract; this does not require other capability kinds to acquire facets.
+level. The term applies to capabilities generally. Harness integrations offer all four facets and
+features offer the three setup facets (vm, user and workspace); this does not require other
+capability kinds to acquire facets.
 
 `config_for(facet=None)` is how the core asks which config a capability offers. Ordinary
 capabilities declare `config_model`; their single config ignores the selector, and existing
@@ -555,9 +566,10 @@ machinery, not framework machinery.
 A capability KIND is declared data too, and the same rule holds one rung up: the framework READS
 what it needs to know about a kind rather than asking code. `CapabilityKindDescriptor`
 (`capabilities/descriptor.py`) is one frozen record per kind, and `capability_descriptors()` is the
-single enumeration of the four. Each capability package contributes its own record beside its kind
+single enumeration of the five. Each capability package contributes its own record beside its kind
 strategy (`vm_platform/kinds.py`, `harness_integration/kinds.py`, `git_credential/kinds.py`,
-`capabilities/secret_backend/kinds.py`), so nothing central knows a kind's internals.
+`capabilities/secret_backend/kinds.py`, `feature/kinds.py`), so nothing central knows a kind's
+internals.
 
 The descriptor table is the single source for registration, publication, readiness, and manifest
 hosting. Adding a kind means adding one descriptor instead of updating parallel switchboards.
@@ -578,7 +590,7 @@ implementation of it:
   `AgwRootModel` per-secret mapping. **The kind states the contracts; implementations declare the
   models.**
 - **`implementation_contract`, `required_operations`, `required_attributes`**, what an
-  implementation must satisfy. All four kinds declare nominal bases, and every registered
+  implementation must satisfy. Every kind declares a nominal base, and every registered
   implementation must derive from its kind's contract. **`retired_members`** pairs the members an
   earlier contract version had with their replacements; registration refuses an implementation that
   still defines one, since nothing calls it.
@@ -758,11 +770,11 @@ rather than folding each capability into its consuming domain, where the layerin
 capability-imports-domain violation would go unseen. It is also the natural home for the base class
 and this guide and, in a plugin world, the canonical answer to "what does the system support."
 
-Each capability kind now lives under `capabilities/`: `vm_platform/`, `git_credential/`,
-`harness_integration/`, and `secret_backend/`. Consuming resources and domain assembly remain in
-their domains. For example, `GitCredentialConfig` and the materials assembly that writes credentials
-to a VM stay in `git_credentials/`; only the provider contract and implementations live in the
-capability layer.
+Each capability kind lives under `capabilities/`: `vm_platform/`, `git_credential/`,
+`harness_integration/`, `secret_backend/`, and `feature/`. Consuming resources and domain assembly
+remain in their domains. For example, `GitCredentialConfig` and the materials assembly that writes
+credentials to a VM stay in `git_credentials/`; only the provider contract and implementations live
+in the capability layer.
 
 ### Provider-side capability shape
 

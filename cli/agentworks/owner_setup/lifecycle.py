@@ -1,16 +1,23 @@
-"""Owning-lifecycle composition of native setup inputs and invocations.
+"""Owning-lifecycle composition of an owner's setup: its features, then its harness integrations.
 
 Prepare before the command's single secret-resolution boundary. Execute only
-with those prepared inputs and values, under the core mutation's held lock set.
-Install commands run without this setup environment.
+with that prepared plan and those values, under the core mutation's held lock
+set. Install commands run without this setup environment.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 import agentworks.execution as execution
 from agentworks.artifacts.state import capture_owner, read_captures
+from agentworks.capabilities.feature.setup import (
+    FeatureInvocation,
+    UserFeatureInvocation,
+    VMFeatureInvocation,
+    WorkspaceFeatureInvocation,
+)
 from agentworks.capabilities.harness_integration.setup import (
     SetupInvocation,
     UserSetupInvocation,
@@ -20,38 +27,43 @@ from agentworks.capabilities.harness_integration.setup import (
 from agentworks.env import ResourceContext
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
+from agentworks.feature_setup.dispatch import run_feature_setup
+from agentworks.feature_setup.inputs import FeatureInputs
+from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.harness_setup.dispatch import run_setup
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.state import read_native_setup
+from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.linux_users import managed_home
-from agentworks.owner_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import AppliedSetup, Redactor
 from agentworks.package_sources import PackageCapture
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.sites import site_platform_name
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.artifacts.declarations import ArtifactsConfig
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.db.instance_state import InstanceKind
+    from agentworks.execution.access import VMAccess
     from agentworks.execution.files import Files
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
-    from agentworks.harness_setup.model import NativeSetupState, SetupComponent
+    from agentworks.feature_setup.model import FeatureComponent
     from agentworks.native_locks import NativeLockSet
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
+    from agentworks.secrets.resolver import Resolver
     from agentworks.vms.admin import AdminConfig
     from agentworks.vms.templates import ResolvedVMTemplate
     from agentworks.workspaces.templates import ResolvedTemplate
 
 
 class SetupLog(Protocol):
-    """What native setup reads of the owning operation's log (``OperationLogFile`` satisfies it)."""
+    """What setup reads of the owning operation's log (``OperationLogFile`` satisfies it)."""
 
     @property
     def redactions(self) -> tuple[str, ...]: ...
@@ -61,147 +73,350 @@ class SetupLog(Protocol):
     def record(self, request: RunRequest, result: Result) -> None: ...
 
 
-def _needed(
+@dataclass(frozen=True)
+class OwnerSetupPlan:
+    """What one owner component's setup runs, prepared before the secret boundary.
+
+    Either part is absent when that engine has nothing to do for the
+    component: no activation, no declared artifact and no prior record.
+    """
+
+    kind: InstanceKind
+    name: str
+    component: FeatureComponent
+    features: FeatureInputs | None
+    harness: SetupInputs | None
+
+    def secret_names(self, registry: Registry) -> tuple[str, ...]:
+        """Validate both parts' authored inputs and collect their source-free footprint."""
+        names = [
+            *(() if self.features is None else self.features.secret_names(registry)),
+            *(() if self.harness is None else self.harness.secret_names(registry)),
+        ]
+        return tuple(dict.fromkeys(names))
+
+    def register(self, resolver: Resolver, registry: Registry) -> None:
+        """Join the operation's eager resolution before mutation or log creation."""
+        for name in self.secret_names(registry):
+            resolver.register_name(name)
+
+    def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
+        """Check every authored plaintext env this plan renders before any secret resolves."""
+        if self.features is not None:
+            self.features.validate_context(registry, values)
+        if self.harness is not None:
+            self.harness.environment_target.validate_context(values)
+
+
+def _plan(
     db: Database,
+    registry: Registry,
     kind: InstanceKind,
     name: str,
-    component: SetupComponent,
-    activations: Mapping[str, CapabilityConfig],
+    component: FeatureComponent,
+    *,
+    features: Mapping[str, CapabilityConfig],
+    harness_integrations: Mapping[str, CapabilityConfig],
+    target: Callable[[], SecretTarget],
     artifacts: ArtifactsConfig,
-) -> bool:
-    return (
-        bool(activations)
+    operation: PackageCapture | None = None,
+) -> OwnerSetupPlan | None:
+    """Prepare each engine's inputs for one component, or nothing when neither has work.
+
+    ``target`` builds the component's scope env only when an engine has work,
+    so an owner with no setup never resolves its ancestors' templates.
+    """
+    with_features = bool(features) or bool(read_feature_setup(db, kind, name).of(component))
+    with_harness = (
+        bool(harness_integrations)
         or bool(artifacts)
         or component in read_captures(db, kind, name)
         or any(item.component == component for item in read_native_setup(db, kind, name).records)
     )
+    if not with_features and not with_harness:
+        return None
+    scope = target()
+    feature_inputs = FeatureInputs(kind, name, component, features, scope) if with_features else None
+    harness_inputs = None
+    if with_harness:
+        capture = (
+            capture_owner(registry, kind, name, component, artifacts)
+            if operation is None
+            else capture_owner(registry, kind, name, component, artifacts, operation=operation)
+        )
+        harness_inputs = SetupInputs(kind, name, component, harness_integrations, scope, artifacts, capture)
+    return OwnerSetupPlan(kind, name, component, feature_inputs, harness_inputs)
 
 
 def require_prepared_setup(
     db: Database,
     kind: InstanceKind,
     name: str,
-    components: tuple[SetupComponent, ...],
-    inputs: tuple[SetupInputs, ...],
+    components: tuple[FeatureComponent, ...],
+    plans: tuple[OwnerSetupPlan, ...],
 ) -> None:
     """Under the held lock set, refuse applied-state records added after an unused plan.
 
-    Active plans can read newer prior claims in dispatch. A previously skipped
-    component has no prepared env, so it must retry at the eager boundary.
+    A prepared part can read newer prior records in dispatch. A part that was
+    skipped has no prepared env, so it must retry at the eager boundary.
     """
-    prepared = {item.component for item in inputs}
+    with_features = {plan.component for plan in plans if plan.features is not None}
+    with_harness = {plan.component for plan in plans if plan.harness is not None}
     if any(
-        record.component in components and record.component not in prepared
+        record.component in components and record.component not in with_features
+        for record in read_feature_setup(db, kind, name).records
+    ) or any(
+        record.component in components and record.component not in with_harness
         for record in read_native_setup(db, kind, name).records
     ):
         raise StateError(
-            "native setup changed while this operation was preparing",
+            "setup changed while this operation was preparing",
             entity_kind=kind,
             entity_name=name,
             hint="Retry the operation to prepare its current setup inputs.",
         )
 
 
+def read_applied_setup(db: Database, kind: InstanceKind, name: str) -> AppliedSetup:
+    """An existing owner's recorded setup, from both engines' slices."""
+    return AppliedSetup(read_feature_setup(db, kind, name), read_native_setup(db, kind, name))
+
+
+def persist_buffered_setup(
+    db: Database, plan: OwnerSetupPlan | None, applied: AppliedSetup | None, *, operation: str
+) -> None:
+    """Write a fresh owner's buffered setup records, in the transaction that inserts its row."""
+    from agentworks.artifacts.state import write_capture
+
+    if plan is None or applied is None:
+        return
+    if applied.features is not None:
+        write_feature_setup(db, plan.kind, plan.name, applied.features, operation=operation)
+    if applied.harness is not None:
+        write_native_setup(db, plan.kind, plan.name, applied.harness, operation=operation)
+        if plan.harness is not None and plan.harness.artifact_snapshot is not None:
+            write_capture(db, plan.kind, plan.name, plan.component, plan.harness.artifact_snapshot, operation=operation)
+
+
 def prepare_vm_setup(
     db: Database, registry: Registry, *, name: str, template: ResolvedVMTemplate, admin: AdminConfig
-) -> tuple[SetupInputs, ...]:
+) -> tuple[OwnerSetupPlan, ...]:
     """Capture VM and actual-admin inputs at one revision, retaining separate owners."""
-    result = []
     with PackageCapture() as operation:
-        if _needed(db, "vm", name, "vm", template.harness_integrations, template.artifacts):
-            result.append(
-                SetupInputs(
-                    "vm",
-                    name,
-                    "vm",
-                    template.harness_integrations,
-                    SecretTarget(vm=template.env),
-                    template.artifacts,
-                    capture_owner(registry, "vm", name, "vm", template.artifacts, operation=operation),
-                )
-            )
-        if _needed(db, "vm", name, "admin", admin.active_harness_integrations, admin.artifacts):
-            result.append(
-                SetupInputs(
-                    "vm",
-                    name,
-                    "admin",
-                    admin.active_harness_integrations,
-                    SecretTarget(vm=template.env, admin=admin.env),
-                    admin.artifacts,
-                    capture_owner(registry, "vm", name, "admin", admin.artifacts, operation=operation),
-                )
-            )
+        plans = (
+            _plan(
+                db,
+                registry,
+                "vm",
+                name,
+                "vm",
+                features=template.features,
+                harness_integrations=template.harness_integrations,
+                target=lambda: SecretTarget(vm=template.env),
+                artifacts=template.artifacts,
+                operation=operation,
+            ),
+            _plan(
+                db,
+                registry,
+                "vm",
+                name,
+                "admin",
+                features=admin.active_features,
+                harness_integrations=admin.active_harness_integrations,
+                target=lambda: SecretTarget(vm=template.env, admin=admin.env),
+                artifacts=admin.artifacts,
+                operation=operation,
+            ),
+        )
     from agentworks.interpolation import context_values
 
     row = db.get_vm(name)
     values = context_values(vm_name=name, user=row.admin_username if row else admin.username)
-    for inputs in result:
-        inputs.environment_target.validate_context(values)
-    return tuple(result)
+    result = tuple(plan for plan in plans if plan is not None)
+    for plan in result:
+        plan.validate_context(registry, values)
+    return result
 
 
 def prepare_agent_setup(
     db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedAgentTemplate
-) -> SetupInputs | None:
+) -> OwnerSetupPlan | None:
     """Prepare this agent's VM + user chain, without admin or workspace env."""
-    if not _needed(db, "agent", name, "agent", template.harness_integrations, template.artifacts):
-        return None
     from agentworks.vms.templates import resolve_live_template
 
-    ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-    inputs = SetupInputs(
+    def target() -> SecretTarget:
+        ancestor = resolve_live_template(db, registry, vm.name, vm.template)
+        return SecretTarget(vm=ancestor.env, agent=template.env)
+
+    plan = _plan(
+        db,
+        registry,
         "agent",
         name,
         "agent",
-        template.harness_integrations,
-        SecretTarget(vm=ancestor.env, agent=template.env),
-        template.artifacts,
-        capture_owner(registry, "agent", name, "agent", template.artifacts),
+        features=template.features,
+        harness_integrations=template.harness_integrations,
+        target=target,
+        artifacts=template.artifacts,
     )
+    if plan is None:
+        return None
     from agentworks.agents.manager import derive_linux_user
     from agentworks.interpolation import context_values
 
     row = db.get_agent(name)
-    inputs.environment_target.validate_context(
+    plan.validate_context(
+        registry,
         context_values(
             vm_name=vm.name,
             user=row.linux_user if row else derive_linux_user(name),
             agent_name=name,
-        )
+        ),
     )
-    return inputs
+    return plan
 
 
 def prepare_workspace_setup(
     db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedTemplate, root: str | None = None
-) -> SetupInputs | None:
+) -> OwnerSetupPlan | None:
     """Prepare this project's VM + workspace chain, without either user env."""
-    if not _needed(db, "workspace", name, "workspace", template.harness_integrations, template.artifacts):
-        return None
     from agentworks.vms.templates import resolve_live_template
 
-    ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-    inputs = SetupInputs(
+    def target() -> SecretTarget:
+        ancestor = resolve_live_template(db, registry, vm.name, vm.template)
+        return SecretTarget(vm=ancestor.env, workspace=template.env)
+
+    plan = _plan(
+        db,
+        registry,
         "workspace",
         name,
         "workspace",
-        template.harness_integrations,
-        SecretTarget(vm=ancestor.env, workspace=template.env),
-        template.artifacts,
-        capture_owner(registry, "workspace", name, "workspace", template.artifacts),
+        features=template.features,
+        harness_integrations=template.harness_integrations,
+        target=target,
+        artifacts=template.artifacts,
     )
+    if plan is None:
+        return None
     from agentworks.interpolation import context_values
 
-    inputs.environment_target.validate_context(
+    plan.validate_context(
+        registry,
         context_values(
             vm_name=vm.name,
             user=vm.admin_username,
             workspace_name=name,
             workspace_dir=root,
-        )
+        ),
     )
-    return inputs
+    return plan
+
+
+class _Execution(TypedDict):
+    """What every facet invocation of one component shares, whichever kind runs it."""
+
+    vm: VMRow
+    access: VMAccess
+    files: Files
+    environment: Mapping[str, str]
+    redactor: Redactor
+
+
+class _UserIdentity(TypedDict):
+    username: str
+    home: str
+
+
+class _WorkspaceIdentity(TypedDict):
+    workspace_name: str
+    root: str
+    linux_group: str
+
+
+def _apply(
+    db: Database,
+    registry: Registry,
+    plan: OwnerSetupPlan,
+    *,
+    vm: VMRow,
+    access: VMAccess,
+    files: Files,
+    context: ResourceContext,
+    feature: Callable[[_Execution], FeatureInvocation],
+    harness: Callable[[_Execution], SetupInvocation],
+    values: Mapping[str, str],
+    logger: SetupLog,
+    held: NativeLockSet,
+    operation: str,
+    failures: list[SetupFailure],
+    buffered: bool,
+) -> AppliedSetup:
+    """Run one component's features, then its harness integrations, as one identity.
+
+    ``feature`` and ``harness`` build the facet's invocation of each kind
+    from what the two share. A failed feature is collected and does not stop
+    the harness integrations: facets are independent.
+    """
+    redactor = Redactor(logger.redactions)
+    feature_state = None
+    if plan.features is not None:
+        feature_state = run_feature_setup(
+            db,
+            registry,
+            plan.features,
+            feature(
+                _Execution(
+                    vm=vm,
+                    access=access,
+                    files=files,
+                    environment=plan.features.environment(values, context),
+                    redactor=redactor,
+                )
+            ),
+            values=values,
+            context=context,
+            operation=operation,
+            failures=failures,
+            buffered=buffered,
+            held=held,
+            log_warning=logger.warning,
+        )
+    harness_state = None
+    if plan.harness is not None:
+        harness_state = run_setup(
+            db,
+            registry,
+            plan.harness,
+            # The harness engine narrows ``secrets`` to each entry's own.
+            replace(
+                harness(
+                    _Execution(
+                        vm=vm,
+                        access=access,
+                        files=files,
+                        environment=plan.harness.environment(values, context),
+                        redactor=redactor,
+                    )
+                ),
+                secrets=values,
+            ),
+            operation=operation,
+            failures=failures,
+            buffered=buffered,
+            held=held,
+            log_warning=logger.warning,
+        )
+    return AppliedSetup(feature_state, harness_state)
+
+
+def _vm_feature(shared: _Execution) -> FeatureInvocation:
+    return VMFeatureInvocation(**shared)
+
+
+def _vm_harness(shared: _Execution) -> SetupInvocation:
+    return VMSetupInvocation(**shared)
 
 
 def apply_vm_setup(
@@ -209,7 +424,7 @@ def apply_vm_setup(
     files: Files,
     registry: Registry,
     *,
-    inputs: tuple[SetupInputs, ...],
+    plans: tuple[OwnerSetupPlan, ...],
     vm: VMRow,
     values: Mapping[str, str],
     logger: SetupLog,
@@ -222,45 +437,28 @@ def apply_vm_setup(
     ``files`` carries Phase B's bound, so every setup request has the one
     create and reinit give each of their own.
     """
-    access = files.access
-    for item in inputs:
-        context = ResourceContext(
-            vm_name=vm.name, platform=site_platform_name(vm.site, registry), site=vm.site, user=vm.admin_username
-        )
-        environment = item.environment(values, context)
-        if item.component == "vm":
-            invocation: SetupInvocation = VMSetupInvocation(
-                vm=vm,
-                access=access,
-                files=files,
-                environment=environment,
-                secrets=values,
-                redactor=Redactor(logger.redactions),
-                prior=None,
-                checkpoint=lambda claims: None,
-            )
-        else:
-            invocation = UserSetupInvocation(
-                vm=vm,
-                access=access,
-                files=files,
-                environment=environment,
-                secrets=values,
-                redactor=Redactor(logger.redactions),
-                prior=None,
-                checkpoint=lambda claims: None,
-                username=vm.admin_username,
-                home=managed_home(vm.admin_username),
-            )
-        run_setup(
+    context = ResourceContext(
+        vm_name=vm.name, platform=site_platform_name(vm.site, registry), site=vm.site, user=vm.admin_username
+    )
+    admin = _UserIdentity(username=vm.admin_username, home=managed_home(vm.admin_username))
+    for plan in plans:
+        for_vm = plan.component == "vm"
+        _apply(
             db,
             registry,
-            item,
-            invocation,
+            plan,
+            vm=vm,
+            access=files.access,
+            files=files,
+            context=context,
+            feature=_vm_feature if for_vm else lambda shared: UserFeatureInvocation(**shared, **admin),
+            harness=_vm_harness if for_vm else lambda shared: UserSetupInvocation(**shared, **admin),
+            values=values,
+            logger=logger,
+            held=held,
             operation=operation,
             failures=failures,
-            held=held,
-            log_warning=logger.warning,
+            buffered=False,
         )
 
 
@@ -269,7 +467,7 @@ def apply_agent_setup(
     config: Config,
     registry: Registry,
     *,
-    inputs: SetupInputs,
+    plan: OwnerSetupPlan,
     vm: VMRow,
     username: str,
     values: Mapping[str, str],
@@ -278,39 +476,33 @@ def apply_agent_setup(
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = False,
-) -> NativeSetupState:
+) -> AppliedSetup:
     """Execute as the actual agent, after core establishes its SSH access."""
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
         site=vm.site,
         user=username,
-        agent_name=inputs.name,
+        agent_name=plan.name,
     )
-    environment = inputs.environment(values, context)
-    access = execution.vm_access(vm, config, Agent(inputs.name, username), log=logger.record)
-    invocation = UserSetupInvocation(
+    access = execution.vm_access(vm, config, Agent(plan.name, username), log=logger.record)
+    user = _UserIdentity(username=username, home=managed_home(username))
+    return _apply(
+        db,
+        registry,
+        plan,
         vm=vm,
         access=access,
         files=access.files(),
-        environment=environment,
-        secrets=values,
-        redactor=Redactor(logger.redactions),
-        prior=None,
-        checkpoint=lambda claims: None,
-        username=username,
-        home=managed_home(username),
-    )
-    return run_setup(
-        db,
-        registry,
-        inputs,
-        invocation,
+        context=context,
+        feature=lambda shared: UserFeatureInvocation(**shared, **user),
+        harness=lambda shared: UserSetupInvocation(**shared, **user),
+        values=values,
+        logger=logger,
+        held=held,
         operation=operation,
         failures=failures,
         buffered=buffered,
-        held=held,
-        log_warning=logger.warning,
     )
 
 
@@ -319,7 +511,7 @@ def apply_workspace_setup(
     config: Config,
     registry: Registry,
     *,
-    inputs: SetupInputs,
+    plan: OwnerSetupPlan,
     vm: VMRow,
     root: str,
     linux_group: str,
@@ -329,39 +521,32 @@ def apply_workspace_setup(
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = True,
-) -> NativeSetupState:
+) -> AppliedSetup:
     """Execute project setup as admin before publishing the new workspace row."""
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
         site=vm.site,
         user=vm.admin_username,
-        workspace_name=inputs.name,
+        workspace_name=plan.name,
         workspace_dir=root,
     )
-    environment = inputs.environment(values, context)
     access = execution.vm_access(vm, config, Admin(), log=logger.record)
-    invocation = WorkspaceSetupInvocation(
+    workspace = _WorkspaceIdentity(workspace_name=plan.name, root=root, linux_group=linux_group)
+    return _apply(
+        db,
+        registry,
+        plan,
         vm=vm,
         access=access,
         files=access.files(),
-        environment=environment,
-        secrets=values,
-        redactor=Redactor(logger.redactions),
-        prior=None,
-        checkpoint=lambda claims: None,
-        workspace_name=inputs.name,
-        root=root,
-        linux_group=linux_group,
-    )
-    return run_setup(
-        db,
-        registry,
-        inputs,
-        invocation,
+        context=context,
+        feature=lambda shared: WorkspaceFeatureInvocation(**shared, **workspace),
+        harness=lambda shared: WorkspaceSetupInvocation(**shared, **workspace),
+        values=values,
+        logger=logger,
+        held=held,
         operation=operation,
         failures=failures,
         buffered=buffered,
-        held=held,
-        log_warning=logger.warning,
     )

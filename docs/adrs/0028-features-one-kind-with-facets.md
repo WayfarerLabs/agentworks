@@ -1,0 +1,143 @@
+# 28. Features: One Capability Kind With Facets, Private Inputs, and Its Own Retirement Operation
+
+Date: 2026-12-10
+
+## Status
+
+Accepted
+
+## Context
+
+Agentworks sets a VM, its users and its workspaces up in layers: core prepares each owner's
+environment and artifacts, and harness integrations then apply native configuration for one harness.
+Setup that belongs to no harness had no home. Signing a command-line tool in for an agent, or
+installing a service on a VM that its users then rely on, could only be written as an install
+command, which has no typed config, no secrets of its own, no applied record and no way to undo
+itself.
+
+Earlier design notes anticipated this as separate kinds per level (`vm-feature`, `user-feature`,
+`workspace-feature`), each an independent capability. Three questions had to be settled before
+building it:
+
+- Whether one piece of setup that spans levels is one thing or several.
+- How a setup step receives a credential without that credential becoming part of the environment
+  every later process inherits.
+- What happens when an owner stops wanting the setup.
+
+## Decision
+
+### One `feature` kind, with facets
+
+`feature` is a capability kind. One feature class offers a config model and an operation at each
+level it implements, called a facet: `vm`, `user` (the VM's admin or an agent) and `workspace`.
+Overriding a facet's init operation is what implements it; activating a facet a feature does not
+implement is an error before any mutation. Owners activate features by name in a `features` map on
+their templates, which inherits and merges as `harness_integrations` does.
+
+At each owning operation the order is core, then the owner's features in declaration order, then its
+harness integrations. Features are harness-agnostic, and nothing lets one feature declare a
+dependency on another.
+
+### Private inputs are delivered beside the scope environment, not merged into it
+
+Every facet config carries an `env` block of the type every scope's `env` has. Core renders an
+activation's block and hands it to that facet's invocation as `private_environment`, a separate
+mapping from the `environment` the facet inherits from its scope. `request_environment()` forwards
+the scope environment only, so a feature that wants a private value in a remote process passes it
+explicitly. A feature may also declare typed secret fields in its config, delivered by secret name.
+
+The boundary core guarantees for a secret-backed private value: it is resolved only by an operation
+that runs that facet, delivered only to that activation, never stored (the applied record holds the
+config without `env`), and present in the operation log's redaction set, which every owning
+operation now builds from every value it resolved. A plaintext private value is ordinary
+configuration.
+
+The boundary core does not provide: isolation from other processes running as the same Linux user
+while the facet runs, or control over what a tool does with what it is given.
+
+### A feature retires through its own operation
+
+A feature that implements `vm_init` or `user_init` must implement `vm_retire` or `user_retire`;
+registration refuses one without the other. When an owner drops an activation that has a record, the
+next owning operation calls the retire operation with the config that was last recorded, after the
+owner's remaining features have run. A retirement receives no private env and no secrets.
+
+A retirement that cannot run (its plugin is disabled, or its recorded config no longer fits the
+feature's model) stays pending and warns without failing the command. A retire operation that runs
+and raises is a setup failure like any other and stays pending. Workspace facets have no retirement,
+because workspace setup runs only at creation.
+
+Harness integrations keep their existing shape, in which the init operation runs with a `retiring`
+flag. The rule that separates the two: an integration's setup is convergent reconciliation of native
+state toward a declaration, for which "the declaration is now empty" is the same code path; a
+feature's setup is an imperative effect, whose undo is a different action and gets its own name.
+
+## Positives
+
+- **Coupled setup stays in one place.** A feature whose user facet relies on what its VM facet
+  installed is one class with shared code, constants and conventions, and one name an operator
+  activates at each level.
+- **No dependency system is needed to start.** With per-level kinds, a user-level feature that needs
+  a VM-level one requires a way to declare and order that dependency. One kind with facets makes the
+  common coupling internal to a feature.
+- **The safe path is the default path.** Because private env is not in the environment a request
+  forwards, a probe in a user's login shell, which runs that user's startup files, never carries a
+  private secret unless the author put it there.
+- **A permanent secret need not be ambient.** A facet can use a long-lived credential once to
+  establish a session and leave only what the tool itself persists.
+- **Leaving nothing behind is a written decision.** An author cannot inherit a retirement that
+  silently does nothing.
+- **The framework did not grow a special case.** Activation maps, config validation, reference
+  extraction, schema emission, plugin seating and `agw resource explain` serve the new kind through
+  the descriptor table ([ADR 0023](0023-declared-schemas-and-the-kind-descriptor.md)).
+
+## Negatives
+
+- **Two setup engines.** Feature setup repeats the harness engine's rules (bind before the first
+  mutation, a provisional record per entry, retire in prior order, buffer a fresh owner's records)
+  at a smaller size instead of sharing a skeleton, because the harness engine interleaves artifact
+  routing with those rules at every step. The failure boundary and its reporting are shared.
+- **Two retirement shapes.** A reader must learn that integrations retire through init and features
+  through a retire operation, and why.
+- **A facet probes for its sibling's effect.** A user facet cannot read whether the VM facet of the
+  same feature ran; it checks for the effect, and a missing effect cannot distinguish "not
+  activated" from "failed".
+- **The boundary is narrower than it may sound.** Keeping a secret out of scope env, state and logs
+  does not keep it off the VM when the tool stores it, as the Azure CLI does with a service
+  principal's secret.
+- **A failed init must clean up after itself.** The record keeps the config that last completed
+  until a new attempt completes, so that a later init or retirement can undo it. That is only true
+  to the VM if an init that fails removes what that attempt added, which is a rule authors follow
+  and core cannot check.
+
+## Alternatives considered
+
+- **Independent features per level** (`vm-feature`, `user-feature`, `workspace-feature`). Rejected:
+  coupled setup would be split across unrelated capabilities and would need inter-feature
+  dependencies from the first use.
+- **Private env merged over the scope environment for the facet's requests.** Rejected: every
+  request a feature made would carry the secret unless its author stripped it, which inverts the
+  default.
+- **Environment variable names as a feature's inputs instead of typed config.** Kept only as the
+  private `env` slot, for tools that read their inputs from the environment. Typed fields validate
+  when a declaration loads, are documented by `agw resource explain`, and cannot be satisfied by an
+  ambient variable nobody chose.
+- **Retirement through init with a flag, as integrations do.** Rejected for features: an undo is a
+  different action from a sign-in, and a flag makes "nothing to undo" the default an author gets by
+  not thinking about it.
+- **A shared engine skeleton for both kinds.** Deferred: extracting it means refactoring the harness
+  engine's artifact routing out of its loop, which this change does not require.
+
+## Consequences
+
+- Vm, admin, agent and workspace templates carry a `features` map, and stored instance specs accept
+  it.
+- A new applied-state slice, `feature-setup`, records each feature's completion, pending retirement,
+  reported reasons and applied config. Describe, doctor and VM backup handle it.
+- `owner_setup` is the one place that composes an owner's features and harness integrations.
+- A setup failure names its entry as `<kind>/<name>`, since a feature and an integration may share a
+  name.
+- A facet's return value can carry env and hints for its scope. Core refuses a non-empty one until
+  the change that delivers it; a session facet and that delivery are later work.
+- The author contract is `cli/agentworks/capabilities/feature/README.md`; the operator guide is
+  `docs/guides/features.md`.

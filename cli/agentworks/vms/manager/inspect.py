@@ -1021,9 +1021,10 @@ def _vm_instance_state(
         unconsumed_records=tuple(unconsumed_facts),
         issues=tuple(issues),
     )
+    from agentworks.feature_setup.inspection import include_feature_setup
     from agentworks.harness_setup.inspection import include_native_setup
 
-    return include_native_setup(state, inspection), ssh_applied
+    return include_native_setup(include_feature_setup(state, inspection), inspection), ssh_applied
 
 
 def _add_current_ssh_comparison(

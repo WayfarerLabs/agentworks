@@ -223,7 +223,7 @@ def _occupant_origin(kind: str, name: str) -> str:
 @contextmanager
 def seated_plugin(plugin: Plugin) -> Iterator[None]:
     """Seat ``plugin`` for the duration of the context, then restore the
-    four capability registries (and the seating provenance) to their
+    capability registries (and the seating provenance) to their
     pre-context state, including on exception.
 
     Tests seat a fixture plugin through this helper without hand-snapshotting

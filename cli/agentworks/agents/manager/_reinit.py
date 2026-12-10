@@ -37,13 +37,12 @@ if TYPE_CHECKING:
     from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VMRow
     from agentworks.execution.access import VMAccess
     from agentworks.execution.oplog import OperationLogFile
-    from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.model import NativeSetupState
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
     from agentworks.manifests import ManifestSet
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.node import Node
-    from agentworks.owner_setup.outcomes import SetupFailure
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
+    from agentworks.owner_setup.outcomes import AppliedSetup, SetupFailure
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
     from agentworks.vms.nodes import LiveVMNode
@@ -77,14 +76,14 @@ class ReinitSetup:
     nodes: tuple[Node, ...]
     scope: OperationScope
     layers: tuple[object, ...] | None
-    inputs: SetupInputs | None
+    plan: OwnerSetupPlan | None
     secret_names: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class ReinitExecution:
     failures: tuple[SetupFailure, ...]
-    native_setup: NativeSetupState | None
+    applied: AppliedSetup | None
     converted_overlay: DesiredOverlayRecord | None = None
 
 
@@ -212,8 +211,8 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
         node = live_vm_node(db, config, registry, vm)
         template = agent_template_node(registry, candidate.template)
         nodes = walk(live_agent_node(agent, node), template)
-        inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
-        names = tuple(dict.fromkeys((*secret_union(nodes), *(() if inputs is None else inputs.secret_names(registry)))))
+        plan = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
+        names = tuple(dict.fromkeys((*secret_union(nodes), *(() if plan is None else plan.secret_names(registry)))))
         return ReinitSetup(
             candidate,
             node,
@@ -221,7 +220,7 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
             nodes,
             agent_scope(db, agent.vm_name, agent.name),
             layer_inputs(db, vm, agent=agent),
-            inputs,
+            plan,
             names,
         )
 
@@ -299,9 +298,9 @@ def execute_setup(
         )
 
     credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
-    require_prepared_setup(db, "agent", name, ("agent",), () if setup.inputs is None else (setup.inputs,))
+    require_prepared_setup(db, "agent", name, ("agent",), () if setup.plan is None else (setup.plan,))
     failures: list[SetupFailure] = []
-    native = None
+    applied = None
     converted = None
     try:
         create_agent_on_vm(
@@ -318,12 +317,12 @@ def execute_setup(
             ).git_force_safe_directory,
             mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
         )
-        if setup.inputs is not None:
-            native = apply_agent_setup(
+        if setup.plan is not None:
+            applied = apply_agent_setup(
                 db,
                 config,
                 registry,
-                inputs=setup.inputs,
+                plan=setup.plan,
                 failures=failures,
                 vm=vm,
                 username=agent.linux_user,
@@ -362,7 +361,7 @@ def execute_setup(
             entity_name=name,
             hint=f"Operation log: {log.display_path}",
         ) from error
-    return ReinitExecution(tuple(failures), native, converted)
+    return ReinitExecution(tuple(failures), applied, converted)
 
 
 def _replay_grants(

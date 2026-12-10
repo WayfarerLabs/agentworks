@@ -740,16 +740,17 @@ catalog rows carry the `system-plugin` origin. Override policy is per kind:
   this host lacks what they need (`agw resource list` marks the row and `agw doctor` carries the
   reason); using a not-ready site is an error naming the requirement. A site naming an UNKNOWN
   platform (a typo, or an uninstalled plugin) is a hard error at load, not a self-disable.
-- **The four capability kinds** (`secret-backend`, `vm-platform`, `git-credential-provider`,
-  `harness-integration`): registered code, shown as read-only rows. You cannot declare or override
-  one. `agw resource explain <capability-kind>` lists the implementations this build has, and naming
-  one (`agw resource explain vm-platform/proxmox`) says which system plugin it arrives with, if any.
-  Configuration is per consumer rather than per capability: secrets customize per secret via
-  `backend_mappings`, platforms configure per site via the `spec.platform` table, and integrations
-  configure per session-template via the `spec.harness_integration` table. Every installed platform
-  publishes a row regardless of host support: a platform whose host requirements are not met (e.g.
-  `wsl2` off Windows) publishes a present, not-ready row (`agw resource list` marks it and
-  `agw doctor` shows the reason), and a site referencing it is not-ready rather than erroring.
+- **The five capability kinds** (`secret-backend`, `vm-platform`, `git-credential-provider`,
+  `harness-integration`, `feature`): registered code, shown as read-only rows. You cannot declare or
+  override one. `agw resource explain <capability-kind>` lists the implementations this build has,
+  and naming one (`agw resource explain vm-platform/proxmox`) says which system plugin it arrives
+  with, if any. Configuration is per consumer rather than per capability: secrets customize per
+  secret via `backend_mappings`, platforms configure per site via the `spec.platform` table, and
+  integrations configure per session-template via the `spec.harness_integration` table. Every
+  installed platform publishes a row regardless of host support: a platform whose host requirements
+  are not met (e.g. `wsl2` off Windows) publishes a present, not-ready row (`agw resource list`
+  marks it and `agw doctor` shows the reason), and a site referencing it is not-ready rather than
+  erroring.
 
 ## System plugins
 
@@ -812,13 +813,14 @@ apt source and package rows; `install-command` for its shipped user install-comm
 `onepassword` if a declared secret source selects the `onepassword` backend; `proxmox` if a
 `vm-site` uses the `proxmox` platform; `gcp` if you use `gcp-gce` or a template installs the
 `gcloud-cli` apt package; `aws` if you use `aws-ec2`; `azure` if you use the `azure-vm` platform,
-the `azdo` (Azure DevOps) git-credential provider, the `azure-keyvault` secret backend, or the
-`az-cli` install-command; and `claude` if a `session-template` uses the `claude-code` integration or
-a template installs the `claude` CLI. Until you do, a resource that references one is not-ready (or
-refused at use) with an "enable plugin `<name>`" hint, never a silent failure. The default local
-path (the `lima` / `wsl2` platforms, the `shell` harness integration, the `env-var` / `prompt`
-secret backends, and the `github` git-credential provider) needs no `[plugins]` entry at all.
-`agw doctor` lists every installed plugin and whether it is enabled.
+the `azdo` (Azure DevOps) git-credential provider, the `azure-keyvault` secret backend, the `azure`
+feature, or the `az-cli` install-command; and `claude` if a `session-template` uses the
+`claude-code` integration or a template installs the `claude` CLI. Until you do, a resource that
+references one is not-ready (or refused at use) with an "enable plugin `<name>`" hint, never a
+silent failure. The default local path (the `lima` / `wsl2` platforms, the `shell` harness
+integration, the `env-var` / `prompt` secret backends, and the `github` git-credential provider)
+needs no `[plugins]` entry at all. `agw doctor` lists every installed plugin and whether it is
+enabled.
 
 ## Secrets: configured sources and implementation backends
 

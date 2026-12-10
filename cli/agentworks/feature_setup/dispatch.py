@@ -1,0 +1,337 @@
+"""Ordered feature setup with retirement, recorded as it goes.
+
+This loop deliberately repeats the harness engine's rules
+(``agentworks.harness_setup.dispatch.run_setup``) at a smaller size rather
+than sharing a skeleton with it: bind before the first mutation, a
+provisional record per entry, retire in prior order, and buffered records
+on a fresh owner until its row commits. The harness loop interleaves
+artifact routing with those rules at every phase. What the two share
+outright is in ``agentworks.owner_setup.outcomes``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import TYPE_CHECKING, cast
+
+from agentworks import output
+from agentworks.capabilities.config import validate_own_config
+from agentworks.capabilities.feature import FeatureEmission, feature_for
+from agentworks.capabilities.feature.base import RETIRED_FEATURE_FACETS, Feature
+from agentworks.capabilities.feature.setup import (
+    FeatureInvocation,
+    UserFeatureInvocation,
+    UserFeatureRetirement,
+    VMFeatureInvocation,
+    VMFeatureRetirement,
+    WorkspaceFeatureInvocation,
+)
+from agentworks.errors import AgentworksError, ConfigError, StateError
+from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
+from agentworks.owner_setup.outcomes import (
+    RECOVERABLE_SETUP_ERRORS,
+    SetupFailure,
+    SetupInfrastructureFailure,
+    collect_setup_failure,
+    setup_repair_hint,
+)
+from agentworks.schema import RefOwner
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from pydantic import BaseModel, JsonValue
+
+    from agentworks.db import Database
+    from agentworks.env.identity import ResourceContext
+    from agentworks.feature_setup.inputs import FeatureInputs
+    from agentworks.native_locks import LockRequest, NativeLockSet
+    from agentworks.resources.registry import Registry
+
+_KIND = "feature"
+
+
+def feature_setup_request(invocation: FeatureInvocation) -> LockRequest:
+    """The lock an owner's feature setup needs: its account, its workspace, or for the VM facet the vm."""
+    from agentworks.native_locks import LockRequest, account_entity, vm_entity, workspace_entity
+
+    vm = invocation.vm.name
+    if isinstance(invocation, UserFeatureInvocation):
+        return LockRequest(exclusive=(account_entity(vm, invocation.username),))
+    if isinstance(invocation, WorkspaceFeatureInvocation):
+        return LockRequest(exclusive=(workspace_entity(vm, invocation.workspace_name),))
+    return LockRequest(exclusive=(vm_entity(vm),))
+
+
+def run_feature_setup(
+    db: Database,
+    registry: Registry,
+    inputs: FeatureInputs,
+    invocation: FeatureInvocation,
+    *,
+    values: Mapping[str, str],
+    context: ResourceContext,
+    operation: str,
+    failures: list[SetupFailure],
+    buffered: bool = False,
+    held: NativeLockSet,
+    log_warning: Callable[[str], None] | None = None,
+) -> FeatureSetupState:
+    """Run desired features in declaration order, then retire dropped ones in their prior order.
+
+    ``invocation`` carries what every entry of this component shares: its
+    execution, scope env, redactor and identity. Each entry receives a copy
+    with its own private env, its own secrets from ``values``, and its own
+    incomplete-setup report. ``log_warning`` writes to the operation log,
+    which records each failed feature's reason.
+
+    A fresh owner's caller passes ``buffered`` and commits the returned
+    state with its owner row; an existing owner's records are written as
+    each entry settles. A recoverable failure of one entry is recorded,
+    joins ``failures`` and leaves the others to run; core's own failures
+    inside an entry and anything else abort.
+
+    Setup runs under its owner's lock (:func:`feature_setup_request`), in
+    the caller's ``held`` set, which must cover it; it acquires nothing.
+    """
+    expected = {"vm": VMFeatureInvocation, "user": UserFeatureInvocation, "workspace": WorkspaceFeatureInvocation}
+    facet = inputs.facet
+    if not isinstance(invocation, expected[facet]):
+        raise StateError("feature setup invocation does not match its facet")
+    held.require(feature_setup_request(invocation), database_path=db.path)
+    remediation = setup_repair_hint(inputs.component, inputs.name)
+    owner = f"{inputs.component}/{inputs.name}"
+
+    # Validate and bind the complete activation map before its first mutation.
+    bound = inputs.bind(registry)
+    for feature in bound.values():
+        if any(name not in values for name in feature.secret_names()):
+            raise StateError("feature setup received an unresolved config secret")
+    private = {name: inputs.private_environment(name, feature, values, context) for name, feature in bound.items()}
+
+    state = read_feature_setup(db, inputs.kind, inputs.name)
+    prior = {record.feature: record for record in state.of(inputs.component)}
+    retiring = [name for name in prior if name not in bound] if facet in RETIRED_FEATURE_FACETS else []
+    if not bound and not retiring:
+        return state
+    others = tuple(record for record in state.records if record.component != inputs.component)
+    # This component's records are rewritten in declaration order, with retirements after them.
+    order = (*bound, *retiring)
+    mine = {name: prior[name] for name in order if name in prior}
+
+    def settle(name: str, record: FeatureRecord | None) -> None:
+        """Record one entry's new evidence, or with ``None`` forget the entry."""
+        nonlocal state
+        if record is None:
+            mine.pop(name, None)
+        else:
+            mine[name] = record
+        state = FeatureSetupState(records=(*others, *(mine[item] for item in order if item in mine)))
+        if not buffered:
+            write_feature_setup(db, inputs.kind, inputs.name, state, operation=operation)
+
+    def reporter(name: str) -> Callable[[str], None]:
+        def report_incomplete(reason: str) -> None:
+            if not isinstance(reason, str) or not reason.strip():
+                raise StateError("feature returned an invalid incomplete-setup reason")
+            current = mine[name]
+            try:
+                reason = invocation.redactor.sanitize(reason) or "Feature reported incomplete setup."
+                if reason not in current.incomplete_reasons:
+                    settle(
+                        name,
+                        current.model_copy(update={"incomplete_reasons": (*current.incomplete_reasons, reason)}),
+                    )
+                output.warn(f"Feature setup for {owner} via {name}: {reason.rstrip('.')}. {remediation}")
+            except Exception as error:
+                raise SetupInfrastructureFailure(error) from error
+
+        return report_incomplete
+
+    def fail(name: str, error: AgentworksError, *, retirement: bool) -> None:
+        def record(reason: str) -> None:
+            current = mine[name]
+            settle(
+                name,
+                current.model_copy(
+                    update={
+                        "complete": False,
+                        "pending_retirement": retirement,
+                        "incomplete_reasons": (*current.incomplete_reasons, reason),
+                    }
+                ),
+            )
+
+        collect_setup_failure(
+            failures,
+            error,
+            owner_kind=inputs.kind,
+            owner_name=inputs.name,
+            facet=facet,
+            kind=_KIND,
+            entry=name,
+            repair=remediation,
+            redactor=invocation.redactor,
+            record=record,
+            log_warning=log_warning,
+        )
+
+    for name, feature in bound.items():
+        previous = prior.get(name)
+        attempted = _applied_config(feature.config)
+        # Until this attempt completes, an existing record keeps the config it holds: a failed
+        # init undoes what it added, so that config still describes what is on the VM.
+        settle(
+            name,
+            FeatureRecord(
+                component=inputs.component,
+                feature=name,
+                config=attempted if previous is None else previous.config,
+            ),
+        )
+        call = replace(
+            invocation,
+            report_incomplete=reporter(name),
+            secrets={secret: values[secret] for secret in feature.secret_names()},
+            private_environment=private[name],
+            prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
+        )
+        try:
+            if isinstance(call, VMFeatureInvocation):
+                _require_consumable(feature.vm_init(call))
+            elif isinstance(call, UserFeatureInvocation):
+                _require_consumable(feature.user_init(call))
+            else:
+                _require_consumable(feature.workspace_init(cast("WorkspaceFeatureInvocation", call)))
+        except SetupInfrastructureFailure as error:
+            raise error.original from None
+        except RECOVERABLE_SETUP_ERRORS as error:
+            fail(name, error, retirement=False)
+            continue
+        current = mine[name]
+        settle(
+            name,
+            current.model_copy(update={"complete": not current.incomplete_reasons, "config": attempted}),
+        )
+
+    for name in retiring:
+        previous = prior[name]
+        settle(
+            name,
+            previous.model_copy(update={"complete": False, "pending_retirement": True, "incomplete_reasons": ()}),
+        )
+        try:
+            retirement = _bind_retirement(registry, inputs, name, previous)
+        except _RetirementBlocked as blocked:
+            settle(name, mine[name].model_copy(update={"incomplete_reasons": (blocked.reason,)}))
+            output.warn(f"Retirement of feature {name} for {owner} remains pending. {blocked.reason} {remediation}")
+            continue
+        if retirement is None:
+            settle(name, None)
+            continue
+        feature, prior_config = retirement
+        report = reporter(name)
+        try:
+            if isinstance(invocation, UserFeatureInvocation):
+                feature.user_retire(
+                    UserFeatureRetirement(
+                        vm=invocation.vm,
+                        access=invocation.access,
+                        files=invocation.files,
+                        environment=invocation.environment,
+                        redactor=invocation.redactor,
+                        report_incomplete=report,
+                        prior_config=prior_config,
+                        username=invocation.username,
+                        home=invocation.home,
+                    )
+                )
+            else:
+                feature.vm_retire(
+                    VMFeatureRetirement(
+                        vm=invocation.vm,
+                        access=invocation.access,
+                        files=invocation.files,
+                        environment=invocation.environment,
+                        redactor=invocation.redactor,
+                        report_incomplete=report,
+                        prior_config=prior_config,
+                    )
+                )
+        except SetupInfrastructureFailure as error:
+            raise error.original from None
+        except RECOVERABLE_SETUP_ERRORS as error:
+            fail(name, error, retirement=True)
+            continue
+        if mine[name].incomplete_reasons:
+            output.warn(f"Retirement of feature {name} for {owner} remains pending. {remediation}")
+        else:
+            settle(name, None)
+    return state
+
+
+def _applied_config(config: BaseModel) -> dict[str, JsonValue]:
+    """The facet config as recorded: without its private env, whose values are never stored."""
+    return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
+
+
+def _require_consumable(emission: object) -> None:
+    """Refuse an emission core would otherwise drop.
+
+    Boundary: a value returned by a feature, which may be a plugin's.
+    """
+    if not isinstance(emission, FeatureEmission):
+        raise StateError(f"feature returned invalid result type '{type(emission).__name__}' from its facet operation")
+    if not emission.empty:
+        raise StateError(
+            "feature emitted env or hints, which this release does not deliver",
+            hint="Use a release that consumes feature emission, or a feature version that emits nothing.",
+        )
+
+
+class _RetirementBlocked(Exception):
+    """A dropped activation cannot be retired yet; ``reason`` says what the operator must repair."""
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+def _bind_retirement(
+    registry: Registry, inputs: FeatureInputs, name: str, previous: FeatureRecord
+) -> tuple[Feature, BaseModel] | None:
+    """Bind a dropped activation's feature and validate what it last applied.
+
+    Returns ``None`` when the feature no longer has a retire operation for
+    this facet and so owns nothing there to undo.
+    """
+    from agentworks.resources.access import ensure_reference_enabled
+
+    facet = inputs.facet
+    try:
+        ensure_reference_enabled(registry, _KIND, name)
+        implementation = feature_for(name)
+    except (ConfigError, StateError):
+        raise _RetirementBlocked("Enable the plugin that provides the feature.") from None
+    if not implementation.overrides(f"{facet}_retire"):
+        return None
+    prior_config = _recorded_config(implementation, inputs, previous)
+    if prior_config is None:
+        raise _RetirementBlocked(
+            "Its recorded config no longer fits the feature. Reactivate it with a current config, then remove it."
+        )
+    return implementation(inputs.name, None, facet=facet, owner_kind=inputs.kind), prior_config
+
+
+def _recorded_config(implementation: type[Feature], inputs: FeatureInputs, record: FeatureRecord) -> BaseModel | None:
+    """A record's config as the facet's model, or ``None`` when it no longer validates.
+
+    Boundary: a config stored by an earlier run, read against the model as it is now.
+    """
+    try:
+        return validate_own_config(
+            implementation, record.config, owner=RefOwner(kind=inputs.kind, name=inputs.name), facet=inputs.facet
+        )
+    except ConfigError:
+        return None

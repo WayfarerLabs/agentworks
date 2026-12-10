@@ -38,9 +38,9 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
-    from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.workspaces.templates import ResolvedTemplate
@@ -57,7 +57,7 @@ def realize_workspace(
     overlay: InstanceOverlay[BaseModel] | None = None,
     defer_overlay_report: bool = False,
     setup_failures: list[SetupFailure],
-    setup_inputs: SetupInputs | None = None,
+    setup_plan: OwnerSetupPlan | None = None,
     setup_values: Mapping[str, str] | None = None,
     held: NativeLockSet,
 ) -> Path:
@@ -129,26 +129,24 @@ def realize_workspace(
     from agentworks.workspaces.locks import workspace_create_request
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)
-    require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_inputs is None else (setup_inputs,))
+    require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_plan is None else (setup_plan,))
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the
     # rollback section, making the log misleading.
-    with operation_log(
-        vm.name, "workspace-create", redactions=tuple((setup_values or {}).values()) if setup_inputs else ()
-    ) as log:
+    with operation_log(vm.name, "workspace-create", redactions=tuple((setup_values or {}).values())) as log:
         try:
             output.info(f"Creating workspace '{name}' on VM '{vm.name}' (template: {template.name})...")
             workspace_path = create_vm_workspace(vm, config, name, template, logger=log)
 
-            native_setup = None
-            if setup_inputs is not None:
+            applied_setup = None
+            if setup_plan is not None:
                 from agentworks.owner_setup.lifecycle import apply_workspace_setup
 
-                native_setup = apply_workspace_setup(
+                applied_setup = apply_workspace_setup(
                     db,
                     config,
                     registry,
-                    inputs=setup_inputs,
+                    plan=setup_plan,
                     failures=setup_failures,
                     vm=vm,
                     root=workspace_path,
@@ -174,21 +172,9 @@ def realize_workspace(
                     linux_group=workspace_group(name),
                 )
                 overlay_outcome = persist_creation_overlay(db, "workspace", name, overlay)
-                if native_setup is not None:
-                    from agentworks.harness_setup.state import write_native_setup
+                from agentworks.owner_setup.lifecycle import persist_buffered_setup
 
-                    write_native_setup(db, "workspace", name, native_setup, operation="workspace-create")
-                    if setup_inputs is not None and setup_inputs.artifact_snapshot is not None:
-                        from agentworks.artifacts.state import write_capture
-
-                        write_capture(
-                            db,
-                            "workspace",
-                            name,
-                            "workspace",
-                            setup_inputs.artifact_snapshot,
-                            operation="workspace-create",
-                        )
+                persist_buffered_setup(db, setup_plan, applied_setup, operation="workspace-create")
         except KeyboardInterrupt:
             output.warn(f"Cancelling workspace create '{name}'... rolling back.")
             _safe_cleanup()
@@ -217,7 +203,7 @@ def realize_workspace(
 
     from agentworks.owner_setup.outcomes import setup_completion_suffix
 
-    setup_suffix = setup_completion_suffix(native_setup)
+    setup_suffix = setup_completion_suffix(applied_setup)
     output.info(f"Workspace '{name}' created{setup_suffix}")
     # vscode_path was assigned inside the try before the row insert;
     # reaching here means the body completed without raising, so it is

@@ -35,9 +35,9 @@ kind's change makes it unconditional.
 
 ## Storage and lifetime
 
-The feature's applied record carries `emitted_env` and `emitted_hints`. The fields exist, empty,
-from the change that adds the record, so the stored shape does not change when emission arrives;
-until core consumes a part of an emission, it refuses a non-empty one loudly instead of dropping it.
+The feature's applied record carries `emitted_env` and `emitted_hints`. Each field arrives with the
+change that consumes it, defaulted, so a record written before then still decodes; until core
+consumes a part of an emission, it refuses a non-empty one loudly instead of dropping it.
 
 - **Success** replaces the record's emission with what the facet returned, including when the facet
   reported an entry incomplete and still returned.

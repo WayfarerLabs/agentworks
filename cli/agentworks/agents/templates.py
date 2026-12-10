@@ -46,6 +46,7 @@ class ResolvedAgentTemplate:
     npm_enabled: bool = True
     npm_packages: list[str] = field(default_factory=list)
     npm_min_release_age_days: int = 7
+    features: dict[str, CapabilityConfig] = field(default_factory=dict)
     harness_integrations: dict[str, CapabilityConfig] = field(default_factory=dict)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     env: dict[str, EnvEntry] = field(default_factory=dict)

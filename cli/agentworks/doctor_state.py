@@ -297,6 +297,7 @@ def _report_instance_state(
         Status,
     )
     from agentworks.errors import StateError
+    from agentworks.feature_setup.state import UnsupportedFeatureSetupVersionError, decode_feature_setup
     from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, decode_native_setup
     from agentworks.instance_specs import (
         ExplicitReplacementRequired,
@@ -304,6 +305,7 @@ def _report_instance_state(
         decode_stored_overlay,
     )
     from agentworks.legacy_claude import LegacyClaudeContextRequired
+    from agentworks.owner_setup.outcomes import setup_repair_hint
     from agentworks.ssh_identity import SSHIdentityReadError, read_private_ssh_identity
     from agentworks.vms.applied_state import (
         UnsupportedAppliedStateVersionError,
@@ -480,8 +482,24 @@ def _report_instance_state(
                     if incomplete
                     else None,
                 )
+            elif applied_record.record.key is AppliedStateKey.FEATURE_SETUP:
+                features = decode_feature_setup(applied_record.record)
+                unfinished = any(not record.complete for record in features.records)
+                add(
+                    Status.WARN if unfinished else Status.OK,
+                    label(metadata),
+                    "feature setup has incomplete or pending retirement evidence"
+                    if unfinished
+                    else "feature setup recorded",
+                    InstanceStateHealthFactType.COVERAGE,
+                    metadata,
+                    hint=setup_repair_hint(metadata.instance_kind, metadata.instance_name)
+                    if unfinished and metadata.instance_kind is not None and metadata.instance_name is not None
+                    else None,
+                )
         except (
             UnsupportedAppliedStateVersionError,
+            UnsupportedFeatureSetupVersionError,
             UnsupportedNativeSetupVersionError,
             UnsupportedArtifactCaptureVersionError,
         ):

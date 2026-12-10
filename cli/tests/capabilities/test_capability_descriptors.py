@@ -30,6 +30,8 @@ from agentworks.capabilities.descriptor import (
     capability_descriptors,
     descriptor_for,
 )
+from agentworks.capabilities.feature import FeatureFacetConfig
+from agentworks.capabilities.feature.kinds import FeatureEntry
 from agentworks.capabilities.git_credential.kinds import GitCredentialProviderEntry
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.publish import publish_capability_rows
@@ -42,15 +44,16 @@ from agentworks.resources.kind import KIND_REGISTRY
 from agentworks.resources.registry import Registry
 from agentworks.schema import AgwModel, AgwRootModel, ResourceRef
 from agentworks.schema.reference import RefRelationship
-from tests.plugins._fixtures import ConformingVMPlatform
+from tests.plugins._fixtures import ConformingVMPlatform, FixtureFeature
 
-_KNOWN_KINDS = ("vm-platform", "harness-integration", "git-credential-provider", "secret-backend")
+_KNOWN_KINDS = ("vm-platform", "harness-integration", "git-credential-provider", "secret-backend", "feature")
 
 _BUILTIN_PUBLISHER_SOURCES = {
     "vm-platform": "agentworks.capabilities.vm_platform",
     "harness-integration": "agentworks.capabilities.harness_integration",
     "git-credential-provider": "agentworks.capabilities.git_credential",
     "secret-backend": "agentworks.capabilities.secret_backend",
+    "feature": "agentworks.capabilities.feature",
 }
 """The ``Origin.built_in`` source label each kind's built-in rows carry.
 
@@ -62,6 +65,7 @@ _ROW_TYPES: dict[str, type[Any]] = {
     "harness-integration": HarnessIntegrationEntry,
     "git-credential-provider": GitCredentialProviderEntry,
     "secret-backend": SecretBackendEntry,
+    "feature": FeatureEntry,
 }
 """The row type each kind publishes, named here rather than read back off
 the descriptor that built it. The generic publisher builds every row through
@@ -73,11 +77,20 @@ _ROWS_CARRY_DESCRIPTION = {
     "harness-integration": False,
     "git-credential-provider": False,
     "secret-backend": True,
+    "feature": False,
 }
 """Which kinds' rows carry a ``description``. The split is a latent
 inconsistency (recorded as a follow-up candidate, not fixed at 2.0, because
 levelling it would change row content), so it is pinned rather than
 described."""
+
+
+@pytest.fixture(autouse=True)
+def _a_seated_feature(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Core ships no built-in feature, so seat one: the per-kind checks below need an implementation to read."""
+    from agentworks.capabilities.feature import FEATURE_REGISTRY
+
+    monkeypatch.setitem(FEATURE_REGISTRY, FixtureFeature.name, FixtureFeature)
 
 
 def _descriptors() -> tuple[CapabilityKindDescriptor, ...]:
@@ -88,6 +101,7 @@ def _live_registry(kind: str) -> dict[str, Any]:
     """The live code registry for ``kind``, reached the long way round (the
     module that owns it), so the identity assertions compare the descriptor
     against the real object rather than against itself."""
+    from agentworks.capabilities.feature import FEATURE_REGISTRY
     from agentworks.capabilities.git_credential import GIT_CREDENTIAL_PROVIDER_REGISTRY
     from agentworks.capabilities.harness_integration import HARNESS_INTEGRATION_REGISTRY
     from agentworks.capabilities.secret_backend import SECRET_BACKEND_REGISTRY
@@ -98,6 +112,7 @@ def _live_registry(kind: str) -> dict[str, Any]:
         "harness-integration": HARNESS_INTEGRATION_REGISTRY,
         "git-credential-provider": GIT_CREDENTIAL_PROVIDER_REGISTRY,
         "secret-backend": SECRET_BACKEND_REGISTRY,
+        "feature": FEATURE_REGISTRY,
     }
     return registries[kind]
 
@@ -113,7 +128,7 @@ def _published_rows(descriptor: CapabilityKindDescriptor) -> list[tuple[str, Any
 # -- The table itself -------------------------------------------------------
 
 
-def test_table_carries_exactly_the_four_known_capability_kinds() -> None:
+def test_table_carries_exactly_the_known_capability_kinds() -> None:
     """Non-vacuity: a scan that silently sees nothing (a lazily-collected
     table read too early, a contributor that stopped being imported) fails
     loudly here rather than passing every other assertion trivially."""
@@ -191,8 +206,8 @@ def test_entry_factory_builds_the_kinds_current_row(descriptor: CapabilityKindDe
     """The published row is the kind's own row type, carrying ``description``
     only for the two kinds whose rows have ever carried it.
 
-    Today's four rows differ (vm-platform and secret-backend carry a
-    description, harness-integration and git-credential-provider do not), and
+    The rows differ (vm-platform and secret-backend carry a description;
+    harness-integration, git-credential-provider and feature do not), and
     the generic publisher must not quietly level them: unifying the rows
     would change row content, which is row-semantics work rather than
     switchboard work. Both the type and the split are asserted from the
@@ -344,7 +359,11 @@ def test_each_kinds_config_contract_matches_how_its_config_is_dispatched() -> No
 
     assert contracts["harness-integration"].discriminator is None
     assert contracts["harness-integration"].layered_merge is True
-    assert all(not contract.layered_merge for kind, contract in contracts.items() if kind != "harness-integration")
+    assert contracts["feature"].base is FeatureFacetConfig
+    assert contracts["feature"].discriminator is None
+    assert contracts["feature"].layered_merge is True
+    layered = {"harness-integration", "feature"}
+    assert all(not contract.layered_merge for kind, contract in contracts.items() if kind not in layered)
 
     assert contracts["git-credential-provider"].base is AgwModel
     assert contracts["git-credential-provider"].discriminator == "name"

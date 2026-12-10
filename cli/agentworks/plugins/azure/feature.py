@@ -1,0 +1,222 @@
+"""``feature/azure``: signs a user's Azure CLI in as a service principal.
+
+Implements the user facet only, so it serves the VM's admin and agents
+alike. The client secret reaches ``az`` on one request's standard input and
+is in no command line, no environment and no Agentworks record or log.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import TYPE_CHECKING, Annotated, Literal
+
+from pydantic import Field
+
+from agentworks.capabilities.feature import Feature, FeatureEmission, FeatureFacetConfig
+from agentworks.command_checks import check_required_commands
+from agentworks.errors import AgentworksError, ExternalError, StateError
+from agentworks.execution.envelope import new_nonce
+from agentworks.execution.requests import Bytes, NoInput, Script, Shell, shell_command_line
+from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
+
+if TYPE_CHECKING:
+    from pydantic import BaseModel
+
+    from agentworks.capabilities.descriptor import Facet
+    from agentworks.capabilities.facet_invocation import FacetInvocation
+    from agentworks.capabilities.feature.setup import UserFeatureInvocation, UserFeatureRetirement
+
+_DEADLINE = 120
+_MARKER_PREFIX = "agentworks-az:"
+_Guid = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")]
+_INSTALL_HINT = (
+    "Add the azure plugin's 'az-cli' system install command to the VM's template and run 'agw vm reinit'. "
+    "If it is already selected, its last run failed: check that reinit's output."
+)
+
+
+class ServicePrincipalAuth(AgwModel):
+    """Sign in as a service principal with its client secret."""
+
+    method: Literal["service-principal"]
+    """How to sign in. ``service-principal`` is the one method."""
+
+    tenant: _Guid
+    """The Microsoft Entra tenant ID the service principal belongs to."""
+
+    client_id: _Guid
+    """The service principal's application (client) ID."""
+
+    client_secret: Annotated[NonEmptyStr, SecretRef(usage="the Azure service principal's client secret")]
+    """The secret holding the service principal's client secret. After sign-in the
+    Azure CLI keeps that value in plaintext in the user's
+    ``~/.azure/service_principal_entries.json``."""
+
+
+class AzureUserConfig(FeatureFacetConfig):
+    """Config for the Azure feature's user facet."""
+
+    auth: ServicePrincipalAuth
+    """The identity the user's Azure CLI is signed in as."""
+
+    subscription: NonEmptyStr | None = None
+    """The subscription ID or name to make the default. Omitted, the Azure CLI
+    picks one at every sign-in."""
+
+
+class AzureFeature(Feature):
+    """Signs the Azure CLI in for one user and signs it out when the activation is dropped."""
+
+    name = "azure"
+    description = "Signs a user's Azure CLI in as a service principal"
+    contract_version = 1
+
+    @classmethod
+    def config_for(cls, facet: Facet | None = None) -> type[BaseModel] | None:
+        return AzureUserConfig if facet == "user" else FeatureFacetConfig
+
+    def user_init(self, invocation: UserFeatureInvocation) -> FeatureEmission:
+        """Sign in, select the subscription, verify the identity, then sign a replaced client out.
+
+        A failure after the sign-in succeeded signs the new client out again,
+        unless the recorded config already had that client signed in.
+        """
+        config = self._config_as(AzureUserConfig)
+        auth = config.auth
+        if check_required_commands(("az",), invocation.access, deadline=_DEADLINE):
+            raise StateError(
+                f"the Azure CLI ('az') is not installed or not on PATH for user '{invocation.username}'",
+                hint=_INSTALL_HINT,
+            )
+        prior = invocation.prior_config
+        prior_client = prior.auth.client_id if isinstance(prior, AzureUserConfig) else None
+        try:
+            # ``--password=@-`` reads the secret from standard input, so it is in no argument. A
+            # principal with no subscription signs in at tenant level.
+            _az(
+                invocation,
+                ("login", "--service-principal", f"--username={auth.client_id}", f"--tenant={auth.tenant}")
+                + ("--password=@-", "--allow-no-subscriptions", "--output=none"),
+                secret=invocation.secrets[auth.client_secret],
+            )
+            if config.subscription is not None:
+                _az(invocation, ("account", "set", f"--subscription={config.subscription}"))
+            # After ``account set``, which can activate another signed-in account that holds the subscription.
+            _verify(invocation, auth)
+            # Only now, so a failed change never leaves the user with neither identity. ``az logout``
+            # is keyed by client, so a tenant change for the same client has nothing separate to sign out.
+            if prior_client is not None and not _same(prior_client, auth.client_id):
+                _sign_out(invocation, prior_client)
+        except AgentworksError:
+            # The record keeps the earlier config, so whatever this attempt signed in must not
+            # outlive it; a sign-in whose outcome is unknown is probed like any other.
+            if not _same(prior_client, auth.client_id):
+                _undo_sign_in(invocation, auth.client_id)
+            raise
+        return FeatureEmission()
+
+    def user_retire(self, invocation: UserFeatureRetirement) -> None:
+        """Sign the recorded service principal out, when the Azure CLI still holds it."""
+        prior = invocation.prior_config
+        if not isinstance(prior, AzureUserConfig):
+            raise StateError("the Azure feature's recorded config is not its own")
+        if check_required_commands(("az",), invocation.access, deadline=_DEADLINE):
+            invocation.report_incomplete(
+                f"The Azure CLI is missing, so user '{invocation.username}' cannot be signed out. The client "
+                "secret it stored stays in the user's ~/.azure directory until the CLI is back or the user is deleted"
+            )
+            return
+        _sign_out(invocation, prior.auth.client_id)
+
+
+def _same(value: object, expected: str) -> bool:
+    return isinstance(value, str) and value.lower() == expected.lower()
+
+
+def _verify(invocation: UserFeatureInvocation, auth: ServicePrincipalAuth) -> None:
+    """Require the active account to be ``auth``'s service principal in its tenant."""
+    active = _az_json(invocation, ("account", "show", "--output=json"))
+    account = active if isinstance(active, dict) else {}
+    user = account.get("user")
+    user = user if isinstance(user, dict) else {}
+    name, kind, tenant = user.get("name"), user.get("type"), account.get("tenantId")
+    if _same(name, auth.client_id) and kind == "servicePrincipal" and _same(tenant, auth.tenant):
+        return
+    # Identifiers, not credentials; still guest output, so sanitized.
+    observed = invocation.redactor.sanitize(f"'{name}' (type '{kind}') in tenant '{tenant}'")
+    raise StateError(
+        f"after sign-in the Azure CLI's active account for user '{invocation.username}' is {observed}, not "
+        f"service principal '{auth.client_id}' in tenant '{auth.tenant}'",
+        hint="Check the 'subscription' setting: selecting it can activate a different signed-in account.",
+    )
+
+
+def _undo_sign_in(invocation: UserFeatureInvocation, client_id: str) -> None:
+    """Sign out the client a failed init just signed in, so the failure leaves nothing it added."""
+    try:
+        _sign_out(invocation, client_id)
+    except AgentworksError as error:
+        detail = invocation.redactor.sanitize(str(error))
+        invocation.report_incomplete(f"Could not sign '{client_id}' out after its setup failed: {detail}")
+
+
+def _sign_out(invocation: FacetInvocation, client_id: str) -> None:
+    """Sign ``client_id`` out if it is signed in; ``az logout`` fails when it is not."""
+    names = _az_json(invocation, ("account", "list", "--all", "--query=[].user.name", "--output=json"))
+    if isinstance(names, list) and any(_same(name, client_id) for name in names):
+        _az(invocation, ("logout", f"--username={client_id}"))
+
+
+def _az(invocation: FacetInvocation, arguments: tuple[str, ...], *, secret: str | None = None) -> bytes:
+    """Run ``az`` in the user's login and interactive shell, where the presence probe looks, and return its output.
+
+    The command's output is what the shell prints between two marker lines
+    that carry a nonce fresh for this request, so output from the shell's
+    startup cannot pass for it; the second marker carries the command's
+    status. Its error stream is marked the same way, and a failure quotes
+    only what follows that marker. ``secret`` is the request's standard input, and such a request
+    keeps both of its streams out of the operation log.
+    """
+    marker = f"{_MARKER_PREFIX}{new_nonce()}:"
+    command = shell_command_line(("az", *arguments))
+    begin_line = f"printf '\\n{marker}begin\\n'"
+    source = f"{begin_line}\n{begin_line} >&2\n{command}\nprintf '\\n{marker}%s\\n' \"$?\"\n"
+    result = invocation.access.run(
+        Script(
+            source,
+            Shell.USER_DEFAULT,
+            login=True,
+            interactive=True,
+            env=invocation.request_environment(),
+            deadline=_DEADLINE,
+            stdin=NoInput() if secret is None else Bytes(secret.encode()),
+            log_streams=secret is None,
+        )
+    )
+    result.require_completed(invocation.access.vm_name)
+    begin = (marker + "begin").encode()
+    status_line = re.compile(re.escape(marker.encode()) + rb"(\d{1,3})")
+    lines = result.stdout.splitlines()
+    starts = [index for index, line in enumerate(lines) if line == begin]
+    ends = [(index, match) for index, line in enumerate(lines) if (match := status_line.fullmatch(line))]
+    if len(starts) != 1 or len(ends) != 1 or ends[0][0] < starts[0]:
+        raise ExternalError(
+            f"could not read the result of 'az {arguments[0]}' in the user's shell",
+            hint="Check the user's login and interactive shell startup, then retry the operation.",
+        )
+    status = int(ends[0][1][1])
+    if status != 0:
+        # Only what follows the marker is the command's; the shell's startup writes before it.
+        _, found, said = result.stderr.rpartition(begin + b"\n")
+        detail = invocation.redactor.sanitize(said.decode("utf-8", "replace")) if found else ""
+        raise ExternalError(f"'az {arguments[0]}' failed with status {status}: {detail}".rstrip(": "))
+    return b"\n".join(lines[starts[0] + 1 : ends[0][0]])
+
+
+def _az_json(invocation: FacetInvocation, arguments: tuple[str, ...]) -> object:
+    output = _az(invocation, arguments)
+    try:
+        return json.loads(output)
+    except ValueError:
+        raise ExternalError(f"'az {' '.join(arguments[:2])}' did not print JSON") from None

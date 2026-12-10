@@ -34,8 +34,7 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective workspace declaration."""
-    from agentworks.capabilities.activations import activation_references
-    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+    from agentworks.capabilities.activations import host_activation_references
     from agentworks.value_provenance import longest_prefix_value
 
     def owner(key: str) -> tuple[str, str] | None:
@@ -45,15 +44,7 @@ def effective_references(
     by_env = {key: declared_by for key in effective.env if (declared_by := owner(key)) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
-    refs.extend(
-        activation_references(
-            effective.harness_integrations,
-            field=HARNESS_INTEGRATION_ACTIVATIONS,
-            facet="workspace",
-            source=source,
-            provenance=provenance,
-        )
-    )
+    refs.extend(host_activation_references(effective, facet="workspace", source=source, provenance=provenance))
     return tuple(refs)
 
 
@@ -91,6 +82,11 @@ class WorkspaceTemplate(DeclaredResource):
 
     git_user_email: str | None = None
     """``user.email`` for commits made in this workspace's checkout."""
+
+    features: dict[NonEmptyStr, CapabilityConfig | None] | None = None
+    """Features explicitly activated for workspace setup, run in the order declared and
+    before harness integrations. Entries merge by feature name and facet config; an
+    empty map inherits. A null entry disables that feature."""
 
     harness_integrations: dict[NonEmptyStr, CapabilityConfig | None] | None = None
     """Integrations explicitly activated for native workspace setup.
@@ -131,17 +127,15 @@ class WorkspaceTemplate(DeclaredResource):
         return refs
 
     def validate_config(self, context: FinalizeContext) -> None:
-        """Validate the effective native integration activations for this resource."""
-        from agentworks.capabilities.activations import validate_activations
-        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+        """Validate the effective feature and integration activations for this resource."""
+        from agentworks.capabilities.activations import validate_host_activations
         from agentworks.workspaces.templates import effective_template_with_provenance
 
         layered = effective_template_with_provenance(
             {**context.rows_of("workspace-template"), self.name: self}, self.name
         )
-        validate_activations(
-            layered.value.harness_integrations,
-            field=HARNESS_INTEGRATION_ACTIVATIONS,
+        validate_host_activations(
+            layered.value,
             facet="workspace",
             source=("workspace-template", self.name),
             provenance=layered.provenance,

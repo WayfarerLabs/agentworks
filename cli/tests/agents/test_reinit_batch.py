@@ -20,6 +20,7 @@ from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.conftest import ManifestDoc, isolate_home, seed_vm_trust, stub_vm_ssh_identity
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
+from tests.owner_setup_support import harness_inputs
 
 REFUSE = TtyInteractionPolicy.REFUSE
 
@@ -954,7 +955,7 @@ def test_setup_inputs_and_layer_evidence_share_a_read_snapshot(db, config, fleet
     def prepare_inputs(*args, **kwargs):
         inputs = prepare(*args, **kwargs)
         assert inputs is not None
-        seen.append(inputs.target.vm["PARENT_VALUE"].value)
+        seen.append(harness_inputs(inputs).target.vm["PARENT_VALUE"].value)
         with closing(Database(db.path)) as other:
             other.instance_state.put_desired_overlay("vm", "box", after)
         changed.append(True)

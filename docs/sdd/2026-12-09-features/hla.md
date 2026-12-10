@@ -45,8 +45,10 @@ flowchart LR
   lasting.
 - `config_for(facet)`: the facet's config model, defaulting to `FeatureFacetConfig`. Every offered
   model extends it, and conformance enforces that, so the private `env` slot cannot silently
-  disappear behind a model that does not carry it. Offering config says nothing about support (ADR
-  0023); support is the method override.
+  disappear behind a model that does not carry it. Conformance also refuses a `config_for` that
+  returns no model for a facet, which the generic check for faceted kinds would let through to a
+  model without the slot. Offering config says nothing about support (ADR 0023); support is the
+  method override.
 
 The descriptor mirrors the harness one (`capabilities/harness_integration/kinds.py:116`): a
 map-keyed `ConfigContract` with `layered_merge=True`, and `manifest_sections` with
@@ -130,15 +132,18 @@ Limits, stated in the guide (R11): a process running as the same Linux user can 
 of a facet's process while it runs, and a tool may write down what it is given.
 
 Private env literals get the placeholder validation scope env gets before the secret boundary
-(`harness_setup/lifecycle.py:140`).
+(`harness_setup/lifecycle.py:140`). A name beginning `AGENTWORKS_` is accepted and has no effect, as
+in a scope's env table, which accepts such a name and discards it (`env/merge.py`,
+`owner_setup/scope_env.py`): the entry is never delivered.
 
 ### Config secrets
 
 A feature's config may also declare typed secret fields with the `SecretRef` marker. They resolve
 and are delivered as harness config secrets are (`harness_setup/dispatch.py:305`): the invocation's
-`secrets` holds only that activation's own. This is the right carrier when the feature's code, not a
-tool's environment, consumes the secret, and it is what `feature/azure` uses. Private env is for
-tools that read their inputs from the environment.
+`secrets` holds only that activation's own, by secret name, the secrets its `env` block names among
+them: both come from one reference extraction over the config model. This is the right carrier when
+the feature's code, not a tool's environment, consumes the secret, and it is what `feature/azure`
+uses. Private env is for tools that read their inputs from the environment.
 
 ### Files, later
 
@@ -176,6 +181,12 @@ artifact fields. Feature invocations add `private_environment`, and the owner id
 ones add: nothing for vm; `username` and `home` for user; `workspace_name`, `root` and `linux_group`
 for workspace. A retire invocation carries `prior_config`, the validated config last applied, and
 has no private env or secrets: a retirement that must authenticate cannot, and the README says so.
+An init invocation carries `prior_config` too: the config the owner's record holds, or nothing when
+there is no record or it no longer validates. `feature/azure` needs it to sign a replaced identity
+out. The record keeps the config that last completed until a new attempt completes (a record that
+has never completed holds its first attempt's), so after config A succeeds and config B fails, the
+next init and a retirement both still receive A. The author contract makes that true to the VM: an
+init that fails undoes what that attempt added.
 
 ## Setup engine
 
@@ -183,11 +194,12 @@ has no private env or secrets: a retirement that must authenticate cannot, and t
 
 - **State.** A new closed key, `AppliedStateKey.FEATURE_SETUP`, with records keyed by
   `(component, feature)` holding: completion; pending retirement; current incomplete reasons; the
-  applied config without `env`; and what the facet emitted. No destination identity and no
-  declaration hash: their readers in the harness engine are artifact cleanup and staleness
-  (`harness_setup/dispatch.py:268`, `readiness.py:69`), and features have neither. A separate key,
-  not a discriminator on harness records, because five of the harness record's twelve fields are
-  artifact evidence and a feature sharing a name with an integration must not collide.
+  config that last completed, without `env`. What the facet emitted joins the record with the change
+  that consumes emission. No destination identity and no declaration hash: their readers in the
+  harness engine are artifact cleanup and staleness (`harness_setup/dispatch.py:268`,
+  `readiness.py:69`), and features have neither. A separate key, not a discriminator on harness
+  records, because five of the harness record's twelve fields are artifact evidence and a feature
+  sharing a name with an integration must not collide.
 - **Inputs.** Built before the command's secret boundary, like `SetupInputs`: effective activations,
   the scope's env target and the reference footprint. With neither activations nor prior records for
   a component, nothing is prepared and no secret is resolved.
@@ -197,7 +209,11 @@ has no private env or secrets: a retirement that must authenticate cannot, and t
   is persisted state: it is validated against the facet model before a retire reads it, and a record
   that no longer validates stays pending with a reason. A feature whose plugin is disabled at
   retirement stays pending with a warning, as an integration does
-  (`harness_setup/dispatch.py:220-230`). Pending retirement warns; it does not fail the command.
+  (`harness_setup/dispatch.py:220-230`). A retirement that cannot run (plugin disabled, or stored
+  config no longer valid) stays pending and warns; it does not fail the command. A retire operation
+  that runs and raises is a collected failure like a failed init: it fails the command (R7) and
+  stays pending. A dropped activation whose feature no longer has a retire operation for the facet
+  owns nothing there to undo, and its record is removed without running anything.
 
 This loop is a deliberate, smaller copy of the harness loop's rules, not a shared skeleton:
 bind-before-mutate, a provisional record per entry, retire in prior order, and buffered records on a
@@ -219,11 +235,11 @@ effort does not fold in. What is shared outright:
 `harness_setup/lifecycle.py` is what the owning commands call (seven `prepare_*` and four `apply_*`
 call sites, plus five `require_prepared_setup`). It moves to `owner_setup/lifecycle.py` and becomes
 the one place that composes both engines: `prepare_*` returns the owner's plan (feature inputs and
-harness inputs), `apply_*` checks the owner's lock once, runs features, folds their emission into
-the harness inputs, then runs harness integrations. `_needed` and `require_prepared_setup` read
-feature records too. Callers keep one prepare and one apply call, and the R5 order is a property of
-one function. `owner_setup/` thus holds the lowest shared pieces and the top-level composition; its
-README says which module is which.
+harness inputs), `apply_*` runs features (each engine requires the owner's lock itself), folds their
+emission into the harness inputs, then runs harness integrations. `_needed` and
+`require_prepared_setup` read feature records too. Callers keep one prepare and one apply call, and
+the R5 order is a property of one function. `owner_setup/` thus holds the lowest shared pieces and
+the top-level composition; its README says which module is which.
 
 A failed feature does not stop harness setup for the same owner: facets are independent and the
 failure is collected. On failure a feature's previously recorded emission stays in effect, since the

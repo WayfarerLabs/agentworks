@@ -39,7 +39,7 @@ _LEGACY_VM_RECORD_PAYLOAD_VERSION = 1
 _VM_RECORD_PAYLOAD_VERSION = 2
 _VM_COMPONENT_PAYLOAD_VERSION = 1
 _STORED_LAYER_FACETS: dict[str, Facet] = {"agent": "user", "workspace": "workspace"}
-"""The facet each non-VM stored layer's ``harness_integrations`` validates at (a VM's admin layer is ``user``)."""
+"""The facet each non-VM stored layer's activations validate at (a VM's admin layer is ``user``)."""
 
 
 @dataclass(frozen=True)
@@ -148,40 +148,43 @@ def _refused_sources(record: DesiredOverlayRecord, fields: tuple[str, ...], hint
     )
 
 
-def _refused_activation_sources(
-    activations: Mapping[str, CapabilityConfig | None], *, facet: Facet, owner: tuple[str, str]
-) -> list[str]:
-    """The ``harness_integrations`` source fields of a stored layer that this release refuses.
+def _refused_activation_sources(declaration: BaseModel, *, facet: Facet, owner: tuple[str, str]) -> list[str]:
+    """The activation source fields of a stored layer that this release refuses, over every activation field.
 
     The layer codec keeps each activation's config opaque; the registry
-    validates it against its integration when it publishes the owner. A
+    validates it against its capability when it publishes the owner. A
     source the release now refuses, such as a harness settings ``source``,
     would surface there as a config error with no repair, so the decode
     classifies it first. A stored layer may omit what its template
     supplies, so a missing field does not count against it. Any other
     config failure is left to that validation, as before. Only seated
-    integrations are checked; every command seats them when it loads its
+    capabilities are checked; every command seats them when it loads its
     registry, before any decode.
     """
     from pydantic import ValidationError as PydanticValidationError
 
+    from agentworks.capabilities.activations import setup_activation_fields
     from agentworks.capabilities.config import validate_capability_config
     from agentworks.errors import ConfigError
     from agentworks.schema import RefOwner
 
     fields: list[str] = []
-    for name, config in activations.items():
-        if config is None:
-            continue
-        try:
-            validate_capability_config(
-                kind="harness-integration", name=name, facet=facet, config=config.config, owner=RefOwner(*owner)
-            )
-        except ConfigError as error:
-            cause = error.__cause__
-            if not isinstance(cause, PydanticValidationError):
+    for activation_field in setup_activation_fields():
+        activations: Mapping[str, CapabilityConfig | None] = getattr(declaration, activation_field.name, None) or {}
+        for name, config in activations.items():
+            if config is None:
                 continue
-            fields.extend(f"harness_integrations.{name}.{field}" for field in refused_source_fields(cause, layer=True))
+            try:
+                validate_capability_config(
+                    kind=activation_field.kind, name=name, facet=facet, config=config.config, owner=RefOwner(*owner)
+                )
+            except ConfigError as error:
+                cause = error.__cause__
+                if not isinstance(cause, PydanticValidationError):
+                    continue
+                fields.extend(
+                    f"{activation_field.name}.{name}.{field}" for field in refused_source_fields(cause, layer=True)
+                )
     return fields
 
 
@@ -307,10 +310,9 @@ def decode_stored_overlay(
         remedy=_replacement_remedy("agent") if record.instance_kind == "agent" else _ACTIVATION_MIGRATION_REMEDY,
     )
     facet = _STORED_LAYER_FACETS.get(record.instance_kind)
-    activations = getattr(parsed.declaration, "harness_integrations", None)
-    if facet is not None and activations:
+    if facet is not None:
         owner = (record.instance_kind, record.instance_name)
-        refused = _refused_activation_sources(activations, facet=facet, owner=owner)
+        refused = _refused_activation_sources(parsed.declaration, facet=facet, owner=owner)
         if refused:
             raise _refused_sources(record, tuple(refused), _replacement_remedy(record.instance_kind))
     return parsed
@@ -384,7 +386,7 @@ def decode_stored_vm_overlays(
                 refused.extend(
                     f"admin.{field}"
                     for field in _refused_activation_sources(
-                        parsed_admin.harness_integrations, facet="user", owner=("vm", record.instance_name)
+                        parsed_admin, facet="user", owner=("vm", record.instance_name)
                     )
                 )
         except RefusedSourceFieldsError as error:
@@ -799,6 +801,9 @@ def _malformed_stored_overlay(record: DesiredOverlayRecord, detail: str) -> Stat
 
 
 def _validate_json_tree(value: object) -> None:
+    from agentworks.capabilities.activations import setup_activation_fields
+
+    activation_fields = {field.name for field in setup_activation_fields()}
     pending: list[tuple[object, tuple[str, ...]]] = [(value, ())]
     while pending:
         item, path = pending.pop()
@@ -806,7 +811,7 @@ def _validate_json_tree(value: object) -> None:
             # Each call validates one owning component. Null opts out of an
             # activation or clears that component's inherited artifact selections.
             if (
-                (len(path) == 2 and path[0] == "harness_integrations")
+                (len(path) == 2 and path[0] in activation_fields)
                 or path in (("artifacts", "declare"), ("artifacts", "bundles"))
                 or path == ("harness_integration", "enabled_workarounds")
                 or (len(path) == 3 and path[0] == "harness_integrations" and path[2] in ("marketplaces", "plugins"))

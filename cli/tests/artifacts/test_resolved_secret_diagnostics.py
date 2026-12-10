@@ -14,6 +14,7 @@ from agentworks.artifacts.native.probe import probe_native
 from agentworks.errors import ExternalError
 from agentworks.execution.oplog import OperationLogFile
 from agentworks.execution.results import Completed, Result
+from tests.owner_setup_support import harness_plan
 from tests.reachable_data_support import reachable_data
 from tests.vm_access_support import Admin, RecordingVMAccess
 
@@ -137,7 +138,7 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
         db,
         Mock(),
         Mock(),
-        inputs=SetupInputs("agent", "agent", "agent", {}, SecretTarget(vm={})),
+        plan=harness_plan(SetupInputs("agent", "agent", "agent", {}, SecretTarget(vm={}))),
         vm=db.insert_vm("vm", "site", "host"),
         username="worker",
         values={"TOKEN": "resolved-value"},

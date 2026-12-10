@@ -52,32 +52,33 @@ Done when the tree has no behavior difference, the suite and linters pass, and n
 
 ## PR 3: Feature kind with `feature/azure`
 
-- [ ] `capabilities/feature/`: `Feature`, `FeatureFacetConfig`, `FeatureEmission`, invocations,
+- [x] `capabilities/feature/`: `Feature`, `FeatureFacetConfig`, `FeatureEmission`, invocations,
       `KIND_REGISTRY` entry, descriptor (vm, user and workspace hosts), fifth record in
       `capability_descriptors()`
-- [ ] Core refuses a non-empty emission until the change that consumes it lands; the record's
-      emission fields exist, empty
-- [ ] The operation's redaction set holds every resolved value whenever features are prepared
-- [ ] Conformance: offered models extend `FeatureFacetConfig`; an overridden `vm_init` or
+- [x] Core refuses a non-empty emission until the change that consumes it lands; the record's
+      emission fields arrive with PR 4
+- [x] The operation's redaction set holds every resolved value whenever features are prepared
+- [x] Conformance: offered models extend `FeatureFacetConfig`; an overridden `vm_init` or
       `user_init` requires its retire
-- [ ] `features` map on vm, admin, agent and workspace templates and their resolved forms: merge,
+- [x] `features` map on vm, admin, agent and workspace templates and their resolved forms: merge,
       `dependencies`, `validate_config`, stored overlays, live publish
-- [ ] `feature_setup/`: model, state (`AppliedStateKey.FEATURE_SETUP`), inputs, dispatch with
+- [x] `feature_setup/`: model, state (`AppliedStateKey.FEATURE_SETUP`), inputs, dispatch with
       retirement, inspection
-- [ ] Private env rendered per activation and delivered as `private_environment`; config secrets
+- [x] Private env rendered per activation and delivered as `private_environment`; config secrets
       delivered as `secrets`
-- [ ] `owner_setup/lifecycle.py` prepares one plan per owner and applies features, then harness
+- [x] `owner_setup/lifecycle.py` prepares one plan per owner and applies features, then harness
       integrations; `_needed` and `require_prepared_setup` read feature records
-- [ ] Owning `describe` commands, doctor and VM backup handle the feature setup slice
-- [ ] `SetupFailure` carries its entry's kind and the rendered failure names it; the feature engine
+- [x] Owning `describe` commands, doctor and VM backup handle the feature setup slice
+- [x] `SetupFailure` carries its entry's kind and the rendered failure names it; the feature engine
       shares the harness engine's infrastructure-failure wrapper if it has core callbacks inside an
       entry; `setup_completion_suffix` reads feature records too
-- [ ] Test double feature and tests per the HLA, including the failure suite run against both
+- [x] Test double feature and tests per the HLA, including the failure suite run against both
       engines
-- [ ] `plugins/azure/feature.py` per the LLD (without the hint), with its tests
-- [ ] Collateral: `capabilities/feature/README.md`, `docs/guides/features.md` and its shipped topic,
+- [x] `plugins/azure/feature.py` per the LLD (without the hint), with its tests
+- [x] Collateral: `capabilities/feature/README.md`, `docs/guides/features.md` and its shipped topic,
       `docs/guides/azure.md`, the kind and plugin enumerations the HLA lists, sample config
-- [ ] ADR: the feature kind, one kind with facets, the private-input boundary, the retirement rule
+- [x] ADR: the feature kind, one kind with facets, the private-input boundary, the retirement rule
+- [x] Draft PR opened (#1033), review dispositions recorded in its description
 - [ ] Live validation of the Azure sign-in on an authorized test bed, or the gap reported
 
 Done when an agent template activating `azure` signs that agent's `az` in during agent create and

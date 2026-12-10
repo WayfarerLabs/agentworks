@@ -47,6 +47,7 @@ from tests.artifacts.test_native_delivery import artifact, context, owned
 from tests.conftest import registry_with_shell
 from tests.native_setup_fixtures import LocalFixtureAccount, invocation
 from tests.nested_locks_support import run_setup_held
+from tests.owner_setup_support import harness_inputs
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="local Linux guest filesystem execution")
 
@@ -94,17 +95,19 @@ def test_vm_reinit_replaces_a_same_declaration_codex_catalog(db, monkeypatch, tm
     declaration = CapabilityConfig()
 
     def prepared() -> SetupInputs:
-        return prepare_vm_setup(
-            db,
-            registry,
-            name=vm.name,
-            template=ResolvedVMTemplate(
-                "default",
-                artifacts=ArtifactsConfig(declare=ArtifactDefinitions(rules=rules)),
-                harness_integrations={"codex": declaration},
-            ),
-            admin=AdminConfig(),
-        )[0]
+        return harness_inputs(
+            prepare_vm_setup(
+                db,
+                registry,
+                name=vm.name,
+                template=ResolvedVMTemplate(
+                    "default",
+                    artifacts=ArtifactsConfig(declare=ArtifactDefinitions(rules=rules)),
+                    harness_integrations={"codex": declaration},
+                ),
+                admin=AdminConfig(),
+            )[0]
+        )
 
     baseline = prepared()
     captured = baseline.artifact_snapshot

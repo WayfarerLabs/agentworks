@@ -7,7 +7,7 @@ import os
 import time
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, assert_never
 
 import agentworks.execution as execution
 from agentworks import output
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.config import Config
-    from agentworks.db import Database, WorkspaceRow
+    from agentworks.db import AppliedStateSlice, Database, VersionedPayload, WorkspaceRow
     from agentworks.execution.access import VMAccess
     from agentworks.execution.detached import Detached, Launch, Observation
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -186,17 +186,7 @@ def _back_up(db: Database, access: VMAccess, vm_name: str, timestamp: str, backu
         # be laundered into an apparently valid archive.
         applied_state_data = []
         for record in applied_slices:
-            from agentworks.artifacts.state import canonicalize_captures
-            from agentworks.db import AppliedStateKey
-            from agentworks.harness_setup.state import canonicalize_native_setup
-
-            payload = (
-                canonicalize_native_setup(record)
-                if record.key is AppliedStateKey.HARNESS_NATIVE_SETUP
-                else canonicalize_captures(record)
-                if record.key is AppliedStateKey.ARTIFACT_INPUTS
-                else canonicalize_vm_applied_slice(record)
-            )
+            payload = canonicalize_applied_slice(record)
             applied_state_data.append(
                 {
                     "instance_kind": record.instance_kind,
@@ -252,6 +242,29 @@ POLL_SECONDS = 5
 
 REPORT_SECONDS = 30
 """How often the archive's size, a transfer's progress or a lost connection is reported."""
+
+
+def canonicalize_applied_slice(record: AppliedStateSlice) -> VersionedPayload:
+    """Pass one applied slice through its own domain codec for export.
+
+    Every closed key has a branch, so the type checker refuses a new key
+    this function does not handle.
+    """
+    from agentworks.artifacts.state import canonicalize_captures
+    from agentworks.db import AppliedStateKey
+    from agentworks.feature_setup.state import canonicalize_feature_setup
+    from agentworks.harness_setup.state import canonicalize_native_setup
+
+    match record.key:
+        case AppliedStateKey.HARNESS_NATIVE_SETUP:
+            return canonicalize_native_setup(record)
+        case AppliedStateKey.ARTIFACT_INPUTS:
+            return canonicalize_captures(record)
+        case AppliedStateKey.FEATURE_SETUP:
+            return canonicalize_feature_setup(record)
+        case AppliedStateKey.HARDWARE_PROVENANCE | AppliedStateKey.SSH_IDENTITY:
+            return canonicalize_vm_applied_slice(record)
+    assert_never(record.key)
 
 
 def _archive_workspaces(

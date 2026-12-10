@@ -1,0 +1,164 @@
+# Features
+
+A feature is a named unit of setup that depends on no harness: signing a command-line tool in,
+installing a daemon, preparing a directory. It is a capability (see
+[the capability model](../README.md)), so it is code that declares its config and that resources
+select by name. This document is the contract a feature author writes against.
+
+## Facets
+
+One feature class can act at up to three levels, called facets. Each facet is a config model and an
+operation:
+
+| Facet       | Runs for                    | Runs as   | Activated by                            |
+| ----------- | --------------------------- | --------- | --------------------------------------- |
+| `vm`        | a VM                        | the admin | `spec.features` on a vm-template        |
+| `user`      | the VM's admin, or an agent | that user | an admin-template or an agent-template  |
+| `workspace` | a workspace, at creation    | the admin | `spec.features` on a workspace-template |
+
+A template activates a feature by naming it in its `features` map; the value is that facet's config.
+The maps inherit and merge across template layers as `harness_integrations` maps do, and a null
+entry disables an inherited activation.
+
+One class holds every facet so that facets can share code and conventions. A facet that needs
+another facet's effect (a user facet that uses what the VM facet installed) probes for that effect
+on the VM and reports a gap that names both repairs: activate the other facet, or rerun its owner's
+setup. Nothing lets one feature depend on another.
+
+## When Core Runs a Feature
+
+Core runs an owner's activated features inside the operation that owns it: VM create and reinit for
+the `vm` facet and the admin's `user` facet, agent create and reinit for an agent's `user` facet,
+and workspace creation for the `workspace` facet. Within that operation features run after core has
+prepared the owner's env, in the order the owner declares them, and before the owner's harness
+integrations.
+
+Every activation is bound and validated before the first one runs, so a config error or an
+unimplemented facet stops the operation before any feature has changed anything.
+
+## The Contract
+
+```python
+class Example(Feature):
+    name = "example"
+    description = "Signs the example tool in"
+    contract_version = 1
+
+    @classmethod
+    def config_for(cls, facet=None):
+        return ExampleUserConfig if facet == "user" else FeatureFacetConfig
+
+    def user_init(self, invocation: UserFeatureInvocation) -> FeatureEmission: ...
+
+    def user_retire(self, invocation: UserFeatureRetirement) -> None: ...
+```
+
+- **Overriding `vm_init`, `user_init` or `workspace_init` is the one signal that a facet is
+  implemented.** The base methods refuse, and activating a facet whose method is not overridden is
+  an error the operator sees before any mutation.
+- **`vm_init` and `user_init` each require the matching `vm_retire` or `user_retire`.** Registration
+  refuses a feature that overrides one without the other. Core calls the retire operation when an
+  owner drops an activation that previously ran. A facet that leaves nothing behind says so with a
+  retire operation that does nothing. There is no workspace retirement, because workspace setup runs
+  only at creation.
+- **`config_for(facet)` returns the facet's config model**, `FeatureFacetConfig` by default. Every
+  model a feature offers extends `FeatureFacetConfig`; registration refuses one that does not.
+  Offering config says nothing about support: the method override does.
+- **Init operations are idempotent.** A reinit runs them again, and a failed operation is retried.
+- **An init operation that fails undoes what that attempt added.** Core keeps the config that last
+  completed in the owner's record until a new attempt completes, so the record must still describe
+  what is on the VM after a failure. What an earlier, completed config set up stays.
+
+## What an Invocation Carries
+
+`capabilities/feature/setup.py` defines one invocation per facet. Each carries:
+
+- `vm`, `access` and `files`: the VM row, a `VMAccess` running as the identity in the table above,
+  and that access's file operations.
+- `environment`: the env the facet's scope has. A `vm` facet gets the VM's env; a `user` facet the
+  VM's and that user's; a `workspace` facet the VM's and the workspace's. `request_environment()`
+  returns it for a request, with anything passed as `local` added over it.
+- `private_environment`: the activation's own `env` block, rendered. See below.
+- `secrets`: the value of each secret this activation's config references, by secret name, those its
+  `env` block names among them.
+- `redactor`: redacts every secret the operation resolved. Sanitize any guest text an error or a
+  warning quotes with it.
+- `prior_config`: the facet config the owner's record holds, validated against the facet's current
+  model, or nothing when there is no record. It is the config of the attempt that last completed.
+  Use it to undo what a changed config no longer wants. A record that has not completed yet holds an
+  attempt that failed, so probe for an effect before undoing it.
+- `report_incomplete(reason)`: records that the facet could not converge without failing it. The
+  owner's record stays incomplete and the operator is told which operation repairs it.
+- The owner's identity: `username` and `home` for a `user` facet; `workspace_name`, `root` and
+  `linux_group` for a `workspace` facet.
+
+A retirement carries the same execution fields and identity, plus `prior_config`: the facet config
+that last completed, validated against the facet's current model. It has no private env and no
+secrets, so a retire operation cannot authenticate with either.
+
+## Private Env
+
+`FeatureFacetConfig` declares `env`, the same table type every scope's `env` block has. What an
+operator writes there reaches this activation's init operation as `private_environment` and nothing
+else: it is not part of the owner's env, so sessions, harness integrations, other features and this
+feature's other facets never receive it.
+
+`private_environment` is kept apart from `environment` so that the safe path is the default one.
+`request_environment()` never forwards it. A feature that wants a private value in a remote process
+passes it explicitly:
+
+```python
+invocation.access.run(
+    Command(argv, env=invocation.request_environment({"TOKEN": invocation.private_environment["TOKEN"]}))
+)
+```
+
+A name beginning `AGENTWORKS_` has no effect in a private env block, as in any scope's `env`: core
+owns that namespace, so the entry is not delivered.
+
+What core guarantees about a secret-backed private value: it is resolved only by an operation that
+runs that facet; it is delivered only to that activation's invocation; it is never written to
+applied state (the applied record stores the activation's config without `env`); and it is in the
+operation's redaction set. A plaintext private value is ordinary configuration, shown wherever the
+owner's declaration is shown.
+
+What core cannot guarantee: a process running as the same Linux user can read the environment of a
+facet's process while it runs, and a tool may write down what it is given.
+
+A feature whose own code consumes a secret, where no tool reads it from the environment, declares a
+typed config field with the `SecretRef` marker instead and reads `invocation.secrets`.
+
+## Output That Can Carry a Credential
+
+A request whose output can contain credential material sets `log_streams=False`, so neither of its
+streams reaches the operation log. The log's redaction set is fixed before a facet runs, so it
+cannot redact a token a tool mints during the facet. Do not run a command that prints one.
+
+## Emission
+
+An init operation returns a `FeatureEmission`: env entries and hints it hands back to its own scope.
+Core does not consume either part yet, so it fails a facet that returns a non-empty emission. Return
+`FeatureEmission()`.
+
+## Failure
+
+A facet fails by raising a config, state, external or connectivity error. Core records the failure
+against that feature, carries on with the owner's other features and its harness integrations, and
+fails the command once that independent work is done. Any other exception aborts the operation.
+
+A retirement that cannot run stays pending and is retried by the owner's next setup operation: its
+plugin is disabled, or its stored config no longer validates against the facet's model. A pending
+retirement warns and does not fail the command. A retire operation that raises fails like an init
+operation, and stays pending.
+
+## Applied State
+
+Core keeps one record per owner component and feature (`agentworks.feature_setup.model`): whether
+setup completed, whether a retirement is pending, the reasons reported for the current attempt, and
+the config that last completed, without `env`. A feature does not read or write it.
+
+## Shipping a Feature
+
+Core ships no built-in feature. A system plugin registers one by listing its class under `"feature"`
+in its `Plugin.capabilities`; `feature/<name>` and `harness-integration/<name>` are different
+resources, so one plugin may publish both under one name.

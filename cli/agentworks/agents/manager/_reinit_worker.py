@@ -85,7 +85,7 @@ def _execute_locked(
         require_request_unchanged("agent", target.name, target.request, candidate.request)
         require_unchanged("agent", target.name, target.template, candidate.template)
         require_unchanged("agent", target.name, target.layers, setup.layers)
-        require_unchanged("agent", target.name, target.inputs, setup.inputs)
+        require_unchanged("agent", target.name, target.plan, setup.plan)
         require_unchanged("agent", target.name, frozenset(target.secret_names), frozenset(setup.secret_names))
         context = vms.prepare_vm_runtime(
             db,

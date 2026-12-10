@@ -294,8 +294,9 @@ reference for reading an old `config.toml` and for rewriting it as manifests.
 | `secret-source`                                                               | none; introduced as YAML                    |
 | `apt-source`, `apt-package`, `system-install-command`, `user-install-command` | `[apt_sources.*]` and siblings              |
 
-The four capability kinds (`vm-platform`, `harness-integration`, `git-credential-provider`,
-`secret-backend`) are read-only rows for registered code, never declared and never in TOML.
+The five capability kinds (`vm-platform`, `harness-integration`, `git-credential-provider`,
+`secret-backend`, `feature`) are read-only rows for registered code, never declared and never in
+TOML.
 
 Every `git-credential` provider requires its own structured `source`. The shipped GitHub provider
 accepts `secret` or `gh-cli`; the Azure DevOps provider accepts `secret` or `az-cli`. Secret sources

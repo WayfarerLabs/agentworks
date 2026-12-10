@@ -24,8 +24,9 @@ class SetupInvocation(FacetInvocation):
     is inserted.
     """
 
-    prior: SetupRecord | None
-    checkpoint: Callable[[tuple[NativeClaim, ...]], None]
+    # The engine fills both for each entry; an invocation built before dispatch has neither.
+    prior: SetupRecord | None = None
+    checkpoint: Callable[[tuple[NativeClaim, ...]], None] = field(default=lambda claims: None, repr=False)
     artifacts: ArtifactInputs = field(default_factory=ArtifactInputs)
     # Unavailable ancestor routing must not retire its previously applied effects.
     retain_artifact_origins: frozenset[str] = field(default_factory=frozenset, repr=False)

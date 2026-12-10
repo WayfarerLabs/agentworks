@@ -34,6 +34,7 @@ from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.nested_locks_support import holding_vm
+from tests.owner_setup_support import harness_inputs, harness_plan
 from tests.vm_access_support import answer_destination_identity
 
 # Every access a command builds is the recording fake: these tests run no ssh.
@@ -82,8 +83,9 @@ def test_direct_only_declarations_prepare_every_owning_setup_without_activations
     assert [owner.component for owner in owners] == ["vm", "admin", "agent", "workspace"]
     items = []
     for owner in owners:
-        assert owner.activations == {} and owner.artifact_snapshot is not None
-        item = owner.artifact_snapshot.inputs.hints["note"]
+        harness = harness_inputs(owner)
+        assert harness.activations == {} and harness.artifact_snapshot is not None
+        item = harness.artifact_snapshot.inputs.hints["note"]
         assert item.origin.component == owner.component and item.origin.bundle == ""
         items.append(item)
     assert len({item.origin_identity for item in items}) == 4
@@ -94,28 +96,31 @@ def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, m
     parent.env = _env(VM="vm")
     monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: parent)
     selected = {"shell": CapabilityConfig.model_validate({})}
-    agent = prepare_agent_setup(
-        db,
-        registry,
-        vm=vm,
-        name="agent",
-        template=ResolvedAgentTemplate("default", env=_env(USER="agent"), harness_integrations=selected),
+    agent = harness_inputs(
+        prepare_agent_setup(
+            db,
+            registry,
+            vm=vm,
+            name="agent",
+            template=ResolvedAgentTemplate("default", env=_env(USER="agent"), harness_integrations=selected),
+        )
     )
-    project = prepare_workspace_setup(
-        db,
-        registry,
-        vm=vm,
-        name="project",
-        template=ResolvedTemplate("default", env=_env(PROJECT="project"), harness_integrations=selected),
+    project = harness_inputs(
+        prepare_workspace_setup(
+            db,
+            registry,
+            vm=vm,
+            name="project",
+            template=ResolvedTemplate("default", env=_env(PROJECT="project"), harness_integrations=selected),
+        )
     )
-    assert agent is not None and project is not None
     assert agent.target.vm == parent.env and agent.target.agent == _env(USER="agent")
     assert agent.target.admin is None and agent.target.workspace is None
     assert project.target.vm == parent.env and project.target.workspace == _env(PROJECT="project")
     assert project.target.admin is None and project.target.agent is None
     parent.harness_integrations = selected
     admin = AdminConfig(env=_env(USER="admin"), harness_integrations=selected)
-    system, user = prepare_vm_setup(db, registry, name=vm.name, template=parent, admin=admin)
+    system, user = map(harness_inputs, prepare_vm_setup(db, registry, name=vm.name, template=parent, admin=admin))
     assert system.target.admin is None and user.target.admin == admin.env
     assert system.kind == user.kind == "vm" and system.name == user.name == vm.name
     assert user.component == "admin"
@@ -129,7 +134,7 @@ def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, m
         operation="agent-create",
     )
     retired = prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
-    assert retired is not None and retired.activations == {}
+    assert harness_inputs(retired).activations == {}
 
 
 @pytest.fixture
@@ -238,7 +243,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 template=ResolvedAgentTemplate("default"),
                 credential_requests=(),
                 credential_redactions=(),
-                setup_inputs=inputs,
+                setup_plan=harness_plan(inputs),
                 setup_values={"setup-token": "private-value"},
                 held=held,
             )
@@ -251,7 +256,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 name=name,
                 vm=vm,
                 template=ResolvedTemplate("default"),
-                setup_inputs=inputs,
+                setup_plan=harness_plan(inputs),
                 setup_values={"setup-token": "private-value"},
                 held=held,
             )
@@ -384,7 +389,8 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
         )
         resolver = Resolver(MagicMock(), registry, interaction=TtyInteractionPolicy.REFUSE)
         try:
-            inputs.register(resolver, registry)
+            for secret_name in inputs.secret_names(registry):
+                resolver.register_name(secret_name)
             assert tuple(resolver._decls) == ("env-secret", "config-secret")
             assert resolver._decls["env-secret"] is registry.lookup("secret", "env-secret")
             assert not resolver.resolved
@@ -395,7 +401,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
                 db,
                 MagicMock(),
                 registry,
-                inputs=inputs,
+                plan=harness_plan(inputs),
                 vm=vm,
                 username="agt-a",
                 values={
@@ -433,7 +439,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
             template=template,
             credential_requests=(),
             credential_redactions=(),
-            setup_inputs=prepared,
+            setup_plan=prepared,
             held=held,
         )
     exclusive.assert_not_called()
@@ -518,7 +524,7 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
             logger,
             debian_release=DebianRelease.TRIXIE,
             operation=VMInitializationOperation.VM_REINIT,
-            setup_inputs=inputs,
+            setup_plans=inputs,
             setup_values={"vm-token": "vm-private"},
             setup_failures=failures,
             held=held,
@@ -574,7 +580,8 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
         session=SessionConfig(),
     )
     resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)
-    inputs.register(resolver, registry)
+    for secret_name in inputs.secret_names(registry):
+        resolver.register_name(secret_name)
     resolver.resolve()
     assert resolver.values == {}
     assert inputs.environment(resolver.values, context) == {
@@ -618,17 +625,17 @@ def test_lifecycle_early_validation_uses_setup_identity_policy(db, registry, vm,
     parent.harness_integrations = selected
     monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *args: parent)
     user_env = {"AGENTWORKS_CUSTOM": EnvEntry({"secret": "ignored"})}
-    system, admin = prepare_vm_setup(
+    system_plan, admin_plan = prepare_vm_setup(
         db, registry, name=vm.name, template=parent, admin=AdminConfig(env=user_env, harness_integrations=selected)
     )
-    agent = prepare_agent_setup(
+    agent_plan = prepare_agent_setup(
         db,
         registry,
         vm=vm,
         name="agent",
         template=ResolvedAgentTemplate("default", env=user_env, harness_integrations=selected),
     )
-    project = prepare_workspace_setup(
+    project_plan = prepare_workspace_setup(
         db,
         registry,
         vm=vm,
@@ -636,7 +643,7 @@ def test_lifecycle_early_validation_uses_setup_identity_policy(db, registry, vm,
         template=ResolvedTemplate("default", env=user_env, harness_integrations=selected),
         root="/work/project",
     )
-    assert agent is not None and project is not None
+    system, admin, agent, project = map(harness_inputs, (system_plan, admin_plan, agent_plan, project_plan))
     assert all(inputs.environment_target.vm == {} for inputs in (system, admin, agent, project))
     assert system.target.vm == parent.env
     assert admin.target.admin == user_env and agent.target.agent == user_env and project.target.workspace == user_env

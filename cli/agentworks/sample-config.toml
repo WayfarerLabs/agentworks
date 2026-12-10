@@ -110,13 +110,15 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # (the Grok Build harness integration and its `grok` CLI install-command),
 # `antigravity` (the Antigravity CLI harness integration and user installer), `proxmox`
 # (the Proxmox VE VM platform), `azure` (the Azure VM platform, the Azure
-# DevOps git-credential provider, the Azure Key Vault secret backend, and the
-# `az-cli` install-command), `aws`
+# DevOps git-credential provider, the Azure Key Vault secret backend, the
+# `azure` feature that signs the Azure CLI in for a user, and the `az-cli`
+# install-command), `aws`
 # (the EC2 VM platform), and `gcp`
 # (the Google Compute Engine VM platform and optional guest `gcloud-cli` apt
 # package). Core still owns runners and executors, plus snap, mise, npm, and
 # dotfiles. Harness integrations own native marketplace/plugin setup and
-# declared MCP registrations. Artifact bundles, direct declarations and per-scope
+# declared MCP registrations. Features own harness-independent setup, activated
+# per template under `features`. Artifact bundles, direct declarations and per-scope
 # activation belong in resource manifests; enabling a plugin alone does not
 # register MCP servers.
 # `agw doctor` shows a System plugins roster with each plugin's state. For a

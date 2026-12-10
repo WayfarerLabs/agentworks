@@ -44,6 +44,7 @@ def test_capability_kinds_are_exactly_the_code_backed_ones() -> None:
         "git-credential-provider",
         "vm-platform",
         "harness-integration",
+        "feature",
     }
 
 

@@ -82,7 +82,7 @@ def _realize_ephemerals(
                     vm=vm,
                     template=graph.workspace_tmpl,
                     setup_failures=setup_failures,
-                    setup_inputs=graph.pending_workspace.setup_inputs,
+                    setup_plan=graph.pending_workspace.setup_plan,
                     setup_values=secret_values,
                     overlay=graph.workspace_overlay,
                     defer_overlay_report=True,
@@ -118,7 +118,7 @@ def _realize_ephemerals(
                     credential_requests=credential_ops,
                     credential_redactions=git_redactions,
                     setup_failures=setup_failures,
-                    setup_inputs=graph.pending_agent.setup_inputs,
+                    setup_plan=graph.pending_agent.setup_plan,
                     setup_values=secret_values,
                     overlay=graph.agent_overlay,
                     defer_overlay_report=True,
@@ -510,9 +510,9 @@ def _start_session_slice(
     mode_label = f"agent: {resolved_agent_name}" if resolved_agent_name else "admin"
     started = f"Session '{name}' started ({mode_label}, template: {template.name})"
     from agentworks.harness_setup.state import read_native_setup
-    from agentworks.owner_setup.outcomes import setup_completion_suffix
+    from agentworks.owner_setup.outcomes import AppliedSetup, setup_completion_suffix
 
-    suffix = setup_completion_suffix(read_native_setup(db, "session", name))
+    suffix = setup_completion_suffix(AppliedSetup(harness=read_native_setup(db, "session", name)))
     if setup_incomplete or suffix:
         output.info(f"{started}{suffix or '; harness setup incomplete'}")
     else:

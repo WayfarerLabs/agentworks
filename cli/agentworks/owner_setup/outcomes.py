@@ -11,8 +11,9 @@ from agentworks.secrets.redaction import secret_redaction_forms
 from agentworks.terminal import sanitize_fact_line
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
+    from agentworks.feature_setup.model import FeatureSetupState
     from agentworks.harness_setup.model import NativeSetupState
 
 # Remove complete terminal strings and escape sequences before the shared scalar
@@ -111,14 +112,54 @@ class Redactor:
 
 @dataclass(frozen=True)
 class SetupFailure:
-    """One failed setup entry of an owner's facet, with sanitized runtime diagnostics."""
+    """One failed setup entry of an owner's facet, with sanitized runtime diagnostics.
+
+    ``kind`` is the entry's capability kind. It and ``entry`` together name
+    what failed, since a feature and a harness integration may share a name.
+    """
 
     owner_kind: str
     owner_name: str
     facet: str
+    kind: str
     entry: str
     reason: str
     hint: str | None = None
+
+    @property
+    def label(self) -> str:
+        """The failed entry as ``<kind>/<name>``, the form a resource is named in."""
+        return f"{self.kind}/{self.entry}"
+
+
+def collect_setup_failure(
+    failures: list[SetupFailure],
+    error: AgentworksError,
+    *,
+    owner_kind: str,
+    owner_name: str,
+    facet: str,
+    kind: str,
+    entry: str,
+    repair: str,
+    redactor: Redactor,
+    record: Callable[[str], None],
+    log_warning: Callable[[str], None] | None = None,
+) -> None:
+    """Collect one entry's recoverable error as a failure, and log it.
+
+    The reason and hint are sanitized with ``redactor``, and ``repair``, the
+    sentence naming the owner's repair operation, follows the error's own
+    hint. ``record`` persists the reason against the entry first: if that
+    raises, the operation aborts with nothing collected.
+    """
+    reason = redactor.sanitize(str(error)).strip() or type(error).__name__
+    hint = redactor.sanitize(f"{error.hint} {repair}" if error.hint else repair)
+    record(reason)
+    failure = SetupFailure(owner_kind, owner_name, facet, kind, entry, reason, hint)
+    failures.append(failure)
+    if log_warning is not None:
+        log_warning(f"Setup failed for {owner_kind}/{owner_name} facet={facet} {failure.label}: {reason}")
 
 
 RECOVERABLE_SETUP_ERRORS = (ConfigError, StateError, ExternalError, ConnectivityError)
@@ -127,14 +168,50 @@ RECOVERABLE_SETUP_ERRORS = (ConfigError, StateError, ExternalError, Connectivity
 An engine records such an error against the entry and goes on to the next;
 anything else propagates and aborts the operation. The same types raised by
 core's own work inside an entry (persisting state, reporting a warning) are
-not the entry's failure, so an engine keeps those out of this check.
+not the entry's failure, so an engine wraps those in
+:class:`SetupInfrastructureFailure` to keep them out of this check.
 """
 
 
-def setup_completion_suffix(state: NativeSetupState | None) -> str:
-    """Distinguish a usable core owner from unfinished native application."""
-    return (
-        "; harness setup incomplete" if state is not None and any(not item.complete for item in state.records) else ""
+class SetupInfrastructureFailure(Exception):
+    """Carries an error from core's own work inside an entry past the entry's recovery boundary.
+
+    An engine raises this from the callbacks it hands an entry, catches it
+    ahead of :data:`RECOVERABLE_SETUP_ERRORS`, and re-raises ``original``.
+    """
+
+    def __init__(self, original: Exception) -> None:
+        self.original = original
+        super().__init__()
+
+
+def setup_repair_hint(component: str, owner_name: str) -> str:
+    """The operation that reruns one owner component's setup, as a sentence."""
+    if component == "workspace":
+        return (
+            f"Inspect workspace '{owner_name}' before deciding whether to recreate it; "
+            "no workspace reinit is available."
+        )
+    return f"Run 'agw {'agent' if component == 'agent' else 'vm'} reinit {owner_name}'."
+
+
+@dataclass(frozen=True)
+class AppliedSetup:
+    """The records an owner's setup produced; a part is absent when its engine did not run."""
+
+    features: FeatureSetupState | None = None
+    harness: NativeSetupState | None = None
+
+
+def setup_completion_suffix(applied: AppliedSetup | None) -> str:
+    """Distinguish a usable core owner from unfinished setup, naming each engine with unfinished records."""
+    if applied is None:
+        return ""
+    parts = (("feature", applied.features), ("harness", applied.harness))
+    return "".join(
+        f"; {label} setup incomplete"
+        for label, state in parts
+        if state is not None and any(not item.complete for item in state.records)
     )
 
 
@@ -148,7 +225,7 @@ def describe_setup_failures(failures: list[SetupFailure]) -> str:
         detail = (
             f"{sanitize_setup_diagnostic(failure.owner_kind)}/{sanitize_setup_diagnostic(failure.owner_name)} "
             f"facet={sanitize_setup_diagnostic(failure.facet)}{scope} "
-            f"integration={sanitize_setup_diagnostic(failure.entry)}: "
+            f"{sanitize_setup_diagnostic(failure.label)}: "
             f"{sanitize_setup_diagnostic(failure.reason)}"
         )
         if failure.hint:
