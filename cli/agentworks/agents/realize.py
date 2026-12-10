@@ -115,8 +115,8 @@ def realize_agent(
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
     from agentworks.native_locks import LockRequest, account_entity
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_inputs is None else (setup_inputs,))
@@ -155,7 +155,7 @@ def realize_agent(
 
             native_setup = None
             if setup_inputs is not None:
-                from agentworks.harness_setup.lifecycle import apply_agent_setup
+                from agentworks.owner_setup.lifecycle import apply_agent_setup
 
                 native_setup = apply_agent_setup(
                     db,

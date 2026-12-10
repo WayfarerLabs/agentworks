@@ -125,7 +125,7 @@ def realize_workspace(
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
     from agentworks.workspaces.locks import workspace_create_request
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)
@@ -142,7 +142,7 @@ def realize_workspace(
 
             native_setup = None
             if setup_inputs is not None:
-                from agentworks.harness_setup.lifecycle import apply_workspace_setup
+                from agentworks.owner_setup.lifecycle import apply_workspace_setup
 
                 native_setup = apply_workspace_setup(
                     db,

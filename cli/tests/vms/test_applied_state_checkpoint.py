@@ -262,8 +262,8 @@ def test_native_failures_still_reconcile_keys_and_checkpoint_partial_ssh_proof(
         events.append("keys")
         return outcome
 
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.apply_vm_setup", apply_setup)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.apply_vm_setup", apply_setup)
     logger = _run(
         db,
         monkeypatch,
@@ -298,8 +298,8 @@ def test_fatal_setup_failure_stops_before_terminal_keys(
     db.update_vm_init_status("box", InitStatus.IN_PROGRESS)
     keys = MagicMock(return_value=AuthorizedKeysUnproven())
     apply = MagicMock(side_effect=cause)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.apply_vm_setup", apply)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.apply_vm_setup", apply)
     failures: list[SetupFailure] = []
 
     with pytest.raises(type(cause)) as caught:

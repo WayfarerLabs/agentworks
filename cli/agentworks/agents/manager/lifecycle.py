@@ -167,7 +167,7 @@ def create_agent(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup
+    from agentworks.owner_setup.lifecycle import prepare_agent_setup
     from agentworks.recheck import layer_inputs
 
     # The VM's layers the setup is prepared from, compared again under the set.

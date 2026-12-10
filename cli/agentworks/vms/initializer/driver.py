@@ -187,7 +187,7 @@ def run_initialization(
     from agentworks.native_locks.rows import vm_exclusive
 
     held.require(vm_exclusive(vm_name), database_path=db.path)
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
 
     require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_inputs)
     db.insert_vm_event(vm_name, "init_started")
@@ -210,7 +210,7 @@ def run_initialization(
             operation=operation,
         )
         if setup_inputs:
-            from agentworks.harness_setup.lifecycle import apply_vm_setup
+            from agentworks.owner_setup.lifecycle import apply_vm_setup
 
             vm = db.get_vm(vm_name)
             assert vm is not None

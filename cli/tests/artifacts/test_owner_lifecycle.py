@@ -22,8 +22,8 @@ from agentworks.artifacts.state import read_captures, write_capture
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation, VMSetupInvocation
 from agentworks.errors import ExternalError, StateError
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
 from agentworks.harness_setup.state import read_native_setup
+from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
 from agentworks.vms.admin import AdminConfig

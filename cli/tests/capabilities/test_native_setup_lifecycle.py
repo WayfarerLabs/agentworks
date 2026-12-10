@@ -19,12 +19,12 @@ from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.execution.requests import Command, Script
 from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.native_locks import NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import vm_exclusive
 from agentworks.origin import Origin
+from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
 from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
@@ -135,7 +135,7 @@ def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, m
 @pytest.fixture
 def native(monkeypatch, tmp_path, vm_access_recorder):
     vm_access_recorder.answer = answer_destination_identity
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *a: "fixture")
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.site_platform_name", lambda *a: "fixture")
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
@@ -337,7 +337,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
     from typing import Annotated
 
     from agentworks.capabilities.descriptor import Facet
-    from agentworks.harness_setup.lifecycle import apply_agent_setup
+    from agentworks.owner_setup.lifecycle import apply_agent_setup
     from agentworks.plugins import Plugin, seated_plugin
     from agentworks.schema import AgwModel, SecretRef
     from agentworks.secrets.base import SecretDecl

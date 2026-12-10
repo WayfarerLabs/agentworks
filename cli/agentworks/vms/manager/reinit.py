@@ -255,7 +255,7 @@ def reinit_vm(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_vm_setup
+    from agentworks.owner_setup.lifecycle import prepare_vm_setup
 
     setup_inputs = prepare_vm_setup(db, registry, name=name, template=reinit_vm_tmpl, admin=admin)
     for setup_input in setup_inputs:

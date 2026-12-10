@@ -686,14 +686,14 @@ def test_a_failed_integration_reaches_the_operation_log_through_a_lifecycle_entr
     setup_case, monkeypatch, tmp_path
 ):
     from agentworks.execution.oplog import OperationLogFile
-    from agentworks.harness_setup.lifecycle import apply_agent_setup
+    from agentworks.owner_setup.lifecycle import apply_agent_setup
     from tests.vm_access_support import install_access_recorder
 
     db, inputs, _, _, failures = setup_case
     failures.add("first")
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path / "logs")
     install_access_recorder(monkeypatch)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *args: "fixture")
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.site_platform_name", lambda *args: "fixture")
     logger = OperationLogFile("agent", "agent-reinit")
     observed: list[SetupFailure] = []
     with holding_vm(db, "vm") as held:

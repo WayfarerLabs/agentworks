@@ -1,1 +1,1 @@
-"""Setup outcomes shared by the operations that own a setup run."""
+"""Shared setup outcomes and the owning-lifecycle composition that runs native setup."""

@@ -942,7 +942,7 @@ def test_incomplete_actual_secret_union_never_dispatches_a_partial_target(db, co
 
 @pytest.mark.windows
 def test_setup_inputs_and_layer_evidence_share_a_read_snapshot(db, config, fleet, monkeypatch):
-    from agentworks.harness_setup import lifecycle
+    from agentworks.owner_setup import lifecycle
 
     before = VersionedPayload(2, {"vm": {"env": {"PARENT_VALUE": {"value": "before"}}}, "admin": {}})
     after = VersionedPayload(2, {"vm": {"env": {"PARENT_VALUE": {"value": "after"}}}, "admin": {}})
