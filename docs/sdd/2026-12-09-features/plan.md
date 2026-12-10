@@ -38,13 +38,14 @@ PR's description or comments.
 
 Each a separate commit, existing suite green, no behavior change:
 
-- [ ] Move activation merge, validation and reference projection to `capabilities/activations.py`;
+- [x] Move activation merge, validation and reference projection to `capabilities/activations.py`;
       parameterize kind and field; `merge_activation_layer` takes the set of activation fields
-- [ ] Extract `capabilities/facet_invocation.py` (the fields and `request_environment` both kinds
+- [x] Extract `capabilities/facet_invocation.py` (the fields and `request_environment` both kinds
       share); `SetupInvocation` derives from it
-- [ ] Move `harness_setup/outcomes.py` to `owner_setup/outcomes.py`; `SetupFailure` names its entry;
+- [x] Move `harness_setup/outcomes.py` to `owner_setup/outcomes.py`; `SetupFailure` names its entry;
       add the shared recoverable-or-fatal classification and use it in `run_setup`
-- [ ] Move `harness_setup/lifecycle.py` to `owner_setup/lifecycle.py`; `owner_setup/README.md`
+- [x] Move `harness_setup/lifecycle.py` to `owner_setup/lifecycle.py`; `owner_setup/README.md`
+- [x] Draft PR opened (#1032), review findings dispositioned in its description
 
 Done when the tree has no behavior difference, the suite and linters pass, and nothing under
 `harness_integration/` or `harness_setup/` is named for one kind while serving two.
