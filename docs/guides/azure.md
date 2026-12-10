@@ -146,13 +146,17 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
    add `az-cli` to the VM's template and run `agw vm reinit`.
 2. Signs in as the service principal. The client secret is sent on the sign-in command's standard
    input. It is in no command line and no environment, and that command's output is kept out of the
-   operation log.
+   operation log. A service principal with no subscription signs in at tenant level.
 3. Selects `subscription` as the default, when one is configured.
 4. Verifies with `az account show` that the active account is that service principal in that tenant.
-   Setup fails if selecting the subscription activated a different signed-in account. No access
-   token is requested or printed.
-5. Signs out the identity an earlier config of this activation named, when the client or tenant
-   changed. This happens only after the new sign-in verified.
+   Setup fails, naming the account it found, if selecting the subscription activated a different
+   signed-in account. No access token is requested or printed.
+5. Signs out the client an earlier config of this activation named, when the client changed. This
+   happens only after the new sign-in verified. The Azure CLI signs out by client, so changing only
+   the tenant of the same client leaves the old tenant's entry in place.
+
+If step 3 or 4 fails, the feature signs the new client out again before it reports the failure,
+unless the earlier config named the same client.
 
 Signing in again on every reinit is deliberate, so a rotated secret is picked up. It has two costs:
 a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without
@@ -175,4 +179,6 @@ would give the agent itself, and rotate its secret as you would any credential a
 
 The plugin's `azdo` git-credential provider has an `az-cli` mode that mints tokens from the same
 user's `az` sign-in. Activating this feature for a user decides which identity that mode uses for
-them.
+them. On an agent's first create the provider checks that sign-in before this feature has run, so
+with `runup_git_credentials` on it warns once that the credentials are unavailable. They work once
+the create finishes.

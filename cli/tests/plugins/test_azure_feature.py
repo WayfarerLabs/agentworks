@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -26,22 +27,31 @@ _SECRET = "s3cret-value"
 _TENANT = "00000000-0000-0000-0000-000000000000"
 _CLIENT = "11111111-1111-1111-1111-111111111111"
 _OTHER = "22222222-2222-2222-2222-222222222222"
+_OTHER_TENANT = "33333333-3333-3333-3333-333333333333"
 
 
-def _config(client: str = _CLIENT, **extra: Any) -> dict[str, Any]:
-    auth = {"method": "service-principal", "tenant": _TENANT, "client_id": client, "client_secret": "sp-secret"}
+def _config(client: str = _CLIENT, tenant: str = _TENANT, **extra: Any) -> dict[str, Any]:
+    auth = {"method": "service-principal", "tenant": tenant, "client_id": client, "client_secret": "sp-secret"}
     return {"auth": auth, **extra}
+
+
+def _option(command: list[str], name: str) -> str:
+    """The value ``command`` passes as ``--name=value``, the one form that keeps a value from reading as an option."""
+    (value,) = [word.removeprefix(f"--{name}=") for word in command if word.startswith(f"--{name}=")]
+    return value
 
 
 @dataclass
 class FakeAz:
-    """A guest whose ``az`` keeps signed-in service principals and one active account."""
+    """A guest whose ``az`` keeps signed-in service principals, each in a tenant, and one active account."""
 
     installed: bool = True
-    accounts: list[str] = field(default_factory=list)
-    active: str | None = None
+    accounts: list[tuple[str, str]] = field(default_factory=list)
+    active: tuple[str, str] | None = None
     refuse_login: bool = False
-    set_activates: str | None = None
+    refuse: tuple[str, ...] = ()
+    set_activates: tuple[str, str] | None = None
+    startup_output: bytes = b""
     commands: list[list[str]] = field(default_factory=list)
     scripts: list[Script] = field(default_factory=list)
 
@@ -49,36 +59,47 @@ class FakeAz:
         request = call.request
         if is_command_check(request):
             return check_result(request, 0 if self.installed else 20)
-        assert isinstance(request, Script) and request.login, "every az request runs in the user's login shell"
-        argv = shlex.split(request.source)
+        assert isinstance(request, Script)
+        assert request.login and request.interactive, "az runs in the shell mode the presence probe looked in"
+        begin, command, end = request.source.splitlines()
+        argv = shlex.split(command)
         assert argv[0] == "az"
         self.commands.append(argv[1:])
         self.scripts.append(request)
-        match argv[1:3]:
+        status, stdout, stderr = self._run(argv[1:])
+        # What the shell prints around the command: its startup output, then the two marker lines.
+        opened = subprocess.run(["sh", "-c", begin], capture_output=True, check=True).stdout
+        closed = subprocess.run(["sh", "-c", f"(exit {status})\n{end}"], capture_output=True, check=True).stdout
+        return Result(Completed(0), self.startup_output + opened + stdout + closed, stderr)
+
+    def _run(self, argv: list[str]) -> tuple[int, bytes, bytes]:
+        if argv[0] in self.refuse or " ".join(argv[:2]) in self.refuse:
+            return 1, b"", b"refused"
+        match argv[:2]:
             case ["login", *_]:
                 if self.refuse_login:
                     # A tool can echo what it was given.
-                    return Result(Completed(1), stderr=f"AADSTS7000215: invalid secret {_SECRET}".encode())
-                client = argv[argv.index("--username") + 1]
-                self.accounts = [*(item for item in self.accounts if item != client), client]
-                self.active = client
+                    return 1, b"", f"AADSTS7000215: invalid secret {_SECRET}".encode()
+                account = (_option(argv, "username"), _option(argv, "tenant"))
+                self.accounts = [*(item for item in self.accounts if item != account), account]
+                self.active = account
             case ["account", "set"]:
                 if self.set_activates is not None:
                     self.active = self.set_activates
             case ["account", "show"]:
-                return Result(Completed(0), json.dumps(self._account(self.active)).encode())
+                client, tenant = self.active or (None, None)
+                shown = {"tenantId": tenant, "user": {"name": client, "type": "servicePrincipal"}}
+                return 0, json.dumps(shown, indent=2).encode(), b""
             case ["account", "list"]:
-                return Result(Completed(0), json.dumps([self._account(item) for item in self.accounts]).encode())
+                # The one projection the feature asks for; anything else would print whole accounts.
+                assert _option(argv, "query") == "[].user.name"
+                return 0, json.dumps([client for client, _ in self.accounts]).encode(), b""
             case ["logout", *_]:
-                client = argv[argv.index("--username") + 1]
-                if client not in self.accounts:
-                    return Result(Completed(1), stderr=b"no such account")
-                self.accounts.remove(client)
-        return Result(Completed(0))
-
-    @staticmethod
-    def _account(client: str | None) -> dict[str, Any]:
-        return {"tenantId": _TENANT, "user": {"name": client, "type": "servicePrincipal"}}
+                client = _option(argv, "username")
+                if not any(item[0] == client for item in self.accounts):
+                    return 1, b"", b"no such account"
+                self.accounts = [item for item in self.accounts if item[0] != client]
+        return 0, b"", b""
 
 
 @dataclass
@@ -147,12 +168,14 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
 
     login, *rest = guest.az.commands
     assert login[:2] == ["login", "--service-principal"]
-    assert login[login.index("--username") + 1] == _CLIENT and login[login.index("--tenant") + 1] == _TENANT
+    assert _option(login, "username") == _CLIENT and _option(login, "tenant") == _TENANT
     assert "--password=@-" in login
+    # A principal with no subscription can still sign in.
+    assert "--allow-no-subscriptions" in login
     expected = [["account", "show"]] if subscription is None else [["account", "set"], ["account", "show"]]
     assert [command[:2] for command in rest] == expected
     if subscription is not None:
-        assert rest[0][rest[0].index("--subscription") + 1] == subscription
+        assert _option(rest[0], "subscription") == subscription
     # No token is ever requested: its output would reach the operation log.
     assert not any("get-access-token" in command for command in guest.az.commands)
 
@@ -162,7 +185,26 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
     for script in guest.az.scripts:
         assert _SECRET not in script.source and _SECRET not in script.env.values()
         assert script.env == {"SCOPE": "scope-value"}
-    assert guest.az.active == _CLIENT
+    assert guest.az.active == (_CLIENT, _TENANT)
+
+
+def test_shell_startup_output_does_not_reach_what_az_printed(db, guest) -> None:
+    guest.az.accounts = [(_OTHER, _TENANT)]
+    guest.az.startup_output = b'Welcome back\n{"motd": true}\nunterminated'
+    guest.init(db, _config(), prior=_config(client=_OTHER))
+    assert guest.az.accounts == [(_CLIENT, _TENANT)]
+
+
+def test_output_without_this_requests_markers_is_an_error(db, guest) -> None:
+    def unmarked(call: Call) -> Result | None:
+        if is_command_check(call.request):
+            return check_result(call.request, 0)
+        return Result(Completed(0), b'{"user": {}}')
+
+    guest.access.answer = unmarked
+    with pytest.raises(ExternalError) as failed:
+        guest.init(db, _config())
+    assert failed.value.hint
 
 
 def test_a_missing_cli_is_a_recoverable_error_before_any_az_request(db, guest) -> None:
@@ -183,49 +225,93 @@ def test_a_refused_sign_in_fails_without_quoting_the_secret_and_runs_nothing_mor
     assert [command[0] for command in guest.az.commands] == ["login"]
 
 
-def test_a_subscription_that_activates_another_account_fails_verification(db, guest) -> None:
-    guest.az.accounts = [_OTHER]
-    guest.az.set_activates = _OTHER
+def test_a_subscription_that_activates_another_account_fails_verification_and_undoes_the_sign_in(db, guest) -> None:
+    guest.az.accounts = [(_OTHER, _TENANT)]
+    guest.az.set_activates = (_OTHER, _TENANT)
+    with pytest.raises(StateError) as failed:
+        guest.init(db, _config(subscription="shared"))
+    # The account az reported is named, so the operator can see which one took over.
+    assert _OTHER in str(failed.value)
+    assert guest.az.accounts == [(_OTHER, _TENANT)], "the new client is signed out again; the other is untouched"
+
+
+def test_an_active_account_in_another_tenant_fails_verification(db, guest) -> None:
+    guest.az.set_activates = (_CLIENT, _OTHER_TENANT)
     with pytest.raises(StateError):
         guest.init(db, _config(subscription="shared"))
-    assert _OTHER in guest.az.accounts, "a failed verification signs nothing out"
+    assert guest.az.accounts == []
 
 
-def test_a_changed_identity_is_signed_out_only_after_the_new_one_verified(db, guest) -> None:
-    guest.az.accounts, guest.az.active = [_OTHER], _OTHER
+@pytest.mark.parametrize("refused", ["account set", "account show"])
+def test_a_failure_after_sign_in_signs_the_new_client_out(db, guest, refused) -> None:
+    guest.az.accounts = [(_OTHER, _TENANT)]
+    guest.az.refuse = (refused,)
+    with pytest.raises(ExternalError):
+        guest.init(db, _config(subscription="prod"), prior=_config(client=_OTHER))
+    assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.incomplete == []
+
+
+def test_a_failure_after_sign_in_keeps_a_client_the_recorded_config_already_had(db, guest) -> None:
+    guest.az.accounts = [(_CLIENT, _TENANT)]
+    guest.az.refuse = ("account set",)
+    with pytest.raises(ExternalError):
+        guest.init(db, _config(subscription="prod"), prior=_config())
+    assert guest.az.accounts == [(_CLIENT, _TENANT)]
+    assert not any(command[0] == "logout" for command in guest.az.commands)
+
+
+def test_a_sign_out_that_fails_while_undoing_reports_incomplete_and_keeps_the_original_error(db, guest) -> None:
+    guest.az.refuse = ("account set", "logout")
+    with pytest.raises(ExternalError) as failed:
+        guest.init(db, _config(subscription="prod"))
+    assert "account" in str(failed.value)
+    assert len(guest.incomplete) == 1
+
+
+def test_a_changed_client_is_signed_out_only_after_the_new_one_verified(db, guest) -> None:
+    guest.az.accounts, guest.az.active = [(_OTHER, _TENANT)], (_OTHER, _TENANT)
     guest.init(db, _config(), prior=_config(client=_OTHER))
     assert [command[:2] for command in guest.az.commands] == [
         ["login", "--service-principal"],
         ["account", "show"],
         ["account", "list"],
-        ["logout", "--username"],
+        ["logout", f"--username={_OTHER}"],
     ]
-    assert guest.az.accounts == [_CLIENT]
+    assert guest.az.accounts == [(_CLIENT, _TENANT)]
+
+
+def test_a_tenant_change_for_the_same_client_signs_nothing_out(db, guest) -> None:
+    guest.az.accounts, guest.az.active = [(_CLIENT, _OTHER_TENANT)], (_CLIENT, _OTHER_TENANT)
+    guest.init(db, _config(), prior=_config(tenant=_OTHER_TENANT))
+    assert not any(command[0] == "logout" for command in guest.az.commands)
+    # Signing the client out would take the new tenant's entry with it, so the old one stays.
+    assert guest.az.accounts == [(_CLIENT, _OTHER_TENANT), (_CLIENT, _TENANT)]
+    assert guest.az.active == (_CLIENT, _TENANT)
 
 
 def test_a_failed_change_leaves_the_previous_identity_signed_in(db, guest) -> None:
-    guest.az.accounts, guest.az.active = [_OTHER], _OTHER
+    guest.az.accounts, guest.az.active = [(_OTHER, _TENANT)], (_OTHER, _TENANT)
     guest.az.refuse_login = True
     with pytest.raises(ExternalError):
         guest.init(db, _config(), prior=_config(client=_OTHER))
-    assert guest.az.accounts == [_OTHER]
+    assert guest.az.accounts == [(_OTHER, _TENANT)]
 
 
 def test_an_unchanged_identity_signs_nothing_out(db, guest) -> None:
     guest.init(db, _config(), prior=_config())
     assert not any(command[0] == "logout" for command in guest.az.commands)
-    assert guest.az.accounts == [_CLIENT]
+    assert guest.az.accounts == [(_CLIENT, _TENANT)]
 
 
 def test_retirement_signs_the_recorded_client_out(db, guest) -> None:
-    guest.az.accounts = [_CLIENT, _OTHER]
+    guest.az.accounts = [(_CLIENT, _TENANT), (_OTHER, _TENANT)]
     guest.retire(db, _config())
-    assert guest.az.accounts == [_OTHER] and guest.incomplete == []
+    assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.incomplete == []
     assert all(script.stdin == NoInput() for script in guest.az.scripts)
 
 
 def test_retirement_does_nothing_when_the_client_is_already_signed_out(db, guest) -> None:
-    guest.az.accounts = [_OTHER]
+    guest.az.accounts = [(_OTHER, _TENANT)]
     guest.retire(db, _config())
     assert [command[:2] for command in guest.az.commands] == [["account", "list"]]
     assert guest.incomplete == []
