@@ -129,10 +129,17 @@ reaches that launch, and a failing facet leaves no new runtime.
 
 ## PR 7: Forwarded interactive Azure login
 
-- [ ] Feasibility: how `az login` chooses its callback port and uses `BROWSER`; whether a setup
+- [x] Feasibility: how `az login` chooses its callback port and uses `BROWSER`; whether a setup
       facet can hold a port forward and interact with the operator; what happens in batches and
-      without a terminal. Written up as an LLD before any code
-- [ ] Implementation per that LLD, if feasible; otherwise the finding reported to the operator
+      without a terminal. Written up as an LLD before any code:
+      [interactive-login-lld.md](interactive-login-lld.md)
+- [x] The finding reported to the operator, with the decisions the LLD lists
+- [x] Draft PR opened (#1037)
+- [ ] Implementation, only if the operator rules for it: a live spike first, then the scoped forward
+      in the transport, the operator-run sign-in, and the `interactive` auth method
+
+Feasible, but not as a setup step: the LLD recommends a separate operator-run sign-in with setup
+only verifying, and names what Agentworks lacks. Implementation waits on the operator's rulings.
 
 ## Closeout
 
