@@ -44,7 +44,7 @@ def compose_env(
     admin: dict[str, EnvEntry] | None = None,
     agent: dict[str, EnvEntry] | None = None,
     session: dict[str, EnvEntry] | None = None,
-    emitted: EmittedEnv | None = None,
+    emitted: EmittedEnv,
 ) -> dict[str, str]:
     """Assemble the rendered env dict for a shell-open site.
 
@@ -55,7 +55,8 @@ def compose_env(
     ``env=``.
 
     ``emitted`` is what features emitted at the same scopes
-    (``agentworks.env.scopes``). An emitted value that wins is used as it
+    (``agentworks.env.scopes``), required so that no site composes
+    without deciding it. An emitted value that wins is used as it
     is: it is never interpolated and never a secret reference, and the
     authored entry it replaces is neither rendered nor resolved.
     """
@@ -63,13 +64,12 @@ def compose_env(
     literal = {
         name: value
         for name, (_, value) in emitted_winners(
-            emitted or EmittedEnv(),
+            emitted,
             vm=vm,
             workspace=workspace,
             user=admin if agent is None else agent,
             session=session,
         ).items()
-        if name not in identity
     }
     merged = effective_env(
         vm=vm,

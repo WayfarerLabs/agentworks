@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from agentworks.config import load_config
+from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.env.show import show_env
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import write_feature_setup
@@ -79,3 +82,23 @@ def test_the_admins_emission_shows_without_an_agent_and_an_agents_never_does(db:
         row.key: row for row in show_env(db, config, agent_name="claude", interaction=TtyInteractionPolicy.REFUSE)
     }
     assert (as_agent["WHO"].rendered_value, as_agent["WHO"].scope) == ("agent", "agent")
+
+
+@pytest.mark.parametrize("payload", [VersionedPayload(99, {"records": []}), VersionedPayload(2, {"records": 7})])
+def test_an_unreadable_record_shows_authored_env_alone_and_says_whose_record_it_is(
+    db: Database, tmp_path: Path, captured_output, payload: VersionedPayload
+) -> None:
+    config = load_config(
+        _write_config(tmp_path, vm_template=ManifestDoc("vm-template", "default", {"env": {"AUTHORED": "vm"}})),
+        warn_issues=False,
+    )
+    _seed_db(db, with_workspace=False, with_agent=True)
+    _emit(db, "vm", "vm-1", "vm", cloud={"FROM_VM": "one"})
+    db.instance_state.replace_applied_slices("agent", "claude", "fixture", {AppliedStateKey.FEATURE_SETUP: payload})
+
+    rows = {row.key: row for row in show_env(db, config, agent_name="claude", interaction=TtyInteractionPolicy.REFUSE)}
+
+    assert rows["AUTHORED"].rendered_value == "vm"
+    assert not any(row.feature for row in rows.values())
+    (warning,) = captured_output.warnings
+    assert "claude" in warning

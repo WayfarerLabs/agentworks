@@ -281,9 +281,11 @@ def _resolve_pane_env(
     identity. ``AGENTWORKS_AGENT`` reaches the pane via the agent's
     per-user profile fragment (static identity), not via the pane's environment.
 
-    Returns ``{}`` when the session's row is missing fields that the env
-    resolution needs (e.g. workspace lookup fails); the caller proceeds
-    without env injection rather than raising mid-pane-split.
+    Returns ``{}`` when the session's workspace or agent row is gone; the
+    caller proceeds without env injection rather than raising
+    mid-pane-split. A feature setup record this release cannot read does
+    raise, naming its owner: a pane does not open without env the owner's
+    setup relies on.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
     from agentworks.env import ResourceContext, compose_env
@@ -321,7 +323,7 @@ def _resolve_pane_env(
             vm=vm_tmpl.env,
             workspace=ws_tmpl.env,
             admin=_resolve_admin_template(db, registry, vm.name, vm.admin_template).env,
-            emitted=emitted_env(db, vm=vm.name, workspace=workspace.name),
+            emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=None),
         )
 
     if session.agent_name is None:
@@ -369,7 +371,7 @@ def _resolve_admin_env(
         ),
         vm=resolve_vm(db, registry, vm.name, vm.template).env,
         admin=resolve_admin(db, registry, vm.name, vm.admin_template).env,
-        emitted=emitted_env(db, vm=vm.name),
+        emitted=emitted_env(db, vm=vm.name, agent=None),
     )
 
 

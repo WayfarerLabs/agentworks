@@ -9,10 +9,12 @@ import pytest
 
 from agentworks.agents.realize import realize_agent
 from agentworks.agents.templates import ResolvedAgentTemplate
-from agentworks.db import SessionMode
+from agentworks.db import AppliedStateKey, SessionMode, VersionedPayload
+from agentworks.errors import StateError
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
+from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.readiness import evaluate_setup
 from agentworks.harness_setup.state import read_native_setup
 from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
@@ -223,6 +225,63 @@ def test_a_session_launched_afterwards_receives_each_live_owners_emission(db, vm
     assert env["WHO"] == ("agent" if for_agent else "admin")
     # The session's own authored entry beats any emission.
     assert env["FROM_WORKSPACE"] == "session"
+
+
+def test_session_evidence_is_built_from_authored_env_whatever_its_ancestors_emit(db, vm, monkeypatch):
+    db.insert_agent("agent", vm.name, "agt-agent")
+    db._conn.execute(
+        "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group) VALUES ('project', ?, '/w', 'ws')",
+        (vm.name,),
+    )
+    db._conn.commit()
+    workspace = db.get_workspace("project")
+    scopes = _env._SessionEnvScopes(
+        vm=_authored(NAME="authored-on-vm"), workspace={}, admin=None, agent={}, session=_authored(OWN="session")
+    )
+    monkeypatch.setattr(_env, "_resolve_session_env_scopes", lambda *a, **k: scopes)
+    monkeypatch.setattr("agentworks.vms.sites.site_platform_name", lambda *a: "fixture")
+    common: dict[str, Any] = {
+        "db": db,
+        "vm": vm,
+        "ws": workspace,
+        "session_name": "s1",
+        "session_template": Mock(),
+        "mode": SessionMode.AGENT,
+        "agent_name": "agent",
+    }
+
+    def observed() -> tuple[Any, str]:
+        """The declaration a session's setup record would hold, and the value its launch would receive."""
+        target = _env._session_secret_target(Mock(), **common)
+        inputs = SetupInputs("session", "s1", "session", _SHELL, target)
+        launched = _env._resolve_session_env(Mock(), values={}, linux_user="agt-agent", **common)
+        return inputs.declaration("shell", _SHELL["shell"]), launched["NAME"]
+
+    before, value_before = observed()
+    _write(db, "agent", "agent", _emitting("agent", NAME="emitted", NEW="x"))
+    after, value_after = observed()
+    # The launch env moved with the emission; the evidence a session is judged stale by did not.
+    assert (value_before, value_after) == ("authored-on-vm", "emitted")
+    assert before == after
+
+
+@pytest.mark.parametrize("kind", ["agent", "workspace"])
+@pytest.mark.parametrize("payload", [VersionedPayload(99, {"records": []}), VersionedPayload(2, {"records": 7})])
+def test_preparation_refuses_a_vm_record_it_cannot_read_before_the_owner_is_created(
+    db, registry, vm, parent, kind, payload
+):
+    db.instance_state.replace_applied_slices("vm", vm.name, "fixture", {AppliedStateKey.FEATURE_SETUP: payload})
+    features = _features(double={})
+    with pytest.raises(StateError) as refused:
+        if kind == "agent":
+            prepare_agent_setup(
+                db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default", features=features)
+            )
+        else:
+            prepare_workspace_setup(
+                db, registry, vm=vm, name="project", template=ResolvedTemplate("default", features=features)
+            )
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", vm.name)
 
 
 def test_retiring_an_activation_removes_its_env_at_the_next_owning_operation(db, registry, vm, native, parent):

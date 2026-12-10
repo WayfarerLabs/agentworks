@@ -265,6 +265,8 @@ def prepare_agent_setup(
     )
     if plan is None:
         return None
+    # Refuse a VM record this release cannot read here, before the operation changes anything.
+    _vm_emitted(db, vm)
     from agentworks.agents.manager import derive_linux_user
     from agentworks.interpolation import context_values
 
@@ -303,6 +305,8 @@ def prepare_workspace_setup(
     )
     if plan is None:
         return None
+    # Refuse a VM record this release cannot read here, before the operation changes anything.
+    _vm_emitted(db, vm)
     from agentworks.interpolation import context_values
 
     plan.validate_context(

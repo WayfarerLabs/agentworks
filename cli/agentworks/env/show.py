@@ -20,9 +20,8 @@ from agentworks import output
 from agentworks.env.identity import ResourceContext, per_context_identity_env
 from agentworks.env.merge import effective_env, emitted_winners
 from agentworks.env.render import render_plaintext
-from agentworks.env.scopes import emitted_env
-from agentworks.env.scopes import emitters as emitting_records
-from agentworks.errors import ValidationError
+from agentworks.env.scopes import emitted_layers, emitters
+from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation import runtime_values
 from agentworks.secrets.outcomes import format_outcome
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
@@ -124,10 +123,20 @@ def show_env(
     # report per-key provenance from the user-defined layers; identity is
     # applied last with its own scope label.
     # What features emitted joins one step below the authored env of its own scope.
-    names = {"workspace": ctx.workspace.name if ctx.workspace else None, "agent": ctx.agent.name if ctx.agent else None}
-    emitters = emitting_records(db, vm=ctx.vm.name, **names)
+    # This display stays usable when a stored record cannot be read: it then shows authored env alone.
+    try:
+        sources = emitters(
+            db,
+            vm=ctx.vm.name,
+            workspace=ctx.workspace.name if ctx.workspace else None,
+            agent=ctx.agent.name if ctx.agent else None,
+        )
+    except StateError as error:
+        sources = {}
+        detail = " ".join(part for part in (str(error).rstrip("."), error.hint) if part)
+        output.warn(f"Env that features emitted is not shown: {detail.rstrip('.')}")
     emitted = emitted_winners(
-        emitted_env(db, vm=ctx.vm.name, **names),
+        emitted_layers(sources),
         vm=vm_env,
         workspace=workspace_env,
         user=admin_env if agent_env is None else agent_env,
@@ -183,7 +192,7 @@ def show_env(
                     rendered_value=value,
                     scope=user_scope if layer == "user" else layer,
                     is_secret=False,
-                    feature=emitters[layer][key].feature,
+                    feature=sources[layer][key].feature,
                 )
             )
             continue

@@ -60,10 +60,29 @@ def canonicalize_feature_setup(record: AppliedStateSlice) -> VersionedPayload:
 
 
 def read_feature_setup(db: Database, kind: InstanceKind, name: str) -> FeatureSetupState:
-    """Read one owner's slice; an owner with none has no feature evidence."""
+    """Read one owner's slice; an owner with none has no feature evidence.
+
+    A slice this release cannot read raises an error that names the owner.
+    """
     for record in db.instance_state.get_applied_slices(kind, name):
-        if record.key is AppliedStateKey.FEATURE_SETUP:
+        if record.key is not AppliedStateKey.FEATURE_SETUP:
+            continue
+        try:
             return decode_feature_setup(record)
+        except UnsupportedFeatureSetupVersionError as error:
+            raise UnsupportedFeatureSetupVersionError(
+                f"feature setup evidence for {kind} '{name}' requires a different Agentworks version",
+                entity_kind=kind,
+                entity_name=name,
+                hint=error.hint,
+            ) from None
+        except StateError:
+            raise StateError(
+                f"stored feature setup evidence for {kind} '{name}' is malformed",
+                entity_kind=kind,
+                entity_name=name,
+                hint="Run 'agw doctor' to inspect the record. Back up the state database before repairing it.",
+            ) from None
     return FeatureSetupState()
 
 

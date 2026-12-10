@@ -146,7 +146,7 @@ def shell_vm(
             vm=scopes.vm,
             workspace=scopes.workspace,
             admin=scopes.admin,
-            emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None),
+            emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=None),
         )
         access = execution.vm_access(vm, config, Admin())
         return access.attach(LoginShell(cwd=ws.workspace_path if ws else None, env=env))
@@ -309,7 +309,7 @@ def exec_vm(
             vm=scopes.vm,
             workspace=scopes.workspace,
             admin=scopes.admin,
-            emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None),
+            emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=None),
         )
 
         access = execution.vm_access(vm, config, Admin())

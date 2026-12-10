@@ -148,9 +148,9 @@ holds what earlier features of the same owner emitted.
 
 Emitted env is literal and public within its scope. The contract:
 
-- Never emit a secret or anything derived from one. Core refuses a value equal to a secret the
-  operation resolved, which catches only a secret handed straight back. It cannot see a token a tool
-  minted. Review enforces the rest.
+- Never emit a secret or anything derived from one. Core refuses a name or a value equal to a secret
+  the operation resolved, which catches only a secret handed straight back. It cannot see a token a
+  tool minted. Review enforces the rest.
 - Names are shell variable names outside `AGENTWORKS_*` and the launch's own `_AGW_` names, and an
   entry fits a request (`execution.envelope.checked_env`).
 - Values are used as they are: no `${agw:...}` interpolation happens on them.

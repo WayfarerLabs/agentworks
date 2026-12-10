@@ -21,6 +21,7 @@ import pytest
 from agentworks.bootstrap import build_registry
 from agentworks.config import load_config
 from agentworks.env import EnvEntry
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import StateError, ValidationError
 from agentworks.secrets import (
     SecretTarget,
@@ -381,6 +382,7 @@ def test_a_multiline_secret_and_plaintext_compose_into_the_environment_exactly(
         values=values,
         ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
         vm=vm_env,
+        emitted=EmittedEnv(),
     )
 
     assert values == {"api-key": value}
@@ -417,6 +419,7 @@ def test_resolved_values_are_plain_data(
         values=values,
         ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
         vm={"K": EnvEntry({"secret": "api-key"})},
+        emitted=EmittedEnv(),
     )
     assert env["K"] == "first"
 
@@ -557,7 +560,9 @@ def test_session_validation_execution_and_shell_share_one_legacy_warning(warning
 
     target.validate_context(runtime_values(ctx))
     assert len(warnings) == 1
-    out = compose_env(values={"credential": "{{workspace_name}}"}, ctx=ctx, vm=target.vm, session=target.session)
+    out = compose_env(
+        values={"credential": "{{workspace_name}}"}, ctx=ctx, vm=target.vm, session=target.session, emitted=EmittedEnv()
+    )
 
     assert out["LABEL"] == "work/project"
     assert out["VM_LITERAL"] == "{{session_name}}"

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 from agentworks.env.merge import EmittedEnv
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.merge import EmittedScope
@@ -27,11 +29,14 @@ def emitted_scope_env(db: Database, kind: InstanceKind, name: str, component: Fe
 
 
 def emitters(
-    db: Database, *, vm: str, workspace: str | None = None, agent: str | None = None
+    db: Database, *, vm: str, workspace: str | None = None, agent: str | None
 ) -> dict[EmittedScope, dict[str, FeatureRecord]]:
     """Per emitted layer of a shell, the record whose value wins for each env name.
 
-    The shell is on ``vm``, in ``workspace`` when given, as ``agent`` or else the admin.
+    The shell is on ``vm``, in ``workspace`` when given, as ``agent`` or
+    with ``None`` as the admin. An owner whose slice this release cannot
+    read raises a ``StateError`` naming it: a site that composes fails
+    closed instead of running without env the owner's setup relies on.
     """
     from agentworks.feature_setup.state import read_feature_setup
 
@@ -43,12 +48,16 @@ def emitters(
     }
 
 
-def emitted_env(db: Database, *, vm: str, workspace: str | None = None, agent: str | None = None) -> EmittedEnv:
-    """The emitted layers :func:`compose_env` takes for the shell :func:`emitters` describes."""
-    found = emitters(db, vm=vm, workspace=workspace, agent=agent)
+def emitted_layers(found: Mapping[EmittedScope, Mapping[str, FeatureRecord]]) -> EmittedEnv:
+    """The layers :func:`compose_env` takes, from what :func:`emitters` found."""
     return EmittedEnv(
         **{
             scope: {name: record.emitted_env[name] for name, record in winners.items()}
             for scope, winners in found.items()
         }
     )
+
+
+def emitted_env(db: Database, *, vm: str, workspace: str | None = None, agent: str | None) -> EmittedEnv:
+    """The emitted layers for the shell :func:`emitters` describes."""
+    return emitted_layers(emitters(db, vm=vm, workspace=workspace, agent=agent))
