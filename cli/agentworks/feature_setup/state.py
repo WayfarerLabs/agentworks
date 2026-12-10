@@ -49,6 +49,14 @@ def decode_feature_setup(record: AppliedStateSlice) -> FeatureSetupState:
     return state
 
 
+def canonicalize_feature_setup(record: AppliedStateSlice) -> VersionedPayload:
+    """Validate a known exported payload and preserve an uninterpreted future version."""
+    try:
+        return encode_feature_setup(decode_feature_setup(record))
+    except UnsupportedFeatureSetupVersionError:
+        return record.payload
+
+
 def read_feature_setup(db: Database, kind: InstanceKind, name: str) -> FeatureSetupState:
     """Read one owner's slice; an owner with none has no feature evidence."""
     for record in db.instance_state.get_applied_slices(kind, name):

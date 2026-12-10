@@ -336,6 +336,7 @@ def single_declaration_instance_state[T: BaseModel, R](
                 )
             )
 
+    from agentworks.feature_setup.inspection import include_feature_setup
     from agentworks.harness_setup.inspection import include_native_setup
 
     state = InstanceStateDescription(
@@ -351,7 +352,7 @@ def single_declaration_instance_state[T: BaseModel, R](
         issues=tuple(issues),
     )
 
-    return include_native_setup(state, inspection)
+    return include_native_setup(include_feature_setup(state, inspection), inspection)
 
 
 def instance_state_data(state: InstanceStateDescription) -> JsonObject:

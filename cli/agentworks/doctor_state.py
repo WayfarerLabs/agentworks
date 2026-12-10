@@ -297,6 +297,7 @@ def _report_instance_state(
         Status,
     )
     from agentworks.errors import StateError
+    from agentworks.feature_setup.state import UnsupportedFeatureSetupVersionError, decode_feature_setup
     from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, decode_native_setup
     from agentworks.instance_specs import (
         ExplicitReplacementRequired,
@@ -480,8 +481,24 @@ def _report_instance_state(
                     if incomplete
                     else None,
                 )
+            elif applied_record.record.key is AppliedStateKey.FEATURE_SETUP:
+                features = decode_feature_setup(applied_record.record)
+                unfinished = any(not record.complete for record in features.records)
+                add(
+                    Status.WARN if unfinished else Status.OK,
+                    label(metadata),
+                    "feature setup has incomplete or pending retirement evidence"
+                    if unfinished
+                    else "feature setup recorded",
+                    InstanceStateHealthFactType.COVERAGE,
+                    metadata,
+                    hint="Rerun the owner's setup (vm reinit or agent reinit) to finish or retire its features."
+                    if unfinished
+                    else None,
+                )
         except (
             UnsupportedAppliedStateVersionError,
+            UnsupportedFeatureSetupVersionError,
             UnsupportedNativeSetupVersionError,
             UnsupportedArtifactCaptureVersionError,
         ):
