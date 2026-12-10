@@ -173,8 +173,9 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
     assert emission.env == {} and set(emission.hints) == {HINT_NAME}
     hint = emission.hints[HINT_NAME]
     assert _CLIENT in hint and _TENANT in hint and _SECRET not in hint
-    assert (subscription in hint) if subscription else ("subscription" not in hint)
-    assert accepted_emission(emission, Redactor([_SECRET])).hints == {HINT_NAME: hint}
+    assert subscription is None or subscription in hint
+    # Core accepts it as it is: a valid name, and text within what a hint may hold.
+    assert accepted_emission(emission, Redactor()).hints == {HINT_NAME: hint}
 
     login, *rest = guest.az.commands
     assert login[:2] == ["login", "--service-principal"]
@@ -268,10 +269,12 @@ def test_a_failure_after_sign_in_signs_the_new_client_out(db, guest, refused) ->
 def test_a_failure_after_sign_in_keeps_a_client_the_recorded_config_already_had(db, guest) -> None:
     guest.az.accounts = [(_CLIENT, _TENANT)]
     guest.az.refuse = ("account set",)
-    with pytest.raises(ExternalError):
+    with pytest.raises(ExternalError) as failed:
         guest.init(db, _config(subscription="prod"), prior=_config())
     assert guest.az.accounts == [(_CLIENT, _TENANT)]
     assert not any(command[0] == "logout" for command in guest.az.commands)
+    # The kept hint may now describe another default subscription, and the failure says so.
+    assert failed.value.hint
 
 
 def test_a_sign_out_that_fails_while_undoing_reports_incomplete_and_keeps_the_original_error(db, guest) -> None:

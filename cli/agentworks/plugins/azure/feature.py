@@ -110,11 +110,18 @@ class AzureFeature(Feature):
             # is keyed by client, so a tenant change for the same client has nothing separate to sign out.
             if prior_client is not None and not _same(prior_client, auth.client_id):
                 _sign_out(invocation, prior_client)
-        except AgentworksError:
+        except AgentworksError as error:
             # The record keeps the earlier config, so whatever this attempt signed in must not
             # outlive it; a sign-in whose outcome is unknown is probed like any other.
             if not _same(prior_client, auth.client_id):
                 _undo_sign_in(invocation, auth.client_id)
+            elif prior_client is not None:
+                # The same client stays signed in, perhaps with another default subscription
+                # than the hint the record keeps describes.
+                error.add_hint(
+                    f"Until setup succeeds, the Azure CLI's sign-in for user '{invocation.username}' may differ "
+                    f"from what the '{HINT_NAME}' hint tells its sessions."
+                )
             raise
         return FeatureEmission(hints={HINT_NAME: _hint(config)})
 
@@ -139,7 +146,8 @@ def _hint(config: AzureUserConfig) -> str:
     return (
         f"The Azure CLI (`az`) is already signed in for this user as service principal {auth.client_id} "
         f"in tenant {auth.tenant}{subscription}. Run `az` commands directly. Do not run `az login` or sign "
-        "in again: Agentworks manages this sign-in and repeats it when the user is set up again.\n"
+        "in yourself. The operator's reinit of this user repeats the sign-in. If `az` reports that the "
+        "sign-in is missing or expired, tell the operator instead of signing in.\n"
     )
 
 
