@@ -43,6 +43,7 @@ class ResolvedVMTemplate:
     snap: list[str] = field(default_factory=list)
     system_install_commands: list[str] = field(default_factory=list)
     # Env (declared per-template; merged child-overrides-parent)
+    features: dict[str, CapabilityConfig] = field(default_factory=dict)
     harness_integrations: dict[str, CapabilityConfig] = field(default_factory=dict)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     env: dict[str, EnvEntry] = field(default_factory=dict)

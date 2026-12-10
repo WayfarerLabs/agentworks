@@ -5,7 +5,8 @@ the domain package next to the code that implements it (the declarable
 row dataclasses AND the capability kinds live together with their
 domain): ``agentworks.apt`` (the apt-source / apt-package kinds),
 ``agentworks.install_commands`` (the system/user install-command kinds),
-``agentworks.secrets.kinds``, ``agentworks.capabilities.git_credential.kinds``,
+``agentworks.secrets.kinds``, ``agentworks.capabilities.feature.kinds``,
+``agentworks.capabilities.git_credential.kinds``,
 ``agentworks.capabilities.harness_integration.kinds``,
 ``agentworks.capabilities.vm_platform.kinds``,
 ``agentworks.vms.kinds``, ``agentworks.agents.kinds``,
@@ -24,6 +25,7 @@ from __future__ import annotations
 import agentworks.agents.kinds  # noqa: F401
 import agentworks.apt  # noqa: F401
 import agentworks.artifacts.kinds  # noqa: F401
+import agentworks.capabilities.feature.kinds  # noqa: F401
 import agentworks.capabilities.git_credential.kinds  # noqa: F401
 import agentworks.capabilities.harness_integration.kinds  # noqa: F401
 import agentworks.capabilities.secret_backend.kinds  # noqa: F401

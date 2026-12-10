@@ -38,8 +38,7 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective VM admin declaration."""
-    from agentworks.capabilities.activations import activation_references
-    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+    from agentworks.capabilities.activations import host_activation_references
     from agentworks.resources.reference import ResourceReference as _ResourceReq
     from agentworks.value_provenance import longest_prefix_value
 
@@ -66,15 +65,7 @@ def effective_references(
         )
         for index, name in enumerate(effective.user_install_commands)
     )
-    refs.extend(
-        activation_references(
-            effective.active_harness_integrations,
-            field=HARNESS_INTEGRATION_ACTIVATIONS,
-            facet="user",
-            source=source,
-            provenance=provenance,
-        )
-    )
+    refs.extend(host_activation_references(effective, facet="user", source=source, provenance=provenance))
     return tuple(refs)
 
 
@@ -189,6 +180,11 @@ class AdminConfig(DeclaredResource):
     """Whether to mark checkouts as git ``safe.directory`` for this user.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
+    features: dict[NonEmptyStr, CapabilityConfig | None] = Field(default_factory=dict)
+    """Features explicitly activated for user setup, run in the order declared and
+    before harness integrations. Entries merge by feature name and facet config; an
+    empty map inherits. A null entry disables that feature."""
+
     harness_integrations: dict[NonEmptyStr, CapabilityConfig | None] = Field(default_factory=dict)
     """Integrations explicitly activated for native user setup.
     Entries merge by integration name and facet config; an empty map inherits.
@@ -200,6 +196,11 @@ class AdminConfig(DeclaredResource):
     env: EnvTable = Field(default_factory=dict)
     """Environment variables exported whenever a shell is opened as the
     admin user."""
+
+    @property
+    def active_features(self) -> dict[str, CapabilityConfig]:
+        """Extract enabled entries from an authored or resolved admin declaration."""
+        return {name: config for name, config in self.features.items() if config is not None}
 
     @property
     def active_harness_integrations(self) -> dict[str, CapabilityConfig]:
@@ -222,12 +223,10 @@ class AdminConfig(DeclaredResource):
         return list(effective_references(self, ("admin-template", self.name), {}))
 
     def validate_config(self, context: FinalizeContext) -> None:
-        from agentworks.capabilities.activations import validate_activations
-        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+        from agentworks.capabilities.activations import validate_host_activations
 
-        validate_activations(
-            self.active_harness_integrations,
-            field=HARNESS_INTEGRATION_ACTIVATIONS,
+        validate_host_activations(
+            self,
             facet="user",
             source=("admin-template", self.name),
             provenance={},

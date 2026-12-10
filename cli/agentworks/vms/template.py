@@ -39,8 +39,7 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective VM declaration."""
-    from agentworks.capabilities.activations import activation_references
-    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+    from agentworks.capabilities.activations import host_activation_references
     from agentworks.resources.reference import ResourceReference as _ResourceReq
     from agentworks.value_provenance import longest_prefix_value
 
@@ -79,15 +78,7 @@ def effective_references(
             source_kind=source[0],
         )
     )
-    refs.extend(
-        activation_references(
-            effective.harness_integrations,
-            field=HARNESS_INTEGRATION_ACTIVATIONS,
-            facet="vm",
-            source=source,
-            provenance=provenance,
-        )
-    )
+    refs.extend(host_activation_references(effective, facet="vm", source=source, provenance=provenance))
     return tuple(refs)
 
 
@@ -175,6 +166,11 @@ class VMTemplate(DeclaredResource):
     ) = None
     """Names of ``system-install-command`` resources run during VM init."""
 
+    features: dict[NonEmptyStr, CapabilityConfig | None] | None = None
+    """Features explicitly activated for vm setup, run in the order declared and
+    before harness integrations. Entries merge by feature name and facet config; an
+    empty map inherits. A null entry disables that feature."""
+
     harness_integrations: dict[NonEmptyStr, CapabilityConfig | None] | None = None
     """Integrations explicitly activated for native vm setup.
     Entries merge by integration name and facet config; an empty map inherits.
@@ -237,15 +233,13 @@ class VMTemplate(DeclaredResource):
         return refs
 
     def validate_config(self, context: FinalizeContext) -> None:
-        """Validate the effective native integration activations for this resource."""
-        from agentworks.capabilities.activations import validate_activations
-        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+        """Validate the effective feature and integration activations for this resource."""
+        from agentworks.capabilities.activations import validate_host_activations
         from agentworks.vms.templates import effective_template_with_provenance
 
         layered = effective_template_with_provenance({**context.rows_of("vm-template"), self.name: self}, self.name)
-        validate_activations(
-            layered.value.harness_integrations,
-            field=HARNESS_INTEGRATION_ACTIVATIONS,
+        validate_host_activations(
+            layered.value,
             facet="vm",
             source=("vm-template", self.name),
             provenance=layered.provenance,

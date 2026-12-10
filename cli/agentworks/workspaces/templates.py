@@ -32,6 +32,7 @@ class ResolvedTemplate:
     repo: str | None = None
     git_user_name: str | None = None
     git_user_email: str | None = None
+    features: dict[str, CapabilityConfig] = field(default_factory=dict)
     harness_integrations: dict[str, CapabilityConfig] = field(default_factory=dict)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     env: dict[str, EnvEntry] = field(default_factory=dict)
