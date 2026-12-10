@@ -383,6 +383,9 @@ agw env show --session my-session              # secrets redacted as <from secre
 agw env show --vm my-vm --resolve              # resolves through the active source chain
 ```
 
+A value a feature emitted shows the feature beside its scope, as `agent (feature/azure)`. See
+[Features](../docs/guides/features.md#emitted-environment).
+
 (The flag was formerly spelled `--reveal-secrets`; it was renamed to `--resolve` as a breaking
 change, the old spelling no longer works.)
 
