@@ -22,9 +22,9 @@ from agentworks.env.identity import ResourceContext
 from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
-from agentworks.feature_setup.emission import MAX_HINT_BYTES, accepted_emission
+from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import FeatureInputs
-from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.model import MAX_EMITTED_HINTS, MAX_HINT_BYTES, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.origin import Origin
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
@@ -405,6 +405,9 @@ def test_a_shared_name_is_warned_of_even_when_the_operation_then_aborts(
         {"emit_hints": {"note": "  \n"}},
         {"emit_hints": {"note": "a\0b"}},
         {"emit_hints": {"note": "x" * (MAX_HINT_BYTES + 1)}},
+        {"emit_hints": {"token-private": "text"}},
+        {"emit_hints": {"note": "token-private"}},
+        {"emit_hints": {f"note-{index}": "text" for index in range(MAX_EMITTED_HINTS + 1)}},
     ],
     ids=[
         "secret-value",
@@ -418,13 +421,18 @@ def test_a_shared_name_is_warned_of_even_when_the_operation_then_aborts(
         "blank-hint",
         "nul-hint",
         "oversized-hint",
+        "secret-hint-name",
+        "secret-hint-text",
+        "too-many-hints",
     ],
 )
 def test_an_emission_core_cannot_accept_fails_its_entry_and_stores_nothing(case: Case, emission: dict) -> None:
-    case.run(_activations(double={"emit_env": {"NAME": "kept"}}, second={}))
+    case.run(_activations(double={"emit_env": {"NAME": "kept"}, "emit_hints": {"kept": "text"}}, second={}))
     case.run(_activations(double={"token": "token-secret", **emission}, second={}))
     first, second = case.records()
-    assert not first.complete and first.emitted_env == {"NAME": "kept"}
+    assert not first.complete
+    # Nothing of the refused emission was stored, and what the record held is kept.
+    assert (first.emitted_env, first.emitted_hints) == ({"NAME": "kept"}, {"kept": "text"})
     assert second.complete
     assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
 

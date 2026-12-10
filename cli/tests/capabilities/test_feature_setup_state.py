@@ -7,7 +7,7 @@ from pydantic import JsonValue, ValidationError
 
 from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.errors import StateError
-from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.model import MAX_HINT_BYTES, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import (
     UnsupportedFeatureSetupVersionError,
     encode_feature_setup,
@@ -66,6 +66,16 @@ def test_a_record_written_before_emission_reads_as_one_that_emitted_nothing(db, 
     assert stored.payload.payload_version > older.payload_version
 
 
+def test_a_stored_hint_its_capture_could_not_hold_reads_as_malformed_evidence_naming_the_owner(db) -> None:
+    record: dict[str, JsonValue] = {"component": "agent", "feature": "double", "config": {}}
+    record["emitted_hints"] = {"note": "   "}
+    payload = VersionedPayload(3, {"records": [record]})
+    db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: payload})
+    with pytest.raises(StateError) as malformed:
+        read_feature_setup(db, "agent", "owner")
+    assert (malformed.value.entity_kind, malformed.value.entity_name) == ("agent", "owner") and malformed.value.hint
+
+
 def test_emitted_env_round_trips_and_a_later_record_wins_a_shared_name(db) -> None:
     records = tuple(
         FeatureRecord(component="agent", feature=feature, config={}, complete=True, emitted_env=env)
@@ -98,6 +108,8 @@ def test_a_newer_payload_is_retained_and_refused(db) -> None:
         {"pending_retirement": True, "emitted_env": {"A": "x"}},
         {"pending_retirement": True, "emitted_hints": {"note": "x"}},
         {"emitted_hints": {"Not A Name": "x"}},
+        {"emitted_hints": {"note": " \n"}},
+        {"emitted_hints": {"note": "x" * (MAX_HINT_BYTES + 1)}},
         {"emitted_env": {"NOT A NAME": "x"}},
     ],
 )

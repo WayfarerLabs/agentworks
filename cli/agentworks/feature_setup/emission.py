@@ -12,14 +12,11 @@ from agentworks.capabilities.feature import FeatureEmission
 from agentworks.env.identity import LAUNCH_IDENTITY_ENV
 from agentworks.errors import StateError, ValidationError
 from agentworks.execution.envelope import checked_env
+from agentworks.feature_setup.model import MAX_EMITTED_HINTS, MAX_HINT_BYTES
 from agentworks.sources import SourceRefError
 
 if TYPE_CHECKING:
     from agentworks.owner_setup.outcomes import Redactor
-
-
-MAX_HINT_BYTES = 16 * 1024
-"""The most text one emitted hint may hold, encoded as UTF-8."""
 
 
 @dataclass(frozen=True)
@@ -39,30 +36,46 @@ def accepted_emission(emission: object, redactor: Redactor) -> AcceptedEmission:
     be a secret the operation resolved or its log redacts. That last check
     is exact equality: it catches a secret handed straight back and cannot
     see a credential the feature's tool minted, which stays the author's
-    contract. A hint has an artifact name and bounded, non-blank text. Hint
-    text is not compared with secrets: matching inside prose would refuse
-    legitimate text, so that too is the author's contract.
+    contract. A hint has an artifact name and bounded, non-blank text, and
+    one emission holds a bounded number of them. A hint whose name or whole
+    text equals such a secret is refused the same way. Hint text is not
+    otherwise scanned: matching inside prose would refuse legitimate text,
+    so that too is the author's contract.
     """
     if not isinstance(emission, FeatureEmission):
         raise StateError(f"feature returned invalid result type '{type(emission).__name__}' from its facet operation")
-    return AcceptedEmission(_accepted_env(emission.env, redactor), _accepted_hints(emission.hints))
+    return AcceptedEmission(_accepted_env(emission.env, redactor), _accepted_hints(emission.hints, redactor))
 
 
-def _accepted_hints(hints: object) -> dict[str, str]:
+def _accepted_hints(hints: object, redactor: Redactor) -> dict[str, str]:
     if not isinstance(hints, Mapping) or not all(
         isinstance(name, str) and isinstance(text, str) for name, text in hints.items()
     ):
         raise StateError("feature emitted hints that are not a map of names to text")
+    if len(hints) > MAX_EMITTED_HINTS:
+        raise StateError(f"feature emitted more than {MAX_EMITTED_HINTS} hints")
     accepted: dict[str, str] = {}
     for name, text in hints.items():
+        if redactor.holds(name):
+            raise StateError(
+                "feature emitted a hint under a name that is a secret this operation resolved",
+                hint="Emitted hints are stored and delivered to agents. A feature never hands a secret back.",
+            )
         if not is_artifact_name(name):
             raise StateError("feature emitted a hint whose name is not a valid artifact name")
+        if redactor.holds(text):
+            raise StateError(
+                f"feature emitted hint '{name}' whose text is a secret this operation resolved",
+                hint="Emitted hints are stored and delivered to agents. A feature never hands a secret back.",
+            )
         try:
             encoded = text.encode("utf-8")
             # Stored as a declared hint's text is captured, so the two compare alike.
             accepted[name] = normalize_text(encoded)
         except (UnicodeError, SourceRefError):
-            raise StateError(f"feature emitted hint '{name}' whose text is not valid UTF-8 text") from None
+            raise StateError(
+                f"feature emitted hint '{name}' whose text cannot be encoded as UTF-8 or contains a NUL"
+            ) from None
         if not text.strip():
             raise StateError(f"feature emitted hint '{name}' with no text")
         if len(encoded) > MAX_HINT_BYTES:

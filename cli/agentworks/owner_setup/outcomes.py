@@ -207,8 +207,9 @@ class AppliedSetup:
     features: FeatureSetupState | None = None
     harness: NativeSetupState | None = None
     capture: CapturedArtifacts | None = None
-    """The artifact capture harness setup persisted and routed from: the declared capture plus the
-    hints features emitted. A fresh owner's caller persists this one with the owner row."""
+    """The artifact capture harness setup routed from: the declared capture plus the hints features
+    emitted. An existing owner's setup has already persisted it. On the buffered path nothing has,
+    and the caller persists it with the owner row."""
 
 
 def setup_completion_suffix(applied: AppliedSetup | None) -> str:

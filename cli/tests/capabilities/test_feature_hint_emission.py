@@ -14,12 +14,14 @@ from agentworks.artifacts.inspection import inspect_artifacts
 from agentworks.artifacts.model import ArtifactGroup, ArtifactOwner
 from agentworks.artifacts.routing import session_artifacts
 from agentworks.artifacts.state import capture_owner, read_captures
+from agentworks.errors import StateError
 from agentworks.feature_setup.hints import capture_with_emitted_hints
 from agentworks.feature_setup.model import FeatureRecord
 from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.state import read_native_setup
-from agentworks.owner_setup.lifecycle import apply_agent_setup, prepare_agent_setup
+from agentworks.owner_setup.lifecycle import apply_agent_setup, prepare_agent_setup, prepare_workspace_setup
 from agentworks.owner_setup.outcomes import SetupFailure
+from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.capabilities.test_feature_setup_lifecycle import _SHELL, _features, harness_calls, parent, registry
 from tests.capabilities.test_native_setup_lifecycle import native, vm
@@ -53,20 +55,64 @@ def test_an_emitted_hint_joins_the_capture_with_its_feature_as_producer(registry
     assert capture_with_emitted_hints(declared, (_record("double"),)) is declared
 
 
-def test_a_declared_hint_beats_an_emitted_one_and_a_later_feature_beats_an_earlier(registry) -> None:
+def test_a_declared_hint_beats_an_emitted_one_and_a_later_feature_beats_an_earlier(registry, captured_output) -> None:
     declared = capture_owner(registry, "agent", "worker", "agent", _DECLARED)
-    records = (_record("double", shared="from double", note="first"), _record("second", note="second"))
+    records = (
+        _record("double", shared="from double", note="first", same="text"),
+        _record("second", note="second", same="text"),
+    )
     extended = capture_with_emitted_hints(declared, records)
+    # One warning: for the hint a feature lost to another feature's different text. The operator's
+    # own override and two features that agree are not news.
+    assert len(captured_output.warnings) == 1
 
     shared = extended.inputs.hints["shared"]
     assert shared.content.text == "declared text" and shared.origin.producer == "core"
     assert [item.origin.producer for item in shared.replacements] == ["feature/double"]
+    # What was replaced is labeled by who produced it, not as something the operator declared.
+    assert "feature/double" in shared.replacements[0].origin.declaration_label
     note = extended.inputs.hints["note"]
     assert note.content.text == "second" and note.origin.producer == "feature/second"
     assert [item.origin.producer for item in note.replacements] == ["feature/double"]
     # Who produced an entry is not part of what it is: the same text from another feature is the same input.
     again = capture_with_emitted_hints(declared, (_record("second", note="second"),))
     assert again.inputs.hints["note"].identity == note.identity
+
+
+def test_a_capture_the_codec_refuses_fails_naming_the_owner(registry) -> None:
+    declared = capture_owner(registry, "vm", "box", "admin", ArtifactsConfig())
+    # A record as only a damaged store could hold it: acceptance normalizes line endings.
+    stored = FeatureRecord(component="admin", feature="double", config={}, emitted_hints={"note": "a\r\nb"})
+    with pytest.raises(StateError) as refused:
+        capture_with_emitted_hints(declared, (stored,))
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", "box")
+    # The admin component's well-formed hint joins the VM's admin capture like any other owner's.
+    joined = capture_with_emitted_hints(
+        declared, (FeatureRecord(component="admin", feature="double", config={}, emitted_hints={"note": "ok"}),)
+    )
+    assert joined.inputs.hints["note"].origin.owner == declared.inputs.owner
+
+
+def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, registry, vm, native, parent):
+    template = ResolvedTemplate("default", features=_features(double={"emit_hints": {"note": "emitted"}}))
+    failures: list[SetupFailure] = []
+    with holding_vm(db, vm.name) as held:
+        plan = prepare_workspace_setup(db, registry, vm=vm, name="project", template=template, root="/work/project")
+        realize_workspace(
+            db,
+            MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces")),
+            registry,
+            setup_failures=failures,
+            name="project",
+            vm=vm,
+            template=ResolvedTemplate("default"),
+            setup_plan=plan,
+            setup_values={"vm-secret": "vm-private"},
+            held=held,
+        )
+    assert failures == [] and db.get_workspace("project") is not None
+    capture = read_captures(db, "workspace", "project")["workspace"]
+    assert {name: item.origin.producer for name, item in capture.inputs.hints.items()} == {"note": "feature/double"}
 
 
 # -- Through an agent's owning operations -------------------------------------
