@@ -400,7 +400,9 @@ def _apply(
     if harness_inputs is not None and feature_state is not None and harness_inputs.artifact_snapshot is not None:
         # Hints come from the records as this run left them, so a feature that failed contributes
         # the hint it kept. This capture, not the prepared one, is persisted and routed from.
-        extended = capture_with_emitted_hints(harness_inputs.artifact_snapshot, feature_state.of(plan.component))
+        extended = capture_with_emitted_hints(
+            harness_inputs.artifact_snapshot, feature_state.emitted_hints(plan.component)
+        )
         harness_inputs = replace(harness_inputs, artifact_snapshot=extended)
     if harness_inputs is not None:
         # A component without feature inputs has no feature records, so nothing emitted of its own.
