@@ -196,7 +196,9 @@ def run_feature_setup(
         previous = prior.get(name)
         attempted = _applied_config(feature.config)
         # Until this attempt completes, an existing record keeps the config and the emission it
-        # holds: a failed init undoes what it added, so both still describe what is on the VM.
+        # holds. A failed init undoes what it added, so they still describe what is on the VM. An
+        # init that succeeded and then returned an emission core refuses is recorded the same way,
+        # although its own effect may be on the VM: the next successful run replaces both.
         settle(
             name,
             FeatureRecord(
@@ -234,7 +236,7 @@ def run_feature_setup(
                 update={"complete": not current.incomplete_reasons, "config": attempted, "emitted_env": emitted}
             ),
         )
-    _warn_of_shared_names(owner, tuple(mine[name] for name in bound))
+    _warn_of_changed_shared_names(owner, tuple(prior.values()), tuple(mine[name] for name in bound))
 
     retirement_environment = environment(tuple(bound)) if retiring else {}
 
@@ -302,17 +304,30 @@ def _applied_config(config: BaseModel) -> dict[str, JsonValue]:
     return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
 
 
-def _warn_of_shared_names(owner: str, records: tuple[FeatureRecord, ...]) -> None:
-    """Warn when several of an owner's features emit one env name: the later in declaration order wins."""
-    winner: dict[str, str] = {}
+def _shared_names(records: tuple[FeatureRecord, ...]) -> dict[str, tuple[str, ...]]:
+    """Each env name several of these records emit, with its emitting features in order: the last one wins."""
+    emitting: dict[str, tuple[str, ...]] = {}
     for record in records:
         for name in record.emitted_env:
-            if name in winner:
-                output.warn(
-                    f"Features {winner[name]} and {record.feature} for {owner} both emit env {name}. "
-                    f"{record.feature} is declared later, so its value is used"
-                )
-            winner[name] = record.feature
+            emitting[name] = (*emitting.get(name, ()), record.feature)
+    return {name: features for name, features in emitting.items() if len(features) > 1}
+
+
+def _warn_of_changed_shared_names(
+    owner: str, before: tuple[FeatureRecord, ...], after: tuple[FeatureRecord, ...]
+) -> None:
+    """Warn of an env name several features now emit, unless the same features already did in that order.
+
+    A standing collision is what ``agw env show`` reports; repeating it on
+    every owning operation would teach the operator to ignore the warning.
+    """
+    known = _shared_names(before)
+    for name, features in _shared_names(after).items():
+        if known.get(name) != features:
+            output.warn(
+                f"Features {', '.join(features)} for {owner} all emit env {name}. "
+                f"{features[-1]} is declared last, so its value is used"
+            )
 
 
 class _RetirementBlocked(Exception):

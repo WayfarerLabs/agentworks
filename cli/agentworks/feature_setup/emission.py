@@ -19,10 +19,11 @@ def accepted_env(emission: object, redactor: Redactor) -> dict[str, str]:
 
     Boundary: a value returned by a feature, which may be a plugin's. A
     name must be a shell name outside the names core manages, an entry must
-    fit a request, and no value may be a secret the operation resolved. That
-    last check is exact equality: it catches a secret handed straight back
-    and cannot see a credential the feature's tool minted, which stays the
-    author's contract. Hints are refused until a release delivers them.
+    fit a request, and neither a name nor a value may be a secret the
+    operation resolved or its log redacts. That last check is exact
+    equality: it catches a secret handed straight back and cannot see a
+    credential the feature's tool minted, which stays the author's
+    contract. Hints are refused until a release delivers them.
     """
     if not isinstance(emission, FeatureEmission):
         raise StateError(f"feature returned invalid result type '{type(emission).__name__}' from its facet operation")
@@ -39,6 +40,11 @@ def accepted_env(emission: object, redactor: Redactor) -> dict[str, str]:
     for name, value in env.items():
         if name.startswith("AGENTWORKS_") or name in LAUNCH_IDENTITY_ENV:
             raise StateError(f"feature emitted env '{name}', a name Agentworks manages")
+        if redactor.holds(name):
+            raise StateError(
+                "feature emitted env under a name that is a secret this operation resolved",
+                hint="Emitted env is stored and displayed. A feature never hands a secret back.",
+            )
         if redactor.holds(value):
             raise StateError(
                 f"feature emitted env '{name}' with the value of a secret this operation resolved",

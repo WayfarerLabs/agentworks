@@ -168,7 +168,7 @@ def test_config_names_its_secret_as_a_reference_and_requires_tenant_and_client_i
 def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identity(db, guest, subscription) -> None:
     extra = {} if subscription is None else {"subscription": subscription}
     emission = guest.init(db, _config(**extra))
-    assert emission.empty
+    assert emission == FeatureEmission()
 
     login, *rest = guest.az.commands
     assert login[:2] == ["login", "--service-principal"]

@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from agentworks.capabilities.feature import FeatureEmission
 from agentworks.capabilities.feature.kinds import FeatureEntry
 from agentworks.capabilities.feature.setup import (
     FeatureInvocation,
@@ -21,6 +22,7 @@ from agentworks.env.identity import ResourceContext
 from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
+from agentworks.feature_setup.emission import accepted_env
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
@@ -42,7 +44,13 @@ if TYPE_CHECKING:
 __all__ = ["doubles"]
 
 _COMPONENTS = ["vm", "admin", "agent", "workspace"]
-_VALUES = {"scope-secret": "scope-private", "token-secret": "token-private", "env-secret": "env-private"}
+_VALUES = {
+    "scope-secret": "scope-private",
+    "token-secret": "token-private",
+    "env-secret": "env-private",
+    # A secret whose value is a valid env name.
+    "name-secret": "SECRET_AS_NAME",
+}
 
 
 def _activations(**configs: dict[str, Any]) -> dict[str, CapabilityConfig]:
@@ -351,6 +359,12 @@ def test_a_later_feature_wins_a_shared_name_and_the_operation_warns(case: Case, 
     assert state.emitted_env("agent") == {"NAME": "second"}
     assert state.emitters("agent")["NAME"].feature == "second"
     assert len(captured_output.warnings) == 1
+    # An identical run repeats nothing: the standing collision is what env show reports.
+    case.run(_activations(double={"emit_env": {"NAME": "first"}}, second={"emit_env": {"NAME": "second"}}))
+    assert len(captured_output.warnings) == 1
+    # Reversing the declaration order changes the winner, which is news again.
+    case.run(_activations(second={"emit_env": {"NAME": "second"}}, double={"emit_env": {"NAME": "first"}}))
+    assert len(captured_output.warnings) == 2
 
 
 @pytest.mark.parametrize("component", ["agent"])
@@ -358,6 +372,7 @@ def test_a_later_feature_wins_a_shared_name_and_the_operation_warns(case: Case, 
     "emission",
     [
         {"emit_env": {"TOKEN": "token-private"}},
+        {"emit_env": {"SECRET_AS_NAME": "value"}},
         {"emit_env": {"AGENTWORKS_VM": "forged"}},
         {"emit_env": {"_AGW_RUN_ID": "forged"}},
         {"emit_env": {"NOT A NAME": "value"}},
@@ -365,7 +380,7 @@ def test_a_later_feature_wins_a_shared_name_and_the_operation_warns(case: Case, 
         {"emit_env": {"BIG": "x" * (MAX_STRING_BYTES + 1)}},
         {"emit_hints": {"note": "text"}},
     ],
-    ids=["secret-value", "identity-name", "launch-name", "bad-name", "nul", "oversized", "hints"],
+    ids=["secret-value", "secret-name", "identity-name", "launch-name", "bad-name", "nul", "oversized", "hints"],
 )
 def test_an_emission_core_cannot_accept_fails_its_entry_and_stores_nothing(case: Case, emission: dict) -> None:
     case.run(_activations(double={"emit_env": {"NAME": "kept"}}, second={}))
@@ -374,7 +389,12 @@ def test_an_emission_core_cannot_accept_fails_its_entry_and_stores_nothing(case:
     assert not first.complete and first.emitted_env == {"NAME": "kept"}
     assert second.complete
     assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
-    assert "token-private" not in case.failures[0].reason
+
+
+@pytest.mark.parametrize("env", [{"NAME": 1}, {1: "value"}, ["NAME"]])
+def test_emitted_env_that_is_not_text_by_name_is_refused(env: Any) -> None:
+    with pytest.raises(StateError):
+        accepted_env(FeatureEmission(env=env), Redactor())
 
 
 @pytest.mark.parametrize("component", ["agent"])

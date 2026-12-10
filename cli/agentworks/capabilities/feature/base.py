@@ -69,10 +69,6 @@ class FeatureEmission:
     env: Mapping[str, str] = field(default_factory=dict)
     hints: Mapping[str, str] = field(default_factory=dict)
 
-    @property
-    def empty(self) -> bool:
-        return not self.env and not self.hints
-
 
 class Feature(Capability):
     """Capability: one named unit of setup, implemented per facet.
