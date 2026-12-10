@@ -65,6 +65,9 @@ class Example(Feature):
   model a feature offers extends `FeatureFacetConfig`; registration refuses one that does not.
   Offering config says nothing about support: the method override does.
 - **Init operations are idempotent.** A reinit runs them again, and a failed operation is retried.
+- **An init operation that fails undoes what that attempt added.** Core keeps the config that last
+  completed in the owner's record until a new attempt completes, so the record must still describe
+  what is on the VM after a failure. What an earlier, completed config set up stays.
 
 ## What an Invocation Carries
 
@@ -80,16 +83,17 @@ class Example(Feature):
   `env` block names among them.
 - `redactor`: redacts every secret the operation resolved. Sanitize any guest text an error or a
   warning quotes with it.
-- `prior_config`: the facet config of this owner's previous attempt, validated against the facet's
-  current model, or nothing when there was none. Use it to undo what a changed config no longer
-  wants. The previous attempt may have failed, so probe for its effect first.
+- `prior_config`: the facet config the owner's record holds, validated against the facet's current
+  model, or nothing when there is no record. It is the config of the attempt that last completed.
+  Use it to undo what a changed config no longer wants. A record that has not completed yet holds an
+  attempt that failed, so probe for an effect before undoing it.
 - `report_incomplete(reason)`: records that the facet could not converge without failing it. The
   owner's record stays incomplete and the operator is told which operation repairs it.
 - The owner's identity: `username` and `home` for a `user` facet; `workspace_name`, `root` and
   `linux_group` for a `workspace` facet.
 
 A retirement carries the same execution fields and identity, plus `prior_config`: the facet config
-that was last applied, validated against the facet's current model. It has no private env and no
+that last completed, validated against the facet's current model. It has no private env and no
 secrets, so a retire operation cannot authenticate with either.
 
 ## Private Env
@@ -150,8 +154,8 @@ operation, and stays pending.
 ## Applied State
 
 Core keeps one record per owner component and feature (`agentworks.feature_setup.model`): whether
-setup completed, whether a retirement is pending, the reasons reported for the current attempt, the
-applied config without `env`, and the emission. A feature does not read or write it.
+setup completed, whether a retirement is pending, the reasons reported for the current attempt, and
+the config that last completed, without `env`. A feature does not read or write it.
 
 ## Shipping a Feature
 

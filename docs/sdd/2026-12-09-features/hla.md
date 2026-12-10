@@ -181,10 +181,12 @@ artifact fields. Feature invocations add `private_environment`, and the owner id
 ones add: nothing for vm; `username` and `home` for user; `workspace_name`, `root` and `linux_group`
 for workspace. A retire invocation carries `prior_config`, the validated config last applied, and
 has no private env or secrets: a retirement that must authenticate cannot, and the README says so.
-An init invocation carries `prior_config` too: the config of the owner's previous attempt, or
-nothing when there was none or its record no longer validates. `feature/azure` needs it to sign a
-replaced identity out. It is the last attempt's config, not the last successful one's, so a changed
-config whose first attempt fails leaves the older effect unrecorded.
+An init invocation carries `prior_config` too: the config the owner's record holds, or nothing when
+there is no record or it no longer validates. `feature/azure` needs it to sign a replaced identity
+out. The record keeps the config that last completed until a new attempt completes (a record that
+has never completed holds its first attempt's), so after config A succeeds and config B fails, the
+next init and a retirement both still receive A. The author contract makes that true to the VM: an
+init that fails undoes what that attempt added.
 
 ## Setup engine
 
@@ -192,11 +194,12 @@ config whose first attempt fails leaves the older effect unrecorded.
 
 - **State.** A new closed key, `AppliedStateKey.FEATURE_SETUP`, with records keyed by
   `(component, feature)` holding: completion; pending retirement; current incomplete reasons; the
-  applied config without `env`; and what the facet emitted. No destination identity and no
-  declaration hash: their readers in the harness engine are artifact cleanup and staleness
-  (`harness_setup/dispatch.py:268`, `readiness.py:69`), and features have neither. A separate key,
-  not a discriminator on harness records, because five of the harness record's twelve fields are
-  artifact evidence and a feature sharing a name with an integration must not collide.
+  config that last completed, without `env`. What the facet emitted joins the record with the change
+  that consumes emission. No destination identity and no declaration hash: their readers in the
+  harness engine are artifact cleanup and staleness (`harness_setup/dispatch.py:268`,
+  `readiness.py:69`), and features have neither. A separate key, not a discriminator on harness
+  records, because five of the harness record's twelve fields are artifact evidence and a feature
+  sharing a name with an integration must not collide.
 - **Inputs.** Built before the command's secret boundary, like `SetupInputs`: effective activations,
   the scope's env target and the reference footprint. With neither activations nor prior records for
   a component, nothing is prepared and no secret is resolved.
@@ -232,11 +235,11 @@ effort does not fold in. What is shared outright:
 `harness_setup/lifecycle.py` is what the owning commands call (seven `prepare_*` and four `apply_*`
 call sites, plus five `require_prepared_setup`). It moves to `owner_setup/lifecycle.py` and becomes
 the one place that composes both engines: `prepare_*` returns the owner's plan (feature inputs and
-harness inputs), `apply_*` checks the owner's lock once, runs features, folds their emission into
-the harness inputs, then runs harness integrations. `_needed` and `require_prepared_setup` read
-feature records too. Callers keep one prepare and one apply call, and the R5 order is a property of
-one function. `owner_setup/` thus holds the lowest shared pieces and the top-level composition; its
-README says which module is which.
+harness inputs), `apply_*` runs features (each engine requires the owner's lock itself), folds their
+emission into the harness inputs, then runs harness integrations. `_needed` and
+`require_prepared_setup` read feature records too. Callers keep one prepare and one apply call, and
+the R5 order is a property of one function. `owner_setup/` thus holds the lowest shared pieces and
+the top-level composition; its README says which module is which.
 
 A failed feature does not stop harness setup for the same owner: facets are independent and the
 failure is collected. On failure a feature's previously recorded emission stays in effect, since the

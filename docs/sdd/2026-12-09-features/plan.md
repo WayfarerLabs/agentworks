@@ -56,7 +56,7 @@ Done when the tree has no behavior difference, the suite and linters pass, and n
       `KIND_REGISTRY` entry, descriptor (vm, user and workspace hosts), fifth record in
       `capability_descriptors()`
 - [x] Core refuses a non-empty emission until the change that consumes it lands; the record's
-      emission fields exist, empty
+      emission fields arrive with PR 4
 - [x] The operation's redaction set holds every resolved value whenever features are prepared
 - [x] Conformance: offered models extend `FeatureFacetConfig`; an overridden `vm_init` or
       `user_init` requires its retire

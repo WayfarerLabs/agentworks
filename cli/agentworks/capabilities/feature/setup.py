@@ -25,10 +25,11 @@ class FeatureInvocation(FacetInvocation):
 
     private_environment: Mapping[str, str] = field(default_factory=dict, repr=False)
     prior_config: BaseModel | None = None
-    """The facet config of this owner's previous attempt, validated against the
-    facet's current model and without its ``env`` block; ``None`` when there was
-    no attempt or its record no longer validates. That attempt may have failed,
-    so probe for its effect before undoing it."""
+    """The facet config this owner's record holds, validated against the facet's
+    current model and without its ``env`` block: the config of the attempt that
+    last completed. ``None`` when the owner has no record or it no longer
+    validates. A record that has not completed yet holds an attempt that failed,
+    so probe for an effect before undoing it."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -57,8 +58,9 @@ class WorkspaceFeatureInvocation(FeatureInvocation):
 class FeatureRetirement(FacetInvocation):
     """A retirement: the owner dropped an activation that previously applied.
 
-    ``prior_config`` is the facet config last applied, validated against the
-    facet's current model, without its ``env`` block. A retirement receives
+    ``prior_config`` is the facet config the record holds, the one that last
+    completed, validated against the facet's current model, without its ``env``
+    block. A retirement receives
     no private env and no secrets, so it cannot authenticate with either.
     """
 

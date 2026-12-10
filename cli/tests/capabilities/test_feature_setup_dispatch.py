@@ -109,7 +109,7 @@ def test_each_facet_runs_its_own_operation_with_its_owner_identity(case: Case, c
     expected = {"vm": VMFeatureInvocation, "user": UserFeatureInvocation, "workspace": WorkspaceFeatureInvocation}
     assert type(observed.invocation) is expected[facet]
     (record,) = case.records()
-    assert record.complete and not record.pending_retirement and record.emitted_env == record.emitted_hints == {}
+    assert record.complete and not record.pending_retirement
     assert case.failures == []
 
 
@@ -189,12 +189,26 @@ def test_reinit_converges_on_the_same_record(case: Case) -> None:
 
 
 @pytest.mark.parametrize("component", ["agent"])
-def test_an_init_receives_the_previous_attempts_config(case: Case) -> None:
-    case.run(_activations(double={"label": "one", "env": {"A": "x"}}))
-    case.run(_activations(double={"label": "two"}))
-    first, second = (cast("FeatureInvocation", item.invocation) for item in DoubleFeature.observed)
-    assert first.prior_config is None
-    assert second.prior_config == DoubleConfig(label="one")
+def test_an_init_receives_the_config_that_last_completed(case: Case) -> None:
+    case.run(_activations(double={"label": "a", "env": {"A": "x"}}))
+    case.run(_activations(double={"label": "b", "fail": "refused"}))
+    assert case.records()[0].config["label"] == "a" and not case.records()[0].complete
+    case.run(_activations(double={"label": "b"}))
+    priors = [cast("FeatureInvocation", item.invocation).prior_config for item in DoubleFeature.observed]
+    assert priors == [None, DoubleConfig(label="a"), DoubleConfig(label="a")]
+    assert case.records()[0].config["label"] == "b" and case.records()[0].complete
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_retirement_after_a_failed_change_receives_the_config_that_last_completed(case: Case) -> None:
+    case.run(_activations(double={"label": "a"}))
+    case.run(_activations(double={"label": "b", "fail": "refused"}))
+    case.failures.clear()
+    case.run({})
+    retirement = cast("FeatureRetirement", DoubleFeature.observed[-1].invocation)
+    assert DoubleFeature.observed[-1].operation == "user_retire"
+    assert retirement.prior_config == DoubleConfig(label="a")
+    assert case.records() == () and case.failures == []
 
 
 @pytest.mark.parametrize("component", _COMPONENTS)
@@ -235,7 +249,7 @@ def test_reported_incomplete_setup_is_recorded_without_failing(case: Case) -> No
 def test_a_non_empty_emission_is_refused_and_nothing_is_stored(case: Case, part: str) -> None:
     case.run(_activations(double={f"emit_{part}": {"NAME": "value"}}, second={}))
     first, second = case.records()
-    assert not first.complete and first.emitted_env == first.emitted_hints == {}
+    assert not first.complete
     assert second.complete
     assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
 

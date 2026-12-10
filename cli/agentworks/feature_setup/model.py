@@ -23,12 +23,11 @@ class FeatureRecord(AgwModel):
     pending_retirement: bool = False
     # Current-attempt diagnostics only, never an event history.
     incomplete_reasons: Annotated[tuple[Annotated[str, Field(pattern=r"\S")], ...], Field(strict=False)] = ()
-    # The facet config last applied, without its private ``env`` block. A
-    # retirement receives it; secret fields hold secret names, never values.
+    # The facet config of the attempt that last completed, without its private
+    # ``env`` block; a record that has not completed yet holds its first
+    # attempt's. The next init and a retirement receive it. Secret fields hold
+    # secret names, never values.
     config: dict[str, JsonValue]
-    # What the facet handed back to its scope. Always empty in this release.
-    emitted_env: dict[str, str] = Field(default_factory=dict)
-    emitted_hints: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _consistent(self) -> FeatureRecord:

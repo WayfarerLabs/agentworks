@@ -78,6 +78,10 @@ class Feature(Capability):
     Overriding a facet's ``*_init`` method is the one signal that the
     feature implements that facet. The base methods refuse, so activating a
     facet a feature does not implement fails before any mutation.
+
+    An init operation is idempotent, and one that fails undoes what that
+    attempt added: core keeps the config that last completed in the owner's
+    record until a new attempt completes.
     """
 
     @classmethod

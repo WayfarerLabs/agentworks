@@ -176,15 +176,15 @@ def run_feature_setup(
 
     for name, feature in bound.items():
         previous = prior.get(name)
-        # A failed attempt keeps what the feature last emitted: its effect is usually still there.
+        attempted = _applied_config(feature.config)
+        # Until this attempt completes, an existing record keeps the config it holds: a failed
+        # init undoes what it added, so that config still describes what is on the VM.
         settle(
             name,
             FeatureRecord(
                 component=inputs.component,
                 feature=name,
-                config=_applied_config(feature.config),
-                emitted_env={} if previous is None else previous.emitted_env,
-                emitted_hints={} if previous is None else previous.emitted_hints,
+                config=attempted if previous is None else previous.config,
             ),
         )
         call = replace(
@@ -196,12 +196,11 @@ def run_feature_setup(
         )
         try:
             if isinstance(call, VMFeatureInvocation):
-                emission = feature.vm_init(call)
+                _require_consumable(feature.vm_init(call))
             elif isinstance(call, UserFeatureInvocation):
-                emission = feature.user_init(call)
+                _require_consumable(feature.user_init(call))
             else:
-                emission = feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
-            _require_consumable(emission)
+                _require_consumable(feature.workspace_init(cast("WorkspaceFeatureInvocation", call)))
         except SetupInfrastructureFailure as error:
             raise error.original from None
         except RECOVERABLE_SETUP_ERRORS as error:
@@ -210,29 +209,14 @@ def run_feature_setup(
         current = mine[name]
         settle(
             name,
-            current.model_copy(
-                update={
-                    "complete": not current.incomplete_reasons,
-                    "emitted_env": dict(emission.env),
-                    "emitted_hints": dict(emission.hints),
-                }
-            ),
+            current.model_copy(update={"complete": not current.incomplete_reasons, "config": attempted}),
         )
 
     for name in retiring:
         previous = prior[name]
-        # Emission ends before the retire operation runs, so a retirement that stays pending never keeps emitting.
         settle(
             name,
-            previous.model_copy(
-                update={
-                    "complete": False,
-                    "pending_retirement": True,
-                    "incomplete_reasons": (),
-                    "emitted_env": {},
-                    "emitted_hints": {},
-                }
-            ),
+            previous.model_copy(update={"complete": False, "pending_retirement": True, "incomplete_reasons": ()}),
         )
         try:
             retirement = _bind_retirement(registry, inputs, name, previous)

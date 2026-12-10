@@ -105,9 +105,10 @@ feature's setup is an imperative effect, whose undo is a different action and ge
 - **The boundary is narrower than it may sound.** Keeping a secret out of scope env, state and logs
   does not keep it off the VM when the tool stores it, as the Azure CLI does with a service
   principal's secret.
-- **The recorded config is the last attempt's.** An init operation that replaces an earlier identity
-  learns the previous attempt's config, not the last one that succeeded, so a change whose first
-  attempt fails can leave the older effect in place until the owner is removed.
+- **A failed init must clean up after itself.** The record keeps the config that last completed
+  until a new attempt completes, so that a later init or retirement can undo it. That is only true
+  to the VM if an init that fails removes what that attempt added, which is a rule authors follow
+  and core cannot check.
 
 ## Alternatives considered
 
