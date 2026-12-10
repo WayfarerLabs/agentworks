@@ -166,8 +166,13 @@ emitted one. The contract:
 
 - A hint's name is an artifact name, and its text is non-blank UTF-8 of at most 16 KiB. Line endings
   are normalized as a declared hint's are.
-- Hint text carries identifiers and instructions, never a credential. Core does not scan it:
-  matching secrets inside prose would refuse legitimate text. Review enforces this.
+- Hint text carries identifiers and instructions, never a credential. Core refuses a hint whose name
+  or whose whole text equals a secret the operation resolved. It does not otherwise scan the text:
+  matching secrets inside prose would refuse legitimate text. Review enforces the rest.
+- One emission holds at most 64 hints.
+- Hint text is stable across runs: derive it from config, not from a timestamp, a counter or other
+  per-run output. A hint whose text changes is a changed artifact, so everything that delivered the
+  old text reads as stale until it is set up again.
 - Emit the hint only from an init that succeeded. A failed init keeps the previous hint, which may
   then describe a state the failure changed, so say what is true in the failure message.
 

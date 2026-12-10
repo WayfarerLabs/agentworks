@@ -156,9 +156,11 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
    the tenant of the same client leaves the old tenant's entry in place.
 
 6. Emits a hint named `azure-cli` for the user's agent. It names the service principal, the tenant
-   and the configured default subscription, and tells the agent to run `az` directly and not to sign
-   in again. It reaches that user's sessions through whichever harness integration they use, and it
-   holds identifiers only. A hint you declare on the same template under that name replaces it.
+   and the configured default subscription. It tells the agent to run `az` directly, not to sign in
+   itself, and to tell the operator if `az` reports the sign-in missing or expired, since a reinit
+   of the user is what repeats it. It reaches that user's sessions through whichever harness
+   integration they use, and it holds identifiers only. A hint you declare on the same template
+   under that name replaces it.
 
 If any step from the sign-in on fails, the feature signs the new client out again before it reports
 the failure, unless the earlier config named the same client. If that sign-out fails too, setup says

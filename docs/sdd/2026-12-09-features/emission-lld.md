@@ -20,10 +20,11 @@ Core validates an emission at the boundary where it arrives from feature code, b
   is stored can always be delivered.
 - No env value equals a secret the operation resolved. This is an exact comparison through a new,
   explicit `Redactor` method, and it catches one mistake: handing a resolved secret straight back.
-  It cannot see a token the tool minted, and hint text is not scanned, because substring matching
-  against prose refuses legitimate text (a tenant ID an operator happens to keep as a secret). That
-  emitted values and hints carry no credential is the author's contract, stated in the feature
-  README and review-enforced.
+  It cannot see a token the tool minted. A hint is held to the same equality: one whose name or
+  whose whole text equals such a secret is refused. Hint text is otherwise not scanned, because
+  substring matching against prose refuses legitimate text (a tenant ID an operator happens to keep
+  as a secret). That emitted values and hints carry no credential is the author's contract, stated
+  in the feature README and review-enforced.
 - Hint names are valid artifact entry names; hint text is non-blank UTF-8 without NUL, bounded (16
   KiB), and stored with its line endings normalized as a declared hint's text is captured.
 
@@ -217,9 +218,19 @@ ones this run's feature engine returned.
 - **Name collisions.** A declared hint of the same name wins. Declared replacements are computed
   inside capture (`artifacts/capture.py:120-128`), before emission exists, so the append step has
   its own code: it drops the emitted entry and attaches a replacement record to the declared one.
-  Between two features of one owner emitting the same name, the later in declaration order wins and
-  keeps a replacement record of the earlier; unlike env, the operation does not warn, because the
-  replacement is recorded and `agw artifact show` reports it.
+  That replacement is silent: it is the operator deliberately overriding the feature. Between two
+  features of one owner emitting the same name, the later in declaration order wins and keeps a
+  replacement record of the earlier, and the operation warns when their texts differ, because that
+  is an accidental collision that drops one feature's hint. A replaced emission is labeled by its
+  producer wherever a replacement is printed (`ArtifactOrigin.declaration_label`).
+- **Stable text.** A hint's text is part of its identity, so a hint whose text changes between runs
+  makes descendants that delivered the old text read stale, as a changed declared hint does. The
+  author contract therefore requires text derived from config, not from per-run output.
+- **Bounds.** One emission holds at most 64 hints (`MAX_EMITTED_HINTS`), refused at acceptance so
+  that too many fails only that feature's entry. The join still checks the whole capture against the
+  codec and fails the operation, naming the owner, if it cannot be persisted. A stored record's
+  hints are held to the same count, non-blank text and 16 KiB on decode, so a damaged record reads
+  as malformed evidence pointing at `agw doctor`.
 - **Retirement.** A hint that stops being emitted is absent from the next capture and is retired by
   the receiving integrations as a removed declaration is.
 - **Inspection.** `agw artifact show` labels an entry by producer. Without that, an emitted entry
