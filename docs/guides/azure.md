@@ -171,7 +171,7 @@ a transient Microsoft Entra failure marks a working sign-in failed for that rein
 `subscription` configured a new sign-in resets a default subscription someone changed by hand.
 
 A reinit that fails keeps the hint from the last successful run, which can then describe a sign-in
-the failure changed; the failure message says what is active.
+the failure changed. Setup reports that, and the record keeps the note until a reinit succeeds.
 
 Removing the activation signs the recorded service principal out at the user's next reinit and
 removes the hint. If `az` is missing then, the removal stays pending and the secret `az` stored

@@ -269,12 +269,12 @@ def test_a_failure_after_sign_in_signs_the_new_client_out(db, guest, refused) ->
 def test_a_failure_after_sign_in_keeps_a_client_the_recorded_config_already_had(db, guest) -> None:
     guest.az.accounts = [(_CLIENT, _TENANT)]
     guest.az.refuse = ("account set",)
-    with pytest.raises(ExternalError) as failed:
+    with pytest.raises(ExternalError):
         guest.init(db, _config(subscription="prod"), prior=_config())
     assert guest.az.accounts == [(_CLIENT, _TENANT)]
     assert not any(command[0] == "logout" for command in guest.az.commands)
-    # The kept hint may now describe another default subscription, and the failure says so.
-    assert failed.value.hint
+    # The kept hint may now describe another default subscription, which the record must say.
+    assert len(guest.incomplete) == 1
 
 
 def test_a_sign_out_that_fails_while_undoing_reports_incomplete_and_keeps_the_original_error(db, guest) -> None:

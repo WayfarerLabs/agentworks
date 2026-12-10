@@ -110,7 +110,7 @@ class AzureFeature(Feature):
             # is keyed by client, so a tenant change for the same client has nothing separate to sign out.
             if prior_client is not None and not _same(prior_client, auth.client_id):
                 _sign_out(invocation, prior_client)
-        except AgentworksError as error:
+        except AgentworksError:
             # The record keeps the earlier config, so whatever this attempt signed in must not
             # outlive it; a sign-in whose outcome is unknown is probed like any other.
             if not _same(prior_client, auth.client_id):
@@ -118,9 +118,9 @@ class AzureFeature(Feature):
             elif prior_client is not None:
                 # The same client stays signed in, perhaps with another default subscription
                 # than the hint the record keeps describes.
-                error.add_hint(
+                invocation.report_incomplete(
                     f"Until setup succeeds, the Azure CLI's sign-in for user '{invocation.username}' may differ "
-                    f"from what the '{HINT_NAME}' hint tells its sessions."
+                    f"from what the '{HINT_NAME}' hint tells its sessions"
                 )
             raise
         return FeatureEmission(hints={HINT_NAME: _hint(config)})
