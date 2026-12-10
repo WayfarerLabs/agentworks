@@ -137,8 +137,28 @@ cannot redact a token a tool mints during the facet. Do not run a command that p
 ## Emission
 
 An init operation returns a `FeatureEmission`: env entries and hints it hands back to its own scope.
-Core does not consume either part yet, so it fails a facet that returns a non-empty emission. Return
-`FeatureEmission()`.
+Return `FeatureEmission()` to emit nothing.
+
+Core stores `env` in the owner's feature record and composes it one step below the authored env of
+the same scope, wherever that scope's env is rendered: the features declared after this one and the
+owner's harness integrations in the same operation, descendants' setup, sessions, exec and shells. A
+successful init replaces the record's emission, a failed one keeps the previous emission, and
+retirement clears it before the retire operation runs. `invocation.environment` therefore already
+holds what earlier features of the same owner emitted.
+
+Emitted env is literal and public within its scope. The contract:
+
+- Never emit a secret or anything derived from one. Core refuses a value equal to a secret the
+  operation resolved, which catches only a secret handed straight back. It cannot see a token a tool
+  minted. Review enforces the rest.
+- Names are shell variable names outside `AGENTWORKS_*` and the launch's own `_AGW_` names, and an
+  entry fits a request (`execution.envelope.checked_env`).
+- Values are used as they are: no `${agw:...}` interpolation happens on them.
+
+A violation fails the entry as any recoverable facet failure does, and nothing of that emission is
+stored.
+
+Core does not deliver hints yet, so it fails a facet that returns any.
 
 ## Failure
 

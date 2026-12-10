@@ -345,6 +345,8 @@ def _resolve_session_env(
     pre-resolved ``values`` and overlays per-context identity vars).
     """
     from agentworks.env import ResourceContext, compose_env
+    from agentworks.env.identity import LAUNCH_IDENTITY_ENV
+    from agentworks.env.scopes import emitted_env
 
     scopes = _resolve_session_env_scopes(
         registry,
@@ -379,10 +381,9 @@ def _resolve_session_env(
         admin=scopes.admin,
         agent=scopes.agent,
         session=scopes.session,
+        emitted=emitted_env(db, vm=vm.name, workspace=ws.name, agent=None if scopes.agent is None else agent_name),
     )
-    reserved = {"_AGW_SESSION_UUID", "_AGW_RUN_ID", "AGENTWORKS_SESSION_UUID", "AGENTWORKS_RUN_ID"}.intersection(
-        resolved
-    )
+    reserved = (LAUNCH_IDENTITY_ENV | {"AGENTWORKS_SESSION_UUID", "AGENTWORKS_RUN_ID"}).intersection(resolved)
     if reserved:
         raise ValidationError(
             "session environment conflicts with managed launch identity",

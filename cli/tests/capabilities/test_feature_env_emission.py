@@ -9,6 +9,7 @@ import pytest
 
 from agentworks.agents.realize import realize_agent
 from agentworks.agents.templates import ResolvedAgentTemplate
+from agentworks.db import SessionMode
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
@@ -16,6 +17,7 @@ from agentworks.harness_setup.readiness import evaluate_setup
 from agentworks.harness_setup.state import read_native_setup
 from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
 from agentworks.owner_setup.outcomes import SetupFailure
+from agentworks.sessions.manager import _env
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.realize import realize_workspace
@@ -180,6 +182,47 @@ def test_vm_initialization_hands_the_vm_facets_emission_to_the_admin_in_the_same
     assert (admin_harness["FROM_VM"], admin_harness["FROM_ADMIN"]) == ("vm", "admin")
     state = read_feature_setup(db, "vm", vm.name)
     assert (state.emitted_env("vm"), state.emitted_env("admin")) == ({"FROM_VM": "vm"}, {"FROM_ADMIN": "admin"})
+
+
+@pytest.mark.parametrize("mode", [SessionMode.AGENT, SessionMode.ADMIN])
+def test_a_session_launched_afterwards_receives_each_live_owners_emission(db, vm, monkeypatch, mode):
+    db.insert_agent("agent", vm.name, "agt-agent")
+    db._conn.execute(
+        "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group) VALUES ('project', ?, '/w', 'ws')",
+        (vm.name,),
+    )
+    db._conn.commit()
+    workspace = db.get_workspace("project")
+    _write(db, "vm", vm.name, _emitting("vm", FROM_VM="vm"), _emitting("admin", WHO="admin"))
+    _write(db, "workspace", "project", _emitting("workspace", FROM_WORKSPACE="workspace"))
+    _write(db, "agent", "agent", _emitting("agent", WHO="agent"))
+    for_agent = mode == SessionMode.AGENT
+    scopes = _env._SessionEnvScopes(
+        vm={},
+        workspace={},
+        admin=None if for_agent else {},
+        agent={} if for_agent else None,
+        session=_authored(FROM_WORKSPACE="session"),
+    )
+    monkeypatch.setattr(_env, "_resolve_session_env_scopes", lambda *a, **k: scopes)
+    monkeypatch.setattr("agentworks.vms.sites.site_platform_name", lambda *a: "fixture")
+
+    env = _env._resolve_session_env(
+        Mock(),
+        values={},
+        db=db,
+        vm=vm,
+        ws=workspace,
+        session_name="s1",
+        session_template=Mock(),
+        mode=mode,
+        agent_name="agent" if for_agent else None,
+        linux_user="agt-agent" if for_agent else vm.admin_username,
+    )
+    assert env["FROM_VM"] == "vm"
+    assert env["WHO"] == ("agent" if for_agent else "admin")
+    # The session's own authored entry beats any emission.
+    assert env["FROM_WORKSPACE"] == "session"
 
 
 def test_retiring_an_activation_removes_its_env_at_the_next_owning_operation(db, registry, vm, native, parent):

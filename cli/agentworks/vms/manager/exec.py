@@ -68,6 +68,7 @@ def shell_vm(
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
     from agentworks.env import ResourceContext, compose_env
+    from agentworks.env.scopes import emitted_env
     from agentworks.execution.access import Admin
     from agentworks.execution.requests import LoginShell
 
@@ -145,6 +146,7 @@ def shell_vm(
             vm=scopes.vm,
             workspace=scopes.workspace,
             admin=scopes.admin,
+            emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None),
         )
         access = execution.vm_access(vm, config, Admin())
         return access.attach(LoginShell(cwd=ws.workspace_path if ws else None, env=env))
@@ -242,6 +244,7 @@ def exec_vm(
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
     from agentworks.env import ResourceContext, compose_env
+    from agentworks.env.scopes import emitted_env
     from agentworks.exec_validation import normalize_exec_command
     from agentworks.execution.access import Admin, stream_to_operator
     from agentworks.execution.requests import Script, Shell, shell_command_line
@@ -306,6 +309,7 @@ def exec_vm(
             vm=scopes.vm,
             workspace=scopes.workspace,
             admin=scopes.admin,
+            emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None),
         )
 
         access = execution.vm_access(vm, config, Admin())

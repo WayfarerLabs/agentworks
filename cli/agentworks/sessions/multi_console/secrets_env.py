@@ -287,6 +287,7 @@ def _resolve_pane_env(
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
     from agentworks.env import ResourceContext, compose_env
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
     from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
 
@@ -320,6 +321,7 @@ def _resolve_pane_env(
             vm=vm_tmpl.env,
             workspace=ws_tmpl.env,
             admin=_resolve_admin_template(db, registry, vm.name, vm.admin_template).env,
+            emitted=emitted_env(db, vm=vm.name, workspace=workspace.name),
         )
 
     if session.agent_name is None:
@@ -339,6 +341,7 @@ def _resolve_pane_env(
         vm=vm_tmpl.env,
         workspace=ws_tmpl.env,
         agent=agent_tmpl.env,
+        emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=agent.name),
     )
 
 
@@ -351,6 +354,7 @@ def _resolve_admin_env(
 ) -> dict[str, str]:
     """Compose the VM/admin environment for a standalone admin shell."""
     from agentworks.env import ResourceContext, compose_env
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
     from agentworks.vms.sites import site_platform_name
     from agentworks.vms.templates import resolve_live_template as resolve_vm
@@ -365,6 +369,7 @@ def _resolve_admin_env(
         ),
         vm=resolve_vm(db, registry, vm.name, vm.template).env,
         admin=resolve_admin(db, registry, vm.name, vm.admin_template).env,
+        emitted=emitted_env(db, vm=vm.name),
     )
 
 

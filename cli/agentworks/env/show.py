@@ -18,8 +18,10 @@ from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 from agentworks.env.identity import ResourceContext, per_context_identity_env
-from agentworks.env.merge import effective_env
+from agentworks.env.merge import effective_env, emitted_winners
 from agentworks.env.render import render_plaintext
+from agentworks.env.scopes import emitted_env
+from agentworks.env.scopes import emitters as emitting_records
 from agentworks.errors import ValidationError
 from agentworks.interpolation import runtime_values
 from agentworks.secrets.outcomes import format_outcome
@@ -61,6 +63,8 @@ class ResolvedEnvRow:
     rendered_value: str
     scope: Scope
     is_secret: bool
+    feature: str | None = None
+    """The feature that emitted this value, for a row no authored entry supplies."""
 
 
 @dataclass(frozen=True)
@@ -119,13 +123,23 @@ def show_env(
     # Compute the merged user env (without identity overlay yet) so we can
     # report per-key provenance from the user-defined layers; identity is
     # applied last with its own scope label.
+    # What features emitted joins one step below the authored env of its own scope.
+    names = {"workspace": ctx.workspace.name if ctx.workspace else None, "agent": ctx.agent.name if ctx.agent else None}
+    emitters = emitting_records(db, vm=ctx.vm.name, **names)
+    emitted = emitted_winners(
+        emitted_env(db, vm=ctx.vm.name, **names),
+        vm=vm_env,
+        workspace=workspace_env,
+        user=admin_env if agent_env is None else agent_env,
+        session=session_env,
+    )
     user_env_merged = effective_env(
         vm=vm_env,
         workspace=workspace_env,
         admin=admin_env,
         agent=agent_env,
         session=session_env,
-        identity_keys=identity_env.keys(),
+        identity_keys=identity_env.keys() | emitted.keys(),
     )
     plaintext = render_plaintext(user_env_merged, runtime_values(resource_ctx), legacy_keys=session_env or {})
     user_provenance = _per_key_provenance(
@@ -148,7 +162,8 @@ def show_env(
     )
 
     rows: list[ResolvedEnvRow] = []
-    for key in sorted(user_env_merged.keys() | identity_env.keys()):
+    user_scope: Scope = "admin" if agent_env is None else "agent"
+    for key in sorted(user_env_merged.keys() | identity_env.keys() | emitted.keys()):
         if key in identity_env:
             # Identity wins on collision; rendered as the identity row.
             rows.append(
@@ -157,6 +172,18 @@ def show_env(
                     rendered_value=identity_env[key],
                     scope="identity",
                     is_secret=False,
+                )
+            )
+            continue
+        if key in emitted:
+            layer, value = emitted[key]
+            rows.append(
+                ResolvedEnvRow(
+                    key=key,
+                    rendered_value=value,
+                    scope=user_scope if layer == "user" else layer,
+                    is_secret=False,
+                    feature=emitters[layer][key].feature,
                 )
             )
             continue
@@ -529,9 +556,14 @@ def _print_table(
     sorted_rows = sorted(rows, key=lambda r: (scope_idx[r.scope], r.key))
 
     key_w = max((len(r.key) for r in sorted_rows), default=3)
-    scope_w = max((len(r.scope) for r in sorted_rows), default=5)
+    scope_w = max((len(_scope_cell(r)) for r in sorted_rows), default=5)
     header = f"{'KEY':<{key_w}}  {'SCOPE':<{scope_w}}  VALUE"
     output.info(header)
     output.info(f"{'-' * key_w}  {'-' * scope_w}  {'-' * 5}")
     for r in sorted_rows:
-        output.info(f"{r.key:<{key_w}}  {r.scope:<{scope_w}}  {_table_value(r.rendered_value)}")
+        output.info(f"{r.key:<{key_w}}  {_scope_cell(r):<{scope_w}}  {_table_value(r.rendered_value)}")
+
+
+def _scope_cell(row: ResolvedEnvRow) -> str:
+    """A row's scope, with the feature that emitted its value when no authored entry supplied it."""
+    return row.scope if row.feature is None else f"{row.scope} (feature/{row.feature})"
