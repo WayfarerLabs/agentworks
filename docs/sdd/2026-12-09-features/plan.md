@@ -31,7 +31,8 @@ and a generic correctness pass for code) before its first handoff.
 - [x] Independent design review and complexity pass run on the artifacts; material findings resolved
 - [x] Draft PR opened (#1031)
 
-Done when the draft PR is open and the review findings each have a recorded disposition.
+Done when the draft PR is open and each material review finding has a disposition recorded in the
+PR's description or comments.
 
 ## PR 2: Refactor
 
@@ -50,9 +51,12 @@ Done when the tree has no behavior difference, the suite and linters pass, and n
 
 ## PR 3: Feature kind with `feature/azure`
 
-- [ ] `capabilities/feature/`: `Feature`, `FeatureFacetConfig`, `FeatureEmission` (returned, not yet
-      consumed), invocations, `KIND_REGISTRY` entry, descriptor (vm, user and workspace hosts),
-      fifth record in `capability_descriptors()`
+- [ ] `capabilities/feature/`: `Feature`, `FeatureFacetConfig`, `FeatureEmission`, invocations,
+      `KIND_REGISTRY` entry, descriptor (vm, user and workspace hosts), fifth record in
+      `capability_descriptors()`
+- [ ] Core refuses a non-empty emission until the change that consumes it lands; the record's
+      emission fields exist, empty
+- [ ] The operation's redaction set holds every resolved value whenever features are prepared
 - [ ] Conformance: offered models extend `FeatureFacetConfig`; an overridden `vm_init` or
       `user_init` requires its retire
 - [ ] `features` map on vm, admin, agent and workspace templates and their resolved forms: merge,
@@ -79,8 +83,10 @@ order, env and isolation; and `agw resource explain feature/azure` renders.
 ## PR 4: Env emission
 
 - [ ] Validate and store emitted env in the feature record
-- [ ] `env/scopes.py` `live_scope_env`; the execution and display sites the LLD lists call it
-- [ ] Emission threaded through one owning operation: later features, then harness integrations
+- [ ] `compose_env` takes emitted layers; `env/scopes.py` reads an owner's; the compose sites the
+      LLD lists pass them; every `SecretTarget` stays authored-only
+- [ ] Emission threaded through one owning operation: later features, the admin item, then harness
+      integrations
 - [ ] `agw env show` names the emitting feature
 - [ ] Tests per the LLD, including that emitting leaves harness evidence current
 - [ ] Guide updated
@@ -90,8 +96,10 @@ integration, a later session, exec and `agw env show`, and no owner reads as sta
 
 ## PR 5: Hint emission
 
-- [ ] Emitted hints stored, joined to the owner's capture with the feature as producer
-- [ ] `_needed` covers feature-only owners; inspection labels entries by producer
+- [ ] Emitted hints stored, joined to the owner's capture with the feature as producer; `apply_*`
+      returns the capture it used and the buffered create paths persist it
+- [ ] `_needed` covers feature-only owners; declared-over-emitted replacement; inspection labels
+      entries by producer
 - [ ] `feature/azure` emits its hint
 - [ ] Tests per the LLD; guide updated
 
@@ -102,6 +110,8 @@ agent uses, and disappears when the activation is retired.
 
 - [ ] `features` on session templates: field, merge in the session walk, references, validation; the
       session host joins the descriptor with `session_init`
+- [ ] Session nodes hold bound feature instances; their secret references join session resolution;
+      plugin gate and unimplemented-facet refusal at node build
 - [ ] Session invocation and its run on create, start and restart, with emission applied
 - [ ] Failure refuses the launch and leaves a running session intact
 - [ ] Tests per the LLD; guide updated

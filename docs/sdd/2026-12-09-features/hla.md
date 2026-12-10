@@ -153,17 +153,17 @@ A facet returns a `FeatureEmission`: env entries and hints for its own scope (R8
 precedence rules are in [`emission-lld.md`](emission-lld.md); the load-bearing decisions:
 
 - **Emitted values are literal, non-secret, and stored** in the feature's applied record, because a
-  session launched next week must still receive them. A value equal to any secret the operation
-  resolved is refused.
-- **Env joins the scope at composition, not at declaration.** One function returns a live owner's
-  scope env as authored entries over emitted ones; the sites that compose env for execution and
-  display call it. Declaration hashes, which decide whether harness setup evidence is stale, keep
-  reading authored env only, so emitting never makes an owner look stale.
+  session launched next week must still receive them. An env value equal to a secret the operation
+  resolved is refused; beyond that, carrying no credential is the author's contract.
+- **Env joins the scope where values are composed, never in a `SecretTarget`.** Targets stay
+  authored-only, because they feed declaration hashes, secret collection and placeholder validation,
+  each of which must describe what the operator wrote. Emitting therefore never makes an owner look
+  stale and never changes which secrets an operation resolves.
 - **Hints join the owner's captured artifact inputs** before harness setup routes them, with the
   feature recorded as the producer the artifact model already has a field for
   (`artifacts/model.py:109`). Harness integrations treat them as they treat declared hints.
 - **Authored wins.** An operator-authored env entry or artifact of the same name at the same scope
-  replaces an emitted one, and the replacement is reported.
+  replaces an emitted one. `agw env show` and artifact inspection show which won.
 
 ## Invocations
 

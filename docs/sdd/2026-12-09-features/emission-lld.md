@@ -14,23 +14,73 @@ class FeatureEmission:
 
 Core validates an emission at the boundary where it arrives from feature code, before storing it:
 
-- Env names are valid env var names and not `AGENTWORKS_*`. Values contain no NUL.
+- Env names pass the rule authored env names pass (`env/entry.py:25-31`), are not `AGENTWORKS_*` and
+  are not the reserved `_AGW_` names a launch refuses (`sessions/manager/_env.py:383-392`). Name and
+  value pass the request envelope's own check (`execution/envelope.py:181-191`), so an emission that
+  is stored can always be delivered.
+- No env value equals a secret the operation resolved. This is an exact comparison through a new,
+  explicit `Redactor` method, and it catches one mistake: handing a resolved secret straight back.
+  It cannot see a token the tool minted, and hint text is not scanned, because substring matching
+  against prose refuses legitimate text (a tenant ID an operator happens to keep as a secret). That
+  emitted values and hints carry no credential is the author's contract, stated in the feature
+  README and review-enforced.
 - Hint names are valid artifact entry names; hint text is bounded (16 KiB).
-- No env value or hint text contains a value the operation resolved as a secret. The check uses the
-  operation's redactor, so it covers every resolved secret, not only the feature's own.
 
 A violation fails that feature's entry like any other recoverable facet failure and stores nothing.
 
-## Storage
+For the equality check to mean anything, the operation's redaction set must hold every resolved
+value whenever features are prepared. Today it is built only when harness inputs exist
+(`agents/realize.py:126-128`, `workspaces/realize.py:137`, `vms/manager/reinit.py:378`); the feature
+kind's change makes it unconditional.
 
-The feature's applied record (`feature_setup/model.py`) gains `emitted_env` and `emitted_hints`.
-They are replaced when the facet completes, kept when it fails, and removed with the record at
-retirement. Records on a fresh agent or workspace are buffered with the owner row, as harness
-records are.
+## Storage and lifetime
 
-Session facets store nothing: their emission is used for that launch only.
+The feature's applied record carries `emitted_env` and `emitted_hints`. The fields exist, empty,
+from the change that adds the record, so the stored shape does not change when emission arrives;
+until core consumes a part of an emission, it refuses a non-empty one loudly instead of dropping it.
+
+- **Success** replaces the record's emission with what the facet returned, including when the facet
+  reported an entry incomplete and still returned.
+- **Failure** keeps the record's previous emission (an assumption awaiting the operator). The record
+  shows incomplete. The residual risk is a facet that failed after changing state: its old emission
+  may describe something no longer true until the owner is repaired.
+- **Retirement** clears the record's emission before the retire operation runs, so a retirement that
+  stays pending never keeps emitting.
+- **Workspaces** have no reinit, so a workspace facet's emission is fixed at creation for the life
+  of the workspace.
+- **Session facets** have no record. Their env is used for that launch only; their hints are stored
+  where the session's other artifact inputs are, in the session's capture.
+
+Records are rewritten in the owner's current declaration order on each apply, so "later in
+declaration order wins" is also the order a later reader sees.
 
 ## Emitted env
+
+### One rule for where emission is visible
+
+**A `SecretTarget` is always authored-only. Emission is overlaid only where env is composed into
+values, and in `agw env show`.**
+
+A `SecretTarget` (`secrets/orchestration.py:70`) is used for three things that must all describe
+what the operator wrote: declaration hashes that decide whether setup evidence is stale
+(`harness_setup/inputs.py:102-129`, also reached for sessions through `artifacts/session.py:121`,
+`:186`), secret collection before the boundary, and placeholder validation. Mixing emission into a
+target breaks each of them:
+
+- Hash rebuilds read authored env (`harness_setup/readiness.py:159`, `artifacts/routing.py:645`,
+  `artifacts/inspection.py:190`), so a target carrying emission would make every owner under it read
+  as stale.
+- An emitted literal that shadows an authored secret would remove that secret from collection; if
+  the emission is gone by the time env is composed, `compose_env` raises for an unresolved secret
+  (`env/compose.py:66-75`) in the middle of the operation.
+
+So targets do not change, and the cost is stated: a secret that an inner emitted literal shadows is
+still resolved, and may prompt, although its value is not used.
+
+Accepted consequence: when an ancestor's emission changes, descendants' harness evidence stays
+`current` even though their integrations ran with the old value, as it does today for nothing else.
+Declaration evidence answers "did the operator's declaration change", and emission is not a
+declaration.
 
 ### Precedence
 
@@ -41,57 +91,51 @@ scope contributes one layer:
 vm layer        = vm emitted        < vm authored
 workspace layer = workspace emitted < workspace authored
 user layer      = user emitted      < user authored      (admin or agent)
-session layer   = session authored                       (see below)
+session layer   = session authored
 ```
 
-Several features on one owner emitting the same name: declaration order, later wins. The owning
-operation warns, naming both features.
+An authored entry wins whether it is a literal or a secret. An emitted value at an inner scope
+replaces an authored one at an outer scope, as an inner authored value would. `agw env show` shows
+which won; nothing else reports it.
 
-### One function for a live owner's scope env
+Several features on one owner emitting the same name: declaration order, later wins, and the owning
+operation warns, naming both.
 
-No single function returns "the env of this live owner" today; about fifteen sites read
-`resolve_live_template(...).env` directly. This change adds one, in `env/scopes.py`:
+### Composition
 
-```python
-def live_scope_env(db, kind, name, component, authored: EnvTable) -> EnvTable
-```
+`compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one literal map per
+scope. It merges authored entries as today, then decides each name's winner by the ladder above. An
+emitted winner is used as is: emitted values are never interpolated, so there is nothing to escape,
+and they are never in the session table, so legacy `{{session_name}}` rewriting
+(`env/render.py:43-50`) cannot reach them.
 
-It reads the owner's feature records, turns each emitted value into a plaintext entry, and returns
-emitted entries overlaid by `authored`. Emitted values are literals, so `${agw:` is escaped to
-`$${agw:` on the way in (`interpolation.py:80`); they never enter a session-scope table, so the
-legacy `{{session_name}}` rewriting (`env/render.py:44`) cannot touch them.
+`env/scopes.py` adds the one reader, `emitted_scope_env(db, kind, name, component)`, which returns
+an owner's emitted map from its feature records. Sites that compose call it for each live owner they
+read:
 
-Sites that compose env for execution or display call it for each scope they read:
-
-- Sessions: `_resolve_session_env_scopes`, `_session_secret_target`,
-  `_session_secret_target_pre_create` for owners that already exist (`sessions/manager/_env.py`).
-- VM and agent exec and access (`vms/manager/_helpers.py`, `agents/manager/_common.py`), and the
-  multi-console env (`sessions/multi_console/secrets_env.py`).
-- Setup for descendants: the ancestor VM layer in `prepare_agent_setup` and
-  `prepare_workspace_setup`, and both engines' invocation env.
-- `agw env show` (`env/show.py`), which also gains the emitting feature as the source of a row.
-
-Sites that hash declarations do not: `SetupInputs.declaration` (`harness_setup/inputs.py:102`) and
-the rebuilds that compare against it (`harness_setup/readiness.py:69`, `artifacts/routing.py:185`,
-`:218`, `artifacts/inspection.py`). A declaration is what the operator wrote. If emission entered
-those hashes at execution but not at every rebuild, every owner would read as permanently stale;
-keeping it out of all of them is the rule a test pins: applying a feature that emits env leaves the
-owner's harness evidence `current`.
-
-To keep the two uses from blurring, the harness `SetupInputs` keeps its authored `target` for
-hashing and takes the emitted layer as a separate field used only by `environment()`.
+- Session launch (`_resolve_session_env`, `sessions/manager/_env.py:327`).
+- VM and agent exec and shell (`vms/manager/_helpers.py`, `agents/manager/_common.py`) and
+  multi-console pane env (`sessions/multi_console/secrets_env.py`, the compose sites only).
+- Both setup engines' invocation env (below).
+- `agw env show` (`env/show.py`), which gains the emitting feature as a row's source.
 
 ### Within one owning operation
 
-`run_feature_setup` threads env forward: each feature's invocation `environment` includes what
-earlier features on this owner emitted in this run. After features finish, `apply_*` passes the
-owner's emitted layer to harness setup, so integrations see it in the same operation.
+`run_feature_setup` threads env forward. Feature `i` sees the emission of features declared before
+it on this owner: this run's value for one that succeeded, the kept record for one that failed. It
+never sees a later feature's emission from a previous run, so two identical runs behave alike.
+
+The harness `SetupInputs` keeps its authored `target` and gains one emitted map per scope, read only
+by `environment()`. Ancestor maps are read from records at apply, under the owner's lock; the
+owner's own map is what this run's features produced. In `apply_vm_setup`, the admin item's VM layer
+is the VM facet's emission from the same run.
 
 ### Session facet
 
 After the session env is composed, session features run in declaration order, each seeing earlier
 emission. An emitted name overrides the composed value unless the session template itself authors
-that name. The result is the env the harness `start` and the pane receive.
+that name. The result is the env the harness `start` and the pane receive. It is not stored, so
+`agw env show --session` shows the session's env without it; the guide says so.
 
 ### What does not change
 
@@ -104,39 +148,47 @@ launch.
 ### Joining the owner's inputs
 
 `prepare_*` captures the owner's declared artifacts before the secret boundary
-(`harness_setup/lifecycle.py:120`). After features run, `apply_*` extends that capture with one
-`ArtifactContent(HINT, name, text)` per emitted hint, with `ArtifactOrigin` naming the same owner
-and `producer="feature/<name>"` (`artifacts/model.py:109`; the field exists and only `"core"` is
-used today). The extended capture is what `run_setup` persists and routes, so:
+(`harness_setup/lifecycle.py:120`). After features run, `apply_*` builds an extended capture: the
+declared capture plus one `ArtifactContent(HINT, name, text)` per emitted hint, with
+`ArtifactOrigin` naming the same owner and `producer="feature/<name>"`. The origin check and the
+codec already accept a producer other than `"core"` (`artifacts/state.py:47-60`,
+`artifacts/codec.py:63`), and identity excludes the producer (`artifacts/model.py:157-170`), so
+identities, recorded inputs and routing stay consistent provided **the extended capture is the one
+persisted**:
 
-- Harness integrations at this owner handle or defer emitted hints exactly as declared ones.
-- Descendants and sessions, which read the persisted capture (`artifacts/routing.py:299`), resolve
-  routes to emitted hints.
-- In the buffered create path the extended capture is the one written with the owner row
-  (`agents/realize.py:189`, `workspaces/realize.py:182`).
+- `run_setup` receives it as the inputs' snapshot, persists it and routes from it.
+- `apply_*` returns the capture it used together with the setup state, and the buffered create paths
+  persist that returned capture with the owner row. Today they write the snapshot prepared before
+  the boundary (`agents/realize.py:189-194`, `workspaces/realize.py:182-190`), which would leave a
+  new agent's record naming a hint its capture lacks.
 
-Emitted hints come from the feature records, not from this run's return values alone, so a feature
-that failed this run still contributes its last recorded hint, consistent with env.
+Harness integrations at the owner then handle or defer emitted hints as declared ones, and
+descendants and sessions resolve routes to them from the persisted capture
+(`artifacts/routing.py:92`).
+
+Hints come from the owner's feature records after this run, so a feature that failed contributes its
+kept hint, consistent with env.
 
 ### Consequences handled
 
-- **An owner with only features.** `_needed` (`harness_setup/lifecycle.py:64`) must return true when
-  the owner has feature activations or records, or a feature-only owner gets no capture and its
+- **An owner with only features.** `_needed` (`harness_setup/lifecycle.py:64`) returns true when the
+  owner has feature activations or records; otherwise a feature-only owner gets no capture and its
   hints route nowhere.
 - **Freshness.** `declaration_digest` (`artifacts/state.py:63`) hashes declared specs only and stays
   that way. Every owning operation recaptures and features run in every owning operation, so
-  emission is rebuilt each time and needs no digest.
-- **Name collisions.** A declared hint with the same name replaces the emitted one through the
-  existing replacement record (`artifacts/capture.py:117`), which reports it.
+  emission is rebuilt each time.
+- **Name collisions.** A declared hint of the same name wins. Declared replacements are computed
+  inside capture (`artifacts/capture.py:120-128`), before emission exists, so the append step has
+  its own code: it drops the emitted entry and attaches a replacement record to the declared one.
 - **Retirement.** A hint that stops being emitted is absent from the next capture and is retired by
   the receiving integrations as a removed declaration is.
 - **Inspection.** `agw artifact show` labels an entry by producer. Without that, an emitted entry
-  would print as a direct declaration, or as a removed one (`artifacts/inspection.py:331`, `:456`).
+  prints as a direct declaration, or as a removed one (`artifacts/inspection.py:331`, `:456`).
 
 ### Session facet
 
-`prepare_session_artifacts` captures the session's declared artifacts and then joins ancestor routes
-(`artifacts/session.py:81-82`). Hints emitted by session features are added to that capture between
+`prepare_session_artifacts` captures the session's declared artifacts, then joins ancestor routes
+(`artifacts/session.py:83-84`). Hints emitted by session features are added to that capture between
 the two steps, so routing, the session context, staging and the stored capture all see them.
 
 ### Other artifact types
@@ -148,10 +200,15 @@ not carry; they are not built here.
 ## Tests
 
 - Env emitted at each of vm, user and workspace reaches a later feature and a harness integration in
-  the same operation, a session launched afterwards, `agw env show` with its source, and exec.
-- Authored beats emitted at the same scope; an inner scope beats an outer one either way.
-- Emitting does not change any owner's harness setup evidence status.
-- A secret value in an emission is refused and nothing is stored.
-- A hint emitted at the user facet is delivered by a shell integration at that user, and routed to
-  the session when no integration is active there.
+  the same operation (including the admin item seeing the VM facet's), a session launched
+  afterwards, exec, and `agw env show` with its source.
+- Authored beats emitted at the same scope, literal or secret; an inner scope beats an outer one
+  either way.
+- Emitting leaves harness evidence `current` for the owner, its descendants and a session.
+- An authored secret shadowed by an inner emitted literal is still resolved, and composition
+  succeeds after that emission is removed.
+- An env value equal to a resolved secret, a reserved name, and an oversized value are each refused
+  and nothing is stored.
+- A hint emitted at the user facet on agent create is in the persisted capture, is delivered by a
+  shell integration at that user, and is routed to the session when no integration is active there.
 - Retiring the activation removes the env and the hint at the next owning operation.

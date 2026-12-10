@@ -13,8 +13,11 @@ A session facet:
 
 - **May** check or refresh something the launch needs, and emit env and hints for that launch.
 - **Must be safe to run concurrently** with another session facet of the same feature for the same
-  user. A launch holds the session's own lock (`sessions/manager/_intent.py:69`), not the account's,
-  so two sessions of one agent started together run their facets at the same time in the same home.
+  user. A launch holds its session exclusively and its workspace and account shared
+  (`sessions/manager/_intent.py:69`), so two sessions of one agent started together run their facets
+  at the same time in the same home. The shared hold does exclude an agent reinit, which takes the
+  account exclusively (`agents/manager/_reinit.py:181`): a session facet never races its own
+  feature's user facet.
 - **Must not leave an effect that needs cleanup.** There is no session retire and no applied record,
   so nothing would ever remove it. Idempotent refreshes of state the user facet owns (a token cache)
   are the intended use; creating per-session state is not.
@@ -57,17 +60,33 @@ not exist yet at that point: `AGENTWORKS_ARTIFACTS_DIR`, set after harness `star
 (`_execute.py:258`), and the run identity added at tmux launch (`sessions/tmux.py:1030`).
 `private_environment` and `secrets` are the activation's own.
 
-Private env secrets and config secrets of session activations join the session's existing secret
-resolution through the template's references. They are therefore resolved at every launch of that
-session. A feature that puts a long-lived secret in a session facet re-exposes it on every start;
-the guide says to keep long-lived secrets in user facets and use session facets for short-lived
-ones.
+## Binding and secrets
+
+A session's secret resolution has two inputs today: the secret references of the session node, which
+are its held harness integration's (`sessions/nodes.py:109-118`, `:204-213`), and the env target. A
+template's reference graph does not feed it. So the session nodes hold the session's bound feature
+instances beside the integration:
+
+- `LiveSessionNode` and `PendingSessionNode` construct each activated feature at node build, which
+  validates its config and refuses a feature that does not implement `session_init`, before the
+  secret boundary.
+- Their `secret_refs()` and `config_secret_refs()` include the features' references, private env
+  secrets among them. That covers create with ephemeral owners, start, restart, the batch restore on
+  VM start, and preflight's prediction (`orchestration/readiness.py:88`).
+- The plugin-enabled gate at the node factory sites gains the feature equivalent.
+
+These secrets are therefore resolved at every launch of that session. A feature that puts a
+long-lived secret in a session facet re-exposes it on every start; the guide says to keep long-lived
+secrets in user facets and use session facets for short-lived ones.
 
 ## Failure
 
 A session facet failure refuses the launch with the feature and session named. On create, nothing of
-the session has been created at that point (ancestors realized for the command remain, as they do
-for any refused create). On start and restart, the running session is untouched.
+the session exists at that point (the facet precedes the grant and the row insert), and the failure
+unwinds like any other core failure in that window: owners the command created for the session are
+removed with it (`sessions/manager/_create_roll.py:605-626`). Only a missing required prerequisite
+keeps them, and a session facet failure is not one. On start and restart, the running session is
+untouched.
 
 Refusal rather than collection: unlike owner setup there is no independent work to protect, and a
 session that launches without what it activated is silent degradation.
@@ -81,5 +100,7 @@ record to show. A launch's operation log records the facet's requests like any o
 
 With the test double: runs before `start` on create, start and restart; sees the composed env and
 its own private env; emitted env reaches the pane env and `start`; emitted hints reach the session's
-artifact context; failure on create leaves no session row; failure on restart leaves the old runtime
-running; two sessions of one agent launched together both run it.
+artifact context; failure on create leaves no session row and unwinds owners the command created;
+failure on restart leaves the old runtime running; two sessions of one agent launched together both
+run it; a session feature's secret joins the one boundary resolution on create, start, restart and
+batch restore; an unimplemented session facet is refused before any secret is resolved.

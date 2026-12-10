@@ -63,6 +63,10 @@ env only. Commands whose output is parsed pass `--output json`.
    tenant `<tenant>`, with default subscription `<name or id>` when one is set, and what that means
    for an agent (run `az` directly; do not sign in again). Identifiers only.
 
+If verification fails after `az account set` activated another account, the facet fails with the
+login in that state, and its previously emitted hint may be stale until the owner is repaired; the
+failure message says which account is active.
+
 Signing in again on every agent reinit is deliberate: a rotated secret is otherwise never picked up.
 Its costs, stated in the guide: a transient Entra failure marks a working login failed for that
 reinit, and without `subscription` configured, re-login resets a default subscription a session
