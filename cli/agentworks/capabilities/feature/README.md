@@ -158,7 +158,18 @@ Emitted env is literal and public within its scope. The contract:
 A violation fails the entry as any recoverable facet failure does, and nothing of that emission is
 stored.
 
-Core does not deliver hints yet, so it fails a facet that returns any.
+Core stores `hints` in the same record, with the same lifetime, and joins them to the owner's
+captured artifact inputs as hint artifacts whose producer is `feature/<name>`. From there they are
+handled as declared hints are: the owner's harness integrations deliver or defer them, and
+descendants and sessions route to them. A declared hint of the same name on the owner replaces an
+emitted one. The contract:
+
+- A hint's name is an artifact name, and its text is non-blank UTF-8 of at most 16 KiB. Line endings
+  are normalized as a declared hint's are.
+- Hint text carries identifiers and instructions, never a credential. Core does not scan it:
+  matching secrets inside prose would refuse legitimate text. Review enforces this.
+- Emit the hint only from an init that succeeded. A failed init keeps the previous hint, which may
+  then describe a state the failure changed, so say what is true in the failure message.
 
 ## Failure
 

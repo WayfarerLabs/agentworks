@@ -140,7 +140,9 @@ feature's setup is an imperative effect, whose undo is a different action and ge
 - A facet's return value can carry env and hints for its scope. Emitted env is stored in the
   feature's record and composed one step below the authored env of the same scope, only where values
   are rendered and in `agw env show`. A `SecretTarget` stays authored-only, so emitting never makes
-  an owner read as stale and never changes which secrets an operation resolves. Core refuses hints
-  until the change that delivers them; that delivery and a session facet are later work.
+  an owner read as stale and never changes which secrets an operation resolves. Emitted hints are
+  stored in the same record and joined to the owner's captured artifact inputs with the feature as
+  producer, so harness integrations handle them as declared hints; a declared hint of the same name
+  wins. A session facet is later work.
 - The author contract is `cli/agentworks/capabilities/feature/README.md`; the operator guide is
   `docs/guides/features.md`.
