@@ -372,8 +372,7 @@ def test_a_shared_name_is_warned_of_even_when_the_operation_then_aborts(
     case: Case, captured_output: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from agentworks.feature_setup import dispatch
-
-    stored = dispatch.write_feature_setup
+    from agentworks.feature_setup.state import write_feature_setup as stored
 
     def store_then_abort(db: Any, kind: str, name: str, state: Any, **kwargs: Any) -> None:
         stored(db, kind, name, state, **kwargs)
