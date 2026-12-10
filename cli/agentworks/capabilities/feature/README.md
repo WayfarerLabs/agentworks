@@ -80,6 +80,9 @@ class Example(Feature):
   `env` block names among them.
 - `redactor`: redacts every secret the operation resolved. Sanitize any guest text an error or a
   warning quotes with it.
+- `prior_config`: the facet config of this owner's previous attempt, validated against the facet's
+  current model, or nothing when there was none. Use it to undo what a changed config no longer
+  wants. The previous attempt may have failed, so probe for its effect first.
 - `report_incomplete(reason)`: records that the facet could not converge without failing it. The
   owner's record stays incomplete and the operator is told which operation repairs it.
 - The owner's identity: `username` and `home` for a `user` facet; `workspace_name`, `root` and
@@ -120,6 +123,12 @@ facet's process while it runs, and a tool may write down what it is given.
 
 A feature whose own code consumes a secret, where no tool reads it from the environment, declares a
 typed config field with the `SecretRef` marker instead and reads `invocation.secrets`.
+
+## Output That Can Carry a Credential
+
+A request whose output can contain credential material sets `log_streams=False`, so neither of its
+streams reaches the operation log. The log's redaction set is fixed before a facet runs, so it
+cannot redact a token a tool mints during the facet. Do not run a command that prints one.
 
 ## Emission
 

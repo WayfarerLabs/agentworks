@@ -24,6 +24,11 @@ class FeatureInvocation(FacetInvocation):
     """
 
     private_environment: Mapping[str, str] = field(default_factory=dict, repr=False)
+    prior_config: BaseModel | None = None
+    """The facet config of this owner's previous attempt, validated against the
+    facet's current model and without its ``env`` block; ``None`` when there was
+    no attempt or its record no longer validates. That attempt may have failed,
+    so probe for its effect before undoing it."""
 
 
 @dataclass(frozen=True, kw_only=True)

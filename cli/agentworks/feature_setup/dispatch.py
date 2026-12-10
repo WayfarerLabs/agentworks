@@ -192,6 +192,7 @@ def run_feature_setup(
             report_incomplete=reporter(name),
             secrets={secret: values[secret] for secret in feature.secret_names()},
             private_environment=private[name],
+            prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
         )
         try:
             if isinstance(call, VMFeatureInvocation):
@@ -328,13 +329,22 @@ def _bind_retirement(
         raise _RetirementBlocked("enable the plugin that provides it.") from None
     if getattr(implementation, f"{facet}_retire") is getattr(Feature, f"{facet}_retire"):
         return None
-    try:
-        # Boundary: a config stored by an earlier run, against the model as it is now.
-        prior_config = validate_own_config(
-            implementation, previous.config, owner=RefOwner(kind=inputs.kind, name=inputs.name), facet=facet
-        )
-    except ConfigError:
+    prior_config = _recorded_config(implementation, inputs, previous)
+    if prior_config is None:
         raise _RetirementBlocked(
             "its recorded config no longer fits the feature; reactivate it with a current config, then remove it."
-        ) from None
+        )
     return implementation(inputs.name, None, facet=facet, owner_kind=inputs.kind), prior_config
+
+
+def _recorded_config(implementation: type[Feature], inputs: FeatureInputs, record: FeatureRecord) -> BaseModel | None:
+    """A record's config as the facet's model, or ``None`` when it no longer validates.
+
+    Boundary: a config stored by an earlier run, read against the model as it is now.
+    """
+    try:
+        return validate_own_config(
+            implementation, record.config, owner=RefOwner(kind=inputs.kind, name=inputs.name), facet=inputs.facet
+        )
+    except ConfigError:
+        return None

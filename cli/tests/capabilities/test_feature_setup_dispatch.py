@@ -188,6 +188,15 @@ def test_reinit_converges_on_the_same_record(case: Case) -> None:
     assert case.records()[0].config["label"] == "b"
 
 
+@pytest.mark.parametrize("component", ["agent"])
+def test_an_init_receives_the_previous_attempts_config(case: Case) -> None:
+    case.run(_activations(double={"label": "one", "env": {"A": "x"}}))
+    case.run(_activations(double={"label": "two"}))
+    first, second = (cast("FeatureInvocation", item.invocation) for item in DoubleFeature.observed)
+    assert first.prior_config is None
+    assert second.prior_config == DoubleConfig(label="one")
+
+
 @pytest.mark.parametrize("component", _COMPONENTS)
 @pytest.mark.parametrize("problem", ["unknown-field", "unimplemented", "unresolved-secret"])
 def test_every_activation_is_bound_before_the_first_runs(case: Case, problem: str, monkeypatch) -> None:
