@@ -1,59 +1,61 @@
 # Features architecture
 
-Responds to [`frd.md`](frd.md). Citations are to the tree at `d2343d398`.
+Responds to [`frd.md`](frd.md). Code citations are to the tree at `d2343d398`, paths under
+`cli/agentworks/`. Detail lives in [`emission-lld.md`](emission-lld.md),
+[`session-facet-lld.md`](session-facet-lld.md) and [`azure-lld.md`](azure-lld.md).
 
 ## Shape in one page
 
 A `feature` is the fifth capability kind. One feature class offers up to four facets, each a pair of
-a config model and an operation, exactly the shape harness integrations already have. Owners
-activate features through a `features` map on their templates. Core runs activated feature facets in
-the owning operation, after it has prepared env and captured artifacts and before harness
-integrations.
+a config model and an operation, the shape harness integrations already have. Owners activate
+features through a `features` map on their templates. Core runs activated feature facets in the
+owning operation, after it has prepared env and captured artifacts and before harness integrations.
+A facet may hand env and hints back to its scope.
 
 ```mermaid
 flowchart LR
   subgraph owner["One owning operation (vm, admin, agent, workspace)"]
     core["Core: env, artifact capture"] --> feat["Features, in declaration order"]
-    feat --> harness["Harness integrations"]
+    feat -- "emitted env, hints" --> harness["Harness integrations"]
   end
   subgraph launch["Session create, start, restart"]
-    sessionEnv["Session env"] --> sessionFeatures["Feature session facets"] --> start["Harness start"]
+    sessionEnv["Session env"] --> sessionFeatures["Feature session facets"]
+    sessionFeatures -- "emitted env, hints" --> start["Harness start"]
   end
 ```
 
-What is new is small: the kind, its facet invocations, a private `env` slot on every activation, and
-a setup engine far simpler than the harness one because features have no artifacts to route. What is
-shared is made shared, not copied: activation merging, validation and reference projection; the
-owning-lifecycle composition; failure collection, redaction, destination identity and locking.
-
 ## The kind and its contract
 
-`cli/agentworks/capabilities/feature/` holds the kind, as `capabilities/harness_integration/` does
-for its own: `base.py` (the `Feature` contract), `kinds.py` (the `KIND_REGISTRY` entry and the
-descriptor), `setup.py` (invocation types) and a README that is the author contract.
+`capabilities/feature/` holds the kind, as `capabilities/harness_integration/` does for its own:
+`base.py` (the `Feature` contract), `kinds.py` (the `KIND_REGISTRY` entry and the descriptor),
+`setup.py` (invocation types) and a README that is the author contract.
 
 `Feature(Capability)` declares:
 
-- `config_for(facet)`: the facet's config model, or `None` for a facet the feature does not
-  implement. Every offered model extends `FeatureFacetConfig`, the kind's `ConfigContract.base`,
-  which carries the private `env` field described below. A feature with nothing to configure at a
-  facet it implements offers `FeatureFacetConfig` itself.
 - `vm_init`, `user_init`, `workspace_init`, `session_init`: one operation per facet, each taking its
-  typed invocation. The base methods refuse, so activating an unimplemented facet fails before any
-  mutation (R1), by the mechanism `HarnessIntegration.require_setup_implementation` uses today
-  (`capabilities/harness_integration/base.py:273`).
-- `vm_retire`, `user_retire`, `workspace_retire`: called when an owner drops an activation that
-  previously applied. See "Retirement is its own operation" for why this differs from the harness
-  contract.
+  typed invocation and returning a `FeatureEmission` (empty by default). The base methods refuse.
+  **Overriding the method is the one signal that a facet is implemented**, as it is for harness
+  setup (`capabilities/harness_integration/base.py:268`); activating a facet whose method is not
+  overridden fails before any mutation (R1).
+- `vm_retire`, `user_retire`: called when an owner drops an activation that previously applied.
+  Registration refuses a feature that overrides `vm_init` or `user_init` without overriding the
+  matching retire, so "this facet leaves nothing behind" is a decision an author writes down, not a
+  default they inherit. There is no workspace or session retire: workspace setup runs only at
+  creation (`workspaces/realize.py:147` is the sole caller), and a session facet owns nothing
+  lasting.
+- `config_for(facet)`: the facet's config model, defaulting to `FeatureFacetConfig`. Every offered
+  model extends it, and conformance enforces that, so the private `env` slot cannot silently
+  disappear behind a model that does not carry it. Offering config says nothing about support (ADR
+  0023); support is the method override.
 
-The descriptor mirrors the harness one (`capabilities/harness_integration/kinds.py:116`):
-`config_facets=FACETS`, a map-keyed `ConfigContract` with `layered_merge=True`, and five
-`manifest_sections`, all with `cardinality="mapping"` and `naming_field="features"`: vm-template
-(`vm`), admin-template and agent-template (`user`), workspace-template (`workspace`),
-session-template (`session`). `capability_descriptors()` gains the fifth record. Everything the
-framework derives from descriptors then follows without feature-specific code: plugin seating,
-manifest projection and schema emission, `agw resource explain feature/<name>` with all four facet
-answers, and the per-host field reference.
+The descriptor mirrors the harness one (`capabilities/harness_integration/kinds.py:116`): a
+map-keyed `ConfigContract` with `layered_merge=True`, and `manifest_sections` with
+`cardinality="mapping"` and `naming_field="features"` for vm-template (`vm`), admin-template and
+agent-template (`user`) and workspace-template (`workspace`). The session host and `session_init`
+arrive together in the session change, so nothing on `main` describes a facet no host can activate.
+`capability_descriptors()` gains the fifth record. What the framework derives from descriptors
+follows without feature-specific code: plugin seating, manifest projection and schema emission, and
+`agw resource explain feature/<name>`.
 
 `feature/<name>` and `harness-integration/<name>` are different resources, so a plugin may publish
 both under one name.
@@ -61,220 +63,242 @@ both under one name.
 ## Activation
 
 Every template host gains `features: dict[NonEmptyStr, CapabilityConfig | None] | None`, the type
-`harness_integrations` already has. Session templates gain it too: unlike the session's single
-`harness_integration` selector, a session activates any number of features.
+`harness_integrations` already has.
 
-The merge, validation and reference code in `capabilities/harness_integration/activations.py` is
-already generic except for two literals, the kind and the field name. It moves to
-`capabilities/activations.py` and takes both as parameters; the harness call sites pass theirs.
-`merge_resolved_template_layer` (`template_layers.py:15`) and the admin merge
-(`vms/admin_templates.py:166`) then merge two activation maps instead of one, and each host's
-`dependencies` and `validate_config` project both. The stored instance-overlay and live-publish
-validation sites (`instance_specs.py`, `resources/live_publish.py`) follow the same
-parameterization.
+The merge, validation and reference code in `capabilities/harness_integration/activations.py` moves
+to `capabilities/activations.py`. `activation_references` and `validate_activations` already take
+the field name and gain the kind. `merge_activation_layer` changes shape: today it merges the host
+model with one hard-coded field held out (`activations.py:35-42`); it takes the set of activation
+fields and merges each against its own kind in one call. `merge_resolved_template_layer`
+(`template_layers.py:15`) and the admin merge (`vms/admin_templates.py:166`) call it once for both
+maps. Each host's `dependencies` and `validate_config`, the stored-overlay validation
+(`instance_specs.py`) and live publish (`resources/live_publish.py`) project both maps.
 
-Session templates merge in their own walk (`sessions/templates.py:395`); the `features` map joins it
-through the same shared merge function, so a session's map obeys the rules the other hosts obey.
-
-## Environment
+## Environment a facet runs with
 
 ### Inherited scope env
 
-A facet receives the env its scope has, built by the function harness setup already uses
-(`SetupInputs.environment`, `harness_setup/inputs.py:94`): authored winners for the scope's layers
-with the reserved `AGENTWORKS_*` names stripped, then core's identity values.
+A facet receives the env its scope has, built as harness setup builds it (`SetupInputs.environment`,
+`harness_setup/inputs.py:94`): authored winners for the scope's layers, plus env emitted by features
+already applied to those layers, with the reserved `AGENTWORKS_*` names stripped and core's identity
+values added.
 
-| Facet     | Layers, outer to inner               |
-| --------- | ------------------------------------ |
-| vm        | VM                                   |
-| user      | VM, then that admin or agent         |
-| workspace | VM, workspace                        |
-| session   | The session's complete effective env |
+| Facet     | Layers, outer to inner       |
+| --------- | ---------------------------- |
+| vm        | VM                           |
+| user      | VM, then that admin or agent |
+| workspace | VM, workspace                |
+| session   | The session's composed env   |
 
 ### Private env
 
 `FeatureFacetConfig` declares `env: EnvTable`, the type every scope's `env` block has
-(`env/entry.py:136`). Declaring it on the config model, rather than inventing a second mechanism,
-means the existing derived views do the work:
+(`env/entry.py:136`). Putting it on the config model means the existing derived views do the work,
+which both reviews confirmed by running them: layers merge it by key with whole-entry replacement;
+its secret arms come out of reference extraction at `('env', <NAME>, 'secret')`, so they are
+ordinary config references that join the operation's single eager resolution only when that facet
+runs; and the emitted schema documents it.
 
-- Template layers merge it by key with whole-entry replacement, as scope env merges.
-- Its `SecretRef` arms become ordinary config references, so the activation's secrets join the
-  operation's single eager resolution only when that facet will run, are previewed in preflight, and
-  are attributed to the declaring template in errors.
-- `agw resource explain` documents it wherever a feature facet is documented.
+At invocation core renders the activation's `env` and hands it to the facet **beside** the scope
+env, not merged into it:
 
-At invocation, core renders the activation's `env` (literals interpolated with the owner's context
-values, secrets filled from the resolver) and lays it over the inherited env. A private name wins
-over an inherited one for this facet; `AGENTWORKS_*` stays core's. The result is the invocation's
-`environment`. It exists only in that invocation object and in the requests the feature builds from
-it: env travels inside each request (ADR 0026), is never written to the VM, and is never part of the
-scope's own env, so sessions, harness integrations, other features, and this feature's other facets
-never receive it (R4).
+- `invocation.environment`: the scope env. `request_environment(local)` forwards it, as the harness
+  method does.
+- `invocation.private_environment`: the activation's rendered `env`. Nothing forwards it by default.
+  A feature that wants a private value in a remote process passes it explicitly:
+  `request_environment({"TOKEN": invocation.private_environment["TOKEN"]})`.
 
-Two places could leak it and are closed deliberately:
+Keeping them apart makes the safe path the default one. Merged, every probe a feature ran (for
+example `command -v az` in the user's login shell, which runs that user's rc files) would carry the
+private secret unless the author remembered to strip it.
 
-- **Applied state.** The harness declaration record stores activation config verbatim
-  (`harness_setup/inputs.py:113`). The feature record stores config without `env`, and represents
-  `env` as scope env is represented: secret names, and SHA-256 of literal values.
-- **Diagnostics.** Every rendered private value joins the invocation's redactor, so feature errors
-  and warnings that quote guest output cannot echo it, and the operation log already records env
-  names only.
+What R4 promises, and how:
 
-What private env cannot do is constrain the tool it is handed to. The facet's own processes see it,
-and a tool may write it down. The documentation says so, with the Azure CLI as the worked example
-(R10).
+- **Not part of the scope.** Private env exists only in the invocation object of its own activation.
+  Scope env is composed from scope tables and emission, never from activation config.
+- **Secret values are not persisted.** The applied record stores the activation's config without
+  `env`. Nothing else stores resolved values.
+- **Secret values are not logged.** Env travels inside each request (ADR 0026) and the operation log
+  records env names only (`execution/oplog.py:296`). Every value the operation resolved is in the
+  log's redaction set, fixed when the log is built (`harness_setup/lifecycle.py:238`), so guest
+  output that echoes a private secret is redacted. Literal private values are not added to the
+  redactor: substring-redacting `json` or a tenant ID would shred diagnostics.
+- **Literals are configuration.** A literal private value is stored and shown with the owner's
+  declaration like any other config.
+
+Limits, stated in the guide (R11): a process running as the same Linux user can read the environment
+of a facet's process while it runs, and a tool may write down what it is given.
+
+Private env literals get the placeholder validation scope env gets before the secret boundary
+(`harness_setup/lifecycle.py:140`).
+
+### Config secrets
+
+A feature's config may also declare typed secret fields with the `SecretRef` marker. They resolve
+and are delivered as harness config secrets are (`harness_setup/dispatch.py:305`): the invocation's
+`secrets` holds only that activation's own. This is the right carrier when the feature's code, not a
+tool's environment, consumes the secret, and it is what `feature/azure` uses. Private env is for
+tools that read their inputs from the environment.
 
 ### Files, later
 
 The accepted files-config requirements (branch `docs/files-config`, not yet on `main`) add a `files`
-block as a peer of `env` on vm, workspace, admin and agent declarations. When that lands,
-`FeatureFacetConfig` gains a `files` field of the same entry type, applied for the facet's execution
-and removed after it. Nothing here depends on it, and the reserved name is refused today by the
-kind's `forbidden_fields` so no feature can claim it first.
+block as a peer of `env` on vm, workspace, admin and agent declarations. `FeatureFacetConfig` gains
+a `files` field of that entry type when it lands, placed for the facet's execution and removed after
+it. Nothing here depends on it.
+
+## Emission
+
+A facet returns a `FeatureEmission`: env entries and hints for its own scope (R8). Detail and the
+precedence rules are in [`emission-lld.md`](emission-lld.md); the load-bearing decisions:
+
+- **Emitted values are literal, non-secret, and stored** in the feature's applied record, because a
+  session launched next week must still receive them. A value equal to any secret the operation
+  resolved is refused.
+- **Env joins the scope at composition, not at declaration.** One function returns a live owner's
+  scope env as authored entries over emitted ones; the sites that compose env for execution and
+  display call it. Declaration hashes, which decide whether harness setup evidence is stale, keep
+  reading authored env only, so emitting never makes an owner look stale.
+- **Hints join the owner's captured artifact inputs** before harness setup routes them, with the
+  feature recorded as the producer the artifact model already has a field for
+  (`artifacts/model.py:109`). Harness integrations treat them as they treat declared hints.
+- **Authored wins.** An operator-authored env entry or artifact of the same name at the same scope
+  replaces an emitted one, and the replacement is reported.
 
 ## Invocations
 
-`capabilities/feature/setup.py` defines one invocation per facet. They share a base with the fields
-any facet operation needs, which is also what `SetupInvocation`
-(`capabilities/harness_integration/setup.py:21`) carries before its artifact and claim fields:
-
-- `vm`, `access` (requests run as the identity being set up), `files`
-- `environment` and `request_environment(local)` (same contract as the harness method)
-- `redactor`, `report_incomplete`
-- `state`: the feature's own metadata from its last applied record, or empty
-- `checkpoint(state)`: persist replacement metadata after an ownership change
-
-That base is extracted to `capabilities/facet_invocation.py` and `SetupInvocation` derives from it,
-so the two kinds cannot drift on what "run as the owner with the scope's env" means. The facet
-subclasses add what the harness ones add: nothing for vm; `username` and `home` for user;
-`workspace_name`, `root` and `linux_group` for workspace; and for session, the session, workspace
-and user identity plus the launch intent.
-
-Feature metadata is a small JSON object the feature owns (for Azure: the tenant and client it signed
-in), never secrets and never file contents. It replaces the harness `NativeClaim` vocabulary, which
-exists to describe native registrations and artifact files that features do not have.
+`capabilities/feature/setup.py` defines one invocation per facet. They share a base,
+`capabilities/facet_invocation.py`, holding exactly what both kinds carry with the same types: `vm`,
+`access`, `files`, `environment`, `secrets`, `redactor`, `report_incomplete` and
+`request_environment`. The harness `SetupInvocation`
+(`capabilities/harness_integration/setup.py:21`) derives from it and keeps its own claim and
+artifact fields. Feature invocations add `private_environment`, and the owner identity the harness
+ones add: nothing for vm; `username` and `home` for user; `workspace_name`, `root` and `linux_group`
+for workspace. A retire invocation carries `prior_config`, the validated config last applied, and
+has no private env or secrets: a retirement that must authenticate cannot, and the README says so.
 
 ## Setup engine
 
-`cli/agentworks/feature_setup/` holds `model.py`, `state.py`, `inputs.py` and `dispatch.py`.
+`feature_setup/` holds `model.py`, `state.py`, `inputs.py`, `dispatch.py` and `inspection.py`.
 
 - **State.** A new closed key, `AppliedStateKey.FEATURE_SETUP`, with records keyed by
-  `(component, feature)`: destination identity, declaration, completion, pending retirement, current
-  incomplete reasons, and the feature's metadata. A separate key rather than a discriminator on the
-  harness records, because the harness record is mostly artifact evidence and a feature sharing a
-  name with an integration must not collide with it.
-- **Inputs.** Built before the command's secret boundary, like `SetupInputs`: the effective
-  activations, the scope's env target, and the reference footprint. With neither activations nor
-  prior records for a component, nothing is prepared and no secret is resolved.
-- **Dispatch.** `run_feature_setup` binds and validates every activation before the first mutation,
-  runs desired features in declaration order, then retires prior features no longer desired, in
-  their prior order. Each feature gets a provisional record, checkpoints its metadata, and is marked
-  complete on return. Recoverable failures (`ConfigError`, `StateError`, `ExternalError`,
-  `ConnectivityError`) mark the record incomplete, append to the command's failure collection and
-  let the next feature run; persistence failures and cancellation abort. It requires the owner's
-  lock already held and acquires nothing. These are the harness rules
-  (`harness_setup/dispatch.py:97`) without the artifact pipeline.
+  `(component, feature)` holding: completion; pending retirement; current incomplete reasons; the
+  applied config without `env`; and what the facet emitted. No destination identity and no
+  declaration hash: their readers in the harness engine are artifact cleanup and staleness
+  (`harness_setup/dispatch.py:268`, `readiness.py:69`), and features have neither. A separate key,
+  not a discriminator on harness records, because five of the harness record's twelve fields are
+  artifact evidence and a feature sharing a name with an integration must not collide.
+- **Inputs.** Built before the command's secret boundary, like `SetupInputs`: effective activations,
+  the scope's env target and the reference footprint. With neither activations nor prior records for
+  a component, nothing is prepared and no secret is resolved.
+- **Dispatch.** `run_feature_setup` binds and validates every activation before the first mutation;
+  runs desired features in declaration order, each seeing env emitted by the ones before it; then
+  retires prior vm and user features no longer desired, in their prior order. A stored prior config
+  is persisted state: it is validated against the facet model before a retire reads it, and a record
+  that no longer validates stays pending with a reason. A feature whose plugin is disabled at
+  retirement stays pending with a warning, as an integration does
+  (`harness_setup/dispatch.py:220-230`). Pending retirement warns; it does not fail the command.
 
-Shared with harness setup rather than duplicated: `SetupFailure` and its reporting, `Redactor`,
-`destination_id`, and `setup_request`. They move from `harness_setup/` to a neutral home,
-`owner_setup/`, because both engines now use them.
+This loop is a deliberate, smaller copy of the harness loop's rules, not a shared skeleton:
+bind-before-mutate, a provisional record per entry, retire in prior order, and buffered records on a
+fresh owner until its row commits. `run_setup` (`harness_setup/dispatch.py:97-463`) interleaves
+artifact routing with those rules at every phase, and pulling them apart is a harness refactor this
+effort does not fold in. What is shared outright:
+
+- `owner_setup/outcomes.py` (moved whole from `harness_setup/outcomes.py`): `SetupFailure`, its
+  reporting, `Redactor`, and one new function that classifies an exception as recoverable for the
+  entry or fatal for the operation. Both engines call it, so the boundary cannot drift.
+  `SetupFailure` names its entry, not its "integration".
+- One failure test suite parameterized over both engines.
 
 ### One composition point per owner
 
-Today `harness_setup/lifecycle.py` is what the six owning commands call: `prepare_*` before the
-secret boundary and `apply_*` after core provisioning. It moves to `owner_setup/lifecycle.py` and
-becomes the single place that composes both engines: `prepare_*` returns the owner's plan (feature
-inputs and harness inputs) and `apply_*` runs features, then harness integrations. The callers keep
-one prepare and one apply call each, and the R5 order is a property of one function instead of a
-convention repeated at twelve call sites.
+`harness_setup/lifecycle.py` is what the owning commands call (seven `prepare_*` and four `apply_*`
+call sites, plus five `require_prepared_setup`). It moves to `owner_setup/lifecycle.py` and becomes
+the one place that composes both engines: `prepare_*` returns the owner's plan (feature inputs and
+harness inputs), `apply_*` checks the owner's lock once, runs features, folds their emission into
+the harness inputs, then runs harness integrations. `_needed` and `require_prepared_setup` read
+feature records too. Callers keep one prepare and one apply call, and the R5 order is a property of
+one function. `owner_setup/` thus holds the lowest shared pieces and the top-level composition; its
+README says which module is which.
 
-A failed feature does not stop harness setup for the same owner: facets are independent, and the
-failure is already collected. A harness integration that needs a feature's result probes for it, as
-integrations probe for their binaries today.
+A failed feature does not stop harness setup for the same owner: facets are independent and the
+failure is collected. On failure a feature's previously recorded emission stays in effect, since the
+effect it describes is usually still there, and the record shows incomplete.
 
 ## Session facet
 
-A session's activated features run at create, start and restart, after the session env is resolved
-and before the harness integration's `start`, as the session's user. On start and restart that is
-before the old runtime is torn down (`sessions/manager/_execute.py:232-284`), so a failure leaves
-the running session intact. A failure refuses the launch (R7): unlike setup, there is no later
-"independent work" to protect, and launching without what the session asked for is the silent
-degradation the facet model exists to prevent.
-
-The session facet keeps no applied-state record. It runs on every launch, so there is nothing for a
-record to make convergent, and its private env secrets join the session's existing resolution.
+A session's activated features run at create, start and restart, after the session env is composed
+and before artifact preparation and the harness `start`, as the session's user. Failure refuses the
+launch and, on start and restart, leaves the running session untouched. The facet keeps no applied
+record and has no retirement, which holds because its contract forbids lasting effects that need
+cleanup. Its emission lasts for that launch. [`session-facet-lld.md`](session-facet-lld.md) covers
+ordering, concurrency and what "session env" contains at that point.
 
 ## Coupling between one feature's facets
 
-One class holds all four operations, so facets share code, constants and conventions. That is the
-coupling the single-kind model buys (R6). In this version a downstream facet that needs an upstream
-one probes for its effect on the VM (the user facet checks that `az` exists), the way harness
-integrations probe for their commands. A typed read of the same feature's upstream applied record
-(the analogue of `check_setup`) is not built: no feature needs it yet, and it drags in template
-re-resolution to decide staleness (`harness_setup/readiness.py:106`). It is the natural next
-addition when a feature has a vm facet whose effect is not cheaply probed.
+One class holds all the operations, so facets share code, constants and conventions; that is what
+the single-kind model buys (R6). A downstream facet that needs an upstream one probes for its effect
+on the VM, as integrations probe for their commands. A probe cannot tell "not activated" from
+"failed", so the gap message names both repairs. A typed read of the same feature's upstream applied
+record (the analogue of `check_setup`) is not built: no feature needs it yet, and deciding staleness
+drags in template re-resolution (`harness_setup/readiness.py:106`). No shipped feature exercises a
+vm-to-user pair in this effort; the test double does.
 
-## Retirement is its own operation
+## Two retirement shapes, one rule
 
-Harness integrations retire through their init method: core rebuilds the integration with no config,
-`retiring` becomes true, and `user_init` is expected to notice and undo. The name then says
-"initialize" while the body signs out, and every init starts with a branch. Features separate them:
-`user_init` applies, `user_retire` removes, and the retire invocation carries the recorded metadata
-and no config. The base retire does nothing, which is correct for a feature that owns no lasting
-effect. Moving harness integrations to the same shape is a contract-version change across four
-shipped integrations and is reported as a follow-on, not folded in.
+Harness integrations retire through their init method with `retiring` set; features have retire
+operations. The rule, recorded in the ADR: an integration's setup is convergent reconciliation of
+native state toward a declaration, for which "the declaration is now empty" is the same code path; a
+feature's setup is an imperative effect (sign in), whose undo (sign out) is a different action and
+gets its own name. The roughly fifty `retiring` branches across the shipped integrations suggest
+some of their work is imperative too; reshaping that contract is reported as a follow-on.
 
 ## `feature/azure`
 
-Published by the existing opt-in `azure` plugin (`plugins/azure/`), beside its VM platform, Git
-credential provider and Key Vault backend. It implements the user facet only.
-
-- **Config.** `auth.method` selects `service-principal` or `managed-identity`; an optional
-  `subscription` sets the default. Identifiers and the secret arrive through the facet's environment
-  under the names Azure tooling already uses (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
-  `AZURE_CLIENT_SECRET`), typically from the activation's private `env`. A missing name is reported
-  before anything runs, naming the variable and the activation.
-- **Apply.** Probe for `az`; sign in; set the subscription when asked; verify with a read-only
-  account query that the signed-in tenant and identity match; checkpoint tenant and client as
-  metadata. Signing in again for the same identity is idempotent.
-- **Retire.** Sign the recorded identity out.
-- **Boundary.** The secret is never placed on a command line. How it reaches `az`, and exactly what
-  `az` leaves on disk for each method, is settled in [`azure-lld.md`](azure-lld.md) from verified
-  CLI behavior. The known fact that shapes the documentation: after a service principal secret
-  login, `az` keeps that secret in plaintext under the user's `~/.azure` on Linux. Private env keeps
-  the secret out of every session's environment and out of Agentworks state; it does not keep it off
-  that user's disk. Managed identity involves no secret at all.
+Published by the existing opt-in `azure` plugin, implementing the user facet. Typed config names the
+tenant, the client and the client secret (a secret reference); an optional subscription sets the
+default. Apply signs in with the secret on standard input, never on a command line or in a remote
+environment; verifies the recorded identity; and emits a hint describing the login. Retire signs the
+recorded client out. Every request whose output could contain credential material runs with stream
+logging off. See [`azure-lld.md`](azure-lld.md).
 
 ## Inspection and collateral
 
-- `agw vm describe`, `agw agent describe`, `agw workspace describe` show a feature setup summary
-  beside `harness-native-setup`: per feature, completion, pending retirement and incomplete reasons.
-  Doctor checks the stored evidence as it does for harness setup. VM backup carries the new slice.
-- A `docs/guides/features.md` guide and a shipped guide topic cover activation, env, the security
-  boundary and repair. `docs/guides/harness-facets.md` drops "features are future work" and points
-  to it. `docs/guides/azure.md` gains the Azure feature.
-- `capabilities/README.md`, `plugins/README.md` and the other places that enumerate four capability
-  kinds are updated. An ADR records the kind, the single-kind-with-facets decision and the private
-  env boundary.
+- `agw vm describe`, `agw agent describe` and `agw workspace describe` show a feature setup summary
+  beside `harness-native-setup`. A new closed applied-state key obliges two more changes: doctor
+  branches per key (`doctor_state.py:455-480`), and VM backup's fall-through would mishandle an
+  unknown slice (`vms/backup.py:193-199`).
+- One guide source, `docs/guides/features.md`, with a shipped topic that includes its sections, the
+  pattern `capabilities/harness_integration/guide-content/harness-integrations.md` follows.
+  `docs/guides/harness-facets.md` and `capabilities/harness_integration/README.md:854` stop calling
+  features future work. `docs/guides/azure.md` gains the feature, including its effect on the `azdo`
+  credential provider's `az-cli` mode, which reads the same login.
+- Places that enumerate four capability kinds or the azure plugin's contents:
+  `capabilities/descriptor.py` docstrings, `capabilities/README.md`, `plugins/README.md`,
+  `plugins/base.py:68`, `README.md:297`, `docs/guides/resources.md:743`, `sample-config.toml:114`,
+  `plugins/azure/__init__.py`.
+- An ADR lands with the kind: one kind with facets, the private-input boundary, emission, and the
+  retirement rule above.
 - No new CLI commands or flags, so completions do not change.
 
 ## Testing
 
-- A built-in test double feature (test-only registration, as the harness conformance tests do)
-  drives all four facets through the real owning operations: order relative to core and harness
-  setup, inherited env per facet, private env reaching only its facet, nothing private in applied
-  state or logs, convergence on reinit, retirement, failure collection, and launch refusal.
-- `feature/azure` runs against a stand-in `az` executable on the transport test double, asserting
-  the requests it makes and that no request carries the secret in its arguments.
-- Live validation uses the repository's tester against an authorized Azure tenant if a test bed is
+- A test double feature (test-only registration) drives each facet through the real owning
+  operations: order relative to core and harness setup, inherited env per facet, private env
+  reaching only its own invocation and no request by default, no private secret in applied state or
+  logs, emission reaching later features, harness integrations and sessions, reinit convergence,
+  retirement, the init-without-retire registration refusal, failure collection, and launch refusal.
+- One test that an `EnvTable` on a config model merges, extracts references and emits schema.
+- `feature/azure` against a stand-in `az` on the transport test double.
+- Live validation by the repository's tester on an authorized Azure tenant if a test bed is
   available; otherwise the gap is reported.
 
 ## Risks
 
-- **Session path.** The launch sequence is the most delicate code this touches. The session facet
-  lands as its own change after the setup facets, so it can be reviewed alone.
-- **`EnvTable` inside capability config.** No capability config holds one today. Reference
-  extraction and layered merge are expected to handle it through the existing markers; the plan
-  proves that first and adjusts the schema layer if it does not.
-- **Renames.** Moving shared pieces out of `harness_setup/` touches many imports. It is mechanical
-  and lands as its own commit with no behavior change.
+- **Env composition sites.** About fifteen places read a live template's env. Emission must reach
+  the ones that compose for execution and display and none that hash declarations. The emission
+  change lands alone, with a test that emitting does not make any owner stale.
+- **Session path.** The most delicate code this touches. The session facet lands as its own change.
+- **Moves.** Relocating `outcomes.py` and `lifecycle.py` touches many imports. It is mechanical and
+  lands as a refactor-only change with no behavior difference.

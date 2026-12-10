@@ -6,8 +6,8 @@ Details the Azure feature sketched in [`hla.md`](hla.md), on the CLI behavior re
 ## Placement
 
 `cli/agentworks/plugins/azure/feature.py` defines `AzureFeature`, registered under the `feature`
-kind in the `azure` plugin's descriptor (`plugins/azure/__init__.py`). Name: `azure`. It implements
-the `user` facet; `config_for` returns `None` for the others.
+kind in the `azure` plugin's descriptor (`plugins/azure/__init__.py`). Name: `azure`. It overrides
+`user_init` and `user_retire` only.
 
 ## Config
 
@@ -16,93 +16,104 @@ kind: agent-template
 spec:
   features:
     azure:
-      env:
-        AZURE_TENANT_ID: 00000000-0000-0000-0000-000000000000
-        AZURE_CLIENT_ID: 11111111-1111-1111-1111-111111111111
-        AZURE_CLIENT_SECRET: { secret: azure-agent-sp }
       auth:
         method: service-principal
+        tenant: 00000000-0000-0000-0000-000000000000
+        client_id: 11111111-1111-1111-1111-111111111111
+        client_secret: { secret: azure-agent-sp }
       subscription: 22222222-2222-2222-2222-222222222222
 ```
 
 `AzureUserConfig(FeatureFacetConfig)`:
 
-- `auth`: a tagged union on `method`.
-  - `service-principal`: no further fields. Requires `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
-    `AZURE_CLIENT_SECRET` in the facet's environment.
-  - `managed-identity`: optional `client_id` for a user-assigned identity; absent means the
-    system-assigned one. Requires no environment.
+- `auth`: a tagged union on `method`, required. One arm ships: `service-principal`, with `tenant`,
+  `client_id` and `client_secret` (a `SecretRef`), all required. The union is the shape now because
+  the forwarded interactive login is planned as the next arm; adding it then is additive.
 - `subscription`: optional subscription ID or name to make the default.
-- `allow_no_subscriptions`: default `false`; when `true`, a tenant-level login with no subscription
-  is accepted.
 
-`method` is required: there is no default identity an operator could select by accident.
-
-The three names are read from the facet's environment, wherever the operator put them. Declaring
-them in the activation's private `env` is the documented form. An operator who already carries the
-identifiers in the agent's scope env need not repeat them; only the secret then has to be private.
+Typed fields, not env names: the config validates when the declaration loads, a missing secret fails
+prediction before anything runs, `agw resource explain feature/azure` documents the fields, and no
+ambient `AZURE_CLIENT_ID` in a scope's env can select an identity nobody chose. The secret reaches
+the feature through `invocation.secrets`, which holds only this activation's own, and is never in
+any environment.
 
 ## Apply (`user_init`)
 
-Every request runs as the user being set up, with `AZURE_CORE_OUTPUT=json`,
-`AZURE_CORE_ONLY_SHOW_ERRORS=true`, `AZURE_CORE_NO_COLOR=true` and
-`AZURE_CORE_COLLECT_TELEMETRY=false` added through `request_environment`. The three credential names
-are removed from every request's env: `az` does not read them, so the remote process never needs
-them.
+Every request runs as the user being set up with `invocation.request_environment()`, so with scope
+env only. Commands whose output is parsed pass `--output json`.
 
-1. **Check inputs.** For `service-principal`, a missing or empty required name is a `ConfigError`
-   naming the variable and `features.azure.env`. No request has been made yet.
-2. **Probe.** `command -v az` in the user's login shell, by the helper harness integrations use for
-   their binaries. Absent: a `StateError` whose hint names the shipped `az-cli` install command.
-3. **Sign in.**
-   - Service principal:
-     `az login --service-principal --username <client> --tenant <tenant> --password=@-`, with the
-     secret as the request's standard input.
-   - Managed identity: `az login --identity`, plus `--client-id <id>` when configured.
-   - Both add `--allow-no-subscriptions` when configured.
-4. **Select the subscription** when configured: `az account set --subscription <value>`.
-5. **Verify.** `az account get-access-token` must succeed and report the expected tenant for a
-   service principal; `az account show` must report the expected `user.name` (the client ID) and
-   `user.type`. A mismatch is a `StateError` and the record stays incomplete.
-6. **Checkpoint** `{"method": ..., "tenant": ..., "client_id": ...}` as feature metadata. These are
-   identifiers, not secrets.
+1. **Probe.** `command -v az` in the user's login shell (`command_checks.check_required_commands`).
+   Absent: a `StateError` whose hint names the plugin's `az-cli` install command and
+   `agw vm reinit`. A probe cannot tell an install command that was never selected from one that
+   failed, so the hint covers both.
+2. **Sign in.**
+   `az login --service-principal --username <client> --tenant <tenant> --password=@- --output none`,
+   with the secret as the request's standard input and stream logging off for the request.
+3. **Select the subscription** when configured: `az account set --subscription <value>`.
+4. **Verify.** `az account show --output json` must report `user.name` equal to the client,
+   `user.type` `servicePrincipal`, and the tenant. This runs after step 3 because `az account set`
+   can activate a different signed-in account that holds the subscription. A mismatch is a
+   `StateError` and the record stays incomplete. No token is requested: a login that exits zero has
+   authenticated, and `az account get-access-token` would print a bearer token into the operation
+   log, whose redaction set is fixed before the token exists (`execution/oplog.py:110-133`).
+5. **Sign the previous identity out**, if the record's prior config names a different client or
+   tenant, by running the retire step for it. Only after the new login verified, so a failed change
+   never leaves the user with neither identity.
+6. **Emit** a hint named `azure-cli`: the Azure CLI is signed in as service principal `<client>` in
+   tenant `<tenant>`, with default subscription `<name or id>` when one is set, and what that means
+   for an agent (run `az` directly; do not sign in again). Identifiers only.
 
-A changed identity (the record's client differs from the desired one) signs the recorded identity
-out before step 3, so a retired principal's secret does not linger in the entries file.
+Signing in again on every agent reinit is deliberate: a rotated secret is otherwise never picked up.
+Its costs, stated in the guide: a transient Entra failure marks a working login failed for that
+reinit, and without `subscription` configured, re-login resets a default subscription a session
+changed by hand.
 
 Guest output quoted in an error passes through the invocation's redactor.
 
 ## Retire (`user_retire`)
 
-Read the recorded metadata. If `az` is absent, report the retirement incomplete with the reason and
-leave the record pending. Otherwise, if `az account list` shows an account for the recorded client,
-run `az logout --username <client>`; if not, there is nothing to do. Either way the record is then
-removed.
+The retire invocation carries the validated prior config. If `az` is absent, report the retirement
+incomplete and leave the record pending; the secret `az` stored stays on disk until `az` is back or
+the agent is deleted, and the message says so. Otherwise, if `az account list` shows an account for
+the prior client, run `az logout --username <client>`; if not, there is nothing to do. The record
+and its emitted hint are then removed.
+
+`az logout` fails when nothing is signed in, which is why the list check comes first.
 
 ## Secret handling
 
-- The secret travels from the resolver to the invocation's `environment`, and from there into one
-  request's standard input. It is in no command line, no remote environment and no Agentworks record
-  or log.
-- A secret beginning with `@` or `-` is safe: `--password=@-` fixes the argument, and the value is
-  only ever read from standard input.
-- A secret ending in newlines loses them, because `az` strips trailing newlines from `@` input. A
-  client secret that ends in a newline is refused in step 1 with that explanation, instead of
-  failing at Azure with a credential error.
-- After a successful service principal login the secret is in
-  `~/.azure/service_principal_entries.json`, written by `az`, readable by that user. The guide
-  states this next to the example.
+- The secret goes from the resolver to `invocation.secrets` and into one request's standard input.
+  It is in no command line, no local or remote environment, and no Agentworks record or log.
+- A secret beginning with `@` or `-` is safe: `--password=@-` fixes the argument, and input read
+  from standard input is not expanded again (confirmed on `az` 2.92.0).
+- `az` strips trailing newlines from `@-` input (confirmed on 2.92.0). A stored secret with a stray
+  trailing newline therefore works, and the feature does nothing special.
+- After a successful login the secret is in `~/.azure/service_principal_entries.json`, written by
+  `az`, readable by that user and so by that agent's sessions. The guide states this next to the
+  example, and says the forwarded interactive login is the method that avoids it.
+
+## Interaction with `azdo`
+
+The plugin's `azdo` Git credential provider has a mode that mints tokens from the same user's `az`
+login (`plugins/azure/azdo.py:44`). Activating this feature for a user decides which identity that
+mode uses. The guide says so in both places.
+
+## Contract rule this design adds
+
+The feature README states, for every feature: a request whose output can contain credential material
+sets `log_streams=False` (precedent: `command_checks.py:39`).
 
 ## Tests
 
 Against a stand-in `az` on the transport test double:
 
-- The request sequence for each method, including that no request argument or env value equals the
-  secret, and that the secret is the sign-in request's standard input.
-- Missing variable, missing `az`, failed sign-in, tenant mismatch, and identity change each produce
-  the stated outcome and record state.
-- Retirement signs out the recorded client, is a no-op when already signed out, and stays pending
-  when `az` is missing.
+- The request sequence; that no request argument or env value equals the secret; that the secret is
+  the sign-in request's standard input; that the sign-in request does not log streams.
+- Missing `az`, failed sign-in, identity mismatch after `account set`, and an identity change (new
+  login verified before the old one is signed out; a failed new login leaves the old one).
+- The emitted hint names the identity and carries no secret.
+- Retirement signs out the prior client, is a no-op when already signed out, and stays pending when
+  `az` is missing or the prior config no longer validates.
 
 Live, where an Azure test bed is authorized: service principal sign-in on a Debian VM with the
-packaged CLI, confirming `--password=@-` behaves as read in source.
+packaged CLI.

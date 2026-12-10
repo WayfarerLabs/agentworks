@@ -47,8 +47,10 @@ assumptions if needed, and take this as far as you can."
 
 Earlier rulings, recorded in the harness scope framework's requirements, anticipated features as
 separate per-scope kinds (`vm-feature`, `user-feature`, `workspace-feature`) and said there was
-deliberately no session feature. The direction above considers that model and chooses one `feature`
-kind with four facets instead, session included. Two earlier rulings carry over unchanged:
+deliberately no session feature. The same rulings stand in the `next-steps` saga's scope
+participation contract and target state, which this effort does not own. The direction above
+considers that model and chooses one `feature` kind with four facets instead, session included. Two
+earlier rulings carry over unchanged:
 
 - Features are harness-agnostic. Anything specific to one harness is harness integration config.
 - At every scope the order is core (env and artifacts), then features, then harness integrations.
@@ -67,13 +69,15 @@ kind with four facets instead, session included. Two earlier rulings carry over 
   activate several features.
 - **R3. Inherited scope env.** A facet runs with the environment its scope already has: the VM's for
   a vm facet; the VM's and that user's for a user facet; the VM's and the workspace's for a
-  workspace facet; the session's full effective env for a session facet.
+  workspace facet; the session's effective env for a session facet.
 - **R4. Private inputs.** An activation can declare further env, literal or secret-backed, that is
-  available to that facet's execution and nowhere else. Private env is not added to the scope's env,
-  is not delivered to sessions, harness integrations, other features or other facets, and is never
-  stored in Agentworks state or logs. Its secrets are resolved only by operations that run that
-  facet. The same slot will carry files when Agentworks gains declared files; this effort builds env
-  only and must not foreclose files.
+  available to that facet's execution and is not part of the scope's env: sessions, harness
+  integrations, other features and the feature's other facets never receive it. A secret-backed
+  private value is resolved only by operations that run that facet, is delivered only to that
+  facet's invocation, and is never persisted or logged by Agentworks. A literal private value is
+  ordinary configuration and is visible wherever the owner's configuration is shown. The same slot
+  will carry files when Agentworks gains declared files; this effort builds env only and must not
+  foreclose files.
 - **R5. Pipeline position.** At each owning operation, features run after core has prepared env and
   captured artifacts and before harness integrations. Features activated on one owner run in
   declaration order. There is no dependency mechanism between features.
@@ -83,52 +87,96 @@ kind with four facets instead, session included. Two earlier rulings carry over 
   one feature declare a dependency on another.
 - **R7. Setup behaves like harness setup.** Feature facets run in the same owning operations as
   harness setup facets (VM create and reinit for vm and admin; agent create and reinit; workspace
-  creation; session create, start and restart). They are idempotent, record applied state so reinit
-  converges and removal of an activation retires what the feature owns, and follow the same failure
-  rule: a failed setup facet is recorded and reported, independent work continues, and the command
-  exits unsuccessfully. A failed session facet refuses that launch.
-- **R8. Inspection.** The owning `describe` commands and `agw resource explain` cover features the
+  creation; session create, start and restart). Setup facets are idempotent and record applied
+  state. Removing a vm or user activation retires what the feature owns at the next owning
+  operation. They follow the harness failure rule: a failed setup facet is recorded and reported,
+  independent work continues, and the command exits unsuccessfully. A failed session facet refuses
+  that launch.
+- **R8. Emission.** A facet can emit env and agent artifacts to its own scope. Emitted env joins
+  that scope's env for everything after it: later features and harness integrations in the same
+  operation, and sessions launched under that owner afterwards. Emitted artifacts join the owner's
+  artifact inputs and are handled or routed by harness integrations like declared ones. Emitted
+  values are never secret. An operator-authored entry of the same name at the same scope wins over
+  an emitted one. Emission disappears when the activation is retired.
+- **R9. Inspection.** The owning `describe` commands and `agw resource explain` cover features the
   way they cover harness integrations: what is activated, what was applied, and each feature's
-  per-facet config reference.
-- **R9. `feature/azure`.** The opt-in `azure` plugin publishes a feature whose user facet signs the
-  Azure CLI in for that user, unattended, from credentials supplied through private env. It verifies
-  the resulting login and reports a clear error when `az` is missing. Removing the activation signs
-  that user out.
-- **R10. Honest security boundary.** Documentation states exactly what private inputs protect (other
-  scopes, sessions and Agentworks state never receive them) and what they do not (the facet's own
-  processes see them, and a tool may persist what it is given; the Azure CLI stores a service
-  principal's secret in plaintext under the user's `~/.azure` on Linux).
-- **R11. Improve the model where it needs it.** Machinery harness integrations and features both
-  need is shared rather than copied. Defects found in the harness integration design while studying
-  it are fixed when small and in scope, and otherwise reported with evidence.
+  per-facet config reference. `agw env show` and artifact inspection name the feature that emitted
+  an entry.
+- **R10. `feature/azure`.** The opt-in `azure` plugin publishes a feature whose user facet signs the
+  Azure CLI in for that user. It verifies the resulting login, reports a clear error when `az` is
+  missing, emits a hint telling agents that the CLI is signed in and as what, and signs the user out
+  when the activation is removed.
+- **R11. Honest security boundary.** Documentation states exactly what private inputs protect (other
+  scopes, sessions and Agentworks state never receive a private secret) and what they do not:
+  processes running as the same Linux user can observe the facet's processes while it runs, and a
+  tool may persist what it is given. The Azure CLI stores a service principal's secret in plaintext
+  under the user's `~/.azure` on Linux, readable by that user's sessions.
+- **R12. Improve the model where it needs it.** Machinery harness integrations and features both
+  need is shared rather than copied where sharing is honest, and deliberate copies are named.
+  Defects found in the harness integration design while studying it are fixed when small and in
+  scope, and otherwise reported with evidence.
+
+## Operator rulings, 2026-12-10
+
+Answers in Agention thread #549, message 4, to the questions in message 2:
+
+- **Delivery.** Picked "SDD plus implementation, draft PRs".
+- **Emission.** Picked "Emit env in v1", adding:
+
+  > Not sure about "later artifacts". I think we maybe design for that now, right? It would be
+  > amazing for the azure setup feature to emit a hint about what is available as a result.
+
+  R8 and the hint in R10 carry this.
+
+- **Azure login methods.** No pick; the operator wrote:
+
+  > We could consider a port forwarded interactive login session, too. If you set BROWSER for a
+  > login, that will receive the URL. You then have to forward that localhost port and the link can
+  > be opened on the workstation.
+
+- **Installing `az`.** No pick; the operator wrote:
+
+  > I don't have a strong opinion here What do you think? It might be cleaner this way. Or maybe
+  > it's optional. You can do it via the vm facet but the other facets will also use a preexisting
+  > one.
+
+- **Session facet.** Picked "Run before each launch".
 
 ## Assumptions awaiting the operator
 
-Asked in Agention thread #549, message 2. Work proceeds on the stated default until answered; each
-answer is recorded here as a ruling.
+Stated to the operator in Agention thread #549. Work proceeds on each until answered.
 
-1. Feature facets consume env in this first version and do not emit env or artifacts to their scope.
-   Emission is a designed-for follow-on.
-2. `feature/azure` supports service principal secret and managed identity login first.
-3. `feature/azure` assumes `az` is installed and checks for it; it ships no vm facet at first.
-4. A session facet runs before each launch (create, start, restart). `feature/azure` does not
-   implement one at first.
-5. Delivery is draft pull requests, SDD first and implementation stacked on it, with nothing marked
-   ready or merged without the operator.
+1. `feature/azure` ships service principal secret login first. A forwarded interactive login, the
+   method that leaves no permanent secret on the VM, follows as its own change. Managed identity is
+   not in the first version: no Agentworks-created VM is assigned an identity, so it could not be
+   validated, and it is listed as a follow-on.
+2. `feature/azure` does not install `az`. The `azure` plugin already ships an `az-cli` install
+   command; the user facet checks for `az` and names that command when it is missing.
+3. The service principal's tenant, client and secret are typed fields of the feature's config, the
+   secret as a secret reference, not names read from env. The private env slot remains for tools
+   that read their inputs from the environment.
+4. This effort is not a child of the `next-steps` saga. That saga's scope participation contract and
+   target state still carry the per-scope-kind and no-session-feature rulings this direction
+   replaces; reconciling them is the saga lead's, and the conflict is reported to the operator.
 
 ## Out of scope
 
-- Env and artifact emission from features (see assumption 1), automatic hints, and declared files.
+- Declared files as private inputs, until Agentworks has a files block.
+- Emitting artifact types other than hints in this effort; the mechanism is not limited to hints.
 - Dependencies between features, and ordering beyond declaration order.
 - Separately distributed feature plugins; features ship as built-ins or system plugins.
-- Installing the Azure CLI, interactive Azure login, and any Azure resource or role management.
+- Installing the Azure CLI, managed identity and federated-token login, and any Azure resource or
+  role management.
+- Retirement of workspace and session facets: a workspace has no reinit, and a session facet runs at
+  every launch and owns nothing lasting.
 
 ## Acceptance
 
 - A test feature exercises all four facets through the real owning operations, proving order,
-  inherited env, private env isolation, applied-state convergence, retirement, and failure handling.
-- `feature/azure` signs a user in with each supported method against the real `az` boundary in unit
-  tests with a stand-in executable, and live against an authorized Azure tenant where a test bed is
-  available. Live coverage that could not run is reported as such.
+  inherited env, private env isolation, emission, applied-state convergence, retirement, and failure
+  handling.
+- `feature/azure` signs a user in against the `az` boundary in unit tests with a stand-in
+  executable, and live against an authorized Azure tenant where a test bed is available. Live
+  coverage that could not run is reported as such.
 - Existing harness integration behavior is unchanged except where a recorded improvement says
   otherwise, and its suite passes.
