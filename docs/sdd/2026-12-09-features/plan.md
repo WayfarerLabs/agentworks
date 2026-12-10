@@ -95,6 +95,7 @@ order, env and isolation; and `agw resource explain feature/azure` renders.
 - [x] `agw env show` names the emitting feature
 - [x] Tests per the LLD, including that emitting leaves harness evidence current
 - [x] Guide updated
+- [x] Draft PR opened (#1034), review dispositions recorded in its description
 
 Done when env emitted by the test double at each setup facet reaches a later feature, a harness
 integration, a later session, exec and `agw env show`, and no owner reads as stale because of it.
