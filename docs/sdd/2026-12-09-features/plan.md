@@ -68,6 +68,9 @@ Done when the tree has no behavior difference, the suite and linters pass, and n
 - [ ] `owner_setup/lifecycle.py` prepares one plan per owner and applies features, then harness
       integrations; `_needed` and `require_prepared_setup` read feature records
 - [ ] Owning `describe` commands, doctor and VM backup handle the feature setup slice
+- [ ] `SetupFailure` carries its entry's kind and the rendered failure names it; the feature engine
+      shares the harness engine's infrastructure-failure wrapper if it has core callbacks inside an
+      entry; `setup_completion_suffix` reads feature records too
 - [ ] Test double feature and tests per the HLA, including the failure suite run against both
       engines
 - [ ] `plugins/azure/feature.py` per the LLD (without the hint), with its tests
