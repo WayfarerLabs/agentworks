@@ -30,6 +30,7 @@ from agentworks.env.scopes import emitted_scope_env
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.feature_setup.dispatch import run_feature_setup
+from agentworks.feature_setup.hints import capture_with_emitted_hints
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.model import EMITTED_SCOPE
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
@@ -80,8 +81,10 @@ class SetupLog(Protocol):
 class OwnerSetupPlan:
     """What one owner component's setup runs, prepared before the secret boundary.
 
-    Either part is absent when that engine has nothing to do for the
-    component: no activation, no declared artifact and no prior record.
+    A part is absent when its engine has nothing to do for the component:
+    no activation, no declared artifact and no prior record. A component
+    with a feature part always has a harness part, whose capture the
+    features' emitted hints join.
     """
 
     kind: InstanceKind
@@ -130,8 +133,11 @@ def _plan(
     so an owner with no setup never resolves its ancestors' templates.
     """
     with_features = bool(features) or bool(read_feature_setup(db, kind, name).of(component))
+    # An owner with features has a capture even with nothing else to set up: a hint its
+    # features emit joins that capture and is routed from it.
     with_harness = (
-        bool(harness_integrations)
+        with_features
+        or bool(harness_integrations)
         or bool(artifacts)
         or component in read_captures(db, kind, name)
         or any(item.component == component for item in read_native_setup(db, kind, name).records)
@@ -197,8 +203,8 @@ def persist_buffered_setup(
         write_feature_setup(db, plan.kind, plan.name, applied.features, operation=operation)
     if applied.harness is not None:
         write_native_setup(db, plan.kind, plan.name, applied.harness, operation=operation)
-        if plan.harness is not None and plan.harness.artifact_snapshot is not None:
-            write_capture(db, plan.kind, plan.name, plan.component, plan.harness.artifact_snapshot, operation=operation)
+        if applied.capture is not None:
+            write_capture(db, plan.kind, plan.name, plan.component, applied.capture, operation=operation)
 
 
 def prepare_vm_setup(
@@ -390,14 +396,20 @@ def _apply(
             log_warning=logger.warning,
         )
     harness_state = None
-    if plan.harness is not None:
+    harness_inputs = plan.harness
+    if harness_inputs is not None and feature_state is not None and harness_inputs.artifact_snapshot is not None:
+        # Hints come from the records as this run left them, so a feature that failed contributes
+        # the hint it kept. This capture, not the prepared one, is persisted and routed from.
+        extended = capture_with_emitted_hints(harness_inputs.artifact_snapshot, feature_state.of(plan.component))
+        harness_inputs = replace(harness_inputs, artifact_snapshot=extended)
+    if harness_inputs is not None:
         # A component without feature inputs has no feature records, so nothing emitted of its own.
         own = {} if feature_state is None else feature_state.emitted_env(plan.component)
         emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own)
         harness_state = run_setup(
             db,
             registry,
-            plan.harness,
+            harness_inputs,
             # The harness engine narrows ``secrets`` to each entry's own.
             replace(
                 harness(
@@ -405,7 +417,7 @@ def _apply(
                         vm=vm,
                         access=access,
                         files=files,
-                        environment=plan.harness.environment(values, context, emitted),
+                        environment=harness_inputs.environment(values, context, emitted),
                         redactor=redactor,
                     )
                 ),
@@ -417,7 +429,9 @@ def _apply(
             held=held,
             log_warning=logger.warning,
         )
-    return AppliedSetup(feature_state, harness_state)
+    return AppliedSetup(
+        feature_state, harness_state, None if harness_inputs is None else harness_inputs.artifact_snapshot
+    )
 
 
 def _vm_emitted(db: Database, vm: VMRow) -> EmittedEnv:

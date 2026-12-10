@@ -1,0 +1,200 @@
+"""Emitted hints: how they join an owner's captured artifacts, who receives them, and when they leave."""
+
+from __future__ import annotations
+
+from typing import Any, cast
+from unittest.mock import MagicMock, Mock
+
+import pytest
+
+from agentworks.agents.realize import realize_agent
+from agentworks.agents.templates import ResolvedAgentTemplate
+from agentworks.artifacts.declarations import ArtifactDefinitions, ArtifactsConfig, HintArtifactSpec
+from agentworks.artifacts.inspection import inspect_artifacts
+from agentworks.artifacts.model import ArtifactGroup, ArtifactOwner
+from agentworks.artifacts.routing import session_artifacts
+from agentworks.artifacts.state import capture_owner, read_captures
+from agentworks.feature_setup.hints import capture_with_emitted_hints
+from agentworks.feature_setup.model import FeatureRecord
+from agentworks.feature_setup.state import read_feature_setup
+from agentworks.harness_setup.state import read_native_setup
+from agentworks.owner_setup.lifecycle import apply_agent_setup, prepare_agent_setup
+from agentworks.owner_setup.outcomes import SetupFailure
+from agentworks.workspaces.templates import ResolvedTemplate
+from tests.capabilities.test_feature_setup_lifecycle import _SHELL, _features, harness_calls, parent, registry
+from tests.capabilities.test_native_setup_lifecycle import native, vm
+from tests.feature_fixtures import doubles
+from tests.nested_locks_support import holding_vm
+
+__all__ = ["doubles", "harness_calls", "native", "parent", "registry", "vm"]
+
+pytestmark = pytest.mark.usefixtures("vm_access_recorder", "doubles")
+
+_DECLARED = ArtifactsConfig(declare=ArtifactDefinitions(hints={"shared": HintArtifactSpec(text="declared text")}))
+
+
+def _record(feature: str, **hints: str) -> FeatureRecord:
+    return FeatureRecord(component="agent", feature=feature, config={}, complete=True, emitted_hints=hints)
+
+
+# -- Joining a capture --------------------------------------------------------
+
+
+def test_an_emitted_hint_joins_the_capture_with_its_feature_as_producer(registry) -> None:
+    declared = capture_owner(registry, "agent", "worker", "agent", _DECLARED)
+    extended = capture_with_emitted_hints(declared, (_record("double", note="emitted text\n"),))
+    assert set(extended.inputs.hints) == {"shared", "note"}
+    note = extended.inputs.hints["note"]
+    assert note.origin.producer == "feature/double" and note.origin.owner == declared.inputs.owner
+    assert note.content.text == "emitted text\n"
+    # The fingerprint still describes what the operator declared, and the declared entry is untouched.
+    assert extended.declaration == declared.declaration
+    assert extended.inputs.hints["shared"] is declared.inputs.hints["shared"]
+    assert capture_with_emitted_hints(declared, (_record("double"),)) is declared
+
+
+def test_a_declared_hint_beats_an_emitted_one_and_a_later_feature_beats_an_earlier(registry) -> None:
+    declared = capture_owner(registry, "agent", "worker", "agent", _DECLARED)
+    records = (_record("double", shared="from double", note="first"), _record("second", note="second"))
+    extended = capture_with_emitted_hints(declared, records)
+
+    shared = extended.inputs.hints["shared"]
+    assert shared.content.text == "declared text" and shared.origin.producer == "core"
+    assert [item.origin.producer for item in shared.replacements] == ["feature/double"]
+    note = extended.inputs.hints["note"]
+    assert note.content.text == "second" and note.origin.producer == "feature/second"
+    assert [item.origin.producer for item in note.replacements] == ["feature/double"]
+    # Who produced an entry is not part of what it is: the same text from another feature is the same input.
+    again = capture_with_emitted_hints(declared, (_record("second", note="second"),))
+    assert again.inputs.hints["note"].identity == note.identity
+
+
+# -- Through an agent's owning operations -------------------------------------
+
+
+def _create(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) -> list[SetupFailure]:
+    failures: list[SetupFailure] = []
+    with holding_vm(db, vm.name) as held:
+        plan = prepare_agent_setup(db, registry, vm=vm, name="agent", template=template)
+        realize_agent(
+            db,
+            MagicMock(),
+            registry,
+            setup_failures=failures,
+            name="agent",
+            vm=vm,
+            template=ResolvedAgentTemplate("default"),
+            credential_requests=(),
+            credential_redactions=(),
+            setup_plan=plan,
+            setup_values={"vm-secret": "vm-private"},
+            held=held,
+        )
+    return failures
+
+
+def _reinit(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) -> list[SetupFailure]:
+    failures: list[SetupFailure] = []
+    plan = prepare_agent_setup(db, registry, vm=vm, name="agent", template=template)
+    assert plan is not None
+    with holding_vm(db, vm.name) as held:
+        apply_agent_setup(
+            db,
+            MagicMock(),
+            registry,
+            plan=plan,
+            vm=vm,
+            username="agt-agent",
+            values={"vm-secret": "vm-private"},
+            logger=Mock(redactions=()),
+            held=held,
+            operation="agent-reinit",
+            failures=failures,
+        )
+    return failures
+
+
+def _captured_hints(db: Any) -> dict[str, str]:
+    """Each hint in the agent's persisted capture, with its producer."""
+    capture = read_captures(db, "agent", "agent").get("agent")
+    return {} if capture is None else {name: item.origin.producer for name, item in capture.inputs.hints.items()}
+
+
+def test_a_hint_emitted_on_agent_create_is_persisted_and_handed_to_the_users_integration(
+    db, registry, vm, native, parent, harness_calls
+):
+    template = ResolvedAgentTemplate(
+        "default",
+        features=_features(double={"emit_hints": {"note": "emitted", "shared": "emitted"}}),
+        harness_integrations=_SHELL,
+        artifacts=_DECLARED,
+    )
+    assert _create(db, registry, vm, template) == []
+
+    # The capture committed with the agent's row is the one setup used, emitted hints included.
+    assert _captured_hints(db) == {"shared": "core", "note": "feature/double"}
+    capture = read_captures(db, "agent", "agent")["agent"]
+    (harness,) = harness_calls
+    received = harness.artifacts.local
+    assert received is not None and set(received.hints) == {"shared", "note"}
+    # The integration's record names inputs the persisted capture holds.
+    (record,) = read_native_setup(db, "agent", "agent").records
+    assert record.artifact_inputs is not None
+    assert set(record.artifact_inputs) <= {item.identity for item in capture.inputs.items()}
+    assert capture.inputs.hints["note"].identity in record.artifact_inputs
+
+
+def test_an_agent_with_only_a_feature_routes_its_hint_to_a_session_and_inspection_names_the_feature(
+    db, registry, vm, native, parent, monkeypatch
+):
+    template = ResolvedAgentTemplate("default", features=_features(double={"emit_hints": {"note": "emitted"}}))
+    assert _create(db, registry, vm, template) == []
+    assert _captured_hints(db) == {"note": "feature/double"}
+
+    db._conn.execute(
+        "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group) VALUES ('project', ?, '/w', 'ws')",
+        (vm.name,),
+    )
+    db._conn.commit()
+    monkeypatch.setattr("agentworks.agents.templates.resolve_live_template", lambda *a: template)
+    monkeypatch.setattr("agentworks.workspaces.templates.resolve_live_template", lambda *a: ResolvedTemplate("default"))
+    workspace = db.get_workspace("project")
+    routed = session_artifacts(
+        db, registry, vm, workspace, "agent", "shell", ArtifactGroup(ArtifactOwner("session", "session", "s1"))
+    )
+    assert [(item.content.name, item.origin.producer) for item in routed.inputs.items()] == [("note", "feature/double")]
+
+    (owner,) = (
+        item for item in inspect_artifacts(db, registry, agent_name="agent").owners if item.resource_kind == "agent"
+    )
+    (artifact,) = owner.artifacts
+    assert (artifact.entry, artifact.producer, artifact.declared) == ("note", "feature/double", False)
+    assert owner.capture_status == "current"
+
+
+def test_a_hint_follows_its_features_record_through_failure_and_retirement(db, registry, vm, native, parent):
+    db.insert_agent("agent", vm.name, "agt-agent")
+
+    def template(**double: Any) -> ResolvedAgentTemplate:
+        return ResolvedAgentTemplate("default", features=_features(double=double) if double else {})
+
+    assert _reinit(db, registry, vm, template(emit_hints={"note": "first"})) == []
+    assert _captured_hints(db) == {"note": "feature/double"}
+    # A failed run keeps the hint the record holds, as it keeps the env.
+    failures = _reinit(db, registry, vm, template(emit_hints={"other": "second"}, fail="refused"))
+    assert [failure.entry for failure in failures] == ["double"]
+    assert _captured_hints(db) == {"note": "feature/double"}
+    # Dropping the activation removes the hint from the capture in the operation that retires it.
+    assert _reinit(db, registry, vm, ResolvedAgentTemplate("default")) == []
+    assert _captured_hints(db) == {}
+    assert read_feature_setup(db, "agent", "agent").records == ()
+
+
+def test_a_first_attempt_that_fails_leaves_no_hint(db, registry, vm, native, parent):
+    db.insert_agent("agent", vm.name, "agt-agent")
+    template = ResolvedAgentTemplate(
+        "default", features=_features(double={"emit_hints": {"note": "never"}, "fail": "refused"})
+    )
+    assert len(_reinit(db, registry, vm, template)) == 1
+    assert _captured_hints(db) == {}
+    assert cast("Any", read_feature_setup(db, "agent", "agent").records[0]).emitted_hints == {}

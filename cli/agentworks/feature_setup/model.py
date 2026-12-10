@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import Field, JsonValue, model_validator
 
+from agentworks.artifacts.declarations import ArtifactName
 from agentworks.env.entry import EnvVarName
 from agentworks.schema import AgwModel
 
@@ -43,6 +44,9 @@ class FeatureRecord(AgwModel):
     # The literal env the facet returned when it last succeeded, which its scope
     # composes below authored env. A failed attempt keeps it; retirement clears it.
     emitted_env: dict[EnvVarName, str] = Field(default_factory=dict)
+    # The hints the facet returned when it last succeeded, by artifact name, which join the
+    # owner's captured artifact inputs. They have the emitted env's lifetime.
+    emitted_hints: dict[ArtifactName, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _consistent(self) -> FeatureRecord:
@@ -53,7 +57,7 @@ class FeatureRecord(AgwModel):
             raise ValueError("incomplete reasons cannot be complete setup")
         if "env" in self.config:
             raise ValueError("applied feature config cannot hold private env")
-        if self.pending_retirement and self.emitted_env:
+        if self.pending_retirement and (self.emitted_env or self.emitted_hints):
             raise ValueError("pending retirement cannot keep emitting")
         return self
 

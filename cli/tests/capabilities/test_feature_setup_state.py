@@ -50,12 +50,16 @@ def test_a_session_owns_no_feature_setup_slice(db) -> None:
         write_feature_setup(db, "session", "s", FeatureSetupState(), operation="fixture")
 
 
-def test_a_record_written_before_emission_reads_as_one_that_emitted_nothing(db) -> None:
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_record_written_before_emission_reads_as_one_that_emitted_nothing(db, version) -> None:
     record: dict[str, JsonValue] = {"component": "agent", "feature": "double", "complete": True, "config": {}}
-    older = VersionedPayload(1, {"records": [record]})
+    if version == 2:
+        record["emitted_env"] = {}
+    older = VersionedPayload(version, {"records": [record]})
     db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: older})
     state = read_feature_setup(db, "agent", "owner")
     assert state.records[0].emitted_env == {} and state.emitted_env("agent") == {}
+    assert state.records[0].emitted_hints == {}
     # The next write stores the current version, which an older release refuses instead of misreading.
     write_feature_setup(db, "agent", "owner", state, operation="fixture")
     (stored,) = db.instance_state.get_applied_slices("agent", "owner")
@@ -92,6 +96,8 @@ def test_a_newer_payload_is_retained_and_refused(db) -> None:
         {"complete": True, "incomplete_reasons": ("left over",)},
         {"config": {"env": {"A": "x"}}},
         {"pending_retirement": True, "emitted_env": {"A": "x"}},
+        {"pending_retirement": True, "emitted_hints": {"note": "x"}},
+        {"emitted_hints": {"Not A Name": "x"}},
         {"emitted_env": {"NOT A NAME": "x"}},
     ],
 )
