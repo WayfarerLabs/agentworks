@@ -40,31 +40,49 @@ any environment.
 ## Apply (`user_init`)
 
 Every request runs as the user being set up with `invocation.request_environment()`, so with scope
-env only. Commands whose output is parsed pass `--output json`.
+env only. Commands whose output is parsed pass `--output=json`. Each `az` request runs in the user's
+login and interactive shell, the mode the presence probe looks in, between marker lines that carry a
+nonce fresh for the request on both output streams: startup output cannot pass for `az` output, the
+status comes from the closing marker, and a failure quotes only the error text after the marker.
+Operator-authored values are passed as `--option=value`.
 
-1. **Probe.** `command -v az` in the user's login shell (`command_checks.check_required_commands`).
-   Absent: a `StateError` whose hint names the plugin's `az-cli` install command and
-   `agw vm reinit`. A probe cannot tell an install command that was never selected from one that
-   failed, so the hint covers both.
-2. **Sign in.**
-   `az login --service-principal --username <client> --tenant <tenant> --password=@- --output none`,
-   with the secret as the request's standard input and stream logging off for the request.
-3. **Select the subscription** when configured: `az account set --subscription <value>`.
-4. **Verify.** `az account show --output json` must report `user.name` equal to the client,
+1. **Probe.** `command -v az` in the user's login and interactive shell
+   (`command_checks.check_required_commands`). Absent: a `StateError` whose hint names the plugin's
+   `az-cli` install command and `agw vm reinit`. A probe cannot tell an install command that was
+   never selected from one that failed, so the hint covers both.
+2. **Sign in**, with the secret as the request's standard input and stream logging off for the
+   request. A principal with no subscription signs in at tenant level.
+
+   ```sh
+   az login --service-principal --username=<client> --tenant=<tenant> \
+     --password=@- --allow-no-subscriptions --output=none
+   ```
+
+3. **Select the subscription** when configured: `az account set --subscription=<value>`.
+4. **Verify.** `az account show --output=json` must report `user.name` equal to the client,
    `user.type` `servicePrincipal`, and the tenant. This runs after step 3 because `az account set`
    can activate a different signed-in account that holds the subscription. A mismatch is a
-   `StateError` and the record stays incomplete. No token is requested: a login that exits zero has
-   authenticated, and `az account get-access-token` would print a bearer token into the operation
-   log, whose redaction set is fixed before the token exists (`execution/oplog.py:110-133`).
-5. **Sign the previous identity out**, if the record's prior config names a different client or
-   tenant, by running the retire step for it. Only after the new login verified, so a failed change
-   never leaves the user with neither identity.
+   `StateError` that names the account found, and the record stays incomplete. No token is
+   requested: a login that exits zero has authenticated, and `az account get-access-token` would
+   print a bearer token into the operation log, whose redaction set is fixed before the token exists
+   (`execution/oplog.py:110-133`).
+5. **Sign the previous identity out**, if the record's config names a different client. Only after
+   the new login verified, so a failed change never leaves the user with neither identity.
+   `az logout` is keyed by client across tenants, so a tenant change for the same client signs
+   nothing out and leaves the old tenant's entry.
+
 6. **Emit** a hint named `azure-cli`: the Azure CLI is signed in as service principal `<client>` in
    tenant `<tenant>`, with default subscription `<name or id>` when one is set, and what that means
    for an agent (run `az` directly; do not sign in again). Identifiers only.
 
-If verification fails after `az account set` activated another account, the facet fails with the
-login in that state, and its previously emitted hint may be stale until the owner is repaired; the
+**Undo.** The record keeps the config that last completed, so an attempt that fails must not leave
+its own sign-in behind it. When any of steps 2 to 5 fails and the client differs from the recorded
+one, the feature signs the new client out (probing first, since a failed or interrupted sign-in may
+or may not have stored anything) and then raises the original error. An undo that itself fails is
+reported as incomplete.
+
+If verification fails after `az account set` activated another account, the facet fails with that
+other account active, and its previously emitted hint may be stale until the owner is repaired; the
 failure message says which account is active.
 
 Signing in again on every agent reinit is deliberate: a rotated secret is otherwise never picked up.

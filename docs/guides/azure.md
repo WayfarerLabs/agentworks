@@ -155,8 +155,9 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
    happens only after the new sign-in verified. The Azure CLI signs out by client, so changing only
    the tenant of the same client leaves the old tenant's entry in place.
 
-If step 3 or 4 fails, the feature signs the new client out again before it reports the failure,
-unless the earlier config named the same client.
+If any step from the sign-in on fails, the feature signs the new client out again before it reports
+the failure, unless the earlier config named the same client. If that sign-out fails too, setup says
+so.
 
 Signing in again on every reinit is deliberate, so a rotated secret is picked up. It has two costs:
 a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without

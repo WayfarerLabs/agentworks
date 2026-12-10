@@ -52,6 +52,7 @@ class FakeAz:
     refuse: tuple[str, ...] = ()
     set_activates: tuple[str, str] | None = None
     startup_output: bytes = b""
+    startup_errors: bytes = b""
     commands: list[list[str]] = field(default_factory=list)
     scripts: list[Script] = field(default_factory=list)
 
@@ -61,7 +62,7 @@ class FakeAz:
             return check_result(request, 0 if self.installed else 20)
         assert isinstance(request, Script)
         assert request.login and request.interactive, "az runs in the shell mode the presence probe looked in"
-        begin, command, end = request.source.splitlines()
+        begin, begin_errors, command, end = request.source.splitlines()
         argv = shlex.split(command)
         assert argv[0] == "az"
         self.commands.append(argv[1:])
@@ -70,7 +71,10 @@ class FakeAz:
         # What the shell prints around the command: its startup output, then the two marker lines.
         opened = subprocess.run(["sh", "-c", begin], capture_output=True, check=True).stdout
         closed = subprocess.run(["sh", "-c", f"(exit {status})\n{end}"], capture_output=True, check=True).stdout
-        return Result(Completed(0), self.startup_output + opened + stdout + closed, stderr)
+        marked = subprocess.run(["sh", "-c", begin_errors], capture_output=True, check=True).stderr
+        return Result(
+            Completed(0), self.startup_output + opened + stdout + closed, self.startup_errors + marked + stderr
+        )
 
     def _run(self, argv: list[str]) -> tuple[int, bytes, bytes]:
         if argv[0] in self.refuse or " ".join(argv[:2]) in self.refuse:
@@ -215,14 +219,18 @@ def test_a_missing_cli_is_a_recoverable_error_before_any_az_request(db, guest) -
     assert guest.az.commands == []
 
 
-def test_a_refused_sign_in_fails_without_quoting_the_secret_and_runs_nothing_more(db, guest) -> None:
+def test_a_refused_sign_in_fails_without_quoting_the_secret_and_leaves_nothing_signed_in(db, guest) -> None:
     guest.az.refuse_login = True
+    guest.az.startup_errors = b"shell startup complaint\n"
     with pytest.raises(ExternalError) as failed:
         guest.init(db, _config())
     assert _SECRET not in str(failed.value)
-    # The upstream error code the operator needs survives redaction.
+    # The upstream error code the operator needs survives redaction; the shell's own stderr does not.
     assert "AADSTS7000215" in str(failed.value)
-    assert [command[0] for command in guest.az.commands] == ["login"]
+    assert "shell startup complaint" not in str(failed.value)
+    # A refused sign-in may still have stored something, so the attempt is probed like any other.
+    assert [command[:2] for command in guest.az.commands] == [["login", "--service-principal"], ["account", "list"]]
+    assert guest.az.accounts == []
 
 
 def test_a_subscription_that_activates_another_account_fails_verification_and_undoes_the_sign_in(db, guest) -> None:
@@ -264,7 +272,17 @@ def test_a_sign_out_that_fails_while_undoing_reports_incomplete_and_keeps_the_or
     guest.az.refuse = ("account set", "logout")
     with pytest.raises(ExternalError) as failed:
         guest.init(db, _config(subscription="prod"))
-    assert "account" in str(failed.value)
+    assert failed.value.__context__ is None
+    assert len(guest.incomplete) == 1
+
+
+def test_a_prior_client_that_cannot_be_signed_out_undoes_the_new_sign_in(db, guest) -> None:
+    guest.az.accounts = [(_OTHER, _TENANT)]
+    guest.az.refuse = ("logout",)
+    with pytest.raises(ExternalError):
+        guest.init(db, _config(), prior=_config(client=_OTHER))
+    # The record keeps the earlier config, so the new client must not stay behind it. Here its
+    # sign-out is refused too, which is reported, never hidden.
     assert len(guest.incomplete) == 1
 
 

@@ -91,27 +91,29 @@ class AzureFeature(Feature):
             )
         prior = invocation.prior_config
         prior_client = prior.auth.client_id if isinstance(prior, AzureUserConfig) else None
-        # ``--password=@-`` reads the secret from standard input, so it is in no argument. A principal
-        # with no subscription signs in at tenant level.
-        _az(
-            invocation,
-            ("login", "--service-principal", f"--username={auth.client_id}", f"--tenant={auth.tenant}")
-            + ("--password=@-", "--allow-no-subscriptions", "--output=none"),
-            secret=invocation.secrets[auth.client_secret],
-        )
         try:
+            # ``--password=@-`` reads the secret from standard input, so it is in no argument. A
+            # principal with no subscription signs in at tenant level.
+            _az(
+                invocation,
+                ("login", "--service-principal", f"--username={auth.client_id}", f"--tenant={auth.tenant}")
+                + ("--password=@-", "--allow-no-subscriptions", "--output=none"),
+                secret=invocation.secrets[auth.client_secret],
+            )
             if config.subscription is not None:
                 _az(invocation, ("account", "set", f"--subscription={config.subscription}"))
             # After ``account set``, which can activate another signed-in account that holds the subscription.
             _verify(invocation, auth)
+            # Only now, so a failed change never leaves the user with neither identity. ``az logout``
+            # is keyed by client, so a tenant change for the same client has nothing separate to sign out.
+            if prior_client is not None and not _same(prior_client, auth.client_id):
+                _sign_out(invocation, prior_client)
         except AgentworksError:
+            # The record keeps the earlier config, so whatever this attempt signed in must not
+            # outlive it; a sign-in whose outcome is unknown is probed like any other.
             if not _same(prior_client, auth.client_id):
                 _undo_sign_in(invocation, auth.client_id)
             raise
-        # Only now, so a failed change never leaves the user with neither identity. ``az logout`` is
-        # keyed by client, so a tenant change for the same client has nothing separate to sign out.
-        if prior_client is not None and not _same(prior_client, auth.client_id):
-            _sign_out(invocation, prior_client)
         return FeatureEmission()
 
     def user_retire(self, invocation: UserFeatureRetirement) -> None:
@@ -172,12 +174,14 @@ def _az(invocation: FacetInvocation, arguments: tuple[str, ...], *, secret: str 
     The command's output is what the shell prints between two marker lines
     that carry a nonce fresh for this request, so output from the shell's
     startup cannot pass for it; the second marker carries the command's
-    status. ``secret`` is the request's standard input, and such a request
+    status. Its error stream is marked the same way, and a failure quotes
+    only what follows that marker. ``secret`` is the request's standard input, and such a request
     keeps both of its streams out of the operation log.
     """
     marker = f"{_MARKER_PREFIX}{new_nonce()}:"
     command = shell_command_line(("az", *arguments))
-    source = f"printf '\\n{marker}begin\\n'\n{command}\nprintf '\\n{marker}%s\\n' \"$?\"\n"
+    begin_line = f"printf '\\n{marker}begin\\n'"
+    source = f"{begin_line}\n{begin_line} >&2\n{command}\nprintf '\\n{marker}%s\\n' \"$?\"\n"
     result = invocation.access.run(
         Script(
             source,
@@ -203,7 +207,9 @@ def _az(invocation: FacetInvocation, arguments: tuple[str, ...], *, secret: str 
         )
     status = int(ends[0][1][1])
     if status != 0:
-        detail = invocation.redactor.sanitize(result.stderr.decode("utf-8", "replace"))
+        # Only what follows the marker is the command's; the shell's startup writes before it.
+        _, found, said = result.stderr.rpartition(begin + b"\n")
+        detail = invocation.redactor.sanitize(said.decode("utf-8", "replace")) if found else ""
         raise ExternalError(f"'az {arguments[0]}' failed with status {status}: {detail}".rstrip(": "))
     return b"\n".join(lines[starts[0] + 1 : ends[0][0]])
 
