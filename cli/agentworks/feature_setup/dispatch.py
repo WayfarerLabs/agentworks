@@ -27,7 +27,7 @@ from agentworks.capabilities.feature.setup import (
     WorkspaceFeatureInvocation,
 )
 from agentworks.errors import AgentworksError, ConfigError, StateError
-from agentworks.feature_setup.emission import accepted_env
+from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
@@ -207,6 +207,7 @@ def run_feature_setup(
                     feature=name,
                     config=attempted if previous is None else previous.config,
                     emitted_env={} if previous is None else previous.emitted_env,
+                    emitted_hints={} if previous is None else previous.emitted_hints,
                 ),
             )
             call = replace(
@@ -224,7 +225,7 @@ def run_feature_setup(
                     emission = feature.user_init(call)
                 else:
                     emission = feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
-                emitted = accepted_env(emission, invocation.redactor)
+                emitted = accepted_emission(emission, invocation.redactor)
             except SetupInfrastructureFailure as error:
                 raise error.original from None
             except RECOVERABLE_SETUP_ERRORS as error:
@@ -234,7 +235,12 @@ def run_feature_setup(
             settle(
                 name,
                 current.model_copy(
-                    update={"complete": not current.incomplete_reasons, "config": attempted, "emitted_env": emitted}
+                    update={
+                        "complete": not current.incomplete_reasons,
+                        "config": attempted,
+                        "emitted_env": emitted.env,
+                        "emitted_hints": emitted.hints,
+                    }
                 ),
             )
     finally:
@@ -250,7 +256,13 @@ def run_feature_setup(
         settle(
             name,
             previous.model_copy(
-                update={"complete": False, "pending_retirement": True, "incomplete_reasons": (), "emitted_env": {}}
+                update={
+                    "complete": False,
+                    "pending_retirement": True,
+                    "incomplete_reasons": (),
+                    "emitted_env": {},
+                    "emitted_hints": {},
+                }
             ),
         )
         try:

@@ -102,12 +102,13 @@ integration, a later session, exec and `agw env show`, and no owner reads as sta
 
 ## PR 5: Hint emission
 
-- [ ] Emitted hints stored, joined to the owner's capture with the feature as producer; `apply_*`
+- [x] Emitted hints stored, joined to the owner's capture with the feature as producer; `apply_*`
       returns the capture it used and the buffered create paths persist it
-- [ ] `_needed` covers feature-only owners; declared-over-emitted replacement; inspection labels
+- [x] `_needed` covers feature-only owners; declared-over-emitted replacement; inspection labels
       entries by producer
-- [ ] `feature/azure` emits its hint
-- [ ] Tests per the LLD; guide updated
+- [x] `feature/azure` emits its hint
+- [x] Tests per the LLD; guide updated
+- [x] Draft PR opened (#1035), review dispositions recorded in its description
 
 Done when the Azure hint reaches an agent's sessions through whichever harness integration that
 agent uses, and disappears when the activation is retired.

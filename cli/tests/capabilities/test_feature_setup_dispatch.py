@@ -22,9 +22,9 @@ from agentworks.env.identity import ResourceContext
 from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
-from agentworks.feature_setup.emission import accepted_env
+from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import FeatureInputs
-from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.model import MAX_EMITTED_HINTS, MAX_HINT_BYTES, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.origin import Origin
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
@@ -401,23 +401,56 @@ def test_a_shared_name_is_warned_of_even_when_the_operation_then_aborts(
         {"emit_env": {"NOT A NAME": "value"}},
         {"emit_env": {"NUL": "a\0b"}},
         {"emit_env": {"BIG": "x" * (MAX_STRING_BYTES + 1)}},
-        {"emit_hints": {"note": "text"}},
+        {"emit_hints": {"Not A Name": "text"}},
+        {"emit_hints": {"note": "  \n"}},
+        {"emit_hints": {"note": "a\0b"}},
+        {"emit_hints": {"note": "x" * (MAX_HINT_BYTES + 1)}},
+        {"emit_hints": {"token-private": "text"}},
+        {"emit_hints": {"note": "token-private"}},
+        {"emit_hints": {f"note-{index}": "text" for index in range(MAX_EMITTED_HINTS + 1)}},
     ],
-    ids=["secret-value", "secret-name", "identity-name", "launch-name", "bad-name", "nul", "oversized", "hints"],
+    ids=[
+        "secret-value",
+        "secret-name",
+        "identity-name",
+        "launch-name",
+        "bad-name",
+        "nul",
+        "oversized",
+        "hint-name",
+        "blank-hint",
+        "nul-hint",
+        "oversized-hint",
+        "secret-hint-name",
+        "secret-hint-text",
+        "too-many-hints",
+    ],
 )
 def test_an_emission_core_cannot_accept_fails_its_entry_and_stores_nothing(case: Case, emission: dict) -> None:
-    case.run(_activations(double={"emit_env": {"NAME": "kept"}}, second={}))
+    case.run(_activations(double={"emit_env": {"NAME": "kept"}, "emit_hints": {"kept": "text"}}, second={}))
     case.run(_activations(double={"token": "token-secret", **emission}, second={}))
     first, second = case.records()
-    assert not first.complete and first.emitted_env == {"NAME": "kept"}
+    assert not first.complete
+    # Nothing of the refused emission was stored, and what the record held is kept.
+    assert (first.emitted_env, first.emitted_hints) == ({"NAME": "kept"}, {"kept": "text"})
     assert second.complete
     assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
 
 
+@pytest.mark.parametrize("component", ["agent"])
+def test_emitted_hints_are_stored_as_captured_text_and_replaced_by_each_success(case: Case) -> None:
+    case.run(_activations(double={"emit_hints": {"note": "line one\r\nline two", "gone": "x"}}))
+    assert case.records()[0].emitted_hints == {"note": "line one\nline two", "gone": "x"}
+    case.run(_activations(double={"emit_hints": {"note": "new"}}))
+    assert case.records()[0].emitted_hints == {"note": "new"}
+
+
 @pytest.mark.parametrize("env", [{"NAME": 1}, {1: "value"}, ["NAME"]])
-def test_emitted_env_that_is_not_text_by_name_is_refused(env: Any) -> None:
+def test_an_emission_that_is_not_text_by_name_is_refused(env: Any) -> None:
     with pytest.raises(StateError):
-        accepted_env(FeatureEmission(env=env), Redactor())
+        accepted_emission(FeatureEmission(env=env), Redactor())
+    with pytest.raises(StateError):
+        accepted_emission(FeatureEmission(hints=env), Redactor())
 
 
 @pytest.mark.parametrize("component", ["agent"])
@@ -470,12 +503,13 @@ def test_a_failed_retirement_stays_pending_and_is_retried(case: Case) -> None:
 
 @pytest.mark.parametrize("component", ["agent"])
 def test_a_retirement_that_stays_pending_no_longer_emits(case: Case) -> None:
-    case.run(_activations(double={"emit_env": {"NAME": "value"}, "incomplete": "cannot finish"}, second={}))
+    emitting = {"emit_env": {"NAME": "value"}, "emit_hints": {"note": "text"}, "incomplete": "cannot finish"}
+    case.run(_activations(double=emitting, second={}))
     assert case.records()[0].emitted_env == {"NAME": "value"}
     DoubleFeature.observed.clear()
     case.run(_activations(second={}))
     _, retiring = case.records()
-    assert retiring.pending_retirement and retiring.emitted_env == {}
+    assert retiring.pending_retirement and retiring.emitted_env == {} and retiring.emitted_hints == {}
     # The emission ended before the retire operation ran, and the desired feature ran without it.
     assert all("NAME" not in environment for environment in _environments().values())
 

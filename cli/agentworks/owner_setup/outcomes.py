@@ -13,6 +13,7 @@ from agentworks.terminal import sanitize_fact_line
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from agentworks.artifacts.state import CapturedArtifacts
     from agentworks.feature_setup.model import FeatureSetupState
     from agentworks.harness_setup.model import NativeSetupState
 
@@ -205,6 +206,10 @@ class AppliedSetup:
 
     features: FeatureSetupState | None = None
     harness: NativeSetupState | None = None
+    capture: CapturedArtifacts | None = None
+    """The artifact capture harness setup routed from: the declared capture plus the hints features
+    emitted. An existing owner's setup has already persisted it. On the buffered path nothing has,
+    and the caller persists it with the owner row."""
 
 
 def setup_completion_suffix(applied: AppliedSetup | None) -> str:

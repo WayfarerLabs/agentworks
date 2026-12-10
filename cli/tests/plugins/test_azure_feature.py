@@ -18,9 +18,10 @@ from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.access import Agent
 from agentworks.execution.requests import Bytes, NoInput, Script
 from agentworks.execution.results import Completed, Result
+from agentworks.feature_setup.emission import accepted_emission
 from agentworks.owner_setup.outcomes import Redactor
 from agentworks.plugins.azure import PLUGIN
-from agentworks.plugins.azure.feature import AzureFeature, AzureUserConfig
+from agentworks.plugins.azure.feature import HINT_NAME, AzureFeature, AzureUserConfig
 from tests.vm_access_support import Call, RecordingVMAccess, check_result, is_command_check
 
 _SECRET = "s3cret-value"
@@ -168,7 +169,13 @@ def test_config_names_its_secret_as_a_reference_and_requires_tenant_and_client_i
 def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identity(db, guest, subscription) -> None:
     extra = {} if subscription is None else {"subscription": subscription}
     emission = guest.init(db, _config(**extra))
-    assert emission == FeatureEmission()
+    # The hint names the identity, by identifiers the config already holds, and nothing is emitted as env.
+    assert emission.env == {} and set(emission.hints) == {HINT_NAME}
+    hint = emission.hints[HINT_NAME]
+    assert _CLIENT in hint and _TENANT in hint and _SECRET not in hint
+    assert subscription is None or subscription in hint
+    # Core accepts it as it is: a valid name, and text within what a hint may hold.
+    assert accepted_emission(emission, Redactor()).hints == {HINT_NAME: hint}
 
     login, *rest = guest.az.commands
     assert login[:2] == ["login", "--service-principal"]
@@ -266,6 +273,8 @@ def test_a_failure_after_sign_in_keeps_a_client_the_recorded_config_already_had(
         guest.init(db, _config(subscription="prod"), prior=_config())
     assert guest.az.accounts == [(_CLIENT, _TENANT)]
     assert not any(command[0] == "logout" for command in guest.az.commands)
+    # The kept hint may now describe another default subscription, which the record must say.
+    assert len(guest.incomplete) == 1
 
 
 def test_a_sign_out_that_fails_while_undoing_reports_incomplete_and_keeps_the_original_error(db, guest) -> None:

@@ -146,6 +146,27 @@ owner, because the env its setup relies on is unknown. For a VM's record that is
 VM, including creating an agent or a workspace there. `agw env show` still shows authored env, with
 a warning. Run `agw doctor` to inspect the record.
 
+## Emitted hints
+
+A facet can also hand back hints: short pieces of text for an agent, such as "this tool is already
+signed in". An emitted hint joins the owner's artifacts as a hint you had declared on that owner
+would. The owner's harness integrations deliver it or pass it on, and sessions of that owner receive
+it through whichever harness integration they use. When the owner has no harness integration active
+at its own level, the hint is deferred to its sessions, and each create and reinit of the owner
+prints the usual deferral notice. See `agw guide show concept-agent-artifacts` for how hints are
+delivered.
+
+- A hint you declare on the same owner under the same name replaces the emitted one. Between two
+  features, the one declared later wins, and the operation warns when their texts differ.
+- A hint has the lifetime of emitted env: each successful run replaces it, a failed run keeps the
+  last one until the owner is repaired, and removing a `vm` or `user` activation removes it at the
+  owner's next create or reinit. Sessions pick up the change at their next launch. A workspace's
+  emission is fixed when the workspace is created, so removing a workspace activation afterwards
+  does not remove its hint.
+- `agw artifact show` lists an emitted hint with the feature that produced it, as `feature/NAME`.
+- Agentworks refuses a hint whose name or whole text equals a secret the operation resolved. It does
+  not otherwise scan hint text, so a feature's author is responsible for emitting no credential.
+
 ## Repair and removal
 
 If a feature fails, the operation records the failure, carries on with the owner's other features

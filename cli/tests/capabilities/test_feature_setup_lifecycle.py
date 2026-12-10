@@ -10,6 +10,7 @@ import pytest
 from agentworks.agents.realize import realize_agent
 from agentworks.agents.templates import ResolvedAgentTemplate
 from agentworks.artifacts.application import ArtifactApplication
+from agentworks.artifacts.state import read_captures
 from agentworks.capabilities.feature.setup import FeatureInvocation, UserFeatureInvocation
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
@@ -40,6 +41,7 @@ from agentworks.workspaces.templates import ResolvedTemplate
 from tests.capabilities.test_native_setup_lifecycle import native, vm
 from tests.feature_fixtures import DoubleFeature, doubles, operations
 from tests.nested_locks_support import holding_vm
+from tests.owner_setup_support import harness_inputs
 
 __all__ = ["doubles", "native", "vm"]
 
@@ -306,15 +308,20 @@ def test_agent_reinit_converges_then_retires_a_dropped_activation(db, registry, 
     assert reinit({}) == []
     assert operations() == [("double", "user_init"), ("double", "user_init"), ("double", "user_retire")]
     assert read_feature_setup(db, "agent", "agent").records == ()
-    assert prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default")) is None
+    # What is left is the owner's capture, now empty, as after any owner's last declared artifact is removed.
+    after = prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
+    assert after is not None and after.features is None
+    assert not harness_inputs(after).activations and not read_captures(db, "agent", "agent")["agent"].inputs
 
 
-def test_an_owner_with_only_features_prepares_no_harness_part_and_resolves_only_what_it_runs(db, registry, vm, parent):
+def test_an_owner_with_only_features_captures_for_their_hints_and_resolves_only_what_it_runs(db, registry, vm, parent):
     def names(features: dict[str, CapabilityConfig]) -> set[str]:
         plan = prepare_agent_setup(
             db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default", features=features)
         )
-        assert plan is not None and plan.harness is None and plan.features is not None
+        assert plan is not None and plan.features is not None
+        # The harness part exists for its capture alone, which the features' hints join.
+        assert not harness_inputs(plan).activations and harness_inputs(plan).artifact_snapshot is not None
         resolver = Resolver(MagicMock(), registry, interaction=TtyInteractionPolicy.REFUSE)
         try:
             plan.register(resolver, registry)

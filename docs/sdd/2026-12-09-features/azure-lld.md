@@ -73,7 +73,8 @@ Operator-authored values are passed as `--option=value`.
 
 6. **Emit** a hint named `azure-cli`: the Azure CLI is signed in as service principal `<client>` in
    tenant `<tenant>`, with default subscription `<name or id>` when one is set, and what that means
-   for an agent (run `az` directly; do not sign in again). Identifiers only.
+   for an agent (run `az` directly; do not sign in again; tell the operator when `az` reports the
+   sign-in missing or expired, since the operator's reinit repeats it). Identifiers only.
 
 **Undo.** The record keeps the config that last completed, so an attempt that fails must not leave
 its own sign-in behind it. When any of steps 2 to 5 fails and the client differs from the recorded
@@ -83,7 +84,9 @@ reported as incomplete.
 
 If verification fails after `az account set` activated another account, the facet fails with that
 other account active, and its previously emitted hint may be stale until the owner is repaired; the
-failure message says which account is active.
+failure message says which account is active. Any failure that leaves the recorded client signed in
+is also reported as incomplete, saying the sign-in may differ from what the kept hint says, so the
+note is stored with the record and not only printed.
 
 Signing in again on every agent reinit is deliberate: a rotated secret is otherwise never picked up.
 Its costs, stated in the guide: a transient Entra failure marks a working login failed for that
