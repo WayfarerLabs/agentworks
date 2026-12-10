@@ -111,14 +111,24 @@ class Redactor:
 
 @dataclass(frozen=True)
 class SetupFailure:
-    """One failed setup entry of an owner's facet, with sanitized runtime diagnostics."""
+    """One failed setup entry of an owner's facet, with sanitized runtime diagnostics.
+
+    ``kind`` is the entry's capability kind. It and ``entry`` together name
+    what failed, since a feature and a harness integration may share a name.
+    """
 
     owner_kind: str
     owner_name: str
     facet: str
+    kind: str
     entry: str
     reason: str
     hint: str | None = None
+
+    @property
+    def label(self) -> str:
+        """The failed entry as ``<kind>/<name>``, the form a resource is named in."""
+        return f"{self.kind}/{self.entry}"
 
 
 RECOVERABLE_SETUP_ERRORS = (ConfigError, StateError, ExternalError, ConnectivityError)
@@ -127,8 +137,31 @@ RECOVERABLE_SETUP_ERRORS = (ConfigError, StateError, ExternalError, Connectivity
 An engine records such an error against the entry and goes on to the next;
 anything else propagates and aborts the operation. The same types raised by
 core's own work inside an entry (persisting state, reporting a warning) are
-not the entry's failure, so an engine keeps those out of this check.
+not the entry's failure, so an engine wraps those in
+:class:`SetupInfrastructureFailure` to keep them out of this check.
 """
+
+
+class SetupInfrastructureFailure(Exception):
+    """Carries an error from core's own work inside an entry past the entry's recovery boundary.
+
+    An engine raises this from the callbacks it hands an entry, catches it
+    ahead of :data:`RECOVERABLE_SETUP_ERRORS`, and re-raises ``original``.
+    """
+
+    def __init__(self, original: Exception) -> None:
+        self.original = original
+        super().__init__()
+
+
+def setup_repair_hint(component: str, owner_name: str) -> str:
+    """The operation that reruns one owner component's setup, as a sentence."""
+    if component == "workspace":
+        return (
+            f"Inspect workspace '{owner_name}' before deciding whether to recreate it; "
+            "no workspace reinit is available."
+        )
+    return f"Run 'agw {'agent' if component == 'agent' else 'vm'} reinit {owner_name}'."
 
 
 def setup_completion_suffix(state: NativeSetupState | None) -> str:
@@ -148,7 +181,7 @@ def describe_setup_failures(failures: list[SetupFailure]) -> str:
         detail = (
             f"{sanitize_setup_diagnostic(failure.owner_kind)}/{sanitize_setup_diagnostic(failure.owner_name)} "
             f"facet={sanitize_setup_diagnostic(failure.facet)}{scope} "
-            f"integration={sanitize_setup_diagnostic(failure.entry)}: "
+            f"{sanitize_setup_diagnostic(failure.label)}: "
             f"{sanitize_setup_diagnostic(failure.reason)}"
         )
         if failure.hint:

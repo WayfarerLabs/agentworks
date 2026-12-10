@@ -204,7 +204,7 @@ def test_pending_owners_check_fresh_applied_setup_before_launch(
         inputs = kwargs["setup_inputs"]
         collectors.append(kwargs["setup_failures"])
         if not complete:
-            failure = SetupFailure(inputs.kind, inputs.name, inputs.facet, "shell", uuid4().hex)
+            failure = SetupFailure(inputs.kind, inputs.name, inputs.facet, "harness-integration", "shell", uuid4().hex)
             kwargs["setup_failures"].append(failure)
             failures.append(failure)
         events.append(f"realize_{inputs.kind}")
@@ -316,7 +316,9 @@ def test_optional_setup_failure_does_not_disable_core_failure_unwind(
     def realize(db_: Database, config: Any, registry: Any, **kwargs: Any) -> None:
         inputs = kwargs["setup_inputs"]
         collectors.append(kwargs["setup_failures"])
-        kwargs["setup_failures"].append(SetupFailure(inputs.kind, inputs.name, inputs.facet, "shell", uuid4().hex))
+        kwargs["setup_failures"].append(
+            SetupFailure(inputs.kind, inputs.name, inputs.facet, "harness-integration", "shell", uuid4().hex)
+        )
         events.append(f"realize_{inputs.kind}")
         if inputs.kind == "agent":
             db_.insert_agent(inputs.name, "vm1", f"agt-{inputs.name}")

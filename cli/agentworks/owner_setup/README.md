@@ -12,15 +12,19 @@ the owning commands call.
 
 ## Outcomes
 
-`SetupFailure` records one entry of one owner's facet that failed. An engine collects them while it
-carries on with the owner's other entries, and the owning command raises them together with
-`raise_setup_failures` once its independent work and state commits are done.
+`SetupFailure` records one entry of one owner's facet that failed, named by its capability kind and
+its name. An engine collects them while it carries on with the owner's other entries, and the owning
+command raises them together with `raise_setup_failures` once its independent work and state commits
+are done.
 
 `RECOVERABLE_SETUP_ERRORS` is the boundary between those two fates. A config, state, external or
 connectivity error raised by an entry fails that entry only. Anything else aborts the operation, and
 so does one of those four types when core's own work inside the entry raises it (persisting state,
-reporting a warning): the engine keeps such errors out of the check. An engine catches this tuple
-and does not keep its own list of error types.
+reporting a warning): the engine wraps such an error in `SetupInfrastructureFailure`, catches that
+ahead of the tuple and raises the original. An engine catches this tuple and does not keep its own
+list of error types.
+
+`setup_repair_hint` names the operation that reruns one owner component's setup.
 
 `Redactor` and the `sanitize_setup_*` functions bound guest-derived text to something safe to print
 and persist. Text an entry quotes from a guest goes through them before it reaches a failure, a

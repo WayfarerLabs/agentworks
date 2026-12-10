@@ -264,7 +264,7 @@ def test_untrusted_large_failure_is_bounded_terminal_safe_and_redacted_before_tr
 def test_rendering_old_failure_text_is_safe_without_mutating_runtime_evidence():
     marker = uuid4().hex
     raw = f"\x1b[2J{marker}\n\r\x9b31m\x1b]0;title\x07" + "z" * (1024 * 1024)
-    failure = SetupFailure("vm", "owner", "user", "fixture", raw, raw)
+    failure = SetupFailure("vm", "owner", "user", "harness-integration", "fixture", raw, raw)
     summary = describe_setup_failures([failure])
     assert len(summary.splitlines()) == 2 and len(summary.encode()) < 4500
     assert marker in summary and "\x1b" not in summary and "\x9b" not in summary

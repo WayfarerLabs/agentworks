@@ -255,7 +255,10 @@ def test_native_failures_still_reconcile_keys_and_checkpoint_partial_ssh_proof(
     def apply_setup(*args, **kwargs) -> None:
         assert kwargs["failures"] is failures
         events.append("native")
-        failures.extend(SetupFailure("vm", "box", facet, "shell", "native fixture failed") for facet in ("vm", "user"))
+        failures.extend(
+            SetupFailure("vm", "box", facet, "harness-integration", "shell", "native fixture failed")
+            for facet in ("vm", "user")
+        )
 
     def reconcile_keys() -> AuthorizedKeysOutcome:
         assert len(failures) == 2
@@ -548,7 +551,7 @@ def test_terminal_checkpoint_failure_rolls_back_status_event_and_slices(
             tmp_path,
             VMInitializationOperation.VM_CREATE,
             AuthorizedKeysApplied(identity, str(private)),
-            setup_failures=[SetupFailure("vm", "box", "user", "shell", "native fixture failed")]
+            setup_failures=[SetupFailure("vm", "box", "user", "harness-integration", "shell", "native fixture failed")]
             if native_failure
             else [],
         )
@@ -586,7 +589,9 @@ def test_legacy_vm_conversion_joins_only_a_complete_terminal_checkpoint(
         AuthorizedKeysApplied(identity, str(private)),
         logger=logger,
         legacy_conversion=(original, canonical),
-        setup_failures=[SetupFailure("vm", "box", "user", "shell", "native fixture failed")] if native_failure else [],
+        setup_failures=[SetupFailure("vm", "box", "user", "harness-integration", "shell", "native fixture failed")]
+        if native_failure
+        else [],
     )
     current = db.instance_state.get_desired_overlay("vm", "box")
     assert current is not None
