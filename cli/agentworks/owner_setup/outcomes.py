@@ -101,6 +101,10 @@ class Redactor:
         """A redactor that also redacts ``values``."""
         return Redactor((*self._values, *values))
 
+    def holds(self, value: str) -> bool:
+        """Whether ``value`` is exactly one of these secret values, not merely text that contains one."""
+        return value in self._values
+
     def sanitize(self, text: str) -> str:
         """``text`` bounded as :func:`sanitize_setup_diagnostic` bounds it, with these values redacted."""
         return sanitize_setup_diagnostic(text, redactions=self._values)

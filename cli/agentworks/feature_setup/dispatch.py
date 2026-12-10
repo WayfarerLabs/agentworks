@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, cast
 
 from agentworks import output
 from agentworks.capabilities.config import validate_own_config
-from agentworks.capabilities.feature import FeatureEmission, feature_for
+from agentworks.capabilities.feature import feature_for
 from agentworks.capabilities.feature.base import RETIRED_FEATURE_FACETS, Feature
 from agentworks.capabilities.feature.setup import (
     FeatureInvocation,
@@ -27,7 +27,8 @@ from agentworks.capabilities.feature.setup import (
     WorkspaceFeatureInvocation,
 )
 from agentworks.errors import AgentworksError, ConfigError, StateError
-from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.emission import accepted_env
+from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
 
     from agentworks.db import Database
     from agentworks.env.identity import ResourceContext
+    from agentworks.env.merge import EmittedEnv
     from agentworks.feature_setup.inputs import FeatureInputs
     from agentworks.native_locks import LockRequest, NativeLockSet
     from agentworks.resources.registry import Registry
@@ -72,6 +74,7 @@ def run_feature_setup(
     *,
     values: Mapping[str, str],
     context: ResourceContext,
+    ancestors: EmittedEnv,
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = False,
@@ -81,10 +84,17 @@ def run_feature_setup(
     """Run desired features in declaration order, then retire dropped ones in their prior order.
 
     ``invocation`` carries what every entry of this component shares: its
-    execution, scope env, redactor and identity. Each entry receives a copy
-    with its own private env, its own secrets from ``values``, and its own
-    incomplete-setup report. ``log_warning`` writes to the operation log,
-    which records each failed feature's reason.
+    execution, redactor and identity. Each entry receives a copy with its
+    own private env, its own secrets from ``values``, its own
+    incomplete-setup report, and its own ``environment``, which replaces
+    the invocation's: the scope env composed with what features emitted.
+    ``ancestors`` is the env emitted at the scopes outside this one. At
+    this scope an entry sees the env of the features declared before it,
+    this run's from one that succeeded and the recorded one from one that
+    failed, and never a later feature's from an earlier run, so two
+    identical runs behave alike. A retirement sees every desired
+    feature's. ``log_warning`` writes to the operation log, which records
+    each failed feature's reason.
 
     A fresh owner's caller passes ``buffered`` and commits the returned
     state with its owner row; an existing owner's records are written as
@@ -177,49 +187,71 @@ def run_feature_setup(
             log_warning=log_warning,
         )
 
-    for name, feature in bound.items():
-        previous = prior.get(name)
-        attempted = _applied_config(feature.config)
-        # Until this attempt completes, an existing record keeps the config it holds: a failed
-        # init undoes what it added, so that config still describes what is on the VM.
-        settle(
-            name,
-            FeatureRecord(
-                component=inputs.component,
-                feature=name,
-                config=attempted if previous is None else previous.config,
-            ),
-        )
-        call = replace(
-            invocation,
-            report_incomplete=reporter(name),
-            secrets={secret: values[secret] for secret in feature.secret_names()},
-            private_environment=private[name],
-            prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
-        )
-        try:
-            if isinstance(call, VMFeatureInvocation):
-                _require_consumable(feature.vm_init(call))
-            elif isinstance(call, UserFeatureInvocation):
-                _require_consumable(feature.user_init(call))
-            else:
-                _require_consumable(feature.workspace_init(cast("WorkspaceFeatureInvocation", call)))
-        except SetupInfrastructureFailure as error:
-            raise error.original from None
-        except RECOVERABLE_SETUP_ERRORS as error:
-            fail(name, error, retirement=False)
-            continue
-        current = mine[name]
-        settle(
-            name,
-            current.model_copy(update={"complete": not current.incomplete_reasons, "config": attempted}),
-        )
+    def environment(earlier: tuple[str, ...]) -> dict[str, str]:
+        """The scope env for an entry that runs after ``earlier``, the desired features declared before it."""
+        own = {key: value for item in earlier for key, value in mine[item].emitted_env.items()}
+        return inputs.environment(values, context, ancestors.with_scope(EMITTED_SCOPE[inputs.component], own))
+
+    try:
+        for position, (name, feature) in enumerate(bound.items()):
+            previous = prior.get(name)
+            attempted = _applied_config(feature.config)
+            # Until this attempt completes, an existing record keeps the config and the emission it
+            # holds. A failed init undoes what it added, so they still describe what is on the VM. An
+            # init that succeeded and then returned an emission core refuses is recorded the same way,
+            # although its own effect may be on the VM: the next successful run replaces both.
+            settle(
+                name,
+                FeatureRecord(
+                    component=inputs.component,
+                    feature=name,
+                    config=attempted if previous is None else previous.config,
+                    emitted_env={} if previous is None else previous.emitted_env,
+                ),
+            )
+            call = replace(
+                invocation,
+                environment=environment(tuple(bound)[:position]),
+                report_incomplete=reporter(name),
+                secrets={secret: values[secret] for secret in feature.secret_names()},
+                private_environment=private[name],
+                prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
+            )
+            try:
+                if isinstance(call, VMFeatureInvocation):
+                    emission: object = feature.vm_init(call)
+                elif isinstance(call, UserFeatureInvocation):
+                    emission = feature.user_init(call)
+                else:
+                    emission = feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
+                emitted = accepted_env(emission, invocation.redactor)
+            except SetupInfrastructureFailure as error:
+                raise error.original from None
+            except RECOVERABLE_SETUP_ERRORS as error:
+                fail(name, error, retirement=False)
+                continue
+            current = mine[name]
+            settle(
+                name,
+                current.model_copy(
+                    update={"complete": not current.incomplete_reasons, "config": attempted, "emitted_env": emitted}
+                ),
+            )
+    finally:
+        # Also when a later entry aborts the operation: an unbuffered run has already stored what
+        # settled, so the next run would find the collision standing and never mention it.
+        _warn_of_changed_shared_names(owner, tuple(prior.values()), tuple(mine[name] for name in bound if name in mine))
+
+    retirement_environment = environment(tuple(bound)) if retiring else {}
 
     for name in retiring:
         previous = prior[name]
+        # Its emission ends before the retire operation runs, so one that stays pending never keeps emitting.
         settle(
             name,
-            previous.model_copy(update={"complete": False, "pending_retirement": True, "incomplete_reasons": ()}),
+            previous.model_copy(
+                update={"complete": False, "pending_retirement": True, "incomplete_reasons": (), "emitted_env": {}}
+            ),
         )
         try:
             retirement = _bind_retirement(registry, inputs, name, previous)
@@ -239,7 +271,7 @@ def run_feature_setup(
                         vm=invocation.vm,
                         access=invocation.access,
                         files=invocation.files,
-                        environment=invocation.environment,
+                        environment=retirement_environment,
                         redactor=invocation.redactor,
                         report_incomplete=report,
                         prior_config=prior_config,
@@ -253,7 +285,7 @@ def run_feature_setup(
                         vm=invocation.vm,
                         access=invocation.access,
                         files=invocation.files,
-                        environment=invocation.environment,
+                        environment=retirement_environment,
                         redactor=invocation.redactor,
                         report_incomplete=report,
                         prior_config=prior_config,
@@ -276,18 +308,30 @@ def _applied_config(config: BaseModel) -> dict[str, JsonValue]:
     return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
 
 
-def _require_consumable(emission: object) -> None:
-    """Refuse an emission core would otherwise drop.
+def _shared_names(records: tuple[FeatureRecord, ...]) -> dict[str, tuple[str, ...]]:
+    """Each env name several of these records emit, with its emitting features in order: the last one wins."""
+    emitting: dict[str, tuple[str, ...]] = {}
+    for record in records:
+        for name in record.emitted_env:
+            emitting[name] = (*emitting.get(name, ()), record.feature)
+    return {name: features for name, features in emitting.items() if len(features) > 1}
 
-    Boundary: a value returned by a feature, which may be a plugin's.
+
+def _warn_of_changed_shared_names(
+    owner: str, before: tuple[FeatureRecord, ...], after: tuple[FeatureRecord, ...]
+) -> None:
+    """Warn of an env name several features now emit, unless the same features already did in that order.
+
+    ``agw env show`` shows which feature's value is in use; repeating the
+    warning on every owning operation would teach the operator to ignore it.
     """
-    if not isinstance(emission, FeatureEmission):
-        raise StateError(f"feature returned invalid result type '{type(emission).__name__}' from its facet operation")
-    if not emission.empty:
-        raise StateError(
-            "feature emitted env or hints, which this release does not deliver",
-            hint="Use a release that consumes feature emission, or a feature version that emits nothing.",
-        )
+    known = _shared_names(before)
+    for name, features in _shared_names(after).items():
+        if known.get(name) != features:
+            output.warn(
+                f"Features {', '.join(features)} for {owner} all emit env {name}. "
+                f"{features[-1]} is declared last, so its value is used"
+            )
 
 
 class _RetirementBlocked(Exception):

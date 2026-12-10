@@ -17,6 +17,7 @@ import pytest
 
 from agentworks.config import load_config
 from agentworks.db import Database, SessionMode, VersionedPayload
+from agentworks.env.merge import EmittedEnv
 from agentworks.env.show import ResolvedEnvRow, show_env
 from agentworks.errors import StateError, ValidationError
 from agentworks.instance_specs import parse_instance_spec
@@ -666,6 +667,7 @@ def test_show_plaintext_matches_execution_with_live_instance_context(db: Databas
             session_name="s1",
             session_kind="agent",
         ),
+        emitted=EmittedEnv(),
     )
     assert actual == expected
     assert all(row.scope == "vm" for row in rows if row.key in source)
@@ -767,6 +769,7 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
             session_name="s1",
             session_kind="agent",
         ),
+        emitted=EmittedEnv(),
     )
 
     assert actual == expected

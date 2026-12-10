@@ -37,7 +37,10 @@ kind's change makes it unconditional.
 
 The feature's applied record carries `emitted_env` and `emitted_hints`. Each field arrives with the
 change that consumes it, defaulted, so a record written before then still decodes; until core
-consumes a part of an emission, it refuses a non-empty one loudly instead of dropping it.
+consumes a part of an emission, it refuses a non-empty one loudly instead of dropping it. The
+payload version rises with each field (`emitted_env` is version 2), and every earlier version stays
+readable, so a release from before the field refuses the newer record as unsupported instead of
+misreading it.
 
 - **Success** replaces the record's emission with what the facet returned, including when the facet
   reported an entry incomplete and still returned.
@@ -99,25 +102,47 @@ replaces an authored one at an outer scope, as an inner authored value would. `a
 which won; nothing else reports it.
 
 Several features on one owner emitting the same name: declaration order, later wins, and the owning
-operation warns, naming both.
+operation warns, naming them. It warns only when the collision is new or its emitters or their order
+changed since the owner's previous records, and also when the operation then aborts; `agw env show`
+shows which feature's value is in use.
 
 ### Composition
 
 `compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one literal map per
-scope. It merges authored entries as today, then decides each name's winner by the ladder above. An
-emitted winner is used as is: emitted values are never interpolated, so there is nothing to escape,
-and they are never in the session table, so legacy `{{session_name}}` rewriting
-(`env/render.py:43-50`) cannot reach them.
+scope (`EmittedEnv` in `env/merge.py`: `vm`, `workspace`, and `user` for the admin or the agent). It
+merges authored entries as today, then decides each name's winner by the ladder above. An emitted
+winner is used as is: emitted values are never interpolated, so there is nothing to escape, and they
+are never in the session table, so legacy `{{session_name}}` rewriting (`env/render.py:43-50`)
+cannot reach them.
 
-`env/scopes.py` adds the one reader, `emitted_scope_env(db, kind, name, component)`, which returns
-an owner's emitted map from its feature records. Sites that compose call it for each live owner they
-read:
+`env/scopes.py` holds the readers, all over the owners' feature records:
+`emitted_scope_env(db, kind, name, component)` returns one owner component's emitted map;
+`emitters(db, vm=, workspace=, agent=)` returns, per layer of one shell, the record that wins each
+name; `emitted_env` with the same arguments returns those layers as values. `agent` is required, so
+a site states whether it composes for an agent or the admin. Sites that compose call them for the
+live owners they read:
 
 - Session launch (`_resolve_session_env`, `sessions/manager/_env.py:327`).
-- VM and agent exec and shell (`vms/manager/_helpers.py`, `agents/manager/_common.py`) and
-  multi-console pane env (`sessions/multi_console/secrets_env.py`, the compose sites only).
+- VM and agent exec and shell (`vms/manager/exec.py`, `agents/manager/access.py`) and multi-console
+  pane env (`sessions/multi_console/secrets_env.py`, the compose sites only).
 - Both setup engines' invocation env (below).
 - `agw env show` (`env/show.py`), which gains the emitting feature as a row's source.
+
+### An unreadable record
+
+A feature setup slice that is malformed or written by a newer release raises a `StateError` that
+names the owner; the malformed case points at `agw doctor`. Every site that composes for execution
+fails closed on it: a session, exec, shell or pane does not run without env its owner's setup relies
+on. `prepare_agent_setup` and `prepare_workspace_setup` read the VM's emission, so an agent or
+workspace create refuses an unreadable VM slice before any remote mutation; apply reads it again
+under the lock. `agw env show` degrades instead: it reads the records once, and on an unreadable one
+shows authored env alone with a warning naming the owner.
+
+### Accepted limits
+
+Emitted env has the bounds authored env has and no more. Each entry must fit a request, but there is
+no bound on an owner's total emission. A stored emission is checked for name shape when its record
+is decoded and is not otherwise re-validated when it is composed.
 
 ### Within one owning operation
 
@@ -125,10 +150,12 @@ read:
 it on this owner: this run's value for one that succeeded, the kept record for one that failed. It
 never sees a later feature's emission from a previous run, so two identical runs behave alike.
 
-The harness `SetupInputs` keeps its authored `target` and gains one emitted map per scope, read only
-by `environment()`. Ancestor maps are read from records at apply, under the owner's lock; the
-owner's own map is what this run's features produced. In `apply_vm_setup`, the admin item's VM layer
-is the VM facet's emission from the same run.
+The harness `SetupInputs` keeps its authored `target`, and its `environment()` takes the emitted
+layers as an argument (the feature `FeatureInputs.environment()` does too), so the prepared inputs
+stay what was captured before the secret boundary. Ancestor maps are read from records at apply,
+under the owner's lock; the owner's own map is what this run's features produced. In
+`apply_vm_setup`, the admin item's VM layer is the VM facet's emission from the same run, read from
+the records that run just wrote. A retire operation sees every desired feature's emission.
 
 ### Session facet
 

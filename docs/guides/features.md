@@ -66,7 +66,8 @@ config each time.
 ## Feature environment
 
 A facet inherits the environment its scope already has: the VM's env for a `vm` facet; the VM's and
-that user's for a `user` facet; the VM's and the workspace's for a `workspace` facet. Core's
+that user's for a `user` facet; the VM's and the workspace's for a `workspace` facet. That includes
+env other features emitted there (see [Emitted environment](#emitted-environment)). Core's
 `AGENTWORKS_*` identity values are added and cannot be overridden.
 
 Every facet config also accepts an `env` block of its own, in the same form as any scope's `env`:
@@ -100,6 +101,50 @@ What it cannot do:
 
 A plaintext value in a private `env` block is ordinary configuration. It is stored and shown
 wherever the owner's declaration is shown.
+
+## Emitted environment
+
+A facet can hand env back to its own scope: a `vm` facet to the VM, a `user` facet to that admin or
+agent, a `workspace` facet to the workspace. Emitted values are literal text, never secrets.
+Agentworks stores them with the owner's feature setup record and adds them wherever that scope's env
+is used:
+
+- features declared later on the same owner, and the owner's harness integrations, in the same
+  create or reinit;
+- for a VM's emission, the admin in the same run, every agent on the VM at its next create or
+  reinit, and every workspace created afterwards;
+- sessions at their next launch, `agw vm exec` and `agw vm shell`, `agw agent exec` and
+  `agw agent shell`, and console panes.
+
+At one scope, an entry you author in a template's `env` beats an emitted one of the same name,
+whether yours is a literal or a secret. Across scopes the usual order holds (session, then agent or
+admin, then workspace, then VM), so an agent's emitted value replaces one you authored on the VM.
+When two features on one owner emit the same name, the one declared later wins and the operation
+warns when that first happens, and again when the features emitting the name or their order change.
+`agw env show` shows the winning value and, for an emitted one, the feature it came from.
+
+How long an emitted value lasts:
+
+- Each successful run of the facet replaces what it emitted before.
+- A failed run keeps the last emitted value until the owner is repaired. If the facet failed after
+  changing something, that value may be out of date.
+- Removing the activation removes its env at the owner's next create or reinit, even if the
+  retirement itself stays pending.
+- A workspace facet runs once, so its env is fixed when the workspace is created.
+- A running session keeps the env it launched with.
+
+Agentworks refuses an emitted name it manages itself (`AGENTWORKS_*`) and an emitted value that
+equals a secret the operation resolved. It cannot recognize a credential a tool generated, so a
+feature's author is responsible for emitting none: treat emitted env as visible to everything that
+runs in the scope. Emitted env does not change which secrets an operation resolves: a secret you
+authored is still resolved, and may still prompt, when an emitted value of the same name at an inner
+scope is the one used.
+
+If an owner's feature setup record cannot be read (it is damaged, or a newer release wrote it),
+sessions, exec, shells and panes that would receive that owner's env refuse with an error naming the
+owner, because the env its setup relies on is unknown. For a VM's record that is everything on the
+VM, including creating an agent or a workspace there. `agw env show` still shows authored env, with
+a warning. Run `agw doctor` to inspect the record.
 
 ## Repair and removal
 

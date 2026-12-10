@@ -87,14 +87,15 @@ order, env and isolation; and `agw resource explain feature/azure` renders.
 
 ## PR 4: Env emission
 
-- [ ] Validate and store emitted env in the feature record
-- [ ] `compose_env` takes emitted layers; `env/scopes.py` reads an owner's; the compose sites the
+- [x] Validate and store emitted env in the feature record
+- [x] `compose_env` takes emitted layers; `env/scopes.py` reads an owner's; the compose sites the
       LLD lists pass them; every `SecretTarget` stays authored-only
-- [ ] Emission threaded through one owning operation: later features, the admin item, then harness
+- [x] Emission threaded through one owning operation: later features, the admin item, then harness
       integrations
-- [ ] `agw env show` names the emitting feature
-- [ ] Tests per the LLD, including that emitting leaves harness evidence current
-- [ ] Guide updated
+- [x] `agw env show` names the emitting feature
+- [x] Tests per the LLD, including that emitting leaves harness evidence current
+- [x] Guide updated
+- [x] Draft PR opened (#1034), review dispositions recorded in its description
 
 Done when env emitted by the test double at each setup facet reaches a later feature, a harness
 integration, a later session, exec and `agw env show`, and no owner reads as stale because of it.

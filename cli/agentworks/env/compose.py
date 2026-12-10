@@ -24,7 +24,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks.env.identity import per_context_identity_env
-from agentworks.env.merge import effective_env
+from agentworks.env.merge import EmittedEnv, effective_env, emitted_winners
 from agentworks.env.render import render_plaintext
 from agentworks.interpolation import runtime_values
 
@@ -44,6 +44,7 @@ def compose_env(
     admin: dict[str, EnvEntry] | None = None,
     agent: dict[str, EnvEntry] | None = None,
     session: dict[str, EnvEntry] | None = None,
+    emitted: EmittedEnv,
 ) -> dict[str, str]:
     """Assemble the rendered env dict for a shell-open site.
 
@@ -52,15 +53,31 @@ def compose_env(
     ``values`` its ``resolve_for_command`` call returned. The result is
     a flat ``dict[str, str]`` ready to hand to the SSH layer via
     ``env=``.
+
+    ``emitted`` is what features emitted at the same scopes
+    (``agentworks.env.scopes``), required so that no site composes
+    without deciding it. An emitted value that wins is used as it
+    is: it is never interpolated and never a secret reference, and the
+    authored entry it replaces is neither rendered nor resolved.
     """
     identity = per_context_identity_env(ctx)
+    literal = {
+        name: value
+        for name, (_, value) in emitted_winners(
+            emitted,
+            vm=vm,
+            workspace=workspace,
+            user=admin if agent is None else agent,
+            session=session,
+        ).items()
+    }
     merged = effective_env(
         vm=vm,
         workspace=workspace,
         admin=admin,
         agent=agent,
         session=session,
-        identity_keys=identity.keys(),
+        identity_keys=identity.keys() | literal.keys(),
     )
     user_env = render_plaintext(merged, runtime_values(ctx), legacy_keys=session or {})
     for key, entry in merged.items():
@@ -75,4 +92,4 @@ def compose_env(
             user_env[key] = values[entry.secret]
     # Applicable identity collisions were discarded before rendering and
     # secret use. Their managed values are added only at this final step.
-    return {**user_env, **identity}
+    return {**user_env, **literal, **identity}

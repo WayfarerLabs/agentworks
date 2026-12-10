@@ -369,6 +369,36 @@ def test_exec_stopped_vm_gate_burst_then_boundary_burst(
     assert request.env.get("AGENT_TOKEN") == "agent-env-val"
 
 
+def test_exec_composes_the_agents_emitted_env_and_never_the_admins(
+    db: Database,
+    make_config,  # noqa: ANN001
+    vm_access_recorder: AccessRecorder,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+    from agentworks.feature_setup.state import write_feature_setup
+
+    def record(component: str, **env: str) -> FeatureRecord:
+        return FeatureRecord(component=component, feature="double", config={}, complete=True, emitted_env=env)  # type: ignore[arg-type]
+
+    config = make_config()
+    _seed(db)
+    _reachable(monkeypatch, True)
+    on_vm = FeatureSetupState(records=(record("vm", FROM_VM="vm"), record("admin", WHO="admin", ADMIN_ONLY="x")))
+    write_feature_setup(db, "vm", "box", on_vm, operation="fixture")
+    write_feature_setup(
+        db, "agent", "a1", FeatureSetupState(records=(record("agent", WHO="agent"),)), operation="fixture"
+    )
+
+    rc = agent_manager.exec_agent(db, config, name="a1", command=["true"], interaction=TtyInteractionPolicy.REFUSE)
+
+    assert rc == 0
+    (request,) = vm_access_recorder.requests("stream")
+    assert (request.env["FROM_VM"], request.env["WHO"]) == ("vm", "agent")
+    assert "ADMIN_ONLY" not in request.env
+
+
 # -- identity: the agent's own account, not the admin's ------------------------
 
 

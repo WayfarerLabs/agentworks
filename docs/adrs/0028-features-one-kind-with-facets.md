@@ -133,11 +133,14 @@ feature's setup is an imperative effect, whose undo is a different action and ge
 - Vm, admin, agent and workspace templates carry a `features` map, and stored instance specs accept
   it.
 - A new applied-state slice, `feature-setup`, records each feature's completion, pending retirement,
-  reported reasons and applied config. Describe, doctor and VM backup handle it.
+  reported reasons, applied config and emitted env. Describe, doctor and VM backup handle it.
 - `owner_setup` is the one place that composes an owner's features and harness integrations.
 - A setup failure names its entry as `<kind>/<name>`, since a feature and an integration may share a
   name.
-- A facet's return value can carry env and hints for its scope. Core refuses a non-empty one until
-  the change that delivers it; a session facet and that delivery are later work.
+- A facet's return value can carry env and hints for its scope. Emitted env is stored in the
+  feature's record and composed one step below the authored env of the same scope, only where values
+  are rendered and in `agw env show`. A `SecretTarget` stays authored-only, so emitting never makes
+  an owner read as stale and never changes which secrets an operation resolves. Core refuses hints
+  until the change that delivers them; that delivery and a session facet are later work.
 - The author contract is `cli/agentworks/capabilities/feature/README.md`; the operator guide is
   `docs/guides/features.md`.
