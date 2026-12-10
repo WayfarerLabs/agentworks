@@ -45,8 +45,10 @@ flowchart LR
   lasting.
 - `config_for(facet)`: the facet's config model, defaulting to `FeatureFacetConfig`. Every offered
   model extends it, and conformance enforces that, so the private `env` slot cannot silently
-  disappear behind a model that does not carry it. Offering config says nothing about support (ADR
-  0023); support is the method override.
+  disappear behind a model that does not carry it. Conformance also refuses a `config_for` that
+  returns no model for a facet, which the generic check for faceted kinds would let through to a
+  model without the slot. Offering config says nothing about support (ADR 0023); support is the
+  method override.
 
 The descriptor mirrors the harness one (`capabilities/harness_integration/kinds.py:116`): a
 map-keyed `ConfigContract` with `layered_merge=True`, and `manifest_sections` with
@@ -130,15 +132,18 @@ Limits, stated in the guide (R11): a process running as the same Linux user can 
 of a facet's process while it runs, and a tool may write down what it is given.
 
 Private env literals get the placeholder validation scope env gets before the secret boundary
-(`harness_setup/lifecycle.py:140`).
+(`harness_setup/lifecycle.py:140`). A name beginning `AGENTWORKS_` is accepted and has no effect, as
+in a scope's env table, which accepts such a name and discards it (`env/merge.py`,
+`owner_setup/scope_env.py`): the entry is never delivered.
 
 ### Config secrets
 
 A feature's config may also declare typed secret fields with the `SecretRef` marker. They resolve
 and are delivered as harness config secrets are (`harness_setup/dispatch.py:305`): the invocation's
-`secrets` holds only that activation's own. This is the right carrier when the feature's code, not a
-tool's environment, consumes the secret, and it is what `feature/azure` uses. Private env is for
-tools that read their inputs from the environment.
+`secrets` holds only that activation's own, by secret name, the secrets its `env` block names among
+them: both come from one reference extraction over the config model. This is the right carrier when
+the feature's code, not a tool's environment, consumes the secret, and it is what `feature/azure`
+uses. Private env is for tools that read their inputs from the environment.
 
 ### Files, later
 
@@ -176,6 +181,10 @@ artifact fields. Feature invocations add `private_environment`, and the owner id
 ones add: nothing for vm; `username` and `home` for user; `workspace_name`, `root` and `linux_group`
 for workspace. A retire invocation carries `prior_config`, the validated config last applied, and
 has no private env or secrets: a retirement that must authenticate cannot, and the README says so.
+An init invocation carries `prior_config` too: the config of the owner's previous attempt, or
+nothing when there was none or its record no longer validates. `feature/azure` needs it to sign a
+replaced identity out. It is the last attempt's config, not the last successful one's, so a changed
+config whose first attempt fails leaves the older effect unrecorded.
 
 ## Setup engine
 
@@ -197,7 +206,11 @@ has no private env or secrets: a retirement that must authenticate cannot, and t
   is persisted state: it is validated against the facet model before a retire reads it, and a record
   that no longer validates stays pending with a reason. A feature whose plugin is disabled at
   retirement stays pending with a warning, as an integration does
-  (`harness_setup/dispatch.py:220-230`). Pending retirement warns; it does not fail the command.
+  (`harness_setup/dispatch.py:220-230`). A retirement that cannot run (plugin disabled, or stored
+  config no longer valid) stays pending and warns; it does not fail the command. A retire operation
+  that runs and raises is a collected failure like a failed init: it fails the command (R7) and
+  stays pending. A dropped activation whose feature no longer has a retire operation for the facet
+  owns nothing there to undo, and its record is removed without running anything.
 
 This loop is a deliberate, smaller copy of the harness loop's rules, not a shared skeleton:
 bind-before-mutate, a provisional record per entry, retire in prior order, and buffered records on a
