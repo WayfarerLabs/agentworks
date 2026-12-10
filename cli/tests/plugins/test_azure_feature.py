@@ -18,9 +18,10 @@ from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.access import Agent
 from agentworks.execution.requests import Bytes, NoInput, Script
 from agentworks.execution.results import Completed, Result
+from agentworks.feature_setup.emission import accepted_emission
 from agentworks.owner_setup.outcomes import Redactor
 from agentworks.plugins.azure import PLUGIN
-from agentworks.plugins.azure.feature import AzureFeature, AzureUserConfig
+from agentworks.plugins.azure.feature import HINT_NAME, AzureFeature, AzureUserConfig
 from tests.vm_access_support import Call, RecordingVMAccess, check_result, is_command_check
 
 _SECRET = "s3cret-value"
@@ -168,7 +169,12 @@ def test_config_names_its_secret_as_a_reference_and_requires_tenant_and_client_i
 def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identity(db, guest, subscription) -> None:
     extra = {} if subscription is None else {"subscription": subscription}
     emission = guest.init(db, _config(**extra))
-    assert emission == FeatureEmission()
+    # The hint names the identity, by identifiers the config already holds, and nothing is emitted as env.
+    assert emission.env == {} and set(emission.hints) == {HINT_NAME}
+    hint = emission.hints[HINT_NAME]
+    assert _CLIENT in hint and _TENANT in hint and _SECRET not in hint
+    assert (subscription in hint) if subscription else ("subscription" not in hint)
+    assert accepted_emission(emission, Redactor([_SECRET])).hints == {HINT_NAME: hint}
 
     login, *rest = guest.az.commands
     assert login[:2] == ["login", "--service-principal"]
