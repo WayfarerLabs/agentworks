@@ -512,3 +512,24 @@ def test_two_session_features_emitting_one_name_warn_at_the_launch(db: Database,
 
     assert launch.pane_env["SHARED"] == "second"
     assert len([warning for warning in captured_output.warnings if "SHARED" in warning]) == 1
+
+
+def test_a_spec_with_a_bad_feature_field_is_refused_under_that_features_path(db: Database, launch: Any) -> None:
+    import json
+
+    config = launch.config({})
+    launch.running_session()
+
+    with pytest.raises(AgentworksError) as refused:
+        session_manager.restart_session(
+            db,
+            config,
+            name="s1",
+            spec=json.dumps({"features": {"double": {"no_such_field": 1}}}),
+            yes=True,
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+
+    # The path locates the field for an operator with several features: the map, then the feature.
+    assert "features.double" in str(refused.value)
+    assert db.instance_state.get_desired_overlay("session", "s1") is None

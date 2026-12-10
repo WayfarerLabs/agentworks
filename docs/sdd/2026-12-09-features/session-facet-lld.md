@@ -102,8 +102,8 @@ features in `instance_state`'s resolved declaration, where the `features` map al
 
 - `capabilities/feature/base.py` adds `session` to the facets and `session_init`;
   `capabilities/feature/setup.py` adds `SessionFeatureInvocation` (session name, username, home,
-  workspace name and root). `feature_setup/session.py` holds the gate, the binding, the plaintext
-  context check and `run_session_features`.
+  workspace name and root). `feature_setup/session.py` holds the binding, the plaintext context
+  check and `run_session_features`.
 - The session nodes hold the bound features (`sessions/nodes.py`). The node factories thread no
   registry, so each caller binds first (`bind_session_features`, which gates each feature's plugin,
   validates its config and refuses one without a session facet, sharing `bind_feature` with owner
@@ -123,8 +123,13 @@ features in `instance_state`'s resolved declaration, where the `features` map al
 - `report_incomplete` from a session facet is a warning only: there is no record to hold a reason.
 - A stored session spec that activates a feature is bound, and so gated and validated, when the spec
   is accepted (`sessions/manager/_spec.py`) and again at launch (`_runtime.py`).
-- A feature's failure keeps its error type: the error is sanitized in place and gains the feature
-  and the session. Any `AgentworksError` is treated so, not only the four recoverable setup types.
+- A feature's failure keeps its error type out of `run_session_features` and through session create:
+  the error is sanitized in place and gains the feature and the session, and it names the session as
+  its entity unless the feature named one. Any `AgentworksError` is treated so, not only the four
+  recoverable setup types, except an operator's abort, which passes untouched. On start and restart
+  the runtime-state layer reports every failure as a state error, as it did before.
+- A session's activations are validated before binding, so a bad field is reported under
+  `features.<feature>` in the session, at spec acceptance and at launch.
 
 ## Risks
 

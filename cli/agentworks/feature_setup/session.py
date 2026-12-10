@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.env.render import render_plaintext
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import bind_feature, private_env, render_private_environment
 
@@ -35,6 +35,13 @@ def bind_session_features(
     feature that does not implement the session facet. It mutates nothing
     and resolves no secret, so it runs before the launch's secret boundary.
     """
+    from agentworks.capabilities.activations import validate_activations
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
+
+    # First, so a bad field is reported under its feature's path in the session's ``features`` map.
+    validate_activations(
+        activations, field=FEATURE_ACTIVATIONS, facet="session", source=("session", session_name), provenance={}
+    )
     return tuple(
         bind_feature(registry, name, selected, facet="session", owner_kind="session", owner_name=session_name)
         for name, selected in activations.items()
@@ -107,12 +114,17 @@ def run_session_features(
         )
         try:
             emitted = accepted_emission(feature.session_init(call), invocation.redactor)
+        except UserAbort:
+            # The operator stopped it; no feature refused anything.
+            raise
         except AgentworksError as error:
             # The error keeps its type, for whatever its caller decides by it. It is sanitized in
             # place and then says which feature refused which session's launch.
             invocation.redactor.sanitize_error(error)
             error.args = (f"feature '{feature.name}' refused the launch of session '{session}': {error}",)
-            error.entity_kind, error.entity_name = "session", session
+            if error.entity_kind is None and error.entity_name is None:
+                # An entity the feature named stays: the type and the entity are read together.
+                error.entity_kind, error.entity_name = "session", session
             raise
         for name in emitted.env:
             if name in emitter and name not in authored:
