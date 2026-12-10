@@ -8,7 +8,7 @@ set. Install commands run without this setup environment.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 import agentworks.execution as execution
 from agentworks.artifacts.state import capture_owner, read_captures
@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
     from agentworks.feature_setup.model import FeatureComponent
+    from agentworks.harness_setup.model import NativeClaim
     from agentworks.native_locks import NativeLockSet
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
@@ -314,6 +315,35 @@ def prepare_workspace_setup(
     return plan
 
 
+class _Execution(TypedDict):
+    """What every facet invocation of one component shares, whichever kind runs it."""
+
+    vm: VMRow
+    access: VMAccess
+    files: Files
+    environment: Mapping[str, str]
+    redactor: Redactor
+
+
+class _HarnessStart(TypedDict):
+    """What a harness setup invocation carries before its engine fills each entry's own."""
+
+    secrets: Mapping[str, str]
+    prior: None
+    checkpoint: Callable[[tuple[NativeClaim, ...]], None]
+
+
+class _UserIdentity(TypedDict):
+    username: str
+    home: str
+
+
+class _WorkspaceIdentity(TypedDict):
+    workspace_name: str
+    root: str
+    linux_group: str
+
+
 def _apply(
     db: Database,
     registry: Registry,
@@ -323,7 +353,8 @@ def _apply(
     access: VMAccess,
     files: Files,
     context: ResourceContext,
-    identity: Mapping[str, Any],
+    feature: Callable[[_Execution], FeatureInvocation],
+    harness: Callable[[_Execution, _HarnessStart], SetupInvocation],
     values: Mapping[str, str],
     logger: SetupLog,
     held: NativeLockSet,
@@ -333,30 +364,25 @@ def _apply(
 ) -> AppliedSetup:
     """Run one component's features, then its harness integrations, as one identity.
 
-    ``identity`` holds the facet's owner fields, which both kinds' invocations
-    name alike; it is untyped because it is spread into either invocation
-    type. A failed feature is collected and does not stop the harness
-    integrations: facets are independent.
+    ``feature`` and ``harness`` build the facet's invocation of each kind
+    from what the two share. A failed feature is collected and does not stop
+    the harness integrations: facets are independent.
     """
     redactor = Redactor(logger.redactions)
-    features = None
+    feature_state = None
     if plan.features is not None:
-        feature_types: dict[str, type[FeatureInvocation]] = {
-            "vm": VMFeatureInvocation,
-            "user": UserFeatureInvocation,
-            "workspace": WorkspaceFeatureInvocation,
-        }
-        features = run_feature_setup(
+        feature_state = run_feature_setup(
             db,
             registry,
             plan.features,
-            feature_types[plan.features.facet](
-                vm=vm,
-                access=access,
-                files=files,
-                environment=plan.features.environment(values, context),
-                redactor=redactor,
-                **identity,
+            feature(
+                _Execution(
+                    vm=vm,
+                    access=access,
+                    files=files,
+                    environment=plan.features.environment(values, context),
+                    redactor=redactor,
+                )
             ),
             values=values,
             context=context,
@@ -366,27 +392,21 @@ def _apply(
             held=held,
             log_warning=logger.warning,
         )
-    harness = None
+    harness_state = None
     if plan.harness is not None:
-        harness_types: dict[str, type[SetupInvocation]] = {
-            "vm": VMSetupInvocation,
-            "user": UserSetupInvocation,
-            "workspace": WorkspaceSetupInvocation,
-        }
-        harness = run_setup(
+        harness_state = run_setup(
             db,
             registry,
             plan.harness,
-            harness_types[plan.harness.facet](
-                vm=vm,
-                access=access,
-                files=files,
-                environment=plan.harness.environment(values, context),
-                secrets=values,
-                redactor=redactor,
-                prior=None,
-                checkpoint=lambda claims: None,
-                **identity,
+            harness(
+                _Execution(
+                    vm=vm,
+                    access=access,
+                    files=files,
+                    environment=plan.harness.environment(values, context),
+                    redactor=redactor,
+                ),
+                _HarnessStart(secrets=values, prior=None, checkpoint=lambda claims: None),
             ),
             operation=operation,
             failures=failures,
@@ -394,7 +414,15 @@ def _apply(
             held=held,
             log_warning=logger.warning,
         )
-    return AppliedSetup(features, harness)
+    return AppliedSetup(feature_state, harness_state)
+
+
+def _vm_feature(shared: _Execution) -> FeatureInvocation:
+    return VMFeatureInvocation(**shared)
+
+
+def _vm_harness(shared: _Execution, start: _HarnessStart) -> SetupInvocation:
+    return VMSetupInvocation(**shared, **start)
 
 
 def apply_vm_setup(
@@ -418,7 +446,9 @@ def apply_vm_setup(
     context = ResourceContext(
         vm_name=vm.name, platform=site_platform_name(vm.site, registry), site=vm.site, user=vm.admin_username
     )
+    admin = _UserIdentity(username=vm.admin_username, home=managed_home(vm.admin_username))
     for plan in plans:
+        for_vm = plan.component == "vm"
         _apply(
             db,
             registry,
@@ -427,9 +457,8 @@ def apply_vm_setup(
             access=files.access,
             files=files,
             context=context,
-            identity={}
-            if plan.component == "vm"
-            else {"username": vm.admin_username, "home": managed_home(vm.admin_username)},
+            feature=_vm_feature if for_vm else lambda shared: UserFeatureInvocation(**shared, **admin),
+            harness=_vm_harness if for_vm else lambda shared, start: UserSetupInvocation(**shared, **start, **admin),
             values=values,
             logger=logger,
             held=held,
@@ -463,6 +492,7 @@ def apply_agent_setup(
         agent_name=plan.name,
     )
     access = execution.vm_access(vm, config, Agent(plan.name, username), log=logger.record)
+    user = _UserIdentity(username=username, home=managed_home(username))
     return _apply(
         db,
         registry,
@@ -471,7 +501,8 @@ def apply_agent_setup(
         access=access,
         files=access.files(),
         context=context,
-        identity={"username": username, "home": managed_home(username)},
+        feature=lambda shared: UserFeatureInvocation(**shared, **user),
+        harness=lambda shared, start: UserSetupInvocation(**shared, **start, **user),
         values=values,
         logger=logger,
         held=held,
@@ -507,6 +538,7 @@ def apply_workspace_setup(
         workspace_dir=root,
     )
     access = execution.vm_access(vm, config, Admin(), log=logger.record)
+    workspace = _WorkspaceIdentity(workspace_name=plan.name, root=root, linux_group=linux_group)
     return _apply(
         db,
         registry,
@@ -515,7 +547,8 @@ def apply_workspace_setup(
         access=access,
         files=access.files(),
         context=context,
-        identity={"workspace_name": plan.name, "root": root, "linux_group": linux_group},
+        feature=lambda shared: WorkspaceFeatureInvocation(**shared, **workspace),
+        harness=lambda shared, start: WorkspaceSetupInvocation(**shared, **start, **workspace),
         values=values,
         logger=logger,
         held=held,
