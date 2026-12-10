@@ -100,3 +100,79 @@ instead, and delete a rule a closed window left behind from the VM's firewall in
 console. `agw vm delete <name>` deletes the VM first, then sweeps its auxiliary resources and
 confirms that the VM is absent before dropping the database row. A failed delete keeps the row so
 the operator can correct RBAC and retry.
+
+## Sign the Azure CLI in for an agent or the admin
+
+The same plugin publishes `feature/azure`, which signs the Azure CLI (`az`) in for one user of a VM
+on any platform, not only an `azure-vm` site. It works for an agent, through an `agent-template`,
+and for a VM's admin, through an `admin-template`. See [Features](features.md) for how features are
+activated, when they run and how they are repaired.
+
+The feature does not install `az`. Select the plugin's `az-cli` system install command on the VM's
+template so the CLI is there before the feature runs, then activate the feature for the user:
+
+```yaml
+apiVersion: agentworks/v1
+kind: vm-template
+metadata:
+  name: cloud-vm
+spec:
+  system_install_commands: [az-cli]
+---
+apiVersion: agentworks/v1
+kind: agent-template
+metadata:
+  name: cloud-agent
+spec:
+  features:
+    azure:
+      auth:
+        method: service-principal
+        tenant: 00000000-0000-0000-0000-000000000000
+        client_id: 11111111-1111-1111-1111-111111111111
+        client_secret: azure-agent-sp
+      subscription: 22222222-2222-2222-2222-222222222222
+```
+
+`auth.method` is `service-principal`, the one method. `tenant` and `client_id` are the tenant ID and
+the service principal's application (client) ID. `client_secret` names a declared secret that holds
+the client secret. `subscription` is optional: a subscription ID or name to make the default.
+`agw resource explain feature/azure` documents the fields.
+
+At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm create` and
+`agw vm reinit`) the feature:
+
+1. Checks that `az` is on the user's path. If it is not, setup for this feature fails with a hint to
+   add `az-cli` to the VM's template and run `agw vm reinit`.
+2. Signs in as the service principal. The client secret is sent on the sign-in command's standard
+   input. It is in no command line and no environment, and that command's output is kept out of the
+   operation log.
+3. Selects `subscription` as the default, when one is configured.
+4. Verifies with `az account show` that the active account is that service principal in that tenant.
+   Setup fails if selecting the subscription activated a different signed-in account. No access
+   token is requested or printed.
+5. Signs out the identity an earlier config of this activation named, when the client or tenant
+   changed. This happens only after the new sign-in verified.
+
+Signing in again on every reinit is deliberate, so a rotated secret is picked up. It has two costs:
+a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without
+`subscription` configured a new sign-in resets a default subscription someone changed by hand.
+
+Removing the activation signs the recorded service principal out at the user's next reinit. If `az`
+is missing then, the removal stays pending and the secret `az` stored stays on the VM until `az` is
+back or the user is deleted.
+
+### What this protects, and what it does not
+
+Agentworks keeps the client secret out of the VM's, the user's and every session's environment, out
+of its own state, and out of its logs. It does not keep the secret off the VM. After a successful
+sign-in the Azure CLI stores a service principal's secret in plaintext in
+`~/.azure/service_principal_entries.json` in that user's home. For an agent that file is readable by
+the agent, and so by every session that runs as it. Give the service principal only the access you
+would give the agent itself, and rotate its secret as you would any credential an agent can read.
+
+### Effect on Azure DevOps git credentials
+
+The plugin's `azdo` git-credential provider has an `az-cli` mode that mints tokens from the same
+user's `az` sign-in. Activating this feature for a user decides which identity that mode uses for
+them.

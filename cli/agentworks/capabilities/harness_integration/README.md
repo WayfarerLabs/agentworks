@@ -851,9 +851,10 @@ The checklist beyond code, per the repo rules:
 
 Known holes the current contract leaves open on purpose, so the boundaries read as deliberate:
 
-- **Features and further artifact types.** Core provisioning prepares scoped env and declared
-  artifacts before harness integrations handle or defer them. A future feature-emission stage can
-  fit between core and integrations. Core hint emission and hooks remain later work; see
+- **Feature emission and further artifact types.** Core provisioning prepares scoped env and
+  declared artifacts, then runs the owner's [features](../feature/README.md), before harness
+  integrations handle or defer artifacts. A feature cannot yet hand env or hints to the integrations
+  that follow it. Core hint emission and hooks remain later work; see
   [agent artifacts](../../artifacts/README.md) for the supported artifact types.
 - **Secrets and integration-owned environment.** The declare-and-receive secret plumbing is in place
   but no shipped integration declares a config secret. The session template's `env` chain, including

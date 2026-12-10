@@ -2,10 +2,10 @@
 
 A **system plugin** bundles capability implementations (and, optionally, resource manifests) that
 ship with agentworks but are separable and opt-in. A plugin is not a resource kind and never
-publishes a new kind: it contributes implementations of the four existing capability kinds
-(`vm-platform`, `harness-integration`, `git-credential-provider`, `secret-backend`) and, optionally,
-declarable resources bundled as YAML manifests. A plugin is an **origin** (`system-plugin`), the
-fourth alongside `operator-declared`, `built-in`, and `auto-declared`.
+publishes a new kind: it contributes implementations of the five existing capability kinds
+(`vm-platform`, `harness-integration`, `git-credential-provider`, `secret-backend`, `feature`) and,
+optionally, declarable resources bundled as YAML manifests. A plugin is an **origin**
+(`system-plugin`), the fourth alongside `operator-declared`, `built-in`, and `auto-declared`.
 
 The shipped index currently installs `onepassword`, `apt`, `install-command`, `claude`, `proxmox`,
 `azure`, `codex`, `grok`, `aws`, and `gcp`; all are disabled until named in `[plugins].system`. The
@@ -311,7 +311,7 @@ key must fail loudly rather than silently leave plugins un-enabled. (This is a d
 from the soft warn-on-unknown-key convention other config sections use; see
 `docs/adrs/0021-system-plugins.md`.)
 
-## The four capability kinds and manifests
+## The five capability kinds and manifests
 
 A plugin contributes implementations of existing capability kinds only:
 
@@ -320,6 +320,8 @@ A plugin contributes implementations of existing capability kinds only:
   `session-template`'s config).
 - **`git-credential-provider`**: how declared inputs become scoped HTTPS credential material.
 - **`secret-backend`**: where a secret's value is read from.
+- **`feature`**: harness-independent setup of a VM, user or workspace (paired with a template's
+  `features` entry).
 
 Each impl subclasses the kind's nominal capability base class and exposes `name` / `description`
 class attributes. Registration checks that conformance before seating anything; see
