@@ -2,7 +2,8 @@
 
 `agentworks.owner_setup` is what an owning operation uses to run native setup for the VM, agent or
 workspace it owns, and to report how that setup went. It holds two things: the outcome types every
-setup run shares, and the composition the owning commands call.
+setup run shares, which session commands also use to report an owner's setup, and the composition
+the owning commands call.
 
 | Module         | What it holds                                                                          |
 | -------------- | -------------------------------------------------------------------------------------- |
@@ -15,9 +16,11 @@ setup run shares, and the composition the owning commands call.
 carries on with the owner's other entries, and the owning command raises them together with
 `raise_setup_failures` once its independent work and state commits are done.
 
-`recoverable_setup_error` is the boundary between those two fates. A config, state, external or
-connectivity error raised by an entry fails that entry only. Anything else aborts the operation. An
-engine asks this function and does not keep its own list of error types.
+`RECOVERABLE_SETUP_ERRORS` is the boundary between those two fates. A config, state, external or
+connectivity error raised by an entry fails that entry only. Anything else aborts the operation, and
+so does one of those four types when core's own work inside the entry raises it (persisting state,
+reporting a warning): the engine keeps such errors out of the check. An engine catches this tuple
+and does not keep its own list of error types.
 
 `Redactor` and the `sanitize_setup_*` functions bound guest-derived text to something safe to print
 and persist. Text an entry quotes from a guest goes through them before it reaches a failure, a

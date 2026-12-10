@@ -1,4 +1,4 @@
-"""What core hands every facet operation, whichever capability kind implements it."""
+"""What core hands a setup facet operation (vm, user, workspace), whichever capability kind implements it."""
 
 from __future__ import annotations
 

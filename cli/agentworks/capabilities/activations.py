@@ -7,7 +7,6 @@ functions here serve every kind activated that way.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from agentworks.capabilities.config import capability_config_model, validate_capability_config
@@ -21,18 +20,10 @@ if TYPE_CHECKING:
 
     from pydantic import BaseModel
 
-    from agentworks.capabilities.descriptor import Facet
+    from agentworks.capabilities.descriptor import ActivationField, Facet
     from agentworks.resources.inheritance import LayerContribution, LayerSource
     from agentworks.source_location import SourceLocation
     from agentworks.value_provenance import ProvenancePath
-
-
-@dataclass(frozen=True)
-class ActivationField:
-    """A host field that maps capability names of one kind to their facet configs."""
-
-    kind: str
-    name: str
 
 
 def merge_activation_layer(

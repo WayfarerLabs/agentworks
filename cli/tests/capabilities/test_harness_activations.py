@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, ClassVar
+from typing import TYPE_CHECKING, Annotated, ClassVar, cast
 
 import pytest
 from pydantic import BaseModel
 
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict_with_provenance as resolve_agent
-from agentworks.capabilities.activations import validate_activations
-from agentworks.capabilities.descriptor import Facet
+from agentworks.capabilities.activations import merge_activation_layer, validate_activations
+from agentworks.capabilities.descriptor import ActivationField, Facet
 from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.errors import ConfigError, StateError
@@ -419,3 +419,18 @@ def test_setup_map_schema_accepts_null_opt_out_and_rejects_other_scalars(kind) -
         assert not validator.is_valid({"harness_integrations": value})
         with pytest.raises(ValidationError):
             model.model_validate({"name": "test", "harness_integrations": value})
+
+
+def test_activation_fields_of_one_host_merge_independently() -> None:
+    second = ActivationField(kind=HARNESS_INTEGRATION_ACTIVATIONS.kind, name="second_activations")
+    first_name = HARNESS_INTEGRATION_ACTIVATIONS.name
+    raw, operations = merge_activation_layer(
+        AgentTemplate,
+        {first_name: {"shell": {}}, second.name: {"shell": {}}},
+        {second.name: {"shell": None}},
+        facet="user",
+        fields=(HARNESS_INTEGRATION_ACTIVATIONS, second),
+    )
+    assert set(cast("dict[str, object]", raw[first_name])) == {"shell"}
+    assert raw[second.name] == {}
+    assert {operation.path[0] for operation in operations} == {second.name}

@@ -121,16 +121,14 @@ class SetupFailure:
     hint: str | None = None
 
 
-def recoverable_setup_error(error: Exception) -> AgentworksError | None:
-    """Classify what one setup entry raised: ``error`` when it fails only that entry, else ``None``.
+RECOVERABLE_SETUP_ERRORS = (ConfigError, StateError, ExternalError, ConnectivityError)
+"""What fails one setup entry without failing the operation, when the entry raises it.
 
-    A config, state, external or connectivity error is the entry's own
-    failure: the engine records it and goes on to the next entry. Anything
-    else must abort the operation, so the engine lets it propagate.
-    """
-    if isinstance(error, (ConfigError, StateError, ExternalError, ConnectivityError)):
-        return error
-    return None
+An engine records such an error against the entry and goes on to the next;
+anything else propagates and aborts the operation. The same types raised by
+core's own work inside an entry (persisting state, reporting a warning) are
+not the entry's failure, so an engine keeps those out of this check.
+"""
 
 
 def setup_completion_suffix(state: NativeSetupState | None) -> str:
@@ -150,7 +148,7 @@ def describe_setup_failures(failures: list[SetupFailure]) -> str:
         detail = (
             f"{sanitize_setup_diagnostic(failure.owner_kind)}/{sanitize_setup_diagnostic(failure.owner_name)} "
             f"facet={sanitize_setup_diagnostic(failure.facet)}{scope} "
-            f"entry={sanitize_setup_diagnostic(failure.entry)}: "
+            f"integration={sanitize_setup_diagnostic(failure.entry)}: "
             f"{sanitize_setup_diagnostic(failure.reason)}"
         )
         if failure.hint:

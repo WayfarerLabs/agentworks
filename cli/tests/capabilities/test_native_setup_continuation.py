@@ -30,10 +30,7 @@ def test_multiple_failures_keep_execution_and_report_order(setup_case):
     with pytest.raises(StateError) as caught:
         raise_setup_failures(failures)
     rendered = str(caught.value)
-    assert [item.entry for line in rendered.splitlines() for item in failures if item.entry in line] == [
-        "first",
-        "second",
-    ]
+    assert rendered.index(failures[0].entry) < rendered.index(failures[1].entry)
     assert all(item.reason in rendered and item.hint is not None and item.hint in rendered for item in failures)
     raise_setup_failures([])
 

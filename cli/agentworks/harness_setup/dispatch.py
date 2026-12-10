@@ -27,7 +27,7 @@ from agentworks.errors import AgentworksError, ConfigError, StateError
 from agentworks.execution.requests import Command
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
 from agentworks.harness_setup.state import read_native_setup, replace_setup_record, write_native_setup
-from agentworks.owner_setup.outcomes import SetupFailure, recoverable_setup_error, sanitize_setup_error
+from agentworks.owner_setup.outcomes import RECOVERABLE_SETUP_ERRORS, SetupFailure, sanitize_setup_error
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -358,14 +358,9 @@ def run_setup(
                 )
         except _SetupInfrastructureFailure as error:
             raise error.original from None
-        except Exception as raised:
-            entry_error = recoverable_setup_error(raised)
-            if entry_error is None:
-                raise
-            reason = invocation.redactor.sanitize(str(entry_error)).strip() or type(entry_error).__name__
-            hint = invocation.redactor.sanitize(
-                f"{entry_error.hint} {remediation}" if entry_error.hint else remediation
-            )
+        except RECOVERABLE_SETUP_ERRORS as error:
+            reason = invocation.redactor.sanitize(str(error)).strip() or type(error).__name__
+            hint = invocation.redactor.sanitize(f"{error.hint} {remediation}" if error.hint else remediation)
             current = current.model_copy(
                 update={
                     "complete": False,

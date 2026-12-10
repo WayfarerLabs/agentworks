@@ -20,9 +20,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentworks.capabilities.activations import ActivationField
 from agentworks.capabilities.descriptor import (
     FACETS,
+    ActivationField,
     CapabilityKindDescriptor,
     ConfigContract,
     HostSurface,
@@ -120,7 +120,7 @@ user and workspace facets."""
 
 
 HARNESS_INTEGRATION_DESCRIPTOR = CapabilityKindDescriptor(
-    kind="harness-integration",
+    kind=HARNESS_INTEGRATION_ACTIVATIONS.kind,
     contract_version=8,
     implementation_contract=HarnessIntegration,
     registry=_registry,
@@ -136,16 +136,27 @@ HARNESS_INTEGRATION_DESCRIPTOR = CapabilityKindDescriptor(
         base=AgwModel, discriminator=None, forbidden_fields=frozenset({"name"}), layered_merge=True
     ),
     manifest_sections=(
-        HostSurface(host_kind="vm-template", naming_field="harness_integrations", facet="vm", cardinality="mapping"),
         HostSurface(
-            host_kind="admin-template", naming_field="harness_integrations", facet="user", cardinality="mapping"
+            host_kind="vm-template",
+            naming_field=HARNESS_INTEGRATION_ACTIVATIONS.name,
+            facet="vm",
+            cardinality="mapping",
         ),
         HostSurface(
-            host_kind="agent-template", naming_field="harness_integrations", facet="user", cardinality="mapping"
+            host_kind="admin-template",
+            naming_field=HARNESS_INTEGRATION_ACTIVATIONS.name,
+            facet="user",
+            cardinality="mapping",
+        ),
+        HostSurface(
+            host_kind="agent-template",
+            naming_field=HARNESS_INTEGRATION_ACTIVATIONS.name,
+            facet="user",
+            cardinality="mapping",
         ),
         HostSurface(
             host_kind="workspace-template",
-            naming_field="harness_integrations",
+            naming_field=HARNESS_INTEGRATION_ACTIVATIONS.name,
             facet="workspace",
             cardinality="mapping",
         ),
