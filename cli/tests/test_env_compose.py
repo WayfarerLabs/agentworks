@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from agentworks.env import EnvEntry, ResourceContext, compose_env
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ValidationError
 
 
@@ -229,3 +230,54 @@ def test_discarded_session_aliases_and_secret_values_do_not_warn(warnings: list[
     assert out["VM_ONLY"] == "{{workspace_name}}"
     assert out["AGENTWORKS_SESSION"] == "work"
     assert warnings == []
+
+
+# ---------------------------------------------------------------------------
+# Emitted env
+# ---------------------------------------------------------------------------
+
+
+def test_emitted_env_sits_below_authored_env_of_its_scope_and_above_outer_scopes() -> None:
+    out = compose_env(
+        values={"token": "resolved"},
+        ctx=_ctx(),
+        vm={
+            "VM_LITERAL": EnvEntry({"value": "authored"}),
+            "VM_SECRET": EnvEntry({"secret": "token"}),
+            "OUTER": EnvEntry({"value": "authored-vm"}),
+        },
+        workspace={"WS": EnvEntry({"value": "authored-ws"})},
+        agent={"USER": EnvEntry({"value": "authored-agent"})},
+        session={"SESSION": EnvEntry({"value": "authored-session"})},
+        emitted=EmittedEnv(
+            vm={"VM_LITERAL": "emitted", "VM_SECRET": "emitted", "ONLY_VM": "emitted-vm", "LADDER": "vm"},
+            workspace={"OUTER": "emitted-ws", "WS": "emitted", "LADDER": "workspace"},
+            user={"USER": "emitted", "SESSION": "emitted", "LADDER": "user"},
+        ),
+    )
+    # Same scope: authored wins, literal or secret.
+    assert (out["VM_LITERAL"], out["VM_SECRET"], out["WS"], out["USER"]) == (
+        "authored",
+        "resolved",
+        "authored-ws",
+        "authored-agent",
+    )
+    # An inner scope's emission replaces an outer scope's authored entry, and the session's own entry beats all.
+    assert out["OUTER"] == "emitted-ws"
+    assert out["SESSION"] == "authored-session"
+    assert out["ONLY_VM"] == "emitted-vm" and out["LADDER"] == "user"
+
+
+def test_an_emitted_winner_is_literal_and_its_shadowed_secret_is_not_needed() -> None:
+    out = compose_env(
+        values={},
+        ctx=_ctx(session_name="s1", session_kind="admin"),
+        vm={"KEY": EnvEntry({"secret": "never-resolved"}), "BROKEN": EnvEntry({"value": "${agw:session_name"})},
+        admin={},
+        emitted=EmittedEnv(
+            user={"KEY": "${agw:vm_name} {{session_name}}", "BROKEN": "fine", "AGENTWORKS_SESSION": "forged"}
+        ),
+    )
+    assert out["KEY"] == "${agw:vm_name} {{session_name}}"
+    assert out["BROKEN"] == "fine"
+    assert out["AGENTWORKS_SESSION"] == "s1"
