@@ -108,6 +108,7 @@ integration, a later session, exec and `agw env show`, and no owner reads as sta
       entries by producer
 - [x] `feature/azure` emits its hint
 - [x] Tests per the LLD; guide updated
+- [x] Draft PR opened (#1035), review dispositions recorded in its description
 
 Done when the Azure hint reaches an agent's sessions through whichever harness integration that
 agent uses, and disappears when the activation is retired.
