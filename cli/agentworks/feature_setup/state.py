@@ -14,7 +14,9 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind, JsonObject
 
-_VERSION = 1
+# Version 2 added ``emitted_env``; a version 1 record is a version 2 record that emitted nothing.
+_VERSION = 2
+_READABLE_VERSIONS = (1, _VERSION)
 _COMPONENTS: dict[str, frozenset[FeatureComponent]] = {
     "vm": frozenset({"vm", "admin"}),
     "agent": frozenset({"agent"}),
@@ -27,7 +29,7 @@ class UnsupportedFeatureSetupVersionError(StateError):
 
 
 def encode_feature_setup(state: FeatureSetupState) -> VersionedPayload:
-    """Encode typed evidence; it holds no env or secret values."""
+    """Encode typed evidence; the env it holds is what features emitted, never a secret or an authored value."""
     return VersionedPayload(_VERSION, cast("JsonObject", state.model_dump(mode="json")))
 
 
@@ -35,7 +37,7 @@ def decode_feature_setup(record: AppliedStateSlice) -> FeatureSetupState:
     """Validate persisted evidence without echoing malformed input contents."""
     if record.key is not AppliedStateKey.FEATURE_SETUP or record.instance_kind not in _COMPONENTS:
         raise TypeError("feature setup requires its matching owner slice")
-    if record.payload.payload_version != _VERSION:
+    if record.payload.payload_version not in _READABLE_VERSIONS:
         raise UnsupportedFeatureSetupVersionError(
             "feature setup evidence requires a different Agentworks version",
             hint="Use a release that understands this feature setup record. The stored evidence was retained.",

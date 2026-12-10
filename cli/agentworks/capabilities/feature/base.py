@@ -60,8 +60,10 @@ class FeatureFacetConfig(AgwModel):
 class FeatureEmission:
     """What a facet hands back to its own scope: env entries and hints, by name.
 
-    Values are literal and never secret. This release consumes neither part,
-    so core refuses a facet that returns a non-empty emission.
+    Values are literal and never secret. Core stores ``env`` in the owner's
+    record and composes it below the authored env of the same scope, for
+    later features, harness integrations, sessions and shells. This release
+    does not deliver hints, so core refuses a facet that returns any.
     """
 
     env: Mapping[str, str] = field(default_factory=dict)

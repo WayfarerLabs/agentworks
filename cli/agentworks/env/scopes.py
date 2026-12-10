@@ -1,0 +1,54 @@
+"""The env that features emitted for live owners, read from their feature setup records.
+
+Emitted env is composed only where values are composed and in
+``agw env show``. A ``SecretTarget`` never carries it: targets feed
+declaration hashes, secret collection and placeholder validation, each of
+which describes what the operator authored.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from agentworks.env.merge import EmittedEnv
+
+if TYPE_CHECKING:
+    from agentworks.db import Database
+    from agentworks.db.instance_state import InstanceKind
+    from agentworks.env.merge import EmittedScope
+    from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
+
+
+def emitted_scope_env(db: Database, kind: InstanceKind, name: str, component: FeatureComponent) -> dict[str, str]:
+    """What one owner component's features emitted, later in declaration order winning."""
+    from agentworks.feature_setup.state import read_feature_setup
+
+    return read_feature_setup(db, kind, name).emitted_env(component)
+
+
+def emitters(
+    db: Database, *, vm: str, workspace: str | None = None, agent: str | None = None
+) -> dict[EmittedScope, dict[str, FeatureRecord]]:
+    """Per emitted layer of a shell, the record whose value wins for each env name.
+
+    The shell is on ``vm``, in ``workspace`` when given, as ``agent`` or else the admin.
+    """
+    from agentworks.feature_setup.state import read_feature_setup
+
+    on_vm = read_feature_setup(db, "vm", vm)
+    return {
+        "vm": on_vm.emitters("vm"),
+        "workspace": {} if workspace is None else read_feature_setup(db, "workspace", workspace).emitters("workspace"),
+        "user": on_vm.emitters("admin") if agent is None else read_feature_setup(db, "agent", agent).emitters("agent"),
+    }
+
+
+def emitted_env(db: Database, *, vm: str, workspace: str | None = None, agent: str | None = None) -> EmittedEnv:
+    """The emitted layers :func:`compose_env` takes for the shell :func:`emitters` describes."""
+    found = emitters(db, vm=vm, workspace=workspace, agent=agent)
+    return EmittedEnv(
+        **{
+            scope: {name: record.emitted_env[name] for name, record in winners.items()}
+            for scope, winners in found.items()
+        }
+    )

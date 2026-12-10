@@ -18,7 +18,9 @@ from agentworks.capabilities.feature.setup import (
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.env.entry import EnvEntry
 from agentworks.env.identity import ResourceContext
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, StateError
+from agentworks.execution.envelope import MAX_STRING_BYTES
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
@@ -75,6 +77,7 @@ class Case:
         self.context = ResourceContext(vm_name="box", platform="fixture", site="local", user="worker")
         self.target = SecretTarget(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
         self.failures: list[SetupFailure] = []
+        self.ancestors = EmittedEnv()
 
     def inputs(self, activations: dict[str, CapabilityConfig]) -> FeatureInputs:
         return FeatureInputs(self.kind, "owner", self.component, activations, self.target)  # type: ignore[arg-type]
@@ -87,7 +90,8 @@ class Case:
             "vm": self.vm,
             "access": self.access,
             "files": self.access.files(),
-            "environment": inputs.environment(_VALUES, self.context),
+            # The engine composes each entry's environment itself.
+            "environment": {},
             "redactor": Redactor(_VALUES.values()),
         }
         invocation: FeatureInvocation
@@ -106,6 +110,7 @@ class Case:
             invocation,
             values=_VALUES,
             context=self.context,
+            ancestors=self.ancestors,
             operation="fixture-setup",
             failures=self.failures,
             buffered=buffered,
@@ -277,14 +282,105 @@ def test_reported_incomplete_setup_is_recorded_without_failing(case: Case) -> No
     assert case.records()[0].complete and case.records()[0].incomplete_reasons == ()
 
 
+# -- Emitted env --------------------------------------------------------------
+
+
+def _environments() -> dict[str, dict[str, str]]:
+    """The scope env each observed operation received, by feature."""
+    return {
+        item.feature: dict(cast("FeatureInvocation", item.invocation).environment) for item in DoubleFeature.observed
+    }
+
+
 @pytest.mark.parametrize("component", _COMPONENTS)
-@pytest.mark.parametrize("part", ["env", "hints"])
-def test_a_non_empty_emission_is_refused_and_nothing_is_stored(case: Case, part: str) -> None:
-    case.run(_activations(double={f"emit_{part}": {"NAME": "value"}}, second={}))
+def test_emitted_env_is_stored_and_reaches_only_the_features_declared_after(case: Case) -> None:
+    case.run(_activations(double={"emit_env": {"FROM_FIRST": "one"}}, second={"emit_env": {"FROM_SECOND": "two"}}))
     first, second = case.records()
-    assert not first.complete
+    assert first.complete and first.emitted_env == {"FROM_FIRST": "one"}
+    assert second.emitted_env == {"FROM_SECOND": "two"}
+    seen = _environments()
+    assert seen["second"]["FROM_FIRST"] == "one"
+    assert "FROM_FIRST" not in seen["double"]
+
+    # An identical run behaves alike: the first never sees what the second emitted last time.
+    DoubleFeature.observed.clear()
+    case.run(_activations(double={"emit_env": {"FROM_FIRST": "one"}}, second={"emit_env": {"FROM_SECOND": "two"}}))
+    assert "FROM_SECOND" not in _environments()["double"]
+
+
+@pytest.mark.parametrize("component", ["admin", "agent", "workspace"])
+def test_env_emitted_on_the_vm_reaches_an_inner_owners_features_until_one_emits_the_name(case: Case) -> None:
+    case.ancestors = EmittedEnv(vm={"OUTER": "from-vm"})
+    case.run(_activations(double={"emit_env": {"OUTER": "inner"}}, second={}))
+    seen = _environments()
+    assert seen["double"]["OUTER"] == "from-vm"
+    assert seen["second"]["OUTER"] == "inner"
+
+
+@pytest.mark.parametrize("component", _COMPONENTS)
+def test_authored_env_beats_emitted_env_of_its_own_scope_and_loses_to_an_inner_scopes(case: Case) -> None:
+    case.run(_activations(double={"emit_env": {"SCOPE": "emitted", "SCOPE_SECRET": "emitted"}}, second={}))
+    later = _environments()["second"]
+    # The case authors both names on the VM, one as a literal and one as a secret.
+    expected = ("scope-value", "scope-private") if case.component == "vm" else ("emitted", "emitted")
+    assert (later["SCOPE"], later["SCOPE_SECRET"]) == expected
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_failed_run_keeps_the_last_emission_for_later_features_and_readers(case: Case) -> None:
+    case.run(_activations(double={"emit_env": {"NAME": "kept"}}, second={}))
+    DoubleFeature.observed.clear()
+    case.run(_activations(double={"emit_env": {"NAME": "new"}, "fail": "refused"}, second={}))
+    first, _ = case.records()
+    assert not first.complete and first.emitted_env == {"NAME": "kept"}
+    assert _environments()["second"]["NAME"] == "kept"
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_success_that_reports_incomplete_still_replaces_the_emission(case: Case) -> None:
+    case.run(_activations(double={"emit_env": {"NAME": "old", "GONE": "x"}}))
+    case.run(_activations(double={"emit_env": {"NAME": "new"}, "incomplete": "half done"}))
+    (record,) = case.records()
+    assert not record.complete and record.emitted_env == {"NAME": "new"}
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_later_feature_wins_a_shared_name_and_the_operation_warns(case: Case, captured_output: Any) -> None:
+    case.run(_activations(double={"emit_env": {"NAME": "first"}}, second={"emit_env": {"NAME": "second"}}))
+    state = read_feature_setup(case.db, "agent", "owner")
+    assert state.emitted_env("agent") == {"NAME": "second"}
+    assert state.emitters("agent")["NAME"].feature == "second"
+    assert len(captured_output.warnings) == 1
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize(
+    "emission",
+    [
+        {"emit_env": {"TOKEN": "token-private"}},
+        {"emit_env": {"AGENTWORKS_VM": "forged"}},
+        {"emit_env": {"_AGW_RUN_ID": "forged"}},
+        {"emit_env": {"NOT A NAME": "value"}},
+        {"emit_env": {"NUL": "a\0b"}},
+        {"emit_env": {"BIG": "x" * (MAX_STRING_BYTES + 1)}},
+        {"emit_hints": {"note": "text"}},
+    ],
+    ids=["secret-value", "identity-name", "launch-name", "bad-name", "nul", "oversized", "hints"],
+)
+def test_an_emission_core_cannot_accept_fails_its_entry_and_stores_nothing(case: Case, emission: dict) -> None:
+    case.run(_activations(double={"emit_env": {"NAME": "kept"}}, second={}))
+    case.run(_activations(double={"token": "token-secret", **emission}, second={}))
+    first, second = case.records()
+    assert not first.complete and first.emitted_env == {"NAME": "kept"}
     assert second.complete
     assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
+    assert "token-private" not in case.failures[0].reason
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_value_that_only_contains_a_secret_is_the_authors_contract_not_refused(case: Case) -> None:
+    case.run(_activations(double={"emit_env": {"NAME": "prefix-token-private"}}))
+    assert case.records()[0].complete
 
 
 # -- Retirement ---------------------------------------------------------------
@@ -327,6 +423,18 @@ def test_a_failed_retirement_stays_pending_and_is_retried(case: Case) -> None:
     DoubleFeature.observed.clear()
     case.run({})
     assert operations() == [("double", "user_retire")]
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_retirement_that_stays_pending_no_longer_emits(case: Case) -> None:
+    case.run(_activations(double={"emit_env": {"NAME": "value"}, "incomplete": "cannot finish"}, second={}))
+    assert case.records()[0].emitted_env == {"NAME": "value"}
+    DoubleFeature.observed.clear()
+    case.run(_activations(second={}))
+    _, retiring = case.records()
+    assert retiring.pending_retirement and retiring.emitted_env == {}
+    # The emission ended before the retire operation ran, and the desired feature ran without it.
+    assert all("NAME" not in environment for environment in _environments().values())
 
 
 @pytest.mark.parametrize("component", ["agent"])

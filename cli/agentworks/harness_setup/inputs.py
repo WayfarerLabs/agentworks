@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from agentworks.artifacts.state import CapturedArtifacts
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.identity import ResourceContext
+    from agentworks.env.merge import EmittedEnv
     from agentworks.harness_setup.model import SetupComponent, SetupFacet
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
@@ -85,9 +86,14 @@ class SetupInputs:
                 names.append(reference.name)
         return tuple(dict.fromkeys(names))
 
-    def environment(self, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
-        """Render setup's authored winners and supply its complete managed identity."""
-        return setup_environment(self.target, values, context)
+    def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
+        """Render setup's winners and supply its complete managed identity.
+
+        ``emitted`` is what features emitted at these scopes. It joins the
+        rendered values only: ``target`` and every hash built from it stay
+        what the operator authored.
+        """
+        return setup_environment(self.target, values, context, emitted)
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
         """Capture config, reference names, and freshness hashes without storing env values."""
