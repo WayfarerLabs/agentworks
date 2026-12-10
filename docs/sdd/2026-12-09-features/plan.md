@@ -29,7 +29,7 @@ and a generic correctness pass for code) before its first handoff.
 - [x] FRD drafted from the operator direction; rulings recorded; assumptions listed
 - [x] HLA, low-level designs and prior-art research written
 - [x] Independent design review and complexity pass run on the artifacts; material findings resolved
-- [ ] Draft PR opened
+- [x] Draft PR opened (#1031)
 
 Done when the draft PR is open and the review findings each have a recorded disposition.
 
