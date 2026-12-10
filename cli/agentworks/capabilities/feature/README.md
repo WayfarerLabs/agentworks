@@ -7,14 +7,15 @@ select by name. This document is the contract a feature author writes against.
 
 ## Facets
 
-One feature class can act at up to three levels, called facets. Each facet is a config model and an
+One feature class can act at up to four levels, called facets. Each facet is a config model and an
 operation:
 
-| Facet       | Runs for                    | Runs as   | Activated by                            |
-| ----------- | --------------------------- | --------- | --------------------------------------- |
-| `vm`        | a VM                        | the admin | `spec.features` on a vm-template        |
-| `user`      | the VM's admin, or an agent | that user | an admin-template or an agent-template  |
-| `workspace` | a workspace, at creation    | the admin | `spec.features` on a workspace-template |
+| Facet       | Runs for                    | Runs as            | Activated by                            |
+| ----------- | --------------------------- | ------------------ | --------------------------------------- |
+| `vm`        | a VM                        | the admin          | `spec.features` on a vm-template        |
+| `user`      | the VM's admin, or an agent | that user          | an admin-template or an agent-template  |
+| `workspace` | a workspace, at creation    | the admin          | `spec.features` on a workspace-template |
+| `session`   | one launch of a session     | the session's user | `spec.features` on a session-template   |
 
 A template activates a feature by naming it in its `features` map; the value is that facet's config.
 The maps inherit and merge across template layers as `harness_integrations` maps do, and a null
@@ -36,6 +37,34 @@ integrations.
 Every activation is bound and validated before the first one runs, so a config error or an
 unimplemented facet stops the operation before any feature has changed anything.
 
+## The Session Facet
+
+`session_init(invocation: SessionFeatureInvocation) -> FeatureEmission` runs before every launch of
+a session that activates the feature: create, start and restart. It runs as the session's user,
+after the session's env is composed (`invocation.environment`, with what earlier session features
+emitted) and before artifact preparation and the harness `start`. Its emission is used for that one
+launch: env joins the launch env unless the session template authors the name, and hints join the
+session's captured artifacts. Core validates the emission as it does any other.
+
+There is no applied record and no retirement, so the contract is stricter than a setup facet's:
+
+- **Leave nothing that needs cleanup.** Nothing would ever remove it. Refreshing state the `user`
+  facet owns, such as a token cache, is the intended use. Creating per-session state is not.
+- **Be safe to run concurrently with yourself.** A launch holds its session exclusively and its
+  workspace and account shared, so two sessions of one user can run the facet at the same time in
+  the same home. An agent's reinit takes the account exclusively, so a session facet never races its
+  own feature's `user` facet.
+- **Tolerate a live workload.** On a restart the previous runtime is still running while the facet
+  executes.
+- **A failure refuses the launch.** Raise a config, state, external or connectivity error and core
+  reports it with the feature and the session named; nothing of the new launch exists yet and a
+  running session is untouched. `report_incomplete` only warns, since there is no record to hold a
+  reason.
+- **Secrets are resolved at every launch.** Prefer short-lived secrets here, and keep long-lived
+  ones in the `user` facet.
+
+`prior_config` is always `None`.
+
 ## The Contract
 
 ```python
@@ -53,9 +82,9 @@ class Example(Feature):
     def user_retire(self, invocation: UserFeatureRetirement) -> None: ...
 ```
 
-- **Overriding `vm_init`, `user_init` or `workspace_init` is the one signal that a facet is
-  implemented.** The base methods refuse, and activating a facet whose method is not overridden is
-  an error the operator sees before any mutation.
+- **Overriding `vm_init`, `user_init`, `workspace_init` or `session_init` is the one signal that a
+  facet is implemented.** The base methods refuse, and activating a facet whose method is not
+  overridden is an error the operator sees before any mutation.
 - **`vm_init` and `user_init` each require the matching `vm_retire` or `user_retire`.** Registration
   refuses a feature that overrides one without the other. Core calls the retire operation when an
   owner drops an activation that previously ran. A facet that leaves nothing behind says so with a

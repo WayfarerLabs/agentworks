@@ -901,6 +901,7 @@ class _StubSessionTemplate:
     artifacts = ArtifactsConfig()
     harness_integration_config: dict[str, object] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
     env: dict[str, str] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
+    features: dict[str, object] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
 
 
 def empty_secret_target(label: str = "test"):  # noqa: ANN201 - test helper

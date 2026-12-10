@@ -12,12 +12,15 @@ from agentworks.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from agentworks.agents.templates import ResolvedAgentTemplate
+    from agentworks.capabilities.feature import Feature
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
-    from agentworks.env import EnvEntry
+    from agentworks.env import EnvEntry, ResourceContext
+    from agentworks.execution.access import VMAccess
+    from agentworks.feature_setup.session import SessionEmission
     from agentworks.resources.registry import Registry
     from agentworks.secrets import SecretTarget
     from agentworks.sessions.template import SessionTemplate
@@ -344,7 +347,7 @@ def _resolve_session_env(
     ``compose_env`` (which renders secrets from the command's
     pre-resolved ``values`` and overlays per-context identity vars).
     """
-    from agentworks.env import ResourceContext, compose_env
+    from agentworks.env import compose_env
     from agentworks.env.identity import LAUNCH_IDENTITY_ENV
     from agentworks.env.scopes import emitted_env
 
@@ -359,18 +362,8 @@ def _resolve_session_env(
         agent_name=agent_name,
     )
 
-    from agentworks.vms.sites import site_platform_name
-
-    ctx = ResourceContext(
-        vm_name=vm.name,
-        platform=site_platform_name(vm.site, registry),
-        site=vm.site,
-        user=linux_user,
-        workspace_name=ws.name,
-        workspace_dir=ws.workspace_path,
-        agent_name=agent_name,
-        session_name=session_name,
-        session_kind="admin" if mode == SessionMode.ADMIN else "agent",
+    ctx = _session_resource_context(
+        registry, vm=vm, ws=ws, session_name=session_name, mode=mode, agent_name=agent_name, linux_user=linux_user
     )
 
     resolved = compose_env(
@@ -392,3 +385,78 @@ def _resolve_session_env(
             hint=f"Remove {', '.join(sorted(reserved))} from the session environment.",
         )
     return resolved
+
+
+def _session_resource_context(
+    registry: Registry,
+    *,
+    vm: VMRow,
+    ws: WorkspaceRow,
+    session_name: str,
+    mode: SessionMode,
+    agent_name: str | None,
+    linux_user: str,
+) -> ResourceContext:
+    """The identity a session's launch renders env and templates for."""
+    from agentworks.env import ResourceContext
+    from agentworks.vms.sites import site_platform_name
+
+    return ResourceContext(
+        vm_name=vm.name,
+        platform=site_platform_name(vm.site, registry),
+        site=vm.site,
+        user=linux_user,
+        workspace_name=ws.name,
+        workspace_dir=ws.workspace_path,
+        agent_name=agent_name,
+        session_name=session_name,
+        session_kind="admin" if mode == SessionMode.ADMIN else "agent",
+    )
+
+
+def _run_session_features(
+    registry: Registry,
+    features: tuple[Feature, ...],
+    *,
+    session_env: dict[str, str],
+    values: Mapping[str, str],
+    vm: VMRow,
+    ws: WorkspaceRow,
+    session_name: str,
+    session_template: ResolvedSessionTemplate,
+    mode: SessionMode,
+    agent_name: str | None,
+    linux_user: str,
+    access: VMAccess,
+    redactions: Iterable[str],
+) -> SessionEmission:
+    """Run a session's features before its launch, as the session's user, on its composed env.
+
+    Called after the session env is composed and before artifact
+    preparation and the harness ``start``: nothing of the new launch
+    exists yet, and on a restart the running session has not been touched.
+    A feature that fails raises, which refuses the launch.
+    """
+    from agentworks.capabilities.feature.setup import SessionFeatureInvocation
+    from agentworks.feature_setup.session import SessionEmission, run_session_features
+    from agentworks.linux_users import managed_home
+    from agentworks.owner_setup.outcomes import Redactor
+
+    if not features:
+        return SessionEmission(session_env)
+    invocation = SessionFeatureInvocation(
+        vm=vm,
+        access=access,
+        files=access.files(),
+        environment=session_env,
+        redactor=Redactor(redactions),
+        session_name=session_name,
+        username=linux_user,
+        home=managed_home(linux_user),
+        workspace_name=ws.name,
+        root=ws.workspace_path,
+    )
+    context = _session_resource_context(
+        registry, vm=vm, ws=ws, session_name=session_name, mode=mode, agent_name=agent_name, linux_user=linux_user
+    )
+    return run_session_features(features, invocation, values=values, context=context, authored=session_template.env)

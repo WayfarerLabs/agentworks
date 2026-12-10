@@ -78,6 +78,9 @@ class SessionDescription:
     last_started_at: str | None = None
     uptime_seconds: int | None = None
     desired_runtime_state: str | None = None
+    features: tuple[str, ...] = ()
+    """The features the session's declaration activates, in launch order. The human rendering
+    lists them; the JSON shape carries them in ``instance_state``'s resolved declaration."""
 
 
 def session_listing_data(listing: SessionListing) -> JsonObject:
@@ -199,6 +202,7 @@ def _session_structural_description(
         inspection = db.instance_state.inspect_owner_state("session", name)
         instance_state = _session_instance_state(registry, session, inspection)
         harness_integration = _session_harness_integration(instance_state)
+        features = _session_features(instance_state)
         return SessionDescription(
             name=session.name,
             desired_runtime_state=session.desired_runtime_state,
@@ -206,6 +210,7 @@ def _session_structural_description(
             vm_name=workspace.vm_name,
             template=session.template,
             harness_integration=harness_integration,
+            features=features,
             mode=project_session_mode(session.mode),
             agent_name=session.agent_name,
             status={
@@ -269,6 +274,17 @@ def _session_harness_integration(state: InstanceStateDescription) -> str | None:
     return value
 
 
+def _session_features(state: InstanceStateDescription) -> tuple[str, ...]:
+    """The features the session's current declaration activates, in the order every launch runs them."""
+    from agentworks.resources.resolved_spec import ResolvedSpec
+
+    declaration = state.declarations[0].current
+    if not isinstance(declaration, ResolvedSpec):
+        return ()
+    features = declaration.spec.get("features")
+    return tuple(features) if isinstance(features, dict) else ()
+
+
 def render_session_description(description: SessionDescription) -> None:
     """Render session detail facts with the legacy human layout."""
     status = description.status
@@ -286,6 +302,7 @@ def render_session_description(description: SessionDescription) -> None:
     output.info(f"VM:             {description.vm_name}")
     output.info(f"Template:       {description.template}")
     output.info(f"Harness integration: {description.harness_integration or '-'}")
+    output.info(f"Features:       {', '.join(description.features) or '-'}")
     output.info(f"Mode:           {mode_label}")
     output.info(f"Desired state:  {description.desired_runtime_state or 'adoption required'}")
     output.info(f"Status:         {status_label}")

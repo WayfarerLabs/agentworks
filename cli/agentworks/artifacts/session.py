@@ -30,7 +30,7 @@ from agentworks.schema import CapabilityConfig
 from agentworks.vms.home_layout import AGENTWORKS_ARTIFACTS
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping, Sequence
 
     from agentworks.db import Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.execution.access import VMAccess
@@ -73,14 +73,24 @@ def prepare_session_artifacts(
     environment: dict[str, str],
     secret_target: SecretTarget,
     linux_user: str,
+    emitted_hints: Sequence[tuple[str, Mapping[str, str]]],
     session_uuid: str | None = None,
     redactions: Iterable[str] = (),
 ) -> PreparedSessionArtifacts:
-    """Capture local inputs and report ancestor state before runtime teardown."""
+    """Capture local inputs and report ancestor state before runtime teardown.
+
+    ``emitted_hints`` is what this launch's session features emitted, each
+    feature with its hints. They join the session's own capture before
+    ancestor routes do, so routing, the session context, staging and the
+    stored capture all hold them.
+    """
     from agentworks.artifacts.routing import session_artifacts
+    from agentworks.feature_setup.hints import capture_with_emitted_hints
     from agentworks.harness_setup.readiness import _applicable_evidence
 
-    capture = capture_owner(registry, "session", name, "session", template.artifacts)
+    capture = capture_with_emitted_hints(
+        capture_owner(registry, "session", name, "session", template.artifacts), emitted_hints
+    )
     routed = session_artifacts(db, registry, vm, workspace, agent_name, template.harness_integration, capture.inputs)
     for facet in routed.active_facets:
         if facet == "session":

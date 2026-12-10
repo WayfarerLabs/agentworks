@@ -162,6 +162,7 @@ def prepare_session_definition(
     """Resolve the local definition and graph before infrastructure activation."""
     from agentworks.agents.nodes import live_agent_node
     from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
+    from agentworks.feature_setup.session import ensure_session_features_enabled, validate_session_feature_context
     from agentworks.orchestration.walk import walk
     from agentworks.resources.access import ensure_recipe_enabled
     from agentworks.sessions.nodes import live_session_node
@@ -180,7 +181,11 @@ def prepare_session_definition(
     from typing import cast
 
     from agentworks.instance_specs import ensure_effective_references_enabled, get_instance_overlay
-    from agentworks.sessions.template import effective_references, validate_effective_harness
+    from agentworks.sessions.template import (
+        effective_references,
+        validate_effective_features,
+        validate_effective_harness,
+    )
     from agentworks.sessions.templates import resolve_template_with_provenance
 
     stored_overlay = get_instance_overlay(db, "session", session.name)
@@ -195,8 +200,10 @@ def prepare_session_definition(
         ensure_effective_references_enabled(
             registry, effective_references(template, ("session", session.name), layered.provenance)
         )
+        validate_effective_features(template, ("session", session.name), layered.provenance)
         validate_effective_harness(template, ("session", session.name), layered.provenance)
     ensure_harness_integration_enabled(registry, template.harness_integration)
+    ensure_session_features_enabled(registry, template.features)
     harness_integration_for(template.harness_integration).validate_launch_config(
         template.harness_integration_config, intent=intent
     )
@@ -206,10 +213,11 @@ def prepare_session_definition(
         raise NotFoundError("session agent not found", entity_kind="agent", entity_name=session.agent_name)
     agent_node = live_agent_node(agent, vm_node) if agent is not None else None
     session_node = live_session_node(session, template, agent=agent_node, workspace=workspace_node, vm=vm_node)
-    session_node.harness_integration.prepare_context(
-        _mgr._session_context_values(db, vm, workspace, session.name, SessionMode(session.mode), session.agent_name),
-        intent=intent,
+    context_values = _mgr._session_context_values(
+        db, vm, workspace, session.name, SessionMode(session.mode), session.agent_name
     )
+    session_node.harness_integration.prepare_context(context_values, intent=intent)
+    validate_session_feature_context(session_node.features, context_values)
     return SessionLaunchDefinition(
         db=db,
         config=config,

@@ -266,9 +266,11 @@ def _build_session_graph(
     # this call site (not inside ``pending_session_node``, which threads no
     # registry); a drift guard pins that every caller of the node factory gates.
     from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled
+    from agentworks.feature_setup.session import ensure_session_features_enabled, validate_session_feature_context
     from agentworks.resources.access import ensure_recipe_enabled
 
     ensure_harness_integration_enabled(registry, template.harness_integration)
+    ensure_session_features_enabled(registry, template.features)
     # Refuse a session-template recipe that draws on a disabled plugin's
     # declarable resource, and (on the --new-agent path) the ephemeral
     # agent-template's recipe too, before any transport work (Phase 7, LLD b).
@@ -309,6 +311,7 @@ def _build_session_graph(
         session_name=name,
     )
     session_node.harness_integration.prepare_context(template_values, intent=HarnessLaunchIntent.CREATE)
+    validate_session_feature_context(session_node.features, template_values)
     nodes = walk(session_node)
 
     # The walk supplies the boundary union, and the session's

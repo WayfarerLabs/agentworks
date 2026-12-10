@@ -78,6 +78,7 @@ def test_strict_refusal_precedes_runtime_replacement(
         name="antigravity",
         harness_integration="antigravity",
         harness_integration_config={},
+        features={},
         env={},
         artifacts=ArtifactsConfig(),
     )
