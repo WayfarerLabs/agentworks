@@ -91,13 +91,9 @@ def test_a_non_table_backend_mappings_says_table() -> None:
     )
 
 
-# The unknown-key refusal, which for this kind is also the statement that
-# ``backend_mappings``, ``encoding`` and ``hint`` are the whole spec surface, is pinned in
-# ``test_loader_and_envelope.py::test_an_unknown_spec_key_is_a_located_error``
-# against the same kind and the same expected-field list, reached through
-# ``load_manifests`` over a real file so it carries the location too. The
-# sibling kinds keep their own copy of this test because each names a
-# DIFFERENT field list.
+# The located refusal for an unknown spec field is covered by
+# ``test_loader_and_envelope.py::test_an_unknown_spec_key_is_a_located_error``,
+# using a real manifest to check its document and resource location.
 
 
 # -- The name cap, which applies only to what an operator wrote ---------------
