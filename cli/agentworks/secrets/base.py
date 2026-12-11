@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from math import isfinite
-from typing import TYPE_CHECKING, Annotated, ClassVar, cast
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, cast
 
 from pydantic import BeforeValidator, Field
 from pydantic.json_schema import SkipJsonSchema
@@ -75,7 +75,7 @@ framework opt-out; every other value belongs to the selected model."""
 
 class SecretDecl(DeclaredResource):
     """A declared secret. Values are never stored here; only the existence,
-    description, and per-source identifier overrides.
+    description, delivery encoding, and per-source identifier overrides.
 
     ``backend_mappings`` is a source-name-to-lookup-address map. Its raw carrier
     preserves every JSON-native value for the selected backend's validation:
@@ -111,6 +111,11 @@ class SecretDecl(DeclaredResource):
     hint: str | None = Field(default=None, examples=["Generate at https://www.npmjs.com/settings/<user>/tokens"])
     """Operator-facing text shown when the secret has to be entered by
     hand: where to generate it, which account it belongs to."""
+
+    encoding: Literal["base64"] | None = Field(default=None, examples=["base64"])
+    """Optional encoding applied after source lookup for every consumer.
+    ``base64`` delivers standard padded base64 of UTF-8 with surrogateescape,
+    without wrapping or an added newline. Omit to deliver the source value."""
 
     backend_mappings: dict[_JsonString, MappingValue] = Field(
         default_factory=dict,

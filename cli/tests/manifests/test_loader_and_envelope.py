@@ -426,7 +426,7 @@ def test_an_unknown_spec_key_is_a_located_error(tmp_path: Path) -> None:
         load_manifests(root)
 
     assert str(caught.value).endswith(
-        "a.yaml:2: secret/s1.bogus: unknown field; expected one of: backend_mappings, hint"
+        "a.yaml:2: secret/s1.bogus: unknown field; expected one of: backend_mappings, encoding, hint"
     )
 
 

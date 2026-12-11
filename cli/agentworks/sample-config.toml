@@ -162,7 +162,10 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # Secret names and contents remain literal. Any env value can also be
 # `{ secret: <name> }`, referencing a
 # declared secret. The chain's configured sources produce the value at command
-# time; agentworks never persists secret values to disk.
+# time; agentworks never persists secret values to disk. A secret manifest can
+# set `spec.encoding: base64` to encode its value after lookup for every consumer.
+# Use `agw resource explain secret` for fields and `agw resource sample secret`
+# for an example manifest. Without encoding, values are delivered unchanged.
 #
 # Use `agw secret list` for each active source's static mapping. Use
 # `agw secret describe <name>` for references plus a provider-aware, value-free
