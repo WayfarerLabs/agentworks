@@ -163,10 +163,8 @@ def repair_workspace(
         admin = admin_access(vm, config, log)
         ws_group = ws.linux_group
         fixes = 0
-        # Steps whose convergence ran but whose Fixed-vs-OK outcome could not
-        # be verified (currently only the ACL step, when a getfacl snapshot
-        # fails). Tracked so the closing line does not silently claim "No
-        # issues found" over an unverified step.
+        # Count tree steps whose requests failed or whose outcome could not be
+        # verified, so the summary reflects the missing checks.
         indeterminate = 0
 
         output.info(f"Repairing workspace '{name}' on VM '{vm.name}'...")
@@ -261,6 +259,7 @@ def repair_workspace(
                 output.detail("OK: directory ownership and permissions")
         except REQUEST_FAILURES as e:
             _refuse_root(e, ws_path, name)
+            indeterminate += 1
             output.warn(f"permission fix failed: {describe_failure(e, log.sanitize)}")
 
         # 4. Fix ACLs
@@ -299,6 +298,7 @@ def repair_workspace(
                 output.detail("OK: ACLs")
         except REQUEST_FAILURES as e:
             _refuse_root(e, ws_path, name)
+            indeterminate += 1
             output.warn(f"ACL fix failed: {describe_failure(e, log.sanitize)}")
 
         # 5. Fix parent directory traversal. The walk seeds from the PARENT of
