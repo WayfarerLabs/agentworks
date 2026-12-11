@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import pytest
 
@@ -542,6 +543,116 @@ def test_a_client_that_cannot_start_is_a_typed_refusal() -> None:
 
     with pytest.raises(ClientUnsupported):
         session.start()
+
+
+@pytest.mark.parametrize("stage", ["first_pipe", "last_pipe", "feeder"])
+@pytest.mark.parametrize("failure_type", [OSError, KeyboardInterrupt, SystemExit])
+def test_failed_startup_cleans_up_the_owned_client(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stage: str, failure_type: type[BaseException]
+) -> None:
+    failure = failure_type("startup")
+    caller_input = io.BytesIO(b"caller-owned")
+    session = PipeSession(
+        ["synthetic-client"],
+        request=b"",
+        nonce=NONCE,
+        stdin=caller_input,
+        on_stdout=Capture(),
+        on_stderr=Capture(),
+    )
+    pipes = [(tmp_path / name).open("w+b") for name in ("stdin", "stdout", "stderr")]
+    process = Mock(stdin=pipes[0], stdout=pipes[1], stderr=pipes[2])
+    process.poll.return_value = None
+    spawn = Mock(return_value=process)
+    monkeypatch.setattr(ssh_process, "spawn", spawn)
+    configure = Mock(
+        side_effect=[failure] if stage == "first_pipe" else [None, None, failure] if stage == "last_pipe" else None
+    )
+    monkeypatch.setattr(os, "set_blocking", configure)
+    feeder_start = Mock(side_effect=failure if stage == "feeder" else None)
+    monkeypatch.setattr(pump._InputFeeder, "start", feeder_start)  # noqa: SLF001
+    try:
+        with pytest.raises(failure_type) as caught, session:
+            pytest.fail("failed startup entered the context")
+
+        assert caught.value is failure
+        spawn.assert_called_once()
+        assert all(pipe.closed for pipe in pipes)
+        process.kill.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=EXIT_GUARD_SECONDS)
+        assert not caller_input.closed
+        assert feeder_start.call_count == (1 if stage == "feeder" else 0)
+    finally:
+        for pipe in pipes:
+            pipe.close()
+        caller_input.close()
+
+
+@pytest.mark.parametrize("failure_type", [OSError, KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("cleanup_type", [OSError, KeyboardInterrupt, SystemExit])
+def test_failed_startup_preserves_the_original_failure_when_cleanup_raises(
+    monkeypatch: pytest.MonkeyPatch, failure_type: type[BaseException], cleanup_type: type[BaseException]
+) -> None:
+    failure = failure_type("startup")
+    session = Run("time.sleep(30)").session
+    process = Mock()
+    monkeypatch.setattr(ssh_process, "spawn", Mock(return_value=process))
+    monkeypatch.setattr(os, "set_blocking", Mock(side_effect=failure))
+    cleanup = Mock(side_effect=cleanup_type("cleanup"))
+    monkeypatch.setattr(session, "_cleanup", cleanup)
+
+    with pytest.raises(failure_type) as caught:
+        session.start()
+
+    assert caught.value is failure
+    cleanup.assert_called_once_with()
+
+
+def test_failed_spawn_has_no_owned_client_to_clean_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = ClientUnsupported("synthetic-client")
+    caller_input = io.BytesIO(b"caller-owned")
+    session = PipeSession(
+        ["synthetic-client"],
+        request=b"",
+        nonce=NONCE,
+        stdin=caller_input,
+        on_stdout=Capture(),
+        on_stderr=Capture(),
+    )
+    monkeypatch.setattr(ssh_process, "spawn", Mock(side_effect=failure))
+    cleanup = Mock()
+    monkeypatch.setattr(session, "_cleanup", cleanup)
+
+    with pytest.raises(ClientUnsupported) as caught, session:
+        pytest.fail("failed spawn entered the context")
+
+    assert caught.value is failure
+    assert session._proc is None  # noqa: SLF001
+    cleanup.assert_not_called()
+    assert not caller_input.closed
+    caller_input.close()
+
+
+def test_failed_startup_closes_pipes_and_reaps_a_real_local_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = OSError("pipe configuration")
+    run = Run("time.sleep(30)")
+    monkeypatch.setattr(os, "set_blocking", Mock(side_effect=failure))
+    try:
+        with pytest.raises(OSError) as caught, run.session:
+            pytest.fail("failed startup entered the context")
+
+        assert caught.value is failure
+        run.assert_closed()
+    finally:
+        # Rescue only this test's child if a regression leaves it running.
+        process = run.session._proc  # noqa: SLF001
+        if process is not None:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=EXIT_GUARD_SECONDS)
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows child descriptor environment")
