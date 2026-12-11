@@ -434,10 +434,8 @@ def test_repair_acls_indeterminate_when_getfacl_fails(
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
 ) -> None:
-    """Both getfacl snapshots fail: the ACL step has no change data, so it
-    must NOT claim OK (or count a fix), it must warn that the state is
-    indeterminate. Convergence still ran (apply_workspace_acls), only the
-    verification is missing."""
+    """Failed getfacl snapshots leave the ACL step indeterminate even when
+    repair runs the canonical ACL passes."""
     fake = RepairProbeGuest(getfacl_ok=False)
 
     _repair(db, make_config(), fake, monkeypatch)

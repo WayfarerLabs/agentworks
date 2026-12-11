@@ -162,7 +162,10 @@ def _guest_command(request: Command) -> str:
     return subprocess.run(request.argv, cwd=request.cwd, capture_output=True, check=True, text=True).stdout
 
 
-@pytest.mark.skipif(sys.platform != "linux" or shutil.which("getfacl") is None, reason="requires getfacl on Linux")
+@pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("setfacl") is None or shutil.which("getfacl") is None,
+    reason="requires POSIX ACL tools on Linux",
+)
 def test_repair_preserves_the_tools_final_symlink_behaviors(tmp_path: Path) -> None:
     directory = tmp_path / "tree"
     directory.mkdir()
@@ -171,10 +174,17 @@ def test_repair_preserves_the_tools_final_symlink_behaviors(tmp_path: Path) -> N
     child.chmod(0o755)
     link = tmp_path / "front"
     link.symlink_to(directory)
-    original_default = _guest_command(Command(("getfacl", "-n", str(directory)))).partition("\ndefault:")[2]
-    owner = f"{os.getuid()}:{os.getgid()}"
+    original_link = link.lstat()
+    original_directory = directory.stat()
+    original_child = child.stat()
+    _guest_command(Command(("setfacl", "-d", "-m", "o::r-x", str(directory))))
+    original_acl = _guest_command(Command(("getfacl", "-n", str(directory))))
+    original_default = [line for line in original_acl.splitlines() if line.startswith("default:")]
+    assert "default:other::r-x" in original_default
+
+    uid, gid = os.getuid(), os.getgid()
     for command in (
-        Command(("chown", "-R", "-c", owner, ".")),
+        Command(("chown", "-R", "-c", f"{uid}:{gid}", ".")),
         Command(("chmod", "-c", "2770", ".")),
         Command(("find", ".", "-type", "d", "-exec", "chmod", "-c", "g+s", "{}", "+")),
     ):
@@ -183,11 +193,21 @@ def test_repair_preserves_the_tools_final_symlink_behaviors(tmp_path: Path) -> N
         _guest_command(command)
     snapshot = _guest_command(repair_tree_command(str(link), Command(("getfacl", "-R", "-n", "."))))
 
-    assert link.is_symlink()
-    assert stat.S_IMODE(directory.stat().st_mode) == 0o2770
-    assert stat.S_IMODE(child.stat().st_mode) == 0o755
+    repaired_link = link.lstat()
+    repaired_directory = directory.stat()
+    repaired_child = child.stat()
+    assert os.path.samestat(repaired_link, original_link)
+    assert link.readlink() == directory
+    assert (repaired_link.st_uid, repaired_link.st_gid) == (uid, gid)
+    assert (repaired_directory.st_uid, repaired_directory.st_gid) == (
+        original_directory.st_uid,
+        original_directory.st_gid,
+    )
+    assert (repaired_child.st_uid, repaired_child.st_gid) == (original_child.st_uid, original_child.st_gid)
+    assert stat.S_IMODE(repaired_directory.st_mode) == 0o2770
+    assert stat.S_IMODE(repaired_child.st_mode) == 0o755
     assert snapshot.count("# file: ") == 1
-    assert snapshot.partition("\ndefault:")[2] == original_default
+    assert [line for line in snapshot.splitlines() if line.startswith("default:")] == original_default
 
 
 @pytest.mark.skipif(
