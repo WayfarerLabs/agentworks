@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor as PythonThreadPoolExecutor
+from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import pytest
 
+from agentworks import output
 from agentworks.db import PID_STOPPED, ProvisioningStatus, SessionMode, SessionRuntimeSnapshot, SessionStatus
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution import oplog
@@ -399,10 +401,13 @@ def test_duplicate_native_authority_is_refused_by_complete_set_validation(collis
 
 
 @pytest.mark.windows
+@pytest.mark.parametrize("fail_release", [False, True])
 def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_work(
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
     make_config,
+    captured_output,
+    fail_release: bool,
 ) -> None:
     for name, pid, ticks in (("complete-a", 101, 201), ("complete-b", 102, 202), ("incomplete", 103, None)):
         _seed_session(
@@ -412,7 +417,8 @@ def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_wo
             pid=pid,
             start_ticks=ticks,
         )
-    _seed_session(db, "legacy", socket_path=None, pid=104, start_ticks=None)
+    legacy_name = "complete-aa-legacy"
+    _seed_session(db, legacy_name, socket_path=None, pid=104, start_ticks=None)
     config = _prepared_stop_config(db, make_config, monkeypatch)
     monkeypatch.setattr(
         session_manager,
@@ -448,6 +454,7 @@ def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_wo
                 tmux_server_start_ticks=203,
             )
             repaired.append(session.name)
+            output.info("repair-sentinel")
         return db.get_session(session.name)
 
     def execute(plan: DedicatedTeardownPlan) -> None:
@@ -457,6 +464,7 @@ def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_wo
         assert plan.deadline == DEDICATED_TEARDOWN_TIMEOUT_SECONDS
         if plan.session_name.startswith("complete"):
             ready.wait(HANG_GUARD_SECONDS)
+        output.info(f"worker-sentinel:{plan.session_name}")
         dedicated.append(plan)
 
     def execute_legacy(name, *, access, running_authorized):
@@ -464,6 +472,7 @@ def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_wo
         assert set(persisted) == {"complete-a", "complete-b", "incomplete"}
         assert running_authorized
         assert access.identity == Admin()
+        output.info(f"worker-sentinel:{name}")
         legacy.append((name, access))
 
     def persist(snapshot: SessionRuntimeSnapshot) -> None:
@@ -471,21 +480,42 @@ def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_wo
         original_cas(snapshot)
         persisted.append(snapshot.name)
 
+    original_release = stop_mod.release
+
+    def release(state):
+        original_release(state)
+        if fail_release and state.work.target.name == legacy_name:
+            raise OSError("legacy-release-sentinel")
+
     monkeypatch.setattr(session_manager, "_identity_access", admin_access)
     monkeypatch.setattr(session_manager, "_repair_session_pid", repair)
     monkeypatch.setattr(teardown_mod, "execute_dedicated_teardown", execute)
     monkeypatch.setattr(lifecycle_mod, "execute_legacy_teardown", execute_legacy)
     monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
+    monkeypatch.setattr(stop_mod, "release", release)
 
-    session_manager.stop_all_sessions(db, config, jobs=2, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+    with pytest.raises(StateError) if fail_release else nullcontext():
+        session_manager.stop_all_sessions(db, config, jobs=2, yes=True, interaction=TtyInteractionPolicy.REFUSE)
 
     assert {plan.session_name for plan in dedicated} == {"complete-a", "complete-b", "incomplete"}
-    assert [name for name, _ in legacy] == ["legacy"]
+    assert [name for name, _ in legacy] == [legacy_name]
     assert {id(plan.access) for plan in dedicated} | {id(access) for _, access in legacy} == {
         id(access) for access in created
     }
     assert len(created) == len({id(access.log) for access in created}) == 4
     assert all(row.pid == PID_STOPPED for row in db.list_sessions())
+    identities = [
+        output.Target(index, 4, f"session:{name}")
+        for index, name in enumerate(("complete-a", legacy_name, "complete-b", "incomplete"), start=1)
+    ]
+    [repair_line] = [line for line in captured_output.emissions if line.message == "repair-sentinel"]
+    assert repair_line.target == identities[3]
+    worker_lines = [line for line in captured_output.emissions if line.message.startswith("worker-sentinel:")]
+    assert {line.target for line in worker_lines} == set(identities)
+    assert worker_lines[-1].target == identities[1]
+    assert [line.target for line in captured_output.emissions if line.role is output.Role.RESULT] == identities
+    diagnostics = [line for line in captured_output.emissions if "legacy-release-sentinel" in line.message]
+    assert [line.target for line in diagnostics] == ([identities[1]] if fail_release else [])
 
 
 @pytest.mark.windows

@@ -389,6 +389,7 @@ def create_session(
         require_vm_unchanged,
         workspace_fields,
     )
+    from agentworks.workspaces.manager import _guard_vm_status
 
     def require_plan_rows_current() -> None:
         """The workspace and agent the plan names are as the plan read them."""
@@ -471,7 +472,7 @@ def create_session(
         # roll-forward and any rollback, which reuse it through the graph's VM
         # node, and what the plan read is read again under it.
         with graph.vm_node.locked(request) as held:
-            require_vm_unchanged(db, vm)
+            current_vm = require_vm_unchanged(db, vm)
             require_plan_rows_current()
             require_layers_unchanged(
                 db,
@@ -489,6 +490,8 @@ def create_session(
                     entity_name=plan.name,
                     hint="Run the command again with another name.",
                 )
+            if plan.new_workspace:
+                _guard_vm_status(current_vm)
             # The session's env composes from the rows as they are now; refuse a
             # binding that needs a secret the resolve above never asked for.
             from agentworks.secrets import require_targets_resolved

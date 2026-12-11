@@ -208,10 +208,11 @@ def load_request_registry(
     already_warned = request_key in _warned_request_configs.get()
     if warn and not already_warned:
         _warned_request_configs.set(_warned_request_configs.get() | {request_key})
-        for issue in resolved.issues:
-            output.warn(f"Manifest: {issue}")
-        for deprecation in resolved.deprecations:
-            output.deprecation(f"Manifest: {deprecation}")
+        with output.target(None):
+            for issue in resolved.issues:
+                output.warn(f"Manifest: {issue}")
+            for deprecation in resolved.deprecations:
+                output.deprecation(f"Manifest: {deprecation}")
     return registry
 
 

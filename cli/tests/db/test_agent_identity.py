@@ -12,6 +12,7 @@ import pytest
 
 from agentworks.db import (
     FOREIGN_KEY_SENTINELS,
+    LATEST_VERSION,
     SCHEMA_SENTINELS,
     Database,
     SchemaState,
@@ -207,12 +208,12 @@ def test_failed_agent_migration_rolls_back_table_and_checkpoint(tmp_path: Path, 
             assert len(database.list_agents()) == 2
 
 
-@pytest.mark.parametrize("archive_version", [40, 41])
+@pytest.mark.parametrize("archive_version", [40, LATEST_VERSION])
 def test_database_restore_preserves_current_ids_or_backfills_legacy_once(tmp_path: Path, archive_version: int):
     source = tmp_path / "source.db"
     _legacy(source)
     expected = None
-    if archive_version == 41:
+    if archive_version == LATEST_VERSION:
         with closing(
             open_database_safely(source, prepare_database_open(source), create_backup=False).database
         ) as database:

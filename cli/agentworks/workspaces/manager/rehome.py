@@ -241,8 +241,9 @@ def _rehome_vm(
 
         # The log closes exactly once, however the move ends.
         with vm_node.locked(request), operation_log(vm.name, "workspace-rehome") as log:
-            require_vm_unchanged(db, vm)
+            current_vm = require_vm_unchanged(db, vm)
             require_unchanged("workspace", ws_name, workspace_fields(ws), workspace_fields(db.get_workspace(ws_name)))
+            _guard_vm_status(current_vm)
             sessions = ensure_pids_batch(db.list_sessions(workspace_name=ws_name), db=db, config=config)
             _refuse_unstopped_sessions(db, config, ws_name, sessions)
             _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name)

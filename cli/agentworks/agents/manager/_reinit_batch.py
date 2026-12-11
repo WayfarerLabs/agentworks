@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database
+    from agentworks.instance_specs import OverlayOutcome
     from agentworks.manifests import ManifestSet
     from agentworks.orchestration.batch import BatchResult
     from agentworks.secrets.resolver import Resolver
@@ -60,7 +61,7 @@ def _prepare(
     """No worker starts until declarations, common routes and all required values are ready."""
     from agentworks.capabilities.base import RunContext
     from agentworks.git_credentials import announce_git_credentials
-    from agentworks.instance_specs import report_overlay_outcome
+    from agentworks.instance_specs import render_overlay_outcome
     from agentworks.orchestration.readiness import preflight_all
     from agentworks.orchestration.secrets import secret_declarations
     from agentworks.ssh_config import sync_ssh_config
@@ -69,24 +70,31 @@ def _prepare(
     setups: list[ReinitSetup] = []
     blocked: dict[str, str] = {}
     for row in selected:
-        candidate = prepare_candidate(
-            db, config, name=row.name, update_template=update_template, spec=spec, manifests=manifests
-        )
-        require_unchanged("agent", row.name, agent_fields(row), agent_fields(candidate.agent))
-        try:
-            probe_locks(db.path, candidate.request)
-        except NativeLockBusyError as error:
-            blocked[row.name] = str(error)
-        setup = prepare_setup(db, config, candidate)
-        setups.append(setup)
-        planning.append(snapshot(setup, blocked=blocked.get(row.name)))
+        with output.target_output(f"agent:{row.name}"):
+            candidate = prepare_candidate(
+                db, config, name=row.name, update_template=update_template, spec=spec, manifests=manifests
+            )
+            require_unchanged("agent", row.name, agent_fields(row), agent_fields(candidate.agent))
+            try:
+                probe_locks(db.path, candidate.request)
+            except NativeLockBusyError as error:
+                blocked[row.name] = str(error)
+            setup = prepare_setup(db, config, candidate)
+            setups.append(setup)
+            planning.append(snapshot(setup, blocked=blocked.get(row.name)))
+
+    def report_overlay(name: str, outcome: OverlayOutcome | None) -> None:
+        with output.target_output(f"agent:{name}"):
+            render_overlay_outcome(outcome)
+
     _confirm(tuple(row.name for row in selected), yes=yes, interaction=interaction)
     for index, setup in enumerate(setups):
         candidate = setup.candidate
         if candidate.agent.name not in blocked:
             try:
-                candidate, outcome = accept_candidate(db, candidate)
-                resources.enter_context(report_overlay_outcome(outcome))
+                with output.target_output(f"agent:{candidate.agent.name}"):
+                    candidate, outcome = accept_candidate(db, candidate)
+                    resources.callback(report_overlay, candidate.agent.name, outcome)
             except NativeLockBusyError as error:
                 blocked[candidate.agent.name] = str(error)
         # Only this accepted agent declaration changes. Preserve the original
@@ -142,7 +150,7 @@ def _prepare(
         setup = replace(setup, candidate=candidate)
         setups[index] = setup
         planning[index] = snapshot(setup)
-        with output.section("Preflight"):
+        with output.target_output(f"agent:{candidate.agent.name}"), output.section("Preflight"):
             output.info(f"Checking agent-template/{candidate.template.name} for '{candidate.agent.name}'...")
             announce_git_credentials(setup.template_node.credentials)
             preflight_all(
@@ -179,7 +187,7 @@ def run_agent_batch(
     common_failure: StateError | None = None
     with ExitStack() as resources:
         try:
-            with preparing(f"Planning agent reinit for {len(selected)} target(s)", target="agent-batch"):
+            with preparing(f"Planning agent reinit for {len(selected)} target(s)"):
                 manifests = load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
                 registry = load_request_registry(config, manifests, include_live_resources=False)
                 resolver = Resolver(config, registry, interaction=interaction)
@@ -248,7 +256,7 @@ def run_agent_batch(
         reporter_diagnostic: str | None = None
         reporter_control: BaseException | None = None
         try:
-            with preparing("Executing agent reinit; waiting for owned target work", target="agent-batch"):
+            with preparing("Executing agent reinit; waiting for owned target work"):
                 batch = dispatch(
                     targets,
                     jobs=jobs,
@@ -308,14 +316,18 @@ def run_agent_batch(
             projection = cached_values(target)
             try:
                 reason = failed(target.name, completion_error.error, values=projection).reason
-                diagnostics.append(f"Agent '{target.name}' coordinator {completion_error.phase}: {reason}")
+                diagnostics.append(
+                    (completion_error.index, f"Agent '{target.name}' coordinator {completion_error.phase}: {reason}")
+                )
             finally:
                 projection.clear()
-        if reporter_diagnostic is not None:
-            diagnostics.append(reporter_diagnostic)
         render(results)
-        for diagnostic in diagnostics:
-            output.warn(diagnostic)
+        for index, diagnostic in diagnostics:
+            with output.target_output(f"agent:{targets[index].name}"):
+                output.warn(diagnostic)
+        if reporter_diagnostic is not None:
+            output.warn(reporter_diagnostic)
+        reporting_failed = bool(diagnostics) or reporter_diagnostic is not None
         if batch.interrupted:
             raise KeyboardInterrupt
         if reporter_control is not None:
@@ -324,11 +336,11 @@ def run_agent_batch(
             if (
                 isinstance(reporter_control, SystemExit)
                 and reporter_control.code in (None, 0)
-                and (diagnostics or any(result.status != "success" or result.cleanup_errors for result in results))
+                and (reporting_failed or any(result.status != "success" or result.cleanup_errors for result in results))
             ):
                 # A success-coded control cannot mask known batch failures.
                 reporter_control = SystemExit(1)
             raise reporter_control
-        if diagnostics:
+        if reporting_failed:
             raise StateError("agent reinit coordinator did not complete cleanly", entity_kind="agent")
         require_success(results)

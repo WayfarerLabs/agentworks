@@ -8,6 +8,7 @@ import agentworks.agents.manager as agents
 from agentworks import output
 from agentworks.errors import NotFoundError, ValidationError
 from agentworks.name_filters import validate_name_filters
+from agentworks.orchestration.batch import is_batch_request
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 if TYPE_CHECKING:
@@ -102,36 +103,38 @@ def reinit_agents(
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Reinitialize a fixed set with bounded execution, or preserve ordinary one-name behavior."""
-    require_exact_tty_interaction_policy(interaction)
-    selected = _select(
-        db,
-        config,
-        names=names,
-        all_agents=all_agents,
-        vm_name=vm_name,
-        template_name=template_name,
-        inherits_from_template=inherits_from_template,
-        jobs=jobs,
-        update_template=update_template,
-        spec=spec,
-    )
-    if not selected:
-        output.info("No matching agents.")
-        return
-    if len(selected) == 1 and not all_agents and jobs is None:
-        agents.reinit_agent(
-            db, config, name=selected[0].name, update_template=update_template, spec=spec, interaction=interaction
+    with output.batch_presentation(is_batch_request(names, all_targets=all_agents, jobs=jobs)):
+        require_exact_tty_interaction_policy(interaction)
+        selected = _select(
+            db,
+            config,
+            names=names,
+            all_agents=all_agents,
+            vm_name=vm_name,
+            template_name=template_name,
+            inherits_from_template=inherits_from_template,
+            jobs=jobs,
+            update_template=update_template,
+            spec=spec,
         )
-        return
-    from ._reinit_batch import run_agent_batch
+        if not selected:
+            output.info("No matching agents.")
+            return
+        if len(selected) == 1 and not all_agents and jobs is None:
+            agents.reinit_agent(
+                db, config, name=selected[0].name, update_template=update_template, spec=spec, interaction=interaction
+            )
+            return
+        from ._reinit_batch import run_agent_batch
 
-    run_agent_batch(
-        db,
-        config,
-        selected,
-        jobs=jobs or 4,
-        yes=yes,
-        update_template=update_template,
-        spec=spec,
-        interaction=interaction,
-    )
+        with output.batch_selection(f"agent:{row.name}" for row in selected):
+            run_agent_batch(
+                db,
+                config,
+                selected,
+                jobs=jobs or 4,
+                yes=yes,
+                update_template=update_template,
+                spec=spec,
+                interaction=interaction,
+            )

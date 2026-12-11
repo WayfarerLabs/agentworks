@@ -179,6 +179,9 @@ def require_console_row_unchanged(db: Database, read: ConsoleRow) -> None:
     require_unchanged("console", read.name, console_row_fields(read), console_row_fields(db.get_console(read.name)))
 
 
-def require_vm_unchanged(db: Database, admitted: VMRow) -> None:
-    """Refuse when the VM row differs from the one the activation gate admitted (or the command read)."""
-    require_unchanged("vm", admitted.name, vm_fields(admitted), vm_fields(db.get_vm(admitted.name)))
+def require_vm_unchanged(db: Database, admitted: VMRow) -> VMRow:
+    """Check the admitted VM's fields and return the fresh row for any further guards."""
+    current = db.get_vm(admitted.name)
+    require_unchanged("vm", admitted.name, vm_fields(admitted), vm_fields(current))
+    assert current is not None
+    return current

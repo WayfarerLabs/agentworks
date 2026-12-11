@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks import instance_specs, output
 from agentworks.agents import initializer, manager
 from agentworks.agents.locks import agent_reinit_request
 from agentworks.agents.manager import _reinit_batch
@@ -18,7 +19,7 @@ from agentworks.agents.manager._reinit_worker import execute_agent
 from agentworks.db import Database
 from agentworks.errors import StateError, UserAbort
 from agentworks.native_locks import native_locks, probe_locks
-from agentworks.orchestration import progress
+from agentworks.orchestration import progress, readiness
 from agentworks.orchestration.batch import CoordinatorError
 from agentworks.orchestration.batch import dispatch as real_dispatch
 from agentworks.secrets.resolver import Resolver
@@ -26,6 +27,7 @@ from tests.agents.test_reinit_batch import REFUSE
 from tests.agents.test_reinit_batch import config as config
 from tests.agents.test_reinit_batch import fleet as fleet
 from tests.agents.test_reinit_batch import outcomes as outcomes
+from tests.conftest import ManifestDoc, write_manifests
 
 pytestmark = pytest.mark.windows
 
@@ -105,21 +107,28 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     if blocked:
         db.update_agent_template("first", "scoped-first")
 
-    class Reporter(Thread):
-        injected = False
+    phase_progress = output.phase_progress
+    phases = []
+    handler = output.get_handler()
+    fragment = handler.phase_fragment
+    injected = False
 
-        def join(self, timeout: float | None = None) -> None:
-            super().join(timeout)
-            if len(reporters) > 1 and self is reporters[1] and not self.injected:
-                self.injected = True
-                # This is an actual reporter join after actual dispatch has
-                # returned and all worker-local consumers have drained.
-                assert returned and len(frozen) == 2 and not self.is_alive()
-                assert all(not values for values in projections)
-                raise _fault(case)
+    def track_phase(label):
+        phase = phase_progress(label)
+        phases.append(phase)
+        return phase
+
+    def finish_fragment(text):
+        nonlocal injected
+        if returned and text == "\n" and not injected:
+            injected = True
+            assert len(frozen) == 2 and all(not thread.is_alive() for thread in reporters)
+            assert all(not values for values in projections)
+            raise _fault(case)
+        fragment(text)
 
     def reporter(*, target, name):
-        thread = Reporter(target=target, name=name)
+        thread = Thread(target=target, name=name)
         reporters.append(thread)
         return thread
 
@@ -129,10 +138,12 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
             result = replace(
                 result,
                 coordinator_errors=(
-                    CoordinatorError(0, coordinator_phase, OSError("coordinator git-canary provider-canary")),
+                    CoordinatorError(0, coordinator_phase, OSError("callback-sentinel git-canary provider-canary")),
                 ),
             )
         returned.append(result)
+        # Make a final dot run pending at disposal without waiting for a tick.
+        assert phases[-1].tick()
         return result
 
     def execute(work, **kwargs):
@@ -171,6 +182,8 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
         return get(resolver, name)
 
     monkeypatch.setattr(progress, "Thread", reporter)
+    monkeypatch.setattr(output, "phase_progress", track_phase)
+    monkeypatch.setattr(handler, "phase_fragment", finish_fragment)
     monkeypatch.setattr(_reinit_batch, "dispatch", dispatch)
     monkeypatch.setattr(_reinit_batch, "execute_agent", execute)
     monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
@@ -189,7 +202,7 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     hold = native_locks(db.path, agent_reinit_request(db, db.get_agent("first"))) if blocked else nullcontext()
     with hold, pytest.raises(expected) as caught:
         manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
-    assert len(returned) == 1 and sorted(attempted) == (["second"] if blocked else ["first", "second"])
+    assert injected and len(returned) == 1 and sorted(attempted) == (["second"] if blocked else ["first", "second"])
     assert len(outcomes) == 2 and all(
         rendered is original.value for rendered, original in zip(outcomes, returned[0].outcomes, strict=True)
     )
@@ -210,6 +223,12 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     assert all(
         "git-canary" not in message and "provider-canary" not in message for _, _, message in captured_output.lines
     )
+    diagnostics = [line for line in captured_output.emissions if "callback-sentinel" in line.message]
+    if coordinator_phase is not None:
+        [diagnostic] = diagnostics
+        assert diagnostic.target == output.Target(1, 2, "agent:first") and diagnostic.batch
+    else:
+        assert not diagnostics
     assert caught.value.__context__ is None and caught.value.__cause__ is None
     if case.startswith("exit-"):
         assert isinstance(caught.value, SystemExit)
@@ -239,3 +258,50 @@ def test_unreturned_dispatch_failure_is_not_replaced_with_invented_results(db, c
         manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert caught.value is fault and len(returned) == 1
     assert sorted(attempted) == ["first", "second"] and not outcomes
+
+
+def test_agent_preflight_result_and_deferred_overlay_use_the_selected_target(
+    db, config, fleet, monkeypatch, captured_output
+):
+    write_manifests(
+        config.source_path.parent,
+        ManifestDoc("vm-template", "advisory-probe", {"env": {"AGENTWORKS_VM": "synthetic"}}),
+        filename="advisory.yaml",
+    )
+    preflight, render = readiness.preflight_all, instance_specs.render_overlay_outcome
+    paths = []
+
+    def checked(*args, **kwargs):
+        output.info("check-sentinel")
+        return preflight(*args, **kwargs)
+
+    def overlay(outcome):
+        output.info("overlay-sentinel")
+        render(outcome)
+
+    def apply(*args, **kwargs):
+        log = kwargs["logger"]
+        paths.append(log.path)
+        log.step("oplog-sentinel")
+        output.info("worker-sentinel")
+
+    monkeypatch.setattr(readiness, "preflight_all", checked)
+    monkeypatch.setattr(instance_specs, "render_overlay_outcome", overlay)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, spec='{"shell":"zsh"}', interaction=REFUSE)
+
+    emissions = captured_output.emissions
+    ambient = [line for line in emissions if line.role is output.Role.WARNING and "AGENTWORKS_VM" in line.message]
+    assert len(ambient) == 2 and all(line.target is None and line.batch for line in ambient)
+    [check] = [line for line in emissions if line.message == "check-sentinel"]
+    [worker] = [line for line in emissions if line.message == "worker-sentinel"]
+    results = [line for line in emissions if line.role is output.Role.RESULT]
+    [deferred] = [line for line in emissions if line.message == "overlay-sentinel"]
+    assert results
+    ordered = [check, worker, *results, deferred]
+    assert all(line.target == output.Target(1, 1, "agent:first") and line.batch for line in ordered)
+    positions = [emissions.index(line) for line in ordered]
+    assert positions == sorted(positions)
+    [path] = paths
+    raw_log = path.read_text()
+    assert "oplog-sentinel" in raw_log and "[1/1 agent:first]" not in raw_log and "\x1b" not in raw_log
