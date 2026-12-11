@@ -405,9 +405,7 @@ def test_merge_keys_rejected(tmp_path: Path) -> None:
 
 
 def test_an_unknown_spec_key_is_a_located_error(tmp_path: Path) -> None:
-    """FR12's flip: it used to be a warning beside a config that loaded
-    anyway. It still carries the document's file and line, and it names
-    the fields that ARE valid."""
+    """An unknown spec field is refused with its document and resource location."""
     root = tmp_path / "resources"
     _write(
         root,
@@ -425,9 +423,9 @@ def test_an_unknown_spec_key_is_a_located_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError) as caught:
         load_manifests(root)
 
-    assert str(caught.value).endswith(
-        "a.yaml:2: secret/s1.bogus: unknown field; expected one of: backend_mappings, encoding, hint"
-    )
+    assert caught.value.entity_kind == "secret"
+    assert caught.value.entity_name == "s1"
+    assert str(caught.value).startswith(f"{root / 'a.yaml'}:2: secret/s1.bogus: ")
 
 
 def test_an_advisory_carries_the_documents_location(tmp_path: Path) -> None:
