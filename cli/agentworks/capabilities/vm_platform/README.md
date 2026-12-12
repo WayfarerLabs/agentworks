@@ -282,7 +282,14 @@ the VM is running or was just started:
 - `vm_active(vm, *, config=None) -> context manager` (default `nullcontext()`). WSL2 returns a
   keepalive that holds the distro against Windows' idle-shutdown for the span of a command, with
   Win32 Job-Object orphan-proofing for a hard-killed `agw`. No `ctx`: every hold that exists is
-  local and makes no backend call. A cloud hold that did would take `ctx` as the ops do.
+  local and makes no backend call. A cloud hold that did would take `ctx` as the ops do. WSL2 create
+  reads the Windows user's `.wslconfig` and warns once if either configured or default idle timer is
+  below 60000ms (60s): `[general] instanceIdleTimeout` defaults to 15000ms, while
+  `[wsl2] vmIdleTimeout` defaults to 60000ms. A distro value of `-1` or a negative VM value disables
+  that timer. Unreadable or malformed configuration gives an uncertainty warning and provisioning
+  continues. This advisory neither changes settings nor proves what WSL has loaded; support varies
+  by WSL and Windows version. See
+  [Microsoft's configuration reference](https://learn.microsoft.com/en-us/windows/wsl/wsl-config#wslconfig).
 - `close_provisioning_access(vm, ctx) -> None` (default no-op). Phase A calls it once, from a
   `finally` around its span, so it runs whether the VM contract passed, Phase A failed (the row is
   marked FAILED) or the operator interrupted it (the row stays incomplete). The clouds' base calls
