@@ -71,6 +71,9 @@ directly as the agent. Exactly one operand is a managed `NAME:path`, and the oth
 Both are required. Use `-r` for directories and `--workspace NAME` to base remote relative paths in
 a workspace on that VM. Agent copies require the workspace grant.
 
+Copy or overwrite only paths within the operator's request; otherwise report the proposed operands
+and overwrite effects without copying.
+
 ```bash
 agw vm scp ./report.txt my-vm:report.txt
 agw agent scp -r --workspace my-workspace ./results my-agent:.
