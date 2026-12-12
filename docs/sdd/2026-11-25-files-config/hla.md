@@ -146,9 +146,9 @@ The step:
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
-   path that is no longer a regular file, now meets a place it may not enter, or no longer holds its
-   recorded digest (for a secret, its recorded file identity) is dropped from the record, untouched,
-   with a warning.
+   path that is no longer a regular file, now lies in a place it may not enter, or no longer holds
+   its recorded digest (for a secret, its recorded file identity) is dropped from the record,
+   untouched, with a warning.
 3. **Writes** each entry whose observed content, mode or owner differs from its declaration (an
    adopted file that already matches is only recorded; an unchanged secret is skipped by comparing
    against the observed digest, a rotated one rewritten), and removes the files of the entries no
@@ -176,8 +176,8 @@ cost the LLD's section 8 states for a workspace, whose stale artifact entry can 
 collision is caught on the first create; in the other order, the files step meets an existing
 unrecorded file and refuses it unless it already holds the declared content (R4). Plugin contents
 the native CLIs place inside a tool home are not guarded. A session publishes its skill packages
-under names in its own bounded namespace and retires them at session delete without consulting
-account files, so an account path with a component in that namespace is refused at load.
+under names in its own bounded namespace and retires them at restart and delete without consulting
+account declarations, so an account path with a component in that namespace is refused at load.
 
 `workspace repair` today resolves its live template under its lock for git identity. It now resolves
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
