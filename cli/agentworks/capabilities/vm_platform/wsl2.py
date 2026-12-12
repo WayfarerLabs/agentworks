@@ -260,9 +260,20 @@ def _warn_short_idle_timeouts() -> None:
     try:
         # WSL does not give [DEFAULT] the inheritance semantics of ConfigParser.
         config = configparser.ConfigParser(interpolation=None, default_section="", delimiters=("=",))
+        # WSL requires a complete header, followed only by space/tab or a hash comment.
+        config.SECTCRE = re.compile(r"\[(?P<header>[a-zA-Z][a-zA-Z0-9]*)\][ \t]*(?:#[^\r\n]*)?$")
         try:
             with (Path.home() / ".wslconfig").open(encoding="utf-8-sig") as source:
-                config.read_file(source)
+                lines = list(source)
+            for line in lines:
+                if line.lstrip().startswith("[") and not config.SECTCRE.fullmatch(line.rstrip("\r\n").lstrip(" \t")):
+                    raise ValueError("invalid WSL section header")
+                line_key, _, line_value = line.rstrip("\r\n").partition("=")
+                if line_key.strip().lower() in ("instanceidletimeout", "vmidletimeout") and any(
+                    part.strip(" \t") != part.strip() for part in (line_key, line_value)
+                ):
+                    raise ValueError("unsupported WSL timer whitespace")
+            config.read_file(lines)
         except FileNotFoundError:
             pass
         for section, key, default in (

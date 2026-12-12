@@ -112,6 +112,67 @@ def test_section_case_and_equals_only_delimiter(
     assert wslconfig.read_text(encoding="utf-8") == contents
 
 
+@pytest.mark.parametrize(
+    ("header", "warns"),
+    [
+        ("[general]garbage", True),
+        ("[general];comment", True),
+        ("[general] \t# comment", False),
+        ("[GENERAL]#comment", False),
+        ("[general] \t", False),
+        ("[general ]", True),
+        ("\u000b[general]", True),
+        ("[general]\u00a0", True),
+    ],
+)
+def test_complete_wsl_section_header(
+    wslconfig: Path, captured_output: CapturedOutput, header: str, warns: bool
+) -> None:
+    contents = f"{header}\ninstanceIdleTimeout=60000\n[wsl2]\nvmIdleTimeout=60000\n"
+    wslconfig.write_text(contents, encoding="utf-8")
+
+    wsl2._warn_short_idle_timeouts()
+
+    assert len(captured_output.warnings) == int(warns)
+    assert wslconfig.read_text(encoding="utf-8") == contents
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "warns"),
+    [
+        ("\u00a0instanceIdleTimeout", "60000", True),
+        ("instanceIdleTimeout\u00a0", "60000", True),
+        ("\u000binstanceIdleTimeout", "60000", True),
+        ("instanceIdleTimeout", "\u00a060000", True),
+        ("instanceIdleTimeout", "60000\u00a0", True),
+        (" \tinstanceIdleTimeout \t", " \t60000 \t", False),
+    ],
+)
+def test_timer_whitespace_matches_wsl(
+    wslconfig: Path, captured_output: CapturedOutput, key: str, value: str, warns: bool
+) -> None:
+    contents = f"[general]\n{key}={value}\n[wsl2]\nvmIdleTimeout=60000\n"
+    wslconfig.write_text(contents, encoding="utf-8")
+
+    wsl2._warn_short_idle_timeouts()
+
+    assert len(captured_output.warnings) == int(warns)
+    assert wslconfig.read_text(encoding="utf-8") == contents
+
+
+def test_unrelated_unicode_values_and_comments_are_preserved(wslconfig: Path, captured_output: CapturedOutput) -> None:
+    contents = (
+        "[general] # caf\u00e9\u00a0\ninstanceIdleTimeout=60000\n"
+        "[wsl2]\nvmIdleTimeout=60000\nkernel=C:\\Users\\Ren\u00e9\\kernel\n"
+    )
+    wslconfig.write_text(contents, encoding="utf-8")
+
+    wsl2._warn_short_idle_timeouts()
+
+    assert captured_output.warnings == []
+    assert wslconfig.read_text(encoding="utf-8") == contents
+
+
 @pytest.mark.parametrize("value", ["08", "0o165140", "0b1110101001100000", "0xEA60tail", "60000tail", "+", ""])
 def test_non_c_or_partial_integer_is_uncertain(wslconfig: Path, captured_output: CapturedOutput, value: str) -> None:
     wslconfig.write_text(f"[general]\ninstanceIdleTimeout=60000\n[wsl2]\nvmIdleTimeout={value}\n", encoding="utf-8")
