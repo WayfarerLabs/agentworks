@@ -551,7 +551,8 @@ def test_a_console_whose_vm_changed_before_its_final_set_refuses_and_says_how_to
     from agentworks.errors import StateConflictError
     from agentworks.secrets.policy import TtyInteractionPolicy
 
-    _seed_vm(db, with_tailscale=True)
+    _seed_vm(db)
+    db.update_vm_tailscale("vm1", "100.64.0.76")
     create_console_record(db, name="con", vm_name="vm1", session_specs=[], add_admin_shell=True)
     previous = DesiredRuntimeState.STOPPED if operation == "start" else DesiredRuntimeState.RUNNING
     db.set_console_desired_runtime_state("con", previous)
@@ -698,7 +699,8 @@ def test_a_console_runtime_command_runs_on_the_vm_row_its_gate_admitted(db: Data
     class _Stop(Exception):
         pass
 
-    _seed_vm(db, with_tailscale=True)
+    _seed_vm(db)
+    db.update_vm_tailscale("vm1", "100.64.0.76")
     create_console_record(db, name="con", vm_name="vm1", session_specs=[], add_admin_shell=True)
     node = locking_node(db, db.get_vm("vm1"), hold_active=nullcontext)
     monkeypatch.setattr(lifecycle, "preflight_console_vm", lambda *a, **kw: node)
