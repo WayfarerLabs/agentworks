@@ -16,7 +16,11 @@ from agentworks.errors import (
 )
 from agentworks.vms.home_layout import AGENTWORKS_ARTIFACTS
 from agentworks.vms.manager import gated_vm_boundary, operation_log
-from agentworks.workspaces.guest import stored_workspace_path
+from agentworks.workspaces.guest import (
+    require_legacy_workspace_parent,
+    require_removable_legacy_workspace_path,
+    stored_workspace_path,
+)
 from agentworks.workspaces.manager._common import _workspace_scope, workspace_external_explicit_granters
 
 if TYPE_CHECKING:
@@ -81,14 +85,15 @@ def delete_workspace(
     # A stored path that names no one directory (a '~' row the state migration
     # left relative) is never acted on: the row, its sessions, grants and group
     # still go, so the name can be reused, and the VM's files are left for the
-    # operator to check. The removal takes the normalized path, never the raw
-    # spelling: a stored trailing slash would make ``rm`` follow a final link
-    # and empty its target instead of removing the link.
+    # operator to check. The removal takes the stored path with empty and
+    # '.' components dropped. This removes a final link as an entry even if
+    # the stored spelling ended with a slash.
     try:
         stored_path: str | None = stored_workspace_path(ws.workspace_path)
     except ValidationError:
         stored_path = None
     path_known = stored_path is not None
+    legacy_path = stored_path if stored_path is not None and ".." in stored_path.split("/") else None
 
     _require_offered_granters(db, name, only_with_granters)
 
@@ -116,6 +121,8 @@ def delete_workspace(
     if vm_node is None:
         # A conflict refuses before the confirmation; a nested teardown's caller holds the set.
         probe_locks(db.path, request)
+    if legacy_path is not None and db.get_vm(ws.vm_name) is not None:
+        require_removable_legacy_workspace_path(legacy_path, vm_name=ws.vm_name)
 
     if not yes:
         if path_known:
@@ -137,6 +144,9 @@ def delete_workspace(
 
     vm = db.get_vm(ws.vm_name)
     if vm is not None:
+        if legacy_path is not None:
+            # The VM may have reappeared during confirmation of a DB-only delete.
+            require_removable_legacy_workspace_path(legacy_path, vm_name=vm.name)
         # Refuse a session row the owner rule rejects before any VM work.
         from agentworks.sessions.manager import resolve_session_tmux_server
 
@@ -202,6 +212,10 @@ def delete_workspace(
         require_request_unchanged("workspace", name, request, workspace_delete_request(db, ws, stored_path))
         _require_offered_granters(db, name, only_with_granters)
         log = _keepalive_stack.enter_context(operation_log(ws.vm_name, "workspace-delete"))
+        if vm is not None and legacy_path is not None:
+            from agentworks.workspaces.backends.vm import admin_access
+
+            require_legacy_workspace_parent(admin_access(vm, config, log), legacy_path)
         output.info(f"Deleting workspace '{name}' on VM '{ws.vm_name}'...")
         # console_pairs is populated only when we reach the VM; the
         # post-delete cleanup is best-effort and skips when admin is None.
