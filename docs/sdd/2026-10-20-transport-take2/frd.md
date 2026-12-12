@@ -481,6 +481,14 @@ recorded as open gaps at the lock or run first, the operator chose:]
 
 > Run them first
 
+### 2026-12-12
+
+[Told that the tester session had left those experiments unrun pending direction in its own channel,
+and asked whether the operator would direct it to run them on the existing beds or record them as
+gaps, the operator chose:]
+
+> Record them as gaps
+
 ### Rulings carried forward
 
 These predecessor rulings still hold, quoted from the transport-improv FRD.

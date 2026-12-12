@@ -31,8 +31,9 @@ The closeout report says the testing session ran under an operator stop directio
 signal, forced interruption, outage, identity-mismatch, privilege-boundary, fault-injection, custom
 descriptor, secret-decoy and authentication-bypass experiments, and the authentication experiments
 I48 needs. The operator gave no such direction and ruled that the experiments run before the lock
-([2026-11-23](./frd.md#2026-11-23)). The rows that need such an experiment read **not retested:
-excluded**. They stay gaps or partials, which the 2026-11-22 ruling says are recorded in
+([2026-11-23](./frd.md#2026-11-23)), then, when they had not run, that they be recorded as gaps
+instead ([2026-12-12](./frd.md#2026-12-12)). The rows that need such an experiment read **not
+retested: excluded**. They stay gaps or partials, which the 2026-11-22 ruling says are recorded in
 `locked.md`.
 
 Every report is signed `agw-test-claude` or `agw-test-codex (agentworks integration-test session)`.

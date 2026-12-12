@@ -1,7 +1,8 @@
 # Transport take 2: locked
 
-**Locked:** set when this file merges, which waits for the excluded experiments and a soak after the
-0.20.0 release (operator, 2026-11-23).
+**Locked:** set when this file merges, which waits for a soak after the 0.20.0 release (operator,
+2026-11-23). The excluded experiments no longer gate it: the operator ruled them recorded as open
+gaps (2026-12-12).
 
 The implementation is complete. Core reaches every managed VM through one platform-agnostic channel,
 the installed OpenSSH client at the VM's tailnet address, with every request on the client's stdin.
@@ -82,8 +83,9 @@ close each:
 1. **Excluded from the closeout pass:** 389c, 389n, 389t; 415a to c; 423a to d; 427a, 427c; 432;
    434d; 451; 460a, 460b; delete of a cloud VM with no record; I18; N6, N8, N10; I6a, S4; I48. The
    matrix says why they were excluded. The operator gave no such direction and ruled that these
-   experiments run before the lock ([2026-11-23](./frd.md#2026-11-23)). Closes with: their results
-   on the existing beds.
+   experiments run before the lock ([2026-11-23](./frd.md#2026-11-23)); when they had not run, the
+   operator ruled them recorded as open gaps instead ([2026-12-12](./frd.md#2026-12-12)). Closes
+   with: their results on the existing beds.
 
 2. **Conditions not set up:** pre-python3 WSL2 recovery then reinit; I44; N5; S9, S11. Closes with:
    those fixtures on existing beds (a WSL2 VM without python3, a transcript resume with authorized

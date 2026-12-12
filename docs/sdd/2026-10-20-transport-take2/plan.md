@@ -1,7 +1,7 @@
 # Implementation Plan: Transport Take 2
 
-- Status: Complete and locked on 2026-11-23 ([locked.md](./locked.md)): PR A (#863) shipped slices 1
-  and 2, PR B (#866) slices 3 and 4, and PR C (#876) slices 5 to 8. The live evidence still open is
+- Status: Complete; locked when [locked.md](./locked.md) merges: PR A (#863) shipped slices 1 and 2,
+  PR B (#866) slices 3 and 4, and PR C (#876) slices 5 to 8. The live evidence still open is
   recorded in the lockfile
 - Date: 2026-10-31
 - Requirements: [frd.md](./frd.md)
@@ -804,10 +804,12 @@ module, and `remote_exec.py` is deleted.
     Server 2025 standing in for Windows 11 ([2026-11-22](./frd.md#2026-11-22)).
 - [x] Run that last tester pass and fold its results into the matrix, recording each cell it cannot
       reach as a gap.
-- [ ] Run the experiments the last pass skipped, on the existing beds, under the operator's
-      [2026-11-23 ruling](./frd.md#2026-11-23), and fold their results into the matrix and
-      `locked.md`: the rows in `locked.md`'s first open-evidence group, plus the forced-fault
-      remainders of S2, S6, S7, S8 and I8, and 638's backup interruption.
+- [x] Record the experiments the last pass skipped as open gaps in `locked.md` and the matrix, under
+      the operator's [2026-12-12 ruling](./frd.md#2026-12-12): the rows in `locked.md`'s first
+      open-evidence group, plus the forced-fault remainders of S2, S6, S7, S8 and I8, and 638's
+      backup interruption.
+  - Supersedes the 2026-11-23 ruling to run them first, which the tester session left unrun pending
+    direction in its own channel.
 - [x] Confirm that the permanent docs (the `agentworks.execution` README, platform author guidance
       and the operator guides) describe the end state, then write `locked.md`.
   - The docs half is done (`d84924c12`, `f138a6cdc`, `3741269b0`, `c328bd1f5`, `bfa173d2d`): the
