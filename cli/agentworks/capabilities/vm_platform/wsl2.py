@@ -259,7 +259,7 @@ def _warn_short_idle_timeouts() -> None:
     short: list[str] = []
     try:
         # WSL does not give [DEFAULT] the inheritance semantics of ConfigParser.
-        config = configparser.ConfigParser(interpolation=None, default_section="")
+        config = configparser.ConfigParser(interpolation=None, default_section="", delimiters=("=",))
         try:
             with (Path.home() / ".wslconfig").open(encoding="utf-8-sig") as source:
                 config.read_file(source)
@@ -269,16 +269,24 @@ def _warn_short_idle_timeouts() -> None:
             ("general", "instanceIdleTimeout", 15000),
             ("wsl2", "vmIdleTimeout", 60000),
         ):
-            raw = config.get(section, key, fallback=None)
-            if raw is not None and re.fullmatch(r"[+-]?[0-9]+", raw) is None:
-                raise ValueError("invalid idle timeout")
-            value = default if raw is None else int(raw)
+            matching = [name for name in config.sections() if name.lower() == section]
+            if len(matching) > 1:
+                raise ValueError("ambiguous WSL config sections")
+            raw = config.get(matching[0], key, fallback=None) if matching else None
+            value = default
+            if raw is not None:
+                # WSL uses strtol with base zero: leading zero means octal, 0x means hex.
+                if re.fullmatch(r"[+-]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)", raw) is None:
+                    raise ValueError("invalid idle timeout")
+                digits = raw.lstrip("+-")
+                base = 16 if digits.lower().startswith("0x") else 8 if digits.startswith("0") else 10
+                value = int(raw, base)
             if section == "general" and value < -1:
                 raise ValueError("unsupported distro idle timeout")
             if 0 <= value < 60000:
                 provenance = " (documented default)" if raw is None else " (configured)"
                 short.append(f"[{section}] {key}={value}ms{provenance}")
-    except (OSError, RuntimeError, UnicodeError, ValueError, configparser.Error):
+    except (OSError, RuntimeError, ValueError, configparser.Error):
         output.warn(
             "Could not determine WSL idle timers from .wslconfig; provisioning will continue. "
             "Check [general] instanceIdleTimeout and [wsl2] vmIdleTimeout in WSL Settings. "
