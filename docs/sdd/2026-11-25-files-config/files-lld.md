@@ -275,10 +275,10 @@ record one entry before the other fails. Merged keys are unique, so `conflicts(k
 layers that declared them, from the provenance the plan already carries, and raises before the lock,
 any secret is resolved or prompted for and any request, as every other preparation refusal does. A
 recorded key and a newly declared key beneath it, or above it, are not a pair here: the step meets
-the recorded entry as `other` or `directory` and refuses with the hint section 8 gives, and the
-operator removes Agentworks' leftover file or changes the key. The check is per component: VM keys
-lie outside `/home` and `/root`, and each account and workspace has its own root, short of a
-workspace placed inside a home, which section 5 leaves undetected.
+the declared key as `other` or `directory` because of the recorded entry and refuses with the hint
+section 8 gives, and the operator removes Agentworks' leftover file or changes the key. The check is
+per component: VM keys lie outside `/home` and `/root`, and each account and workspace has its own
+root, short of a workspace placed inside a home, which section 5 leaves undetected.
 
 The redactions join every operation log the step writes into, whether or not native setup inputs
 exist: `vms/manager/lifecycle.py:472-479`, `vms/manager/reinit.py:375-379`,
@@ -559,8 +559,8 @@ A refusal names the path, the scope and what blocks it, with a hint for each obs
 - `file` or `other`: remove the named file, the one at the path or on the component where a
   directory is needed, or change the key.
 - `directory`: remove it if its contents are not needed, or change the key.
-- `link`: Agentworks never writes through a link, so change the key or replace the link with a real
-  directory.
+- `link`: Agentworks never writes through a link, so remove the link, replace a linked directory
+  with a real one, or change the key.
 - forbidden: change the key or the declaration, since no removal makes that path eligible.
 
 Retiring a recorded key removes the file only while it still holds the recorded digest, or for a
