@@ -273,7 +273,7 @@ def _warn_short_idle_timeouts() -> None:
                     part.strip(" \t") != part.strip() for part in (line_key, line_value)
                 ):
                     raise ValueError("unsupported WSL timer whitespace")
-            config.read_file(lines)
+            config.read_file(line.lstrip(" \t") for line in lines)
         except FileNotFoundError:
             pass
         for section, key, default in (

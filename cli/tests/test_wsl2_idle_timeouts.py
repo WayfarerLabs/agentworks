@@ -160,6 +160,24 @@ def test_timer_whitespace_matches_wsl(
     assert wslconfig.read_text(encoding="utf-8") == contents
 
 
+@pytest.mark.parametrize(
+    ("indent", "timeout", "expected_warnings"),
+    [("  ", 45000, 1), ("  ", 60000, 0), ("\t", 45000, 1), ("\t", 60000, 0)],
+)
+def test_indented_timer_after_unrelated_option_is_a_separate_key(
+    wslconfig: Path, captured_output: CapturedOutput, indent: str, timeout: int, expected_warnings: int
+) -> None:
+    contents = (
+        f"[general]\r\ninstanceIdleTimeout=-1\r\n[wsl2]\r\nmemory=4GB\r\n{indent}vmIdleTimeout={timeout}\r\n"
+    ).encode()
+    wslconfig.write_bytes(contents)
+
+    wsl2._warn_short_idle_timeouts()
+
+    assert len(captured_output.warnings) == expected_warnings
+    assert wslconfig.read_bytes() == contents
+
+
 def test_unrelated_unicode_values_and_comments_are_preserved(wslconfig: Path, captured_output: CapturedOutput) -> None:
     contents = (
         "[general] # caf\u00e9\u00a0\ninstanceIdleTimeout=60000\n"
