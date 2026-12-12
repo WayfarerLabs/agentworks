@@ -1101,12 +1101,17 @@ Shared-workspace ACLs therefore continue to apply. No shell startup or shell env
 resolution is needed; normal site activation secrets and SSH identity/trust checks still apply.
 
 Copies use the normal Agentworks execution channel and private gzip/tar staging, with bounded memory
-and extra local temporary disk proportional to the transfer. Uploads pack locally before sending;
-downloads finish staging locally before destination writes begin. Owned staging is removed on
-success, failure and interruption. Failed or interrupted copies can leave partial destination
-changes, including overwritten files; copying a whole tree is not atomic. File contents and content
-digests stay out of arguments and operation logs. Completion offers local files, managed endpoint
-prefixes and workspace names from local inventory; it never probes remote directories.
+and extra local temporary disk proportional to the transfer. Per-entry PAX path metadata is limited
+to 256 KiB; chained extensions, global headers and GNU metadata are refused. File content has no
+size quota from that metadata limit. Uploads pack locally before sending; downloads finish staging
+locally before destination writes begin. Owned staging is removed on success, failure and
+interruption. Failed or interrupted copies can leave partial destination changes, including
+overwritten files; copying a whole tree is not atomic. Copy failures distinguish missing paths,
+recursive-mode requirements, permission denials, link cycles, incompatible path types, archive
+failures and storage failures, with recovery hints. Arbitrary peer diagnostics, file contents and
+content digests stay out of arguments, errors and operation logs. Completion offers local files,
+managed endpoint prefixes and workspace names from local inventory; it never probes remote
+directories.
 
 #### Host keys
 

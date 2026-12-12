@@ -7,14 +7,55 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentworks.errors import AgentworksError, ExternalError
+from agentworks.errors import AgentworksError, AuthorizationError, ExternalError, NotFoundError, ValidationError
 from agentworks.execution import cancellation, copy_program
+from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import FromFile, PythonProgram, ToFile
 from agentworks.interrupts import termination_as_interrupt
 
 if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
     from agentworks.scp import CopyOperands
+
+_FAILURES: dict[int, tuple[type[AgentworksError], str, str]] = {
+    copy_program.EXIT_RECURSIVE: (ValidationError, "directory copy requires recursive mode", "Use -r or --recursive."),
+    copy_program.EXIT_MISSING: (
+        NotFoundError,
+        "copy source or destination parent is missing",
+        "Check the paths and any source symbolic links.",
+    ),
+    copy_program.EXIT_DENIED: (
+        AuthorizationError,
+        "copy permission denied",
+        "Check the selected account's file and directory permissions.",
+    ),
+    copy_program.EXIT_CYCLE: (
+        ValidationError,
+        "copy source contains a link cycle",
+        "Remove the cycle or choose another source.",
+    ),
+    copy_program.EXIT_TYPE: (
+        ValidationError,
+        "copy path has an incompatible type",
+        "Use regular files and directories; check destination links.",
+    ),
+    copy_program.EXIT_ARCHIVE: (
+        ExternalError,
+        "copy archive is invalid or unsupported",
+        "Check source names and retry with a supported archive.",
+    ),
+    copy_program.EXIT_IO: (
+        ExternalError,
+        "copy storage operation failed",
+        "Check available disk space and storage access.",
+    ),
+}
+_PARTIAL = "The destination may contain partial changes."
+
+
+def _copy_failure(category: int) -> AgentworksError:
+    error_type, message, hint = _FAILURES[category]
+    return error_type(message, hint=f"{hint} {_PARTIAL}")
 
 
 def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd: str | None) -> int:
@@ -34,12 +75,14 @@ def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd
                 cancellation.checkpoint()
                 with archive.open("rb") as content:
                     copy_program.receive(operands.local, content, recursive)
-    except AgentworksError as error:
-        error.add_hint("The destination may contain partial changes.")
+    except CommandFailed as error:
+        if error.status in _FAILURES:
+            raise _copy_failure(error.status) from None
+        error.add_hint(_PARTIAL)
         raise
-    except copy_program.CopyError as error:
-        raise ExternalError(f"copy failed ({error}); destination may contain partial changes") from None
+    except AgentworksError as error:
+        error.add_hint(_PARTIAL)
+        raise
     except (OSError, ValueError, EOFError, tarfile.TarError) as error:
-        detail = f"errno {error.errno}" if isinstance(error, OSError) else type(error).__name__
-        raise ExternalError(f"copy failed ({detail}); destination may contain partial changes") from None
+        raise _copy_failure(copy_program.failure_category(error)) from None
     return 0

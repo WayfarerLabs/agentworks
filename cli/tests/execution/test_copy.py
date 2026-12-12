@@ -15,7 +15,7 @@ from typing import BinaryIO
 
 import pytest
 
-from agentworks.errors import ExternalError, ValidationError
+from agentworks.errors import ExternalError, NotFoundError, ValidationError
 from agentworks.execution import copy_program
 from agentworks.execution.copy import copy_paths
 from agentworks.execution.requests import FromFile, PythonProgram, ToFile
@@ -103,9 +103,9 @@ def test_recursive_flag_required_and_trailing_separator_requires_directory(tmp_p
         receive(archive(source), tmp_path / "out", recursive=False)
     file = tmp_path / "file"
     file.write_text("x")
-    with pytest.raises(NotADirectoryError):
+    with pytest.raises(copy_program.CopyError):
         archive(str(file) + os.sep)
-    with pytest.raises(NotADirectoryError):
+    with pytest.raises(copy_program.CopyError):
         receive(archive(file), str(tmp_path / "new") + os.sep)
     destination = tmp_path / "out"
     destination.mkdir()
@@ -308,7 +308,7 @@ def test_source_read_failure_does_not_dispatch_or_leave_staging(tmp_path, monkey
     staging = tmp_path / "staging"
     staging.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(staging))
-    with pytest.raises(ExternalError):
+    with pytest.raises(NotFoundError):
         copy_paths(
             SimpleNamespace(), CopyOperands("box", ".", str(tmp_path / "missing"), True), recursive=False, cwd=None
         )

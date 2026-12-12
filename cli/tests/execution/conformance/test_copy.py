@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
+from agentworks.errors import AuthorizationError, NotFoundError, ValidationError
 from agentworks.execution.copy import copy_paths
-from agentworks.execution.errors import CommandFailed, RequestRefused
+from agentworks.execution.errors import RequestRefused
 from agentworks.scp import CopyOperands
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="rootless Linux SSH guest")
@@ -72,11 +74,11 @@ def test_loopback_denial_never_elevates_and_cleans_download_staging(sshd_lane, t
     staging.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(staging))
     try:
-        with pytest.raises(CommandFailed):
+        with pytest.raises(AuthorizationError):
             copy_paths(sshd_lane.access, CopyOperands("box", str(remote), str(source), True), recursive=False, cwd=None)
         assert remote.read_bytes() == b"old"
         remote.chmod(0)
-        with pytest.raises(CommandFailed):
+        with pytest.raises(AuthorizationError):
             copy_paths(
                 sshd_lane.access, CopyOperands("box", str(remote), str(source), False), recursive=False, cwd=None
             )
@@ -177,8 +179,49 @@ def test_loopback_broken_and_cyclic_source_fail_without_local_destination(sshd_l
         if cyclic:
             link.unlink()
             link.symlink_to(source, target_is_directory=True)
-        with pytest.raises(CommandFailed):
+        with pytest.raises(ValidationError if cyclic else NotFoundError):
             copy_paths(
                 sshd_lane.access, CopyOperands("box", str(source), str(destination), False), recursive=True, cwd=None
             )
         assert not destination.exists()
+
+
+@pytest.mark.parametrize("name", ["日本語" * 25, "long-name-" * 20, os.fsdecode(b"binary-\xff-name")])
+def test_loopback_pax_paths_cross_both_python_versions(sshd_lane, tmp_path, name):
+    source = tmp_path / name
+    source.write_bytes(b"PAX compatibility bytes")
+    remote = tmp_path / "remote-pax"
+    remote.mkdir()
+    downloaded = tmp_path / "download-pax"
+    downloaded.mkdir()
+    copy_paths(sshd_lane.access, CopyOperands("box", str(remote), str(source), True), recursive=False, cwd=None)
+    copy_paths(
+        sshd_lane.access, CopyOperands("box", str(remote / name), str(downloaded), False), recursive=False, cwd=None
+    )
+    assert (downloaded / name).read_bytes() == source.read_bytes()
+
+
+def test_loopback_recursive_and_type_failures_are_actionable(sshd_lane, tmp_path):
+    from agentworks.execution import copy_program
+    from agentworks.execution.requests import PythonProgram
+    from agentworks.execution.results import Completed
+
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    program = Path(copy_program.__file__).read_text(encoding="utf-8")
+    result = sshd_lane.access.run(PythonProgram(program, ("pack", str(directory), "0"), log_streams=False))
+    assert result.completion == Completed(copy_program.EXIT_RECURSIVE)
+    with pytest.raises(ValidationError) as refused:
+        copy_paths(
+            sshd_lane.access,
+            CopyOperands("box", str(directory), str(tmp_path / "out"), False),
+            recursive=False,
+            cwd=None,
+        )
+    assert refused.value.hint
+    file = tmp_path / "file"
+    file.write_bytes(b"content")
+    (directory / "file").mkdir()
+    with pytest.raises(ValidationError) as refused:
+        copy_paths(sshd_lane.access, CopyOperands("box", str(directory), str(file), True), recursive=False, cwd=None)
+    assert refused.value.hint and (directory / "file").is_dir()

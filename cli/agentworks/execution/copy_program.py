@@ -7,12 +7,14 @@ are refused so incoming archive names cannot redirect writes outside the target.
 
 from __future__ import annotations
 
+import errno
 import gzip
 import os
 import shutil
 import stat
 import sys
 import tarfile
+from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -20,10 +22,90 @@ if TYPE_CHECKING:
 
 
 CHUNK_SIZE = 256 * 1024
+MAX_PAX_BYTES = 256 * 1024
+
+EXIT_RECURSIVE = 2
+EXIT_MISSING = 3
+EXIT_DENIED = 4
+EXIT_CYCLE = 5
+EXIT_TYPE = 6
+EXIT_ARCHIVE = 7
+EXIT_IO = 8
 
 
 class CopyError(ValueError):
-    """An authored diagnostic that contains no archive text or file content."""
+    """A fixed classification, never arbitrary peer diagnostics or file content."""
+
+    def __init__(self, message: str, category: int = EXIT_ARCHIVE) -> None:
+        super().__init__(message)
+        self.category = category
+
+
+def failure_category(error: BaseException) -> int:
+    """Classify filesystem/archive failures without rendering their values."""
+    if isinstance(error, CopyError):
+        return error.category
+    if isinstance(error, OSError):
+        if error.errno == errno.ENOENT:
+            return EXIT_MISSING
+        if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+            return EXIT_DENIED
+        if error.errno == errno.ELOOP:
+            return EXIT_CYCLE
+        if error.errno in (errno.ENOTDIR, errno.EISDIR):
+            return EXIT_TYPE
+        return EXIT_IO
+    return EXIT_ARCHIVE
+
+
+class _CopyTarInfo(tarfile.TarInfo):
+    """Accept only the packer's ordinary entries and one bounded local PAX header.
+
+    tarfile otherwise allocates extension bodies and recurses through chains
+    before yielding a member. This hook checks their declarations first; it
+    never sends GNU/global/sparse metadata through the stdlib extension parser.
+    """
+
+    def _proc_member(self, archive: tarfile.TarFile) -> tarfile.TarInfo:
+        if self.size < 0:
+            raise CopyError("negative archive size")
+        if self.type == tarfile.XHDTYPE:
+            return self._copy_pax(archive)
+        if self.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
+            raise CopyError("unsupported archive entry")
+        return super()._proc_member(archive)  # type: ignore[misc,no-any-return]
+
+    def _copy_pax(self, archive: tarfile.TarFile) -> tarfile.TarInfo:
+        if self.size > MAX_PAX_BYTES:
+            raise CopyError("archive path metadata is too large")
+        body = archive.fileobj.read((self.size + 511) // 512 * 512)[: self.size]
+        fields: dict[bytes, bytes] = {}
+        position = 0
+        while position < len(body):
+            separator = body.find(b" ", position)
+            if separator == -1:
+                raise CopyError("invalid path metadata")
+            length = int(body[position:separator])
+            end = position + length
+            if length < 5 or end > len(body) or body[end - 1 : end] != b"\n":
+                raise CopyError("invalid path metadata")
+            key, equals, value = body[separator + 1 : end - 1].partition(b"=")
+            if not equals or key not in (b"path", b"size", b"hdrcharset") or key in fields:
+                raise CopyError("unsupported path metadata")
+            fields[key] = value
+            position = end
+        # Reading exactly one following raw header prevents cumulative extension
+        # chains and recursion before the ordinary entry reaches the receiver.
+        member = type(self).frombuf(archive.fileobj.read(512), archive.encoding, archive.errors)
+        if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE, tarfile.DIRTYPE):
+            raise CopyError("archive extension chain is unsupported")
+        member.offset = self.offset
+        if b"path" in fields:
+            encoding = archive.encoding if fields.get(b"hdrcharset") == b"BINARY" else "utf-8"
+            member.name = fields[b"path"].decode(encoding, archive.errors).rstrip("/")
+        if b"size" in fields:
+            member.size = int(fields[b"size"])
+        return member._proc_member(archive)
 
 
 def pack(source: str, output: BinaryIO, recursive: bool) -> None:
@@ -34,7 +116,7 @@ def pack(source: str, output: BinaryIO, recursive: bool) -> None:
     if name in ("", ".", ".."):
         name = "."
     if trailing and not os.path.isdir(source):
-        raise NotADirectoryError(source)
+        raise CopyError("trailing separator requires a directory", EXIT_TYPE)
     with tarfile.open(fileobj=output, mode="w|gz", dereference=True) as archive:
         _pack_entry(archive, source, name, recursive, ())
 
@@ -45,12 +127,12 @@ def _pack_entry(
     metadata = os.stat(path)
     directory = stat.S_ISDIR(metadata.st_mode)
     if not directory and not stat.S_ISREG(metadata.st_mode):
-        raise CopyError("source is not a regular file or directory")
+        raise CopyError("source is not a regular file or directory", EXIT_TYPE)
     if directory and not recursive:
-        raise CopyError("directory source requires --recursive")
+        raise CopyError("directory source requires --recursive", EXIT_RECURSIVE)
     identity = (metadata.st_dev, metadata.st_ino)
     if directory and identity in ancestors:
-        raise CopyError("cyclic source directory link")
+        raise CopyError("cyclic source directory link", EXIT_CYCLE)
     member = tarfile.TarInfo(name)
     member.mode = stat.S_IMODE(metadata.st_mode) & 0o777
     if directory:
@@ -71,23 +153,13 @@ def _parts(name: str) -> list[str]:
     """Validate member names received from an external archive on this host."""
     parts = name.split("/")
     tail = parts[1:] if parts[0] == "." else parts
-    if not tail and name != ".":
-        raise CopyError("invalid archive name")
     if any(part in ("", ".", "..") or "\x00" in part for part in tail):
         raise CopyError("invalid archive name")
     if os.name == "nt":
-        reserved = {
-            "CON",
-            "PRN",
-            "AUX",
-            "NUL",
-            *("COM" + str(n) for n in range(1, 10)),
-            *("LPT" + str(n) for n in range(1, 10)),
-        }
         for part in tail:
             if (
                 part.rstrip(" .") != part
-                or part.split(".")[0].upper() in reserved
+                or PureWindowsPath(part).is_reserved()
                 or any(character in '<>:"\\|?*' or ord(character) < 32 for character in part)
             ):
                 raise CopyError("archive name is not representable on Windows")
@@ -103,7 +175,7 @@ def _child(root: str, parts: list[str]) -> str:
             if stat.S_ISLNK(metadata.st_mode) or (
                 getattr(metadata, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
             ):
-                raise CopyError("destination child is a symbolic link or reparse point")
+                raise CopyError("destination child is a symbolic link or reparse point", EXIT_TYPE)
     return path
 
 
@@ -125,21 +197,21 @@ def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
     """
     trailing = destination.endswith(os.sep) or bool(os.altsep and destination.endswith(os.altsep))
     if trailing and not os.path.isdir(destination):
-        raise NotADirectoryError(destination)
+        raise CopyError("trailing separator requires a directory", EXIT_TYPE)
     directories: list[tuple[str, int, list[str]]] = []
     root: str | None = None
     root_name: str | None = None
     root_directory = False
     try:
         with gzip.GzipFile(fileobj=source, mode="rb") as compressed:
-            with tarfile.open(fileobj=compressed, mode="r|") as archive:
+            with tarfile.open(fileobj=compressed, mode="r|", tarinfo=_CopyTarInfo) as archive:
                 for member in archive:
                     archive.members.clear()  # type: ignore[attr-defined]  # Streaming mode on guest Python also needs bounded metadata.
                     parts = _parts(member.name)
                     if not member.isdir() and not member.isreg():
                         raise CopyError("archive contains a link or special file")
                     if member.isdir() and not recursive:
-                        raise CopyError("directory source requires --recursive")
+                        raise CopyError("directory source requires --recursive", EXIT_RECURSIVE)
                     if root is None:
                         if len(parts) != 1 or (parts[0] == "." and not member.isdir()):
                             raise CopyError("invalid archive root")
@@ -163,7 +235,7 @@ def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
                             directories.append((target, member.mode, relative))
                     else:
                         if os.path.exists(target) and not stat.S_ISREG(os.stat(target).st_mode):
-                            raise CopyError("destination is not a regular file")
+                            raise CopyError("destination is not a regular file", EXIT_TYPE)
                         content = archive.extractfile(member)
                         if content is None:
                             raise CopyError("archive file has no content")
@@ -194,15 +266,8 @@ def main() -> int:
             pack(path, sys.stdout.buffer, recursive)
         else:
             receive(path, sys.stdin.buffer, recursive)
-    except CopyError as error:
-        print("copy failed (" + str(error) + ")", file=sys.stderr)
-        return 1
     except (OSError, ValueError, tarfile.TarError, EOFError) as error:
-        # Archive headers and bytes can be attacker-controlled. Only the error
-        # category and OS errno are safe diagnostics, never their text.
-        detail = "errno " + str(error.errno) if isinstance(error, OSError) else type(error).__name__
-        print("copy failed (" + detail + ")", file=sys.stderr)
-        return 1
+        return failure_category(error)
     return 0
 
 
