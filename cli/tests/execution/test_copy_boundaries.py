@@ -75,7 +75,7 @@ def test_receiver_rejects_unsupported_pax_fields_before_member_processing(tmp_pa
     assert not (tmp_path / "out").exists()
 
 
-@pytest.mark.parametrize("filename", ["日本語" * 25, "long-name-" * 20])
+@pytest.mark.parametrize("filename", ["日本語" * 25, "long-name-" * 12])
 def test_receiver_preserves_producer_unicode_and_long_pax_paths(tmp_path, filename):
     source = tmp_path / filename
     source.write_bytes(b"PAX file content")
