@@ -12,7 +12,9 @@ inspection exposes declarations and readiness, never resolved values.
 Agentworks synthesizes the `env-var` and `prompt` sources, so the simple case needs no source
 manifest. Use `agw resource sample secret-source` to start a source manifest and
 `agw resource explain secret-backend/NAME` for its implementation contract. Use
-`agw secret describe NAME` for a provider-aware, value-free preview.
+`agw secret describe NAME` for a provider-aware, value-free preview. Use
+`agw resource explain secret` for declaration fields, including optional delivery encoding, and
+`agw resource sample secret` for a manifest to adapt.
 
 The optional `onepassword` plugin supplies the 1Password backend, and the `azure` plugin supplies
 Azure Key Vault. Enable the selected plugin, declare its source, and map each secret to that

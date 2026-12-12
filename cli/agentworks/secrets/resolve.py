@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -795,7 +796,24 @@ def _resolve_batch(
                 "backend": source.backend_class.name,
             }
             if isinstance(result, BackendResolved):
-                values[request.name] = result.value
+                value = result.value
+                if declarations[request.name].encoding == "base64":
+                    encoded: bytes | None
+                    try:
+                        encoded = value.encode("utf-8", "surrogateescape")
+                    except UnicodeEncodeError:
+                        # The codec exception holds the plaintext. Keep it out of
+                        # retained diagnostics by finishing outside its handler.
+                        encoded = None
+                    if encoded is None:
+                        outcomes[request.name] = _resolution_outcome(
+                            request.name,
+                            ResolutionFailed(FailureReason.MALFORMED_VALUE),
+                            **identity,
+                        )
+                        continue
+                    value = base64.b64encode(encoded).decode("ascii")
+                values[request.name] = value
                 outcomes[request.name] = _resolution_outcome(request.name, ResolutionResolved(), **identity)
             elif isinstance(result, BackendMissing):
                 evidence[request.name].missing.append(

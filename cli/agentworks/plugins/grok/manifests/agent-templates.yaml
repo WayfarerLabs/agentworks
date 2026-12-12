@@ -1,10 +1,15 @@
 # Example agent for the bundled Grok Build session templates. Enable the
 # `grok` system plugin, then compose this with one of the example-grok-*
-# session templates to install the CLI for the agent user.
+# session templates to install the CLI for the agent user. It also activates
+# the Grok Build user facet, so artifacts routed to the user (VM-level ones
+# included) are delivered once per agent instead of being passed down to each
+# session.
 apiVersion: agentworks/v1
 kind: agent-template
 metadata:
   name: example-grok
-  description: "Example agent for Grok Build sessions: installs the Grok Build CLI"
+  description: "Example agent for Grok Build sessions: installs the Grok Build CLI and activates its user facet"
 spec:
   user_install_commands: [grok]
+  harness_integrations:
+    grok-build: {}
