@@ -37,7 +37,10 @@ Run `agw vm create <name>` or `agw vm reinit <name>` and the tools will be avail
 ## Config reference
 
 The `mise_*` settings are available on the admin template (for the admin user) and on agent
-templates (for agents). Mise itself is always installed as a system package on every VM.
+templates (for agents). Mise is installed as a system package by default. Set `mise_enabled: false`
+on the VM template to skip its apt repository and package, per-user configuration, installation,
+activation, and managed shim PATH. Existing installations and tools remain on disk; native
+[npm CLI packages](npm.md) are independent of this setting.
 
 ```bash
 agw resource explain admin-template   # every field, with types and defaults
@@ -137,12 +140,14 @@ for the admin and for every agent:
 4. **Mise install.** It runs with the final config and lockfile, whenever `mise_packages` or
    `mise_lockfile` is set or the home has a config (one your dotfiles supplied counts), and prunes
    on reinit as `mise_prune_on_reinit` says.
-5. **User install commands.** They run after the mise install, with mise's shims on their `PATH`
-   (behind the install commands' own `path` entries), on a first create as on every reinit.
+5. **npm packages.** Enabled native npm declarations install independently after the mise attempt.
+6. **User install commands.** They run after both package installers, with mise's shims on their
+   `PATH` (behind the install commands' own `path` entries), on a first create as on every reinit.
 
 The profile that carries the shims is written before the first step, so the dotfiles installer and
 the mise install see it too. If your dotfiles installer replaces `~/.profile`, Agentworks adds its
-source line back before the user install commands.
+source line back before npm and the user install commands. Start a new login shell after
+reinitialization to load changed managed profile settings.
 
 This means:
 

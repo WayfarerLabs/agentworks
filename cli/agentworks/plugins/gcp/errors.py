@@ -49,7 +49,7 @@ class GCECapacityError(GCEOperationError):
 
 
 class GCEIndeterminateOperationError(GCEError):
-    """A bounded Compute Engine wait ended without a known outcome."""
+    """A Compute Engine wait ended without a known outcome."""
 
 
 DEFINITE_REFUSALS: tuple[type[AgentworksError], ...] = (
@@ -213,26 +213,47 @@ def wait_for_extended_operation(operation: Any, *, label: str, zone: str | None,
     try:
         call_within(partial(operation.result, timeout=timeout), timeout)
     except Exception:
-        if _cached_operation_is_done(operation):
-            failure = _completed_operation_failure(
-                _structured_operation_error(operation),
-                label=label,
-                zone=zone,
-            )
-        else:
-            failure = GCEIndeterminateOperationError(
-                f"Google Cloud operation did not complete while waiting for {label}",
-                entity_kind="gcp-resource",
-                entity_name=label,
-                hint="inspect the named resource before retrying because the operation outcome is indeterminate",
-            )
+        failure = _operation_wait_failure(operation, label=label, zone=zone, wait_failed=True)
     else:
-        if _cached_operation_is_done(operation):
-            structured_error = _structured_operation_error(operation)
-            if structured_error is not _StructuredOperationError.NONE:
-                failure = _completed_operation_failure(structured_error, label=label, zone=zone)
+        failure = _operation_wait_failure(operation, label=label, zone=zone, wait_failed=False)
     if failure is not None:
         raise failure
+
+
+def wait_for_power_operation(operation: Any, *, label: str, zone: str | None, timeout: float) -> None:
+    """Wait on the caller with a nominal polling timeout, without an escaped SDK waiter.
+
+    An in-flight refresh can exceed ``timeout``. Interruption propagates
+    without canceling the already-submitted cloud action, whose outcome
+    may still be unknown.
+    """
+    failure: AgentworksError | None = None
+    try:
+        operation.result(timeout=timeout)
+    except Exception:
+        failure = _operation_wait_failure(operation, label=label, zone=zone, wait_failed=True)
+    else:
+        failure = _operation_wait_failure(operation, label=label, zone=zone, wait_failed=False)
+    if failure is not None:
+        raise failure
+
+
+def _operation_wait_failure(
+    operation: Any, *, label: str, zone: str | None, wait_failed: bool
+) -> AgentworksError | None:
+    """Classify the wait using cached DONE/error evidence only, without refreshing."""
+    if _cached_operation_is_done(operation):
+        structured_error = _structured_operation_error(operation)
+        if wait_failed or structured_error is not _StructuredOperationError.NONE:
+            return _completed_operation_failure(structured_error, label=label, zone=zone)
+    elif wait_failed:
+        return GCEIndeterminateOperationError(
+            f"Google Cloud operation did not complete while waiting for {label}",
+            entity_kind="gcp-resource",
+            entity_name=label,
+            hint="inspect the named resource before retrying because the operation outcome is indeterminate",
+        )
+    return None
 
 
 def _cached_operation_is_done(operation: Any) -> bool:

@@ -22,7 +22,7 @@ from agentworks.db import Database
 from agentworks.execution.trust import TrustBinding, TrustMode
 from agentworks.manifests.envelope import API_VERSION
 from agentworks.manifests.loader import RESOURCES_DIRNAME
-from agentworks.output import Role, StatusStyle, _render_header
+from agentworks.output import Role, StatusStyle, Target, _render_header
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityBlock
 from tests.ssh_fixtures import write_test_ssh_keypair
@@ -118,6 +118,19 @@ def _isolate_operation_logs(tmp_path_factory: pytest.TempPathFactory) -> Generat
         yield
     finally:
         oplog.LOG_DIR = prior
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_ssh_config_rebuild_lock(tmp_path_factory: pytest.TempPathFactory) -> Generator[None, None, None]:
+    """Keep the SSH config rebuild lock in this worker's temporary directory."""
+    from agentworks import ssh_config_lock
+
+    prior = ssh_config_lock.LOCK_PATH
+    ssh_config_lock.LOCK_PATH = tmp_path_factory.getbasetemp() / "locks" / "ssh-config"
+    try:
+        yield
+    finally:
+        ssh_config_lock.LOCK_PATH = prior
 
 
 @pytest.fixture(scope="session")
@@ -386,14 +399,21 @@ class _CapturedProgress:
         self.done_message = message
 
 
+@dataclass(frozen=True)
+class CapturedLine:
+    role: Role
+    level: int
+    message: str
+    target: Target | None
+    batch: bool
+
+
 @dataclass
 class CapturedOutput:
     """All output captured during a test."""
 
-    # Structural capture: every emitted line as (role, level, message).
-    # New tests assert on role + level here; the message-list fields
-    # below stay for existing substring assertions.
-    lines: list[tuple[Role, int, str]] = field(default_factory=list)
+    emissions: list[CapturedLine] = field(default_factory=list)
+    phase_fragments: list[str] = field(default_factory=list)
     info: list[str] = field(default_factory=list)
     detail: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
@@ -404,13 +424,17 @@ class CapturedOutput:
     prompt_response: str = "test-value"  # what prompt() returns in tests
     secret_response: str = "test-secret"  # what prompt_secret() returns in tests
 
+    @property
+    def lines(self) -> list[tuple[Role, int, str]]:
+        return [(line.role, line.level, line.message) for line in self.emissions]
+
 
 class _TestHandler:
     def __init__(self, captured: CapturedOutput) -> None:
         self._captured = captured
 
-    def emit(self, role: Role, message: str, level: int) -> None:
-        self._captured.lines.append((role, level, message))
+    def emit(self, role: Role, message: str, level: int, *, target: Target | None = None, batch: bool = False) -> None:
+        self._captured.emissions.append(CapturedLine(role, level, message, target, batch))
         # Mirror into the legacy message lists so existing substring
         # assertions keep working. RESULT joins info so "final line"
         # checks still find the closing message. HEADER mirrors its
@@ -427,6 +451,9 @@ class _TestHandler:
             self._captured.notices.append(message)
         elif role is Role.WARNING:
             self._captured.warnings.append(message)
+
+    def phase_fragment(self, text: str) -> None:
+        self._captured.phase_fragments.append(text)
 
     def style_status(self, text: str, style: StatusStyle) -> str:
         # The test handler never colorizes: tests assert on plain text.
@@ -716,6 +743,67 @@ def normalize_lf(data: bytes) -> bytes:
     the authored expectations are written with LF. The machine (JSON) path is
     unaffected: it writes LF straight to stdout's binary buffer."""
     return data.replace(b"\r\n", b"\n")
+
+
+def change_after_probe(monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]) -> list[object]:
+    """Run ``change`` once, right after the command's first lock probe, as another command between probe and lock would.
+
+    Every module that imported ``probe_locks`` sees the wrapper. Returns a
+    list that records the change once it ran.
+    """
+    import sys
+
+    from agentworks import native_locks
+
+    original = native_locks.probe_locks
+    ran: list[object] = []
+
+    def probe_then_change(*args: object, **kwargs: object) -> None:
+        original(*args, **kwargs)  # type: ignore[arg-type]
+        if not ran:
+            ran.append(change())
+
+    for module in list(sys.modules.values()):
+        if module is not None and getattr(module, "probe_locks", None) is original:
+            monkeypatch.setattr(module, "probe_locks", probe_then_change)
+    return ran
+
+
+class LockingNode:
+    """A stand-in live VM node for a VM row: its ``row``, and :class:`LiveVMNode`'s own ``locked`` and ``held``.
+
+    Attributes given at construction add whatever else the command under
+    test reaches through the node (its ``site``, say).
+    """
+
+    from agentworks.vms.nodes import LiveVMNode as _LiveVMNode
+
+    locked = _LiveVMNode.locked
+    held = _LiveVMNode.held
+
+    def __init__(self, db: Database, vm: VMRow, **attributes: object) -> None:
+        self._db = db
+        self._held = None
+        self.row = vm
+        for name, value in attributes.items():
+            setattr(self, name, value)
+
+
+def locking_node(db: Database, vm: VMRow, **attributes: object) -> LockingNode:
+    """A :class:`LockingNode` for ``vm``, taking the real lock sets ``locked`` asks for."""
+    return LockingNode(db, vm, **attributes)
+
+
+def admitting_boundary(
+    db: Database, _config: object, _registry: object, vm: VMRow, **_kwargs: object
+) -> contextlib.AbstractContextManager[tuple[object, None, None]]:
+    """A stand-in for ``gated_vm_boundary`` that opens no gate and admits ``vm`` as it was read.
+
+    It yields the boundary's shape: a node whose ``row`` is the admitted VM
+    row, which a command compares again under its lock set, and no resolver or
+    context.
+    """
+    return contextlib.nullcontext((locking_node(db, vm), None, None))
 
 
 def stub_vm_gates(monkeypatch: pytest.MonkeyPatch) -> _StubPlatform:

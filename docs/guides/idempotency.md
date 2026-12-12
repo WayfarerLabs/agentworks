@@ -18,12 +18,13 @@ With no checks, the command always runs.
 
 ## Re-pointing the bound template
 
-`agent reinit` accepts `--update-template <name>`. The DB declares the desired state and reinit
-converges live state to it, so re-pointing is a two-part operation: the flag changes _which_
-template the agent is bound to (validated against the resource registry, then persisted to the DB),
-and the existing reinit run then applies it exactly as it applies any template change. Plain reinit
-already re-reads the current content of the stored template each run; the flag only changes the
-binding.
+One named `agent reinit` accepts `--update-template <name>` and `--spec`, including an explicit
+one-target `--jobs 1` batch. Multi-name and `--all` requests refuse those declaration modifiers. The
+DB declares the desired state and reinit converges live state to it, so re-pointing is a two-part
+operation: the flag changes _which_ template the agent is bound to (validated against the resource
+registry, then persisted to the DB), and the existing reinit run then applies it exactly as it
+applies any template change. Plain reinit already re-reads the current content of the stored
+template each run; the flag only changes the binding.
 
 An undeclared template name is rejected up front, before any prompt or on-VM work, and leaves the
 stored binding untouched.
@@ -102,6 +103,7 @@ These add things on reinit but do not remove them when removed from config:
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | Apt packages            | Never removed. Transitive deps not cleaned up. Too risky for reinit.                                                                           |
 | Snap packages           | Never removed.                                                                                                                                 |
+| npm packages            | Reconciled to the requested version or range; removed declarations leave existing packages installed.                                          |
 | System install commands | Not uninstalled when removed from config. Commands must be repeat-safe intrinsically or use reliable completion checks to skip completed work. |
 | User install commands   | Same as system install commands.                                                                                                               |
 | Mise packages           | When `mise_prune_on_reinit = false`, stale tool versions are not removed.                                                                      |
@@ -115,9 +117,41 @@ These add things on reinit but do not remove them when removed from config:
 
 ## Agent reinit
 
+For a shared declaration change, `agw agent reinit build review --jobs 2 --yes` selects several
+agents in operand order. `--all` selects inventory alphabetically and supports CSV VM,
+recorded-template, and inherited-template filters. A nonempty batch confirms its fixed set once;
+`--yes` approves it without a prompt. One named agent without `--jobs` retains ordinary behavior.
+`--jobs 1` explicitly uses the serial batch contract. See the
+[agent command reference](../../cli/command-reference.md#agents) for exact filter and modifier
+rules.
+
+Common selection, preparation, credential, activation, and SSH-config failures abort target
+dispatch. Accepted declarations and completed activation remain recorded. Once dispatch begins,
+every selected branch is attempted regardless of peer failures; native conflicts are serialized, and
+independent target work can overlap within the job bound. Each target keeps its own operation log
+and reports setup success or failure independently. Successful siblings are not rolled back when
+another target fails. Ctrl-C stops new dispatch, requests active cancellation, and drains submitted
+work; completed checkpoints and uncertain guest effects retain their existing retry semantics rather
+than becoming an atomic transaction.
+
 `agent reinit` re-runs the full agent setup using the stored template. The user step converges
 rather than blindly creating: an existing user is left in place (with its shell corrected if the
-template changed), and a missing user is created.
+template changed), and a missing user is created. If its home remains, reinit reuses the home's
+numeric UID and GID through exclusive native account and group creation. An occupied UID, GID, or
+agent group name stops recovery without changing retained ownership. A UID collision can leave the
+newly created group behind. Failed or uncertain creation can leave both the account and group;
+inspect both on the VM and resolve the collision before retrying. Reinit never falls back to another
+UID/GID or recursively changes retained ownership. Named and numeric identity lookups must agree
+before the recreated account receives home permissions or SSH setup.
+
+Native account/group writers in agent create/reinit, workspace create/repair/copy, and explicit
+workspace grants lock what they change locally, keyed by the state database path and VM name: the
+account, the workspace, or the account's membership in the workspace's group. Two writers of the
+same account, workspace or membership refuse each other with retry guidance; writers of different
+ones on one VM run together, relying on the guest's own account-file locking for the shared account
+and group files. This coordinates cooperating commands using that database; guest administrators and
+commands from another control-plane database remain outside these locks. Identity lookups do not
+establish global NSS uniqueness.
 
 The user step is detection-based and reports the true outcome (it is verifying, not blindly
 creating): it probes the agent user with `getent passwd` first, then reports `Created agent user`
@@ -154,10 +188,11 @@ access was restored.
 
 ### Additive only
 
-| Step                  | Notes                                                                     |
-| --------------------- | ------------------------------------------------------------------------- |
-| User install commands | Not uninstalled when removed from template.                               |
-| Mise packages         | When `mise_prune_on_reinit = false`, stale tool versions are not removed. |
+| Step                  | Notes                                                                         |
+| --------------------- | ----------------------------------------------------------------------------- |
+| User install commands | Not uninstalled when removed from template.                                   |
+| npm packages          | Reconciled on reinit; removed declarations leave existing packages installed. |
+| Mise packages         | When `mise_prune_on_reinit = false`, stale tool versions are not removed.     |
 
 ### Other
 
@@ -295,13 +330,14 @@ individually while other setup continues. See [native harness setup](native-harn
 collision and retirement behavior, and [migrating Claude setup](migrating-claude-setup.md) for old
 declarations and stored overlays.
 
-Setup and parent deletion share a VM-family mutation guard. Parent deletion uses the existing core
-lifecycle and clears setup records in its database transaction; it does not first uninstall native
-plugins. Workspace deletion attempts exact owned Git-exclusion retirement through existing state;
-unresolved cleanup warns without adding a deletion prerequisite. Rehome uses the known old/new owner
-paths to reconcile those exclusions where safe. It moves project settings without rerunning facets
-or relocating general native setup records. Readiness still checks whether recorded setup matches
-the current destination. Existing workspaces have no harness reinit operation.
+Setup and parent deletion take their owner's lock (the VM, the account or the workspace), so they
+cannot race on one owner. Parent deletion uses the existing core lifecycle and clears setup records
+in its database transaction; it does not first uninstall native plugins. Workspace deletion attempts
+exact owned Git-exclusion retirement through existing state; unresolved cleanup warns without adding
+a deletion prerequisite. Rehome uses the known old/new owner paths to reconcile those exclusions
+where safe. It moves project settings without rerunning facets or relocating general native setup
+records. Readiness still checks whether recorded setup matches the current destination. Existing
+workspaces have no harness reinit operation.
 
 [Harness facets](harness-facets.md) explains configuration, owning scopes, environment composition,
 and required versus recommended session prerequisites.

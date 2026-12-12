@@ -18,9 +18,8 @@ from agentworks.runtime_state import reconcile_session
 from agentworks.sessions import manager, tmux
 from agentworks.sessions.manager import _status
 from tests._runtime_probes import owner_probe_line, server_for
-from tests.runtime_state.test_composition import REFUSE, seed_vm
-from tests.runtime_state.test_composition import runtime as runtime
-from tests.runtime_state.test_public_stop import _running
+from tests.runtime_state.runtime_support import REFUSE, running_session, seed_vm
+from tests.runtime_state.runtime_support import runtime as runtime
 from tests.vm_access_support import Call, RecordingVMAccess, command_line
 
 if TYPE_CHECKING:
@@ -151,7 +150,7 @@ def _model(db, runtime, monkeypatch) -> _Memory:
     model = _Memory()
     for name, vm in [("work", "box"), ("peer", "other")]:
         seed_vm(db, vm)
-        _running(db, statuses, name, vm)
+        running_session(db, statuses, name, vm)
         db.set_session_run_id(name, str(uuid4()))
         db.record_session_started(name)
         model.add(db.get_session(name), vm)
@@ -194,15 +193,20 @@ def test_inactive_stop_retains_same_boot_memory_identity_for_later_safe_stop(
     config = make_config()
     rendered = []
     monkeypatch.setattr("agentworks.runtime_state._service.render_results", lambda rows: rendered.extend(rows))
+    monkeypatch.setattr("agentworks.runtime_state._session_batch.render", lambda rows: rendered.extend(rows))
     if operation == "named":
         manager.stop_session(db, config, name="work", interaction=REFUSE)
     elif operation == "bulk":
-        manager.stop_all_sessions(db, config, workspace_name="ws-box", interaction=REFUSE)
+        manager.stop_all_sessions(db, config, workspace_name="ws-box", interaction=REFUSE, yes=True)
     else:
         reconcile_session(db, config, name="work", interaction=REFUSE)
 
-    result = next(row for row in rendered if row.kind == "session")
-    assert result.observation is SessionStatus.STOPPED and result.observation_from_parent
+    if operation == "bulk":
+        result = rendered[0]
+        assert result.status == "success" and result.parent_off
+    else:
+        result = next(row for row in rendered if row.kind == "session")
+        assert result.observation is SessionStatus.STOPPED and result.observation_from_parent
     inactive = db.get_session("work")
     assert inactive == replace(
         before, desired_runtime_state=DesiredRuntimeState.STOPPED, updated_at=inactive.updated_at

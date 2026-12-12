@@ -4,7 +4,10 @@
 # user, and this one installs the Codex CLI (the plugin's `codex`
 # user-install-command). That CLI is the only agent-level install a session
 # needs to start; the base VM already provides the rest (curl for the
-# installer, tmux for the session pane). Pair the two examples:
+# installer, tmux for the session pane). It also activates the Codex user
+# facet, so artifacts routed to the user (VM-level ones included) are
+# delivered once per agent instead of being passed down to each session.
+# Pair the two examples:
 #
 #   agw session create <name> --template example-codex-strict \
 #       --new-agent --agent-template example-codex
@@ -17,6 +20,8 @@ apiVersion: agentworks/v1
 kind: agent-template
 metadata:
   name: example-codex
-  description: "Example agent for the example-codex-* sessions: installs the Codex CLI for the agent"
+  description: "Example agent for the example-codex-* sessions: installs the Codex CLI for the agent and activates its user facet"
 spec:
   user_install_commands: [codex]
+  harness_integrations:
+    codex: {}

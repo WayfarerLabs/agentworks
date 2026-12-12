@@ -145,13 +145,26 @@ def test_stop_all_sessions_rejects_unknown_vm(db: Database) -> None:
         session_manager.stop_all_sessions(db, None, vm_name="wf-test", interaction=TtyInteractionPolicy.REFUSE)  # type: ignore[arg-type]
 
 
+@pytest.mark.windows
 def test_stop_all_sessions_valid_filter_empty_result_succeeds(
     db: Database,
-    captured_output: CapturedOutput,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+
     _seed(db)
-    session_manager.stop_all_sessions(db, None, vm_name="dev-vm", interaction=TtyInteractionPolicy.REFUSE)  # type: ignore[arg-type]
-    assert any("No running sessions to stop" in m for m in captured_output.info)
+    changes = db._conn.total_changes
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        pytest.fail("empty selection reached runtime work or confirmation")
+
+    monkeypatch.setattr("agentworks.runtime_state._session_batch.run_parallel_session_batch", unexpected)
+    monkeypatch.setattr("agentworks.output.confirm", unexpected)
+    with native_locks(db.path, vm_exclusive("dev-vm")):
+        session_manager.stop_all_sessions(db, None, vm_name="dev-vm", interaction=TtyInteractionPolicy.REFUSE)  # type: ignore[arg-type]
+
+    assert db._conn.total_changes == changes
 
 
 def test_start_all_sessions_rejects_unknown_vm(db: Database) -> None:

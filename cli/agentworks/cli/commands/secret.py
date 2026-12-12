@@ -8,7 +8,7 @@ import typer
 
 from agentworks import output
 from agentworks.capabilities.secret_backend import OperatorImpact
-from agentworks.cli._app import app
+from agentworks.cli._app import CommandPathGroup, app
 from agentworks.cli._helpers import (
     get_db,
     load_completion_registry,
@@ -18,6 +18,7 @@ from agentworks.cli._helpers import (
 from agentworks.machine_output import OutputFormat
 
 secret_app = typer.Typer(
+    cls=CommandPathGroup,
     name="secret",
     help="Inspect declared secrets and their source mappings.",
     no_args_is_help=True,
@@ -106,7 +107,7 @@ def secret_describe(
     """Show the full per-secret detail view.
 
     Five sections: header (name,
-    kind, origin, description, hint); ``Referenced by:`` (one row per
+    kind, origin, description, hint, encoding); ``Referenced by:`` (one row per
     matching config reference); ``Used by (per current config):`` (one
     row per session whose effective environment reaches this secret, from
     the finalized resource graph); ``Backend mappings:`` (per-active-source

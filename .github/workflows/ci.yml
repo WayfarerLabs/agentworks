@@ -75,17 +75,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      # The execution conformance lanes need zsh and dash (a missing shell fails
-      # there), an sshd for the S lane, and a 3.11 interpreter for the L lane's
-      # second run, because ast.parse cannot catch 3.12-only standard library calls.
-      # The native runtime tests need tmux, and the default-ACL tests need setfacl
-      # (acl), without which they skip.
-      - name: Prepare the execution conformance lanes and native runtime tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openssh-server zsh dash tmux acl
-          uv python install 3.11
-          echo "AGW_CONFORMANCE_PYTHON311=$(uv python find 3.11)" >> "$GITHUB_ENV"
+      # Shared with release.yml's test job, so a tag runs the suite on the same host.
+      - name: Prepare the test host
+        uses: ./.github/actions/prepare-test-host
 
       - name: Pytest
         run: uv run pytest tests/ -m 'not integration'
@@ -111,8 +103,31 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --no-editable
 
+      # Runner images enable long paths; Windows' default limit is what operators and developers hit.
+      - name: Disable Windows long paths
+        run: Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -Value 0
+
+      # A new process that can still create a path over 260 characters means the limit is not in force.
+      - name: Check the 260-character limit applies
+        run: |
+          @'
+          import os, pathlib, sys
+          directory = pathlib.Path(os.environ["RUNNER_TEMP"]) / ("d" * 200)
+          directory.mkdir(exist_ok=True)
+          path = directory / ("f" * 100)
+          try:
+              path.write_bytes(b"")
+          except FileNotFoundError as error:
+              print(f"{len(str(path))}-character path refused: {error!r}")
+              sys.exit(0)
+          sys.exit(f"created a {len(str(path))}-character path, so long paths are still enabled")
+          '@ | uv run --no-sync python -
+
+      # The 80-character basetemp matches a developer's Windows temp path, which runner paths fall far short of.
       - name: Pytest
-        run: uv run --no-sync pytest tests/ -m 'windows and not integration' --durations=25
+        run: >-
+          uv run --no-sync pytest tests/ -m 'windows and not integration' --durations=25
+          --basetemp="$env:RUNNER_TEMP\pytest-basetemp-padded-to-the-length-of-a-windows-user-temp-directory"
 
   # File-quality linters and the rulesync drift check both run via the same
   # scripts contributors use locally (./scripts/lint-files.sh, ./scripts/rulesync-upgen.sh

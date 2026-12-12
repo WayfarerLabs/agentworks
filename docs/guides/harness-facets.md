@@ -141,6 +141,11 @@ types to a later facet. Shell publishes files directly at every activated facet,
 `/opt/agentworks/artifacts` at VM scope. An empty config schema does not itself imply facet support
 for another integration.
 
+Antigravity user facets accept JSON settings mapping and native artifacts; workspace facets accept
+artifacts without a settings mapping. Its VM inputs defer to user and its session inputs remain
+unhandled with explicit warnings. It has no session artifact opt-in. See the
+[Antigravity CLI guide](antigravity-cli.md) for its separate native roles and discovery boundaries.
+
 For separate project settings, select both workspace facets and give each its own workstation
 source. Create these source documents before workspace creation; this declaration does not change
 the corresponding user configuration:
@@ -284,16 +289,17 @@ See `agw guide show concept-agent-artifacts` for bundle examples, source capture
 and inspection. `agw artifact show` includes upstream handling even when handled payloads no longer
 flow to a descendant.
 
-Claude Code, Codex and Grok register MCP at user/workspace scope in their actual native config
-roles, preserving unrelated settings and entries unless an explicit mapping changes them. Managed
-names include the original owner, so equal keys at different scopes do not shadow one another. An
-identical unowned entry can be adopted; conflicting entries are retained and deferred individually.
-The optional session carriers are Claude `session-mcp-config` and Codex `session-mcp-overrides`.
-Grok has no supported session MCP carrier; unhandled MCP warns and launch continues. Shell publishes
-canonical files at every scope without running servers. See
-[MCP setup](native-harness-setup.md#mcp-registrations) for paths, merge interaction and the separate
-native authentication/credential-removal workflow. OAuth configuration is planned for a later phase;
-the initial artifact profile rejects OAuth and tool-filter fields explicitly.
+Claude Code, Codex, Grok and Antigravity register MCP at user/workspace scope in their actual native
+config roles, preserving unrelated settings and entries unless an explicit mapping changes them.
+Artifacts use canonical keys in their owning native scope. Deferred inputs add their original scope
+prefix, for example `vm-github`. Equal native names across scopes follow the harness's loading and
+precedence rules. An identical unowned entry can be adopted. Conflicting entries are retained and
+deferred individually. The optional session carriers are Claude `session-mcp-config` and Codex
+`session-mcp-overrides`. Grok and Antigravity have no supported session MCP carrier; unhandled MCP
+warns and launch continues. Shell publishes canonical files at every scope without running servers.
+See [MCP setup](native-harness-setup.md#mcp-registrations) for paths, merge interaction and the
+separate native authentication/credential-removal workflow. OAuth configuration is planned for a
+later phase; the initial artifact profile rejects OAuth and tool-filter fields explicitly.
 
 ## Session prerequisites
 
@@ -397,13 +403,14 @@ Parent deletion follows the existing VM, agent, or workspace lifecycle. It remov
 native files with their parent and clears setup records through the existing database deletion. It
 does not first uninstall plugins or require readable applied-state records.
 
-Setup, deletion, and workspace rehome share a VM-family mutation guard. A competing mutation refuses
-with retry guidance. Rehome moves project settings with the workspace. Existing applied-state
-records do not block the move. After a verified copy, every readable workspace record updates owner
-identity and known file, package, skipped-path and MCP destination metadata, preserving fingerprints
-and unresolved status. MCP server names stay stable; unknown native claims remain unchanged. A
-deliberately retained old copy is unmanaged. Rehome does not rerun facets or rewrite literal
-absolute paths inside copied files or native values, which can remain path-dependent.
+Setup, deletion, and workspace rehome take their owner's exclusive lock (the VM, the account or the
+workspace). A competing mutation of the same owner refuses with retry guidance naming its holder.
+Rehome moves project settings with the workspace. Existing applied-state records do not block the
+move. After a verified copy, every readable workspace record updates owner identity and known file,
+package, skipped-path and MCP destination metadata, preserving fingerprints and unresolved status.
+MCP server names stay stable; unknown native claims remain unchanged. A deliberately retained old
+copy is unmanaged. Rehome does not rerun facets or rewrite literal absolute paths inside copied
+files or native values, which can remain path-dependent.
 [Idempotency](idempotency.md#harness-setup-reconciliation) describes retry guarantees and limits.
 
 Before changing setup, confirm authorization for the owning operation and inspect its effects.

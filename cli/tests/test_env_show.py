@@ -407,10 +407,12 @@ def test_secret_redacted_by_default(db: Database, tmp_path: Path) -> None:
     assert api.rendered_value == "<from secret: shared-token>"
 
 
+@pytest.mark.parametrize("encoded", [False, True])
 def test_secret_revealed_with_flag(
     db: Database,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    encoded: bool,
 ) -> None:
     """--resolve resolves secret-backed entries through the active source chain."""
     monkeypatch.setenv("AW_SECRET_SHARED_TOKEN", "from-operator-env")
@@ -423,7 +425,11 @@ def test_secret_revealed_with_flag(
         admin=ManifestDoc(
             "admin-template", "default", {"shell": "zsh", "env": {"API_KEY": {"secret": "shared-token"}}}
         ),
-        manifests=[ManifestDoc("secret", "shared-token", description="shared API token")],
+        manifests=[
+            ManifestDoc(
+                "secret", "shared-token", {"encoding": "base64" if encoded else None}, description="shared API token"
+            )
+        ],
     )
     config = load_config(cfg, warn_issues=False)
     _seed_db(db)
@@ -431,7 +437,7 @@ def test_secret_revealed_with_flag(
     rows = show_env(db, config, vm_name="vm-1", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE)
     api = next(r for r in rows if r.key == "API_KEY")
     assert api.is_secret
-    assert api.rendered_value == "from-operator-env"
+    assert api.rendered_value == ("ZnJvbS1vcGVyYXRvci1lbnY=" if encoded else "from-operator-env")
 
 
 def test_show_env_rejects_non_enum_policy_before_any_source_work(

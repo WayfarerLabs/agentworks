@@ -114,12 +114,12 @@ agw console delete my-console              # Extra shells are lost but sessions 
 
 ## Global Options
 
-| Flag                | Description                                                                                                                                 |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--version`         | Print the installed CLI version and exit (equivalent to `agw version`)                                                                      |
-| `--non-interactive` | Do not use the TTY for interactions, even if one is present                                                                                 |
-| `--debug`           | Print the full traceback on unhandled errors, and show the Azure SDK's own log lines that are otherwise suppressed (also via `AGW_DEBUG=1`) |
-| `--no-deprecations` | Silence the ambient per-command deprecation banner (`agw doctor` always reports deprecation health)                                         |
+| Flag                | Description                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `--version`         | Print the installed CLI version and exit (equivalent to `agw version`)                                                               |
+| `--non-interactive` | Do not use the TTY for interactions, even if one is present                                                                          |
+| `--debug`           | Print the full traceback on unhandled errors, and show Azure VM SDK log lines that are otherwise suppressed (also via `AGW_DEBUG=1`) |
+| `--no-deprecations` | Silence the ambient per-command deprecation banner (`agw doctor` always reports deprecation health)                                  |
 
 `--non-interactive` is a terminal-input policy: it disables TTY interaction even when a TTY is
 present. A process without usable terminal input is subject to the same TTY limitation. This flag
@@ -133,8 +133,9 @@ Domain errors (SSH timeouts, validation failures, missing resources, etc.) surfa
 line: `Error: <message>`. Truly unexpected failures (internal bugs, OS-level errors, third-party
 library failures) also get a clean single-line message, plus the full traceback appended to
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
-the traceback to stderr instead. Debug mode also restores the Azure SDK's own credential-chain log
-lines, which are otherwise suppressed so a credential failure renders once as the typed error.
+the traceback to stderr instead. Debug mode also restores the Azure VM provider's credential-chain
+log lines, which are otherwise suppressed so a credential failure renders once as the typed error.
+Key Vault lookup diagnostics stay suppressed even in debug mode to keep provider values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),
@@ -201,16 +202,42 @@ agw vm reconcile my-vm
 
 A VM name selects its stored workload family; `agw vm reconcile --all` explicitly selects the fleet.
 Focused `session reconcile NAME` or `console reconcile NAME` retries only that workload's existing
-target. Console recovery does not start its member sessions. `vm start` selects running and restores
-the VM connection, then a separate reconcile can restore its children. Stopped parent intent blocks
-running children without clearing their targets. There is no background controller.
+target. `session reconcile --all` applies each matching session's target and accepts the same batch
+filters as `session start`. Console recovery does not start its member sessions. `vm start` selects
+running and restores the VM connection, then a separate reconcile can restore its children. Stopped
+parent intent blocks running children without clearing their targets. There is no background
+controller.
 
-Batch session start/restart and reconciliation collect eligible workload secrets before any deferred
-runtime changes. A required workload secret failure prevents that complete deferred batch; VM
-activation may already have completed. An infrastructure credential failure blocks only dependent
-families unless an eligible workload also requires that name. Accepted targets survive later
-execution failure or cancellation. Dry run changes no targets or runtimes and does not preview or
-resolve workload secrets, though provider observation may require credentials. Read
+For several sessions, pass space-separated names to `session start`, `session stop`, or
+`session restart`, or use `--all` with the existing filters. Batch selection is shown for one
+confirmation; `--yes` approves it. A positive `--jobs N` bounds concurrent target work, and
+`--jobs 1` runs the batch serially. One name without `--jobs` retains ordinary behavior. Any common
+setup failure aborts before dispatch. After dispatch begins, every selected branch is attempted
+regardless of peer failure, and the final summary reports all outcomes. See the
+[session command reference](command-reference.md#sessions) for modifiers, consent, and recovery.
+
+For several agents affected by a shared setup declaration, use
+`agw agent reinit build review --jobs 2 --yes`, or select with `--all` and the VM,
+recorded-template, or inherited-template filters. Nonempty batches use one confirmation and one
+bounded job budget; common setup failure prevents dispatch, while a target failure after dispatch
+does not cancel peers. Accepted declarations and completed effects are retained rather than rolled
+back. One name without `--jobs` keeps ordinary reinit behavior. See the
+[agent command reference](command-reference.md#agents) for exact selection and single-target
+modifier rules.
+
+In these batches, a prefix such as `[ 2/10 agent:review]` identifies a target by its position in the
+original selection, including targets that are blocked or skipped. Target results are reported in
+that same order. The shared planning and execution lines append dots while work is pending; a
+message or prompt ends the current run, and later dots continue on their own line. Shared messages
+stay uncolored, including configuration advisories and selection errors before the targets are
+known. Target prefixes use a foreground color on terminals unless `NO_COLOR` is set.
+
+Reconciliation collects eligible workload secrets before deferred runtime changes. A required
+workload secret failure prevents that complete deferred batch; VM activation may already have
+completed. An infrastructure credential failure blocks only dependent families unless an eligible
+workload also requires that name. Accepted targets survive later execution failure or cancellation.
+Dry run changes no targets or runtimes and does not preview or resolve workload secrets, though
+provider observation may require credentials. Read
 [Desired runtime state and recovery](../docs/guides/desired-runtime-state.md) for adoption, failure
 boundaries, WSL2 access limits, and rollback.
 
@@ -392,6 +419,7 @@ agw secret describe tailscale-auth-key
 #   Kind: secret
 #   Description: (auto) the Tailscale auth key for vm-template:default (and 1 more)
 #   Origin: auto-declared (vm-template:default)
+#   Encoding: none
 #
 # Referenced by:
 #   - vm-template:default -- the Tailscale auth key
@@ -498,25 +526,32 @@ key to one scalar `op://` reference. A direct configured-backend reference such 
 breaks in 0.14 with an exact source declaration and mapping rewrite; no compatibility row is
 created.
 
+The `azure` plugin also supplies the `azure-keyvault` secret backend. Declare a source for the
+vault, add its name to `[secret_config].sources`, and map secrets to that source. See the
+[Key Vault source examples](agentworks/secrets/README.md#configuring-azure-key-vault) and
+`agw resource explain secret-backend/azure-keyvault` for the installed configuration contract.
+
 ### System Plugins
 
 Agentworks ships optional vendor, tool, and installer catalogs as **system plugins**: separable
 bundles that are installed but off by default. The shipped build installs `apt` (five apt sources
 and their five package sets), `install-command` (six user install commands), `azure` (the `azure-vm`
-VM platform, the `azdo` git-credential provider, and the `az-cli` install-command), `proxmox` (the
-`proxmox` VM platform), `aws` (the `aws-ec2` VM platform), `gcp` (the `gcp-gce` VM platform and
-optional guest `gcloud-cli` apt package), `onepassword` (the `onepassword` secret backend), `claude`
-(the `claude-code` harness integration and the `claude` CLI install-command), and `codex` (the
-`codex` harness integration and the `codex` CLI install-command), and `grok` (the `grok-build`
-harness integration and the Grok Build CLI install-command). (This is a different sense of "plugin"
-from [Claude Code Plugins](#claude-code-plugins) below, which installs marketplace plugins into
-Claude Code itself.)
+VM platform, the `azdo` git-credential provider, the `azure-keyvault` secret backend, and the
+`az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the `aws-ec2` VM platform),
+`gcp` (the `gcp-gce` VM platform and optional guest `gcloud-cli` apt package), `onepassword` (the
+`onepassword` secret backend), `claude` (the `claude-code` harness integration and the `claude` CLI
+install-command), `codex` (the `codex` harness integration and the `codex` CLI install-command),
+`grok` (the `grok-build` harness integration and the Grok Build CLI install-command), and
+`antigravity` (the native `agy` harness integration and user installer). See the
+[Antigravity CLI guide](../docs/guides/antigravity-cli.md) for configuration and per-user sign-in.
+This is a different sense of "plugin" from [Claude Code Plugins](#claude-code-plugins) below, which
+installs marketplace plugins into Claude Code itself.
 
 Opt in by name in `config.toml`:
 
 ```toml
 [plugins]
-system = ["apt", "install-command", "azure", "aws", "gcp", "proxmox", "onepassword", "claude", "codex", "grok"] # only those you use
+system = ["apt", "install-command", "azure", "aws", "gcp", "proxmox", "onepassword", "claude", "codex", "grok", "antigravity"] # only those you use
 ```
 
 A resource that references a not-enabled plugin's contribution (an `azure-vm` vm-site, a
@@ -543,6 +578,15 @@ permissions, credentials, and safe cleanup are covered in [Using Amazon EC2](../
 Agentworks installs [mise](https://mise.jdx.dev/) by default on all VMs for managing CLI tools
 (terraform, adr-tools, node, etc.) with optional lockfile-based integrity verification. See
 [Using mise](../docs/guides/mise.md) for the full guide.
+
+Set `mise_enabled: false` on a VM template to skip mise installation and setup.
+
+### npm CLI packages
+
+Admin and agent templates can select `npm_packages`, independently of mise. Native npm installs them
+without sudo into each user's `~/.local` prefix and enforces `npm_min_release_age_days` (seven days
+by default). `npm_enabled: false` skips npm setup. Provision a compatible Node.js/npm runtime
+separately; npm 11.10.0 or newer is required. See [Installing npm CLI tools](../docs/guides/npm.md).
 
 ### Claude Code Plugins
 
@@ -587,13 +631,14 @@ An `apt-source` uses either a release-independent `spec.source` scalar or a rele
 selects the entry for the VM's verified Debian release and fails before source mutation when that
 mapping is absent.
 
-Prefer template `apt`, `apt_packages`, `snap`, or `mise_packages` fields over a custom install
-command. When an install command is necessary, its `command` is one logical shell invocation written
-as a single-line YAML scalar, either plain or quoted, normally one maintained package-manager or
-vendor entry point. Do not embed a script, block scalar, here-document, multi-step installer, state
-machine, signature pipeline, or cleanup routine. The invocation must be repeat-safe itself or use
-`test_exec`, `test_file`, or `test_dir` as reliable completion checks. System install commands run
-as the VM admin, not root, and explicitly use `sudo` for privileged work.
+Prefer template `apt`, `apt_packages`, `snap`, `mise_packages`, or `npm_packages` fields over a
+custom install command. When an install command is necessary, its `command` is one logical shell
+invocation written as a single-line YAML scalar, either plain or quoted, normally one maintained
+package-manager or vendor entry point. Do not embed a script, block scalar, here-document,
+multi-step installer, state machine, signature pipeline, or cleanup routine. The invocation must be
+repeat-safe itself or use `test_exec`, `test_file`, or `test_dir` as reliable completion checks.
+System install commands run as the VM admin, not root, and explicitly use `sudo` for privileged
+work.
 
 ## VM Initialization
 
@@ -609,8 +654,8 @@ VM creation follows a two-phase lifecycle tracked by separate status columns:
 2. **Initialization** (`init_status`): repeatable via `vm reinit`, over Tailscale SSH: configure apt
    sources, install apt packages, install snap packages, install mise, set shell, reconcile SSH
    authorized keys, run system install commands, write mise config, configure PATH, configure git
-   credentials, sync dotfiles, fetch mise lockfile, run mise install, run user install commands for
-   the admin user
+   credentials, sync dotfiles, fetch mise lockfile, run mise install when enabled, install npm
+   packages, run user install commands for the admin user
 
 Initialization is fully declarative. `vm create` accepts a name, `--template`, `--spec`,
 `--admin-template`, `--admin-spec`, and `--site`. Immutable hardware starts with the VM template and
@@ -680,7 +725,10 @@ dot-source line the installer appended to `$PROFILE`; user-authored lines around
 untouched.
 
 Completions include dynamic VM, vm-site, workspace, session, secret, and template name lookups.
-`agw secret verify` completes registered secret names at every positional argument.
+`agw secret verify` completes registered secret names at every positional argument. Session start,
+stop, and restart complete session names at every operand, including after batch options.
+`agent reinit` likewise completes repeated agent names, VM filters, and template filters. Reinstall
+completions after upgrading so all three shells recognize the current grammar.
 
 ## State
 

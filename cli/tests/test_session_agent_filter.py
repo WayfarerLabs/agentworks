@@ -51,9 +51,9 @@ def test_session_stop_agent_filter_flows_to_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``session stop --all --agent a1`` must pass
-    ``agent_name='a1'`` through to ``stop_all_sessions``."""
+    ``agent_name='a1'`` through to ``stop_sessions``."""
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(session_manager, "stop_all_sessions", _capture_kwargs(captured))
+    monkeypatch.setattr(session_manager, "stop_sessions", _capture_kwargs(captured))
     monkeypatch.setattr("agentworks.cli._helpers.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
 
@@ -71,7 +71,7 @@ def test_session_stop_agent_filter_composes_with_other_filters(
 ) -> None:
     """``--agent`` AND-composes with ``--vm`` and ``--workspace``."""
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(session_manager, "stop_all_sessions", _capture_kwargs(captured))
+    monkeypatch.setattr(session_manager, "stop_sessions", _capture_kwargs(captured))
     monkeypatch.setattr("agentworks.cli._helpers.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
 
@@ -93,7 +93,7 @@ def test_session_stop_admin_filter_composes_with_name_filters(
     above). Catches any future refactor that drops ``admin_only=``
     from the kwarg-forwarding path."""
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(session_manager, "stop_all_sessions", _capture_kwargs(captured))
+    monkeypatch.setattr(session_manager, "stop_sessions", _capture_kwargs(captured))
     monkeypatch.setattr("agentworks.cli._helpers.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
 
@@ -115,7 +115,7 @@ def test_session_stop_filter_accepts_csv_list(
     within the filter. The same convention applies to ``--workspace``
     and ``--agent``; pins parity with ``session list``."""
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(session_manager, "stop_all_sessions", _capture_kwargs(captured))
+    monkeypatch.setattr(session_manager, "stop_sessions", _capture_kwargs(captured))
     monkeypatch.setattr("agentworks.cli._helpers.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
 
@@ -150,9 +150,9 @@ def test_session_start_agent_filter_flows_to_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``session start --all --agent a1`` must pass
-    ``agent_name='a1'`` through to ``start_all_sessions``."""
+    ``agent_name='a1'`` through to ``start_sessions``."""
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(session_manager, "start_all_sessions", _capture_kwargs(captured))
+    monkeypatch.setattr(session_manager, "start_sessions", _capture_kwargs(captured))
     monkeypatch.setattr("agentworks.cli._helpers.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
 
@@ -231,9 +231,9 @@ def test_session_stop_admin_filter_flows_to_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``session stop --all --admin`` must pass ``admin_only=True``
-    through to ``stop_all_sessions``."""
+    through to ``stop_sessions``."""
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(session_manager, "stop_all_sessions", _capture_kwargs(captured))
+    monkeypatch.setattr(session_manager, "stop_sessions", _capture_kwargs(captured))
     monkeypatch.setattr("agentworks.cli._helpers.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
 
@@ -282,9 +282,9 @@ def test_session_start_admin_filter_flows_to_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``session start --all --admin`` must pass
-    ``admin_only=True`` through to ``start_all_sessions``."""
+    ``admin_only=True`` through to ``start_sessions``."""
     captured: dict[str, Any] = {}
-    monkeypatch.setattr(session_manager, "start_all_sessions", _capture_kwargs(captured))
+    monkeypatch.setattr(session_manager, "start_sessions", _capture_kwargs(captured))
     monkeypatch.setattr("agentworks.cli._helpers.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
 

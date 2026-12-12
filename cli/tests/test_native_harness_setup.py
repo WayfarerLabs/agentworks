@@ -9,6 +9,7 @@ import shutil
 import stat
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -25,10 +26,12 @@ from agentworks.execution.errors import FileConflict, PathRefusal, PathRefused
 from agentworks.execution.files import Files
 from agentworks.harness_setup.model import NativeClaim
 from agentworks.plugins._harness_native.native import setup_workspace
-from agentworks.plugins._harness_native.native_cli import NativeCLI, NativeTool
+from agentworks.plugins._harness_native.native_cli import NativeCLI, NativePlugin, NativeTool
 from agentworks.plugins._harness_native.native_config import NativeUserConfig, NativeWorkspaceConfig
 from tests.native_setup_fixtures import (
     LocalFixtureAccount,
+    ambient_plugins,
+    assert_plugin_inventory,
     invocation,
     market_fixture,
     native_cli,
@@ -124,13 +127,28 @@ def test_actual_native_lifecycle_and_checkpointed_idempotency(
     account: LocalFixtureAccount, tool: NativeTool, monkeypatch, cleared
 ) -> None:
     market = market_fixture(account, tool)
+    baseline = ambient_plugins(account, tool)
+    root = account.home / (".codex" if tool == "codex" else ".claude")
+    assert not root.exists()
+
+    def inventory() -> Counter[NativePlugin]:
+        with native_cli(account, tool, root) as cli:
+            return Counter(cli.plugins(cli.markets()))
+
     reports: list[str] = []
     monkeypatch.setattr("agentworks.plugins._harness_native.native.output.info", reports.append)
     claims: list[tuple[NativeClaim, ...]] = []
     config = NativeUserConfig(marketplaces=[str(market)], plugins=["one@fixture-market"])
     setup_fixture_user(tool, config, invocation(account, claims))
-    assert [claim.role for claim in claims[-1]] == ["marketplace", "plugin"]
-    assert stat.S_IMODE((account.home / (".codex" if tool == "codex" else ".claude")).stat().st_mode) == 0o700
+    assert [(claim.role, claim.identifier) for claim in claims[-1]] == [
+        ("marketplace", "fixture-market"),
+        ("plugin", "one@fixture-market"),
+    ]
+    assert stat.S_IMODE(root.stat().st_mode) == 0o700
+    source = claims[-1][1].source
+    assert source is not None
+    installed = Counter((*baseline, NativePlugin("one@fixture-market", "user", True, source)))
+    assert inventory() == installed
     assert len(reports) == 2
     assert "fixture-market" in reports[0] and "one@fixture-market" in reports[1]
     assert all(tool in report and str(market) not in report for report in reports)
@@ -138,9 +156,15 @@ def test_actual_native_lifecycle_and_checkpointed_idempotency(
     checkpoint_count = len(claims)
     setup_fixture_user(tool, config, invocation(account, claims, prior=record(current, tool)))
     assert len(claims) == checkpoint_count
+    assert inventory() == installed
     assert len(reports) == 2
     setup_fixture_user(tool, cleared, invocation(account, claims, prior=record(current, tool)))
     assert claims[-1] == ()
+    assert inventory() == Counter(baseline)
+    assert {(claim.role, claim.identifier) for checkpoint in claims for claim in checkpoint} == {
+        ("marketplace", "fixture-market"),
+        ("plugin", "one@fixture-market"),
+    }
     assert len(reports) == 4
     assert "one@fixture-market" in reports[2] and "fixture-market" in reports[3]
     assert not list((account.root / "tmp").iterdir())
@@ -241,7 +265,10 @@ def test_replacement_keeps_explicit_plugins_and_captured_source(
     )
     with native_cli(account, tool, account.home / (".codex" if tool == "codex" else ".claude")) as cli:
         installed = cli.plugins(cli.markets())
-        assert len(installed) == 1 and installed[0].enabled
+        assert_plugin_inventory(installed, ambient_plugins(account, tool), ("one@fixture-market", "user"))
+        assert next(
+            item for item in installed if item.identifier == "one@fixture-market" and item.scope == "user"
+        ).enabled
     destination = account.home / (".codex/config.toml" if tool == "codex" else ".claude/settings.json")
     document = parse_settings(destination.read_bytes(), format="toml" if tool == "codex" else "json")
     assert document["model_reasoning_effort" if tool == "codex" else "alwaysThinkingEnabled"] == (
@@ -352,12 +379,13 @@ def test_checkpoint_failure_stops_before_next_native_mutation(account: LocalFixt
         setup_fixture_user(tool, NativeUserConfig(marketplaces=[str(market)], plugins=["one@fixture-market"]), ctx)
     with native_cli(account, tool, account.home / (".codex" if tool == "codex" else ".claude")) as cli:
         assert len(cli.markets()) == 1
-        assert cli.plugins(cli.markets()) == ()
+        assert_plugin_inventory(cli.plugins(cli.markets()), ambient_plugins(account, tool))
 
 
 @pytest.mark.parametrize("strategy", [None, "replace", "merge-overwrite", "merge-preserve", "skip-existing"])
 def test_claude_project_dependency_retains_only_its_marketplace(account: LocalFixtureAccount, strategy) -> None:
     market = market_fixture(account, "claude")
+    baseline = ambient_plugins(account, "claude")
     claims: list[tuple[NativeClaim, ...]] = []
     setup_fixture_user(
         "claude",
@@ -400,10 +428,9 @@ def test_claude_project_dependency_retains_only_its_marketplace(account: LocalFi
         if strategy not in (None, "skip-existing"):
             assert document["mapped"] is True
         with native_cli(account, "claude", user_settings.parent) as cli:
-            assert {item.name for item in cli.markets()} == {"fixture-market"}
-            assert {(item.identifier, item.scope) for item in cli.plugins(cli.markets())} == {
-                ("two@fixture-market", "project")
-            }
+            markets = cli.markets()
+            assert {item.name for item in markets} == {"fixture-market"}
+            assert_plugin_inventory(cli.plugins(markets), baseline, ("two@fixture-market", "project"))
         current_user_bytes = user_settings.read_bytes()
         current_user_inode = user_settings.stat().st_ino
         if previous_user_bytes is not None:
@@ -429,7 +456,7 @@ def test_user_setup_binding_uses_native_model_and_config_home(account: LocalFixt
         config={"settings": {"source": str(source), "strategy": "replace"}},
     )
     claims: list[tuple[NativeClaim, ...]] = []
-    root = account.root / "overridden-config"
+    root = account.home / "overridden-config"
     key = "CODEX_HOME" if tool == "codex" else "CLAUDE_CONFIG_DIR"
     bound.user_init(invocation(account, claims, env={key: str(root)}))
     settings = root / ("config.toml" if tool == "codex" else "settings.json")
@@ -504,7 +531,7 @@ def test_mapping_merge_does_not_reintroduce_removed_owned_plugin(
     )
     assert {claim.role for claim in claims[-1]} == {"marketplace"}
     with native_cli(account, tool, account.home / (".codex" if tool == "codex" else ".claude")) as cli:
-        assert cli.plugins(cli.markets()) == ()
+        assert_plugin_inventory(cli.plugins(cli.markets()), ambient_plugins(account, tool))
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
@@ -572,7 +599,12 @@ def test_requested_owned_disabled_plugin_is_enabled(account: LocalFixtureAccount
     setup_fixture_user(tool, config, invocation(account, claims, prior=prior))
     assert len(claims) == count + 1
     with native_cli(account, tool, destination.parent) as cli:
-        assert cli.plugins(cli.markets())[0].enabled is True
+        (installed,) = (
+            item
+            for item in cli.plugins(cli.markets())
+            if item.identifier == "one@fixture-market" and item.scope == "user"
+        )
+        assert installed.enabled is True
 
 
 def test_codex_missing_marketplace_keeps_unobservable_plugin_cleanup_pending(account: LocalFixtureAccount) -> None:

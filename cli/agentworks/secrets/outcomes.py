@@ -133,7 +133,7 @@ _FAILURE_HINTS: dict[FailureReason, str] = {
     FailureReason.CONNECTIVITY: "check connectivity to the configured secret provider",
     FailureReason.DEADLINE_EXCEEDED: "retry the provider request",
     FailureReason.EXTERNAL: "retry after checking the configured secret provider",
-    FailureReason.MALFORMED_VALUE: "remove NUL characters from the provider value",
+    FailureReason.MALFORMED_VALUE: "check the provider value for NUL characters or unsupported encoding",
     FailureReason.BACKEND_PROTOCOL: "report the secret backend protocol violation",
     FailureReason.UNEXPECTED: "report the unexpected secret backend failure",
 }

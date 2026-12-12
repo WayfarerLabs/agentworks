@@ -123,15 +123,16 @@ def test_codex_unrelated_raw_config_does_not_block_mcp():
     assert result.argv and not result.application.deferred
 
 
-@pytest.mark.parametrize("payload", ["x" * 40000])
-def test_codex_large_optional_mcp_does_not_gate_legacy_artifacts(payload):
-    server = mcp(metadata={"type": "stdio", "command": "server", "args": [payload], "env": {}})
+def test_codex_large_optional_mcp_does_not_gate_legacy_artifacts():
+    server = mcp(metadata={"type": "stdio", "command": "server", "args": ["x" * 40000], "env": {}})
     skill = artifact(ArtifactType.SKILL)
+    current = context(server, skill)
     result = codex.session_artifacts(
-        context(server, skill),
+        current,
         extra_args=[],
         enabled_workarounds=["session-mcp-overrides", "session-home-skills"],
     )
+    result = codex.limit_session_argv(result, current.inputs)
     assert result.application.files and not result.argv
     assert {entry.input_id for entry in result.application.deferred} == {server.identity}
 
@@ -244,6 +245,8 @@ def test_start_rebinds_mcp_to_current_inputs_and_run_without_accumulating_argv(
 ):
     from agentworks.capabilities.base import RunContext
     from agentworks.capabilities.harness_integration import HarnessLaunchIntent
+    from agentworks.execution.results import Completed, Result
+    from agentworks.plugins.claude.conversation_probe import conversation_request
     from tests.artifacts.test_rendered_launch_args import integration
     from tests.vm_access_support import Admin, RecordingVMAccess
 
@@ -269,6 +272,11 @@ def test_start_rebinds_mcp_to_current_inputs_and_run_without_accumulating_argv(
     )
     second = replace(first, inputs=received(second_server), directory=first.directory + "-next", run_id="next")
     selected.prepare_artifacts(second)
+    if module_name == "claude":
+        access.respond(
+            conversation_request(selected._state["session_id"], environment=second.environment),
+            Result(Completed(0), b"AGW_CLAUDE_TRANSCRIPT=1\n"),
+        )
     b = selected.start(RunContext(admin_access=access), intent=HarnessLaunchIntent.RESUME_OR_NEW)
     assert not b.artifacts.deferred
     if module_name == "claude":

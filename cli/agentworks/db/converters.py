@@ -19,6 +19,7 @@ from agentworks.db.models import (
     VMEventRow,
     VMRow,
     WorkspaceRow,
+    _canonical_agent_identity,
     _canonical_session_identity,
     _canonical_vm_identity,
     _runtime_state,
@@ -149,8 +150,18 @@ def _to_workspace(row: sqlite3.Row) -> WorkspaceRow:
 
 
 def _to_agent(row: sqlite3.Row) -> AgentRow:
+    try:
+        agent_uuid = _canonical_agent_identity(row["agent_uuid"])
+    except ValueError:
+        raise StateError(
+            "stored agent identity is malformed",
+            entity_kind="agent",
+            entity_name=row["name"],
+            hint="Restore a valid Agentworks database backup.",
+        ) from None
     return AgentRow(
         name=row["name"],
+        agent_uuid=agent_uuid,
         vm_name=row["vm_name"],
         linux_user=row["linux_user"],
         template=row["template"],

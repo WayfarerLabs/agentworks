@@ -336,7 +336,7 @@ def test_power_operations_propagate_every_wait_failure(
     def fail_wait(*_args: object, **_kwargs: object) -> None:
         raise wait_failure
 
-    monkeypatch.setattr("agentworks.plugins.gcp.errors.wait_for_extended_operation", fail_wait)
+    monkeypatch.setattr("agentworks.plugins.gcp.errors.wait_for_power_operation", fail_wait)
 
     with pytest.raises(type(wait_failure)) as caught:
         platform.stop(vm, gce_ctx())

@@ -735,6 +735,7 @@ def test_secret_describe_json_preserves_nulls_and_source_order(monkeypatch) -> N
         origin=None,
         description="test token",
         hint=None,
+        encoding=None,
         references=(),
         used_by=(),
         source_mappings=(

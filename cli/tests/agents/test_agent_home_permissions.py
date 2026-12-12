@@ -67,6 +67,9 @@ def _run_create_on_vm(
     mise_packages: list[str] | None = None,
     mise_lockfile: str | None = None,
     user_install_commands: list[str] | None = None,
+    mise_enabled: bool = True,
+    npm_enabled: bool = True,
+    npm_packages: list[str] | None = None,
 ) -> AccessRecorder:
     """Drive ``create_agent_on_vm`` over a recording access and return it.
 
@@ -97,10 +100,13 @@ def _run_create_on_vm(
         template = dataclasses.replace(template, mise_lockfile=mise_lockfile)
     if user_install_commands is not None:
         template = dataclasses.replace(template, user_install_commands=user_install_commands)
+    template = dataclasses.replace(template, npm_enabled=npm_enabled, npm_packages=npm_packages or [])
     recorder = install_access_recorder(monkeypatch)
 
     def answer(call: Call) -> Result | None:
         request = call.request
+        if isinstance(request, Script) and request.source == f"test -e {HOME} || test -L {HOME}":
+            return Result(Completed(1))
         if isinstance(request, Command) and request.argv == ("getent", "passwd", LINUX_USER):
             if not user_exists:
                 return Result(Completed(2))
@@ -123,6 +129,7 @@ def _run_create_on_vm(
         credential_requests=(),
         logger=OperationLogFile("box", "test-home-perms"),
         admin_git_force_safe_directory=True,
+        mise_enabled=mise_enabled,
     )
     return recorder
 
@@ -546,6 +553,11 @@ def test_the_agent_follows_the_admin_s_fragment_mise_dotfiles_and_install_comman
     """The documented order (docs/guides/mise.md), as the admin's: the profile and rc fragments, the
     mise config, dotfiles, the mise lockfile and install, the source lines again, the user install
     commands, which may depend on mise's tools, and a final pass over the source lines."""
+
+    def npm(access, packages, shell, home, age, log):  # noqa: ANN001, ANN202
+        access.run(Command(("npm-probe",)))
+
+    monkeypatch.setattr(agent_initializer, "run_npm_install", npm)
     (tmp_path / "dots").mkdir()
     (tmp_path / "mise.lock").write_text("[tools]\n")
     recorder = _run_create_on_vm(
@@ -557,6 +569,7 @@ def test_the_agent_follows_the_admin_s_fragment_mise_dotfiles_and_install_comman
         mise_packages=["jq@1"],
         mise_lockfile=str(tmp_path / "mise.lock"),
         user_install_commands=["tool"],
+        npm_packages=["probe@1.0.0"],
     )
     requests = recorder.requests("run")
 
@@ -569,10 +582,11 @@ def test_the_agent_follows_the_admin_s_fragment_mise_dotfiles_and_install_comman
     tree_upload = first(lambda r: isinstance(r, Script) and "AGW_TREE_DEST" in r.env)
     lockfile = first(lambda r: _file_op(r, "write", f"{HOME}/.config/mise/mise.lock"))
     install = first(lambda r: isinstance(r, Command) and r.argv[-1].startswith("mise install"))
+    npm_install = first(lambda r: r == Command(("npm-probe",)))
     tool = first(_runs_the_tool)
     profile_line_reads = [index for index, r in enumerate(requests) if _file_op(r, "read", f"{HOME}/.profile")]
-    assert profile < rc < config_write < tree_upload < lockfile < install < tool
-    assert any(install < index < tool for index in profile_line_reads)
+    assert profile < rc < config_write < tree_upload < lockfile < install < npm_install < tool
+    assert any(install < index < npm_install for index in profile_line_reads)
     assert max(profile_line_reads) > tool
 
 

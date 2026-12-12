@@ -1,0 +1,390 @@
+"""Agent-owned declaration preparation and cached-value setup execution."""
+
+from __future__ import annotations
+
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, cast
+
+from agentworks import output
+from agentworks.agents.locks import agent_reinit_request
+from agentworks.errors import AgentworksError, ExternalError, NotFoundError
+from agentworks.instance_specs import decode_stored_overlay, parse_instance_spec, replace_agent_overlay
+from agentworks.native_locks import LockRequest, native_locks
+from agentworks.native_locks.rows import agent_account_entity
+from agentworks.orchestration.secrets import ScopedSecrets, secret_union
+from agentworks.recheck import (
+    agent_fields,
+    layer_inputs,
+    require_layers_unchanged,
+    require_request_unchanged,
+    require_unchanged,
+    require_vm_unchanged,
+)
+
+from ._common import _require_vm, agent_scope
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from pydantic import BaseModel
+
+    from agentworks.agents.nodes import AgentTemplateNode
+    from agentworks.agents.template import AgentTemplate
+    from agentworks.agents.templates import ResolvedAgentTemplate
+    from agentworks.capabilities.base import OperationScope
+    from agentworks.config import Config
+    from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VMRow
+    from agentworks.execution.access import VMAccess
+    from agentworks.execution.oplog import OperationLogFile
+    from agentworks.harness_setup.inputs import SetupInputs
+    from agentworks.harness_setup.model import NativeSetupState
+    from agentworks.harness_setup.outcomes import SetupFailure
+    from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
+    from agentworks.manifests import ManifestSet
+    from agentworks.native_locks import NativeLockSet
+    from agentworks.orchestration.node import Node
+    from agentworks.resources.declaration_inputs import DeclarationInputs
+    from agentworks.resources.registry import Registry
+    from agentworks.vms.nodes import LiveVMNode
+
+
+@dataclass(frozen=True)
+class ReinitCandidate:
+    """Read-only candidate belonging to its preparing flow, not a worker input."""
+
+    agent: AgentRow
+    vm: VMRow
+    registry: Registry
+    template: ResolvedAgentTemplate
+    request: LockRequest
+    declaration: tuple[object, ...]
+    original_overlay: DesiredOverlayRecord | None
+    candidate_overlay: InstanceOverlay[BaseModel] | None
+    parsed_overlay: InstanceOverlay[BaseModel] | None
+    supplied_overlay: bool
+    update_template: str | None
+    declaration_inputs: DeclarationInputs = field(repr=False)
+
+
+@dataclass(frozen=True)
+class ReinitSetup:
+    """One flow's local mutable graph and prepared setup, never shared with workers."""
+
+    candidate: ReinitCandidate
+    vm_node: LiveVMNode
+    template_node: AgentTemplateNode
+    nodes: tuple[Node, ...]
+    scope: OperationScope
+    layers: tuple[object, ...] | None
+    inputs: SetupInputs | None
+    secret_names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ReinitExecution:
+    failures: tuple[SetupFailure, ...]
+    native_setup: NativeSetupState | None
+    converted_overlay: DesiredOverlayRecord | None = None
+
+
+def declaration(db: Database, name: str) -> tuple[object, ...]:
+    """Capture the selected binding and stored overlay, without accepting either."""
+    agent = db.get_agent(name)
+    return (None if agent is None else agent.template, db.instance_state.get_desired_overlay("agent", name))
+
+
+def prepare_candidate(
+    db: Database,
+    config: Config,
+    *,
+    name: str,
+    update_template: str | None = None,
+    spec: str | None = None,
+    manifests: ManifestSet | None = None,
+) -> ReinitCandidate:
+    """Validate the complete prospective declaration without writes or source access."""
+    from agentworks.agents.templates import resolve_template_with_provenance
+    from agentworks.bootstrap import load_request_registry
+    from agentworks.instance_specs import ensure_effective_references_enabled
+    from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
+    from agentworks.resources.access import ensure_recipe_enabled
+    from agentworks.resources.declaration_inputs import declaration_inputs
+    from agentworks.resources.live_publish import project_agent_live_resource
+
+    manifests = manifests if manifests is not None else load_manifests(config.source_path.parent / RESOURCES_DIRNAME)
+    registry = load_request_registry(config, manifests, include_live_resources=False)
+    agent = db.get_agent(name)
+    if agent is None:
+        raise NotFoundError(f"agent '{name}' not found", entity_kind="agent", entity_name=name)
+    vm = _require_vm(db, agent.vm_name)
+    # Bind acceptance to the exact row and overlay used below. Re-reading
+    # the row here could authorize a newer binding while preparing the old
+    # row's template. A concurrent change instead fails the held comparison.
+    stored = db.instance_state.get_desired_overlay("agent", name)
+    saved = (agent.template, stored)
+    parsed = None if spec is None else parse_instance_spec("agent", "{}" if spec == "" else spec)
+    binding = agent.template if update_template is None else update_template
+    base = resolve_template_with_provenance(registry, binding).value.harness_integrations
+    original = stored if parsed is None else None
+    candidate = parsed
+    if original is not None:
+        candidate = cast("InstanceOverlay[BaseModel]", decode_stored_overlay(original, legacy_user_base=base))
+    if parsed is not None and not parsed.payload.value:
+        candidate = None
+    if update_template is not None:
+        ensure_recipe_enabled(registry, "agent-template", update_template)
+    layered = resolve_template_with_provenance(
+        registry,
+        binding,
+        overlay=None if candidate is None else cast("AgentTemplate", candidate.declaration),
+        instance_name=name,
+    )
+    pending = project_agent_live_resource(
+        name=name,
+        vm_name=agent.vm_name,
+        template_name="default" if binding is None else binding,
+        layered=layered,
+    )
+    registry = load_request_registry(
+        config, manifests, live_database=db, pending_publishers=(lambda target: target.add_live(pending),)
+    )
+    ensure_effective_references_enabled(registry, pending.outbound)
+    ensure_recipe_enabled(registry, "agent-template", layered.value.name)
+    structural = load_request_registry(
+        config,
+        manifests,
+        warn=False,
+        probe_host_readiness=False,
+        live_database=db,
+        pending_publishers=(lambda target: target.add_live(pending),),
+    )
+    return ReinitCandidate(
+        agent,
+        vm,
+        registry,
+        layered.value,
+        agent_reinit_request(db, agent),
+        saved,
+        original,
+        candidate,
+        parsed,
+        spec is not None,
+        update_template,
+        declaration_inputs(structural, (("agent", name),)),
+    )
+
+
+def accept_candidate(db: Database, candidate: ReinitCandidate) -> tuple[ReinitCandidate, OverlayOutcome | None]:
+    """Accept a previously validated declaration under brief account authority."""
+    agent = candidate.agent
+    with native_locks(db.path, LockRequest(exclusive=(agent_account_entity(agent),))):
+        require_unchanged("agent", agent.name, agent_fields(agent), agent_fields(db.get_agent(agent.name)))
+        require_vm_unchanged(db, candidate.vm)
+        require_unchanged("agent", agent.name, candidate.declaration, declaration(db, agent.name))
+        with db.transaction():
+            if candidate.update_template is not None:
+                db.update_agent_template(agent.name, candidate.update_template)
+            outcome = replace_agent_overlay(
+                db, agent.name, candidate.parsed_overlay, supplied=candidate.supplied_overlay
+            )
+        current = db.get_agent(agent.name)
+        assert current is not None
+        previous = agent.template or "default"
+        selected = current.template or "default"
+        if selected != previous:
+            output.info(
+                f"Agent '{agent.name}' template binding saved as {selected!r} (previously {previous!r}). "
+                "The binding remains if setup fails; use --update-template to choose a different template."
+            )
+        return replace(candidate, agent=current, declaration=declaration(db, agent.name)), outcome
+
+
+def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> ReinitSetup:
+    """Build this flow's local graph and source-free required-name footprint."""
+    from agentworks.agents.nodes import agent_template_node, live_agent_node
+    from agentworks.harness_setup.lifecycle import prepare_agent_setup
+    from agentworks.orchestration.walk import walk
+    from agentworks.vms.nodes import live_vm_node
+
+    with db.snapshot():
+        agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
+        node = live_vm_node(db, config, registry, vm)
+        template = agent_template_node(registry, candidate.template)
+        nodes = walk(live_agent_node(agent, node), template)
+        inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
+        names = tuple(dict.fromkeys((*secret_union(nodes), *(() if inputs is None else inputs.secret_names(registry)))))
+        return ReinitSetup(
+            candidate,
+            node,
+            template,
+            nodes,
+            agent_scope(db, agent.vm_name, agent.name),
+            layer_inputs(db, vm, agent=agent),
+            inputs,
+            names,
+        )
+
+
+def validate_setup(db: Database, config: Config, setup: ReinitSetup) -> None:
+    """Compare prepared authority under its acquired set, without accepting drift."""
+    candidate = setup.candidate
+    agent = candidate.agent
+    require_vm_unchanged(db, candidate.vm)
+    require_unchanged("agent", agent.name, agent_fields(agent), agent_fields(db.get_agent(agent.name)))
+    require_unchanged("agent", agent.name, candidate.declaration, declaration(db, agent.name))
+    require_layers_unchanged(db, "agent", agent.name, setup.layers, vm_name=candidate.vm.name, agent_name=agent.name)
+    require_request_unchanged("agent", agent.name, candidate.request, agent_reinit_request(db, agent))
+    require_declaration_inputs_unchanged(db, config, candidate)
+
+
+def validate_completion(db: Database, config: Config, setup: ReinitSetup, execution: ReinitExecution) -> None:
+    """Retain incarnation/layer fences without rejecting legitimate late join-only grants."""
+    candidate = setup.candidate
+    agent = candidate.agent
+    require_vm_unchanged(db, candidate.vm)
+    require_unchanged("agent", agent.name, agent_fields(agent), agent_fields(db.get_agent(agent.name)))
+    expected = candidate.declaration
+    layers = setup.layers
+    if execution.converted_overlay is not None:
+        expected = (agent.template, execution.converted_overlay)
+        if layers is not None:
+            layers = (*layers[:2], (agent.template, execution.converted_overlay))
+    require_unchanged("agent", agent.name, expected, declaration(db, agent.name))
+    require_layers_unchanged(db, "agent", agent.name, layers, vm_name=candidate.vm.name, agent_name=agent.name)
+    require_declaration_inputs_unchanged(db, config, candidate)
+
+
+def require_declaration_inputs_unchanged(db: Database, config: Config, candidate: ReinitCandidate) -> None:
+    """Compare fresh structural authored inputs without adopting their behavior."""
+    from agentworks.bootstrap import load_request_registry
+    from agentworks.resources.declaration_inputs import declaration_inputs
+
+    with db.snapshot():
+        registry = load_request_registry(config, warn=False, probe_host_readiness=False, live_database=db)
+        current = declaration_inputs(registry, (("agent", candidate.agent.name),))
+    require_unchanged("agent", candidate.agent.name, candidate.declaration_inputs, current)
+
+
+def execute_setup(
+    db: Database,
+    config: Config,
+    setup: ReinitSetup,
+    *,
+    values: Mapping[str, str],
+    held: NativeLockSet,
+    log: OperationLogFile,
+) -> ReinitExecution:
+    """Apply one prepared setup using supplied values and existing target authority."""
+    from agentworks.agents.initializer import create_agent_on_vm
+    from agentworks.capabilities.base import RunContext
+    from agentworks.git_credentials import credential_requests
+    from agentworks.harness_setup.lifecycle import apply_agent_setup, require_prepared_setup
+    from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
+    from agentworks.vms.templates import resolve_live_template as resolve_vm_template
+
+    candidate = setup.candidate
+    agent, vm, registry = candidate.agent, setup.vm_node.row, candidate.registry
+    name = agent.name
+
+    def scoped_ctx(
+        secret_names: tuple[str, ...], *, admin_access: VMAccess | None = None, agent_access: VMAccess | None = None
+    ) -> RunContext:
+        return RunContext(
+            config=config,
+            operation_scope=setup.scope,
+            admin_access=admin_access,
+            agent_access=agent_access,
+            secrets=ScopedSecrets(values, secret_names),
+        )
+
+    credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
+    require_prepared_setup(db, "agent", name, ("agent",), () if setup.inputs is None else (setup.inputs,))
+    failures: list[SetupFailure] = []
+    native = None
+    converted = None
+    try:
+        create_agent_on_vm(
+            vm,
+            config,
+            registry,
+            candidate.template,
+            agent.linux_user,
+            agent_name=name,
+            credential_requests=credentials,
+            logger=log,
+            admin_git_force_safe_directory=resolve_admin_template(
+                db, registry, vm.name, vm.admin_template
+            ).git_force_safe_directory,
+            mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
+        )
+        if setup.inputs is not None:
+            native = apply_agent_setup(
+                db,
+                config,
+                registry,
+                inputs=setup.inputs,
+                failures=failures,
+                vm=vm,
+                username=agent.linux_user,
+                values=values,
+                logger=log,
+                held=held,
+                operation="agent-reinit",
+            )
+        _replay_grants(db, config, setup, held=held, log=log)
+        from agentworks.legacy_claude import checkpoint_conversion, legacy_component
+
+        if (
+            candidate.candidate_overlay is not None
+            and not failures
+            and candidate.original_overlay is not None
+            and legacy_component(candidate.original_overlay) is not None
+        ):
+            with db.transaction():
+                checkpoint_conversion(db, candidate.original_overlay, candidate.candidate_overlay.payload)
+                converted = db.instance_state.get_desired_overlay("agent", name)
+    except KeyboardInterrupt:
+        with suppress(BaseException):
+            output.warn(
+                f"Cancelling agent reinit '{name}'. The agent may be in a partial state. "
+                f"Re-run 'agent reinit {name}' to retry. Operation log: {log.display_path}"
+            )
+        raise
+    except AgentworksError as error:
+        if error.entity_kind is None and error.entity_name is None:
+            error.entity_kind, error.entity_name = "agent", name
+        raise
+    except Exception as error:
+        raise ExternalError(
+            f"reinitializing agent: {error}",
+            entity_kind="agent",
+            entity_name=name,
+            hint=f"Operation log: {log.display_path}",
+        ) from error
+    return ReinitExecution(tuple(failures), native, converted)
+
+
+def _replay_grants(
+    db: Database, config: Config, setup: ReinitSetup, *, held: NativeLockSet, log: OperationLogFile
+) -> None:
+    """Reconcile the recorded ledger; a newly observed uncovered group is joined only."""
+    from agentworks.agents.grants import join_workspace_group
+    from agentworks.workspaces.backends.vm import admin_access
+
+    agent, vm = setup.candidate.agent, setup.vm_node.row
+    reconciled = 0
+    for name in db.list_granted_workspaces(agent.name):
+        workspace = db.get_workspace(name)
+        if workspace is None:
+            output.warn(
+                f"agent '{agent.name}': skipping stale grant for workspace '{name}' (workspace no longer exists)"
+            )
+        elif join_workspace_group(admin_access(vm, config, log), held, workspace, agent.name, agent.linux_user):
+            reconciled += 1
+        else:
+            output.detail(
+                f"agent '{agent.name}': skipped workspace '{name}': its group is gone, so it is being deleted"
+            )
+    if reconciled:
+        output.info(f"Reconciled {output.count(reconciled, 'workspace grant')}")

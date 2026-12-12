@@ -10,6 +10,7 @@ mutation (the workspace VM backend) are the fakes.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +18,7 @@ import pytest
 
 from agentworks.artifacts.application import ArtifactApplication
 from agentworks.capabilities.base import RunContext
+from agentworks.db import InitStatus
 from agentworks.errors import ExternalError, StateError
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
@@ -64,8 +66,6 @@ def mutation(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def _seed_vm(db: Database) -> None:
-    from agentworks.db import InitStatus
-
     db.insert_vm("box", site="proxmox", hostname="box")
     db.update_vm_tailscale("box", "100.64.0.9")
     seed_vm_trust("box")
@@ -472,3 +472,83 @@ def test_native_failure_preserves_workspace_and_continues_sibling_and_grants(
     assert not records["shell"].complete
     assert records["codex"].complete
     assert db.instance_state.get_desired_overlay("workspace", "project") is not None
+
+
+def test_create_refuses_a_vm_layer_replaced_while_its_secrets_resolved(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentworks.errors import StateConflictError
+    from agentworks.instance_specs import parse_instance_spec
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def resolve_then_the_vm_layer_is_replaced(self: Resolver) -> None:
+        resolve(self)
+        db.instance_state.put_desired_overlay("vm", "box", parse_instance_spec("vm", '{"env":{"LATER":"y"}}').payload)
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_the_vm_layer_is_replaced)
+
+    with pytest.raises(StateConflictError):
+        workspace_manager.create_workspace(
+            db, config, name="ws1", vm_name="box", interaction=TtyInteractionPolicy.REFUSE
+        )
+
+    assert db.get_workspace("ws1") is None
+    assert "ws_name" not in mutation
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "usable"),
+    [
+        (InitStatus.COMPLETE, InitStatus.IN_PROGRESS, False),
+        (InitStatus.COMPLETE, InitStatus.FAILED, False),
+        (InitStatus.COMPLETE, InitStatus.PARTIAL, True),
+        (InitStatus.PARTIAL, InitStatus.COMPLETE, True),
+    ],
+)
+def test_create_checks_vm_usability_after_resolving_secrets(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    before: InitStatus,
+    after: InitStatus,
+    usable: bool,
+) -> None:
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    _seed_vm(db)
+    db.update_vm_init_status("box", before)
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def resolve_then_change_status(self: Resolver) -> None:
+        resolve(self)
+        with native_locks(db.path, vm_exclusive("box")):
+            db.update_vm_init_status("box", after)
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_change_status)
+
+    outcome = nullcontext() if usable else pytest.raises(StateError)
+    with outcome as refusal:
+        workspace_manager.create_workspace(
+            db, config, name="ws1", vm_name="box", interaction=TtyInteractionPolicy.REFUSE
+        )
+
+    if refusal is not None:
+        assert refusal.type is StateError
+        assert (refusal.value.entity_kind, refusal.value.entity_name) == ("vm", "box")
+    assert (db.get_workspace("ws1") is not None) is usable
+    assert ("ws_name" in mutation) is usable
+    current_vm = db.get_vm("box")
+    assert current_vm is not None and current_vm.init_status == after.value

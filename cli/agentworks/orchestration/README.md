@@ -127,11 +127,16 @@ reverse order, best-effort.
 
 ## Prepared runtime operations
 
-Desired runtime reconciliation and session lifecycle batches compose infrastructure preparation with
-one shared workload boundary. The VM, session, and console managers retain their concrete domain
-operations; `runtime_state` coordinates them without a runnable base class or lifecycle registry.
-The operator-facing contract is in the
+Desired runtime reconciliation and ordinary single-name session lifecycle compose infrastructure
+preparation with one shared workload boundary. The VM, session, and console managers retain their
+concrete domain operations; `runtime_state` coordinates them without a runnable base class or
+lifecycle registry. The operator-facing contract is in the
 [desired runtime guide](../../../docs/guides/desired-runtime-state.md).
+
+Explicit SESSION batches have independent target ownership and one common interaction/secret
+boundary. Their concrete preparation, launch/restart and caller-reconciled stop contracts live in
+the [runtime-state module guide](../runtime_state/README.md). Family reconciliation below retains
+its own lock-union and failure scope; it is not the explicit batch scheduler.
 
 Infrastructure preparation first checks local definitions and source-free node readiness, resolves
 declared provider credentials, and observes each affected VM. Required activation and conditional
@@ -164,13 +169,25 @@ provider stops. PID repair, artifact staging, teardown, and staging cleanup also
 boundary. Executors and final observers receive supplied values, never a resolution callback.
 
 Public lifecycle acceptance records intent separately from these runtime helpers; reconciliation
-does not rewrite it. VM-family guards serialize mutations and hold definition snapshots stable.
-Nested compositions pass the actual held token rather than acquiring another handle. VM node
-auto-start and hold admission use that same guard; a potentially booting hold is skipped under
-stopped intent. Hold admission releases an admission-only guard before interactive access.
+does not rewrite it. Each VM family holds a lock set (`native_locks`) naming its targets: the
+selected sessions and consoles exclusive and the VM shared, or the VM exclusive when the family
+stops the VM. A family reads its selection, probes its set, records any intent under a brief hold of
+that set, then prepares infrastructure with nothing locked: gate secrets, provider observation, and
+a boot under a brief VM exclusive. Only once every family has finished that does each take its final
+set, held to the end and re-checked against what was read, including each target's recorded intent
+and accepted desired overlay. A refusal at an entity below the VM drops the targets that need it in
+the refused mode and the family retries with the rest; a refused VM blocks the family. A target
+refused after its intent was recorded reports the command that restores the previous intent. The
+final sets are the ones sanctioned to prompt, for the workload and pane secrets resolved under them.
+
+Nested compositions receive the held set and `require` what they change of it rather than acquiring
+another handle. VM node auto-start reuses the held set's VM exclusive, or takes a brief one of its
+own, and refuses under a set that holds the VM only shared; a potentially booting hold is skipped
+under stopped intent. Hold admission takes a brief VM shared and releases it before interactive
+access.
 
 Cancellation propagates after reporting completed infrastructure effects. Every exit disposes
-provider and workload value copies, closes the Resolver, and releases holds and guards. `close()`
+provider and workload value copies, closes the Resolver, and releases holds and lock sets. `close()`
 clears owned values and refuses later reads or source calls, including when preparation never
 reached the workload boundary. Final observations are bounded checks of the current domain states,
 not an automatic retry loop or an uptime guarantee. A result whose observation comes from parent
@@ -178,23 +195,45 @@ inactivity discloses that the guest was not inspected for that observation. Resu
 retain this provenance; each fresh observation replaces it, even when the domain status is
 unchanged.
 
-Explicit named and bulk stops retain their selected rows through the shared boundary. Safe
-caller-thread PID repair then precedes status and teardown. Named stop retains its owning-user
-transport; bulk stop uses admin access with the existing sudo policy and does not require unused
-direct-agent SSH readiness. Only public bulk stop selects the dedicated teardown coordinator, with
-strict actionable-unknown refusal and serial compatibility work afterward. Reconciliation retains
-its independent-family behavior and read-only preparation.
+Explicit session stop batches, whether named or bulk, use the target-owned path described in the
+[runtime-state module guide](../runtime_state/README.md#stop). After complete common secret success,
+caller-thread PID repair and identity checks use brief per-target sets. Named targets retain
+verified owning-user access; bulk targets use admin access with the existing sudo policy, without
+unused direct-agent SSH readiness. The complete prepared set is checked for duplicate dedicated
+socket/process authority before dispatch. Dedicated teardown overlaps under the one job budget;
+exact legacy-session work follows serially without acquiring authority over a shared server.
 
-The native teardown coordinator owns its existing collision, submission, timeout and drain policy.
-It conditionally persists stopped evidence before notifying the invocation of a completed target,
-and also notifies each native, persistence or completion-recording failure. Established receipts
-stay pending until caller-thread notification finishes, so interrupted notification retries preserve
-both success and failure without repeating native work or a completed persistence attempt. Family
-guards and the writable database remain owned until all submitted work drains. Stop-only paths do
-not acquire a hold that could boot an off VM.
+The caller owns each admitted target's native set, database access, completion receipt and log
+through conditional persistence and acknowledgement, then releases that target independently.
+Interrupted acknowledgement retries the stored receipt rather than native work. Frozen outcomes
+survive later completion, reporting or cleanup failures; these failures add invocation diagnostics
+and a non-success exit, not peer cancellation or a rewritten target result. Only invocation
+cancellation stops new admission and requests active cancellation; every submitted operation drains
+before its resources are discarded. Stop-only paths never acquire a hold that could boot an off VM.
+VM/console family reconciliation retains its separate lock-union composition and failure scope.
 
-If a failure notification itself fails, the coordinator cancels queued work, drains submitted
-teardown work and propagates the reporting error, retaining any earlier primary exception.
+Explicit session lifecycle and agent reinit commands freeze display identities from the complete
+selection before preparation. Batch presentation starts earlier, from the parsed CLI request before
+configuration and database access, or at the service boundary before selection. The output layer
+owns the indexed prefixes and their styling. Dispatcher callbacks bind the target's identity,
+including in fresh worker contexts that carry presentation but not the caller's native locks or
+resolver. Deferred target reports bind the same identity; shared VM preparation, consent,
+request-wide manifest advisories, cancellation and aggregate errors are coordinator output. In the
+CLI, coordinator output stays plain through the error catch.
+
+Each joined preparation or execution reporter prints its phase once and appends a dot every five
+seconds while waiting. The next message on either stream closes any open run. Prompts pause dots
+until the read returns, without holding the emission lock through the read. A failed write or flush
+of a run terminator belongs to the reporter, even if an unrelated message closed the run. Disposal
+acknowledges and joins the reporter before reporting that failure, without discarding returned
+receipts. If Ctrl-C interrupts the terminator, the newline stays pending so the next emission or
+joined disposal can finish the line without suppressing the interrupt.
+
+If writing or flushing the terminating stdout newline fails, the partial run is retired so a healthy
+stderr diagnostic or prompt can still proceed. The transcript can be incomplete: if stdout later
+recovers, its next successful write may continue that partial line. The I/O failure stays attributed
+to the phase under the existing error precedence; recovery does not replace a target outcome or
+discard a receipt.
 
 The shared prepared-stop helper validates the original session/runtime snapshot, parent route and
 desired target before returning for an off parent. That path retains every runtime fingerprint field

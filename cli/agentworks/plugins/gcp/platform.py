@@ -753,9 +753,9 @@ class GCEPlatform(PublicAddressPlatform):
             instance_name=identity.instance_name,
             expected_resource_id=identity.instance_id,
         )
-        from agentworks.plugins.gcp.errors import wait_for_extended_operation
+        from agentworks.plugins.gcp.errors import wait_for_power_operation
 
-        wait_for_extended_operation(
+        wait_for_power_operation(
             operation,
             label=f"instance {identity.instance_name} {action}",
             zone=identity.zone,

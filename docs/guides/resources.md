@@ -373,9 +373,9 @@ spec:
   that integration's config model to merge with the parent: objects and mappings recursively merge
   by key, lists append unequal items and deduplicate equal items, and incoming scalars replace prior
   values. Individual model fields can declare replacement instead, such as the `extra_args` fields
-  on `claude-code`, `codex`, and `grok-build`; the field reference marks these exceptions. A child
-  naming a _different_ integration starts fresh. `env`, `inherits`, and the description merge as
-  usual.
+  on `claude-code`, `codex`, `grok-build`, and `antigravity`; the field reference marks these
+  exceptions. A child naming a _different_ integration starts fresh. `env`, `inherits`, and the
+  description merge as usual.
 - `agw graph show harness-integration/<name>` is the other half: the integration's declared and live
   relationships, rather than the fields it accepts.
 
@@ -484,27 +484,27 @@ The `codex` integration runs Codex the same way and ships as the opt-in `codex` 
 Codex mints its own session ids, so instead of assigning one the integration learns the id from
 Codex itself: every launch installs a small recorder script that Codex runs after each completed
 turn (via Codex's `notify` hook, so nothing is ever added to your conversation), which writes down
-which conversation the pane is in. Ordinary `session start` and `session restart` then resume
-exactly that conversation whenever its session file still exists. A session archived with
-`codex archive` is deliberately treated as not resumable, since un-archiving it behind your back
-would undo a decision you made: the binding is dropped, and the fallback below then decides, so the
-next start may adopt a different conversation in the workspace or open the picker rather than simply
-starting fresh (`codex unarchive` brings the archived one back). When nothing has been recorded yet,
-an ordinary start falls back to looking for a single interactive Codex conversation recorded in this
-workspace directory; if it finds several, it opens Codex's own session picker in the pane rather
-than guessing, so pick the conversation you want (the session binds to it from its next turn) or
-press esc to start a fresh one. `session create` does none of that: a new session always starts a
-brand-new conversation and adopts nothing, so reusing a deleted session's name can never silently
-pick that session's conversation back up. Note the limit of that, because the fallback is still a
-heuristic: if the deleted session's conversation is the only Codex conversation recorded in the
-workspace, the new session's first `session start` can still adopt it. Whichever way it went is
-announced in the command's output and as the pane's first line: `session create` always reports a
-brand-new conversation, while the adoption and picker outcomes belong to ordinary start or restart,
-and an adoption names the Codex conversation id it chose, so you can see it happen and fix it (pick
-the right conversation from the picker, or archive the stale one) rather than discovering it later.
-Overriding `notify` yourself through `extra_args` turns the recording off (yours wins, because
-`extra_args` follows generated options), which leaves later resume attempts relying on that
-fallback.
+which conversation the pane is in. Ordinary `session start` and `session restart` then resume that
+recorded conversation when its session file exists. If the recorded file is missing but the
+previously stored conversation is resumable, Agentworks keeps that stored binding. A resumable
+recorded conversation still takes precedence. A session archived with `codex archive` is
+deliberately treated as not resumable, since un-archiving it behind your back would undo a decision
+you made (`codex unarchive` brings the archived one back). When neither the recorded nor stored
+binding is resumable, the binding is dropped. An ordinary start then looks for a single interactive
+Codex conversation recorded in this workspace directory; if it finds several, it opens Codex's own
+session picker in the pane rather than guessing, so pick the conversation you want (the session
+binds to it from its next turn) or press esc to start a fresh one. `session create` does none of
+that: a new session always starts a brand-new conversation and adopts nothing, so reusing a deleted
+session's name can never silently pick that session's conversation back up. Note the limit of that,
+because the fallback is still a heuristic: if the deleted session's conversation is the only Codex
+conversation recorded in the workspace, the new session's first `session start` can still adopt it.
+Whichever way it went is announced in the command's output and as the pane's first line:
+`session create` always reports a brand-new conversation, while the adoption and picker outcomes
+belong to ordinary start or restart, and an adoption names the Codex conversation id it chose, so
+you can see it happen and fix it (pick the right conversation from the picker, or archive the stale
+one) rather than discovering it later. Overriding `notify` yourself through `extra_args` turns the
+recording off (yours wins, because `extra_args` follows generated options), which leaves later
+resume attempts relying on that fallback.
 
 Its config is all optional, and `agw resource explain harness-integration/codex` documents every
 field. The field reference omits these details because they describe Codex behavior rather than the
@@ -638,21 +638,29 @@ overriding a modeled field. It also fails startup for an unknown sandbox profile
 falling back. That release exposes no startup title flag, so Agentworks does not assign a title in
 Grok's own session picker.
 
-`shell` is the built-in default integration; `claude-code`, `codex`, and `grok-build` ship as the
-opt-in `claude`, `codex`, and `grok` system plugins. None of them is the whole set the platform is
-built around. The `harness-integration` kind is extensible: another harness or shell runtime,
-whatever the provider, is added as its own integration with its own config vocabulary. `claude-code`
-above (and its Claude-specific `model` / `permission_mode` fields) is one worked example; the core
-assumes no particular runtime, and a session runs whatever integration its template selects.
+The `antigravity` integration runs Google's standalone `agy` CLI. Its optional configuration keeps
+native model, effort and mode strings open, includes explicit sandbox and permission-bypass
+controls, and provides interpolated `extra_args`. It records the native conversation ID through an
+invocation-only callback and resumes only that conversation. See the
+[Antigravity CLI guide](antigravity-cli.md) for installation, per-user sign-in, configuration,
+recovery and native setup boundaries.
+
+`shell` is the built-in default integration; `claude-code`, `codex`, `grok-build`, and `antigravity`
+ship as the opt-in `claude`, `codex`, `grok`, and `antigravity` system plugins. None of them is the
+whole set the platform is built around. The `harness-integration` kind is extensible: another
+harness or shell runtime, whatever the provider, is added as its own integration with its own config
+vocabulary. `claude-code` above (and its Claude-specific `model` / `permission_mode` fields) is one
+worked example; the core assumes no particular runtime, and a session runs whatever integration its
+template selects.
 
 ## Install-command reruns and optional checks
 
 Prefer a VM template's `apt`, `apt_packages`, or `snap` fields for system software and
-`mise_packages` for user tools. Use an install-command only when those package paths do not fit. Its
-`command` must be one logical shell invocation written as a single-line YAML scalar, either plain or
-quoted. Prefer one maintained package-manager or vendor entry point. Embedded scripts, block
-scalars, here-documents, multi-step installers, state machines, signature pipelines, and cleanup
-routines do not belong in an install-command manifest.
+`mise_packages` or `npm_packages` for user tools. Use an install-command only when those package
+paths do not fit. Its `command` must be one logical shell invocation written as a single-line YAML
+scalar, either plain or quoted. Prefer one maintained package-manager or vendor entry point.
+Embedded scripts, block scalars, here-documents, multi-step installers, state machines, signature
+pipelines, and cleanup routines do not belong in an install-command manifest.
 
 Agentworks runs install commands during init and may run them again during every reinit. Each
 invocation must therefore be repeat-safe itself or declare `test_exec`, `test_file`, or `test_dir`
@@ -662,8 +670,8 @@ all must pass before Agentworks skips the command. With no checks, the command a
 A `system-install-command` is VM-wide in scope, but Agentworks executes it as the VM admin user, not
 root. The command must explicitly use `sudo` for each step that needs root privileges. A
 `user-install-command` runs as the admin or agent user whose template selects it and should not
-assume elevation. For either account it runs after that account's dotfiles sync and mise install,
-with mise's shims on its `PATH`.
+assume elevation. For either account it runs after that account's dotfiles sync and enabled mise and
+npm installations, with their managed executable paths on `PATH`.
 
 An install-command's `path` entries persist in the target user's managed `~/.agentworks-profile.sh`.
 User install commands contribute to the selected admin or agent user's profile; system install
@@ -680,6 +688,10 @@ precedence over them. A leading `~` resolves to the target user's home. A user i
 login shell therefore already has every declared directory on `PATH`, its own included. System
 install commands run earlier, before the admin's profile is written: on a first create they see none
 of it, and on reinit they see the previous one.
+
+Enabled npm declarations also add `~/.local/bin` before the user install commands run. Re-sourcing
+the managed profile restores declared PATH precedence without duplicating those directories. Start a
+new login shell after reinitialization to load the current managed environment.
 
 `test_exec` resolves a command on `PATH` in the target user's login shell. `test_file` and
 `test_dir` check for an existing path; a leading `~` resolves to the target user's home. Declare a
@@ -800,13 +812,13 @@ apt source and package rows; `install-command` for its shipped user install-comm
 `onepassword` if a declared secret source selects the `onepassword` backend; `proxmox` if a
 `vm-site` uses the `proxmox` platform; `gcp` if you use `gcp-gce` or a template installs the
 `gcloud-cli` apt package; `aws` if you use `aws-ec2`; `azure` if you use the `azure-vm` platform,
-the `azdo` (Azure DevOps) git-credential provider, or the `az-cli` install-command; and `claude` if
-a `session-template` uses the `claude-code` integration or a template installs the `claude` CLI.
-Until you do, a resource that references one is not-ready (or refused at use) with an "enable plugin
-`<name>`" hint, never a silent failure. The default local path (the `lima` / `wsl2` platforms, the
-`shell` harness integration, the `env-var` / `prompt` secret backends, and the `github`
-git-credential provider) needs no `[plugins]` entry at all. `agw doctor` lists every installed
-plugin and whether it is enabled.
+the `azdo` (Azure DevOps) git-credential provider, the `azure-keyvault` secret backend, or the
+`az-cli` install-command; and `claude` if a `session-template` uses the `claude-code` integration or
+a template installs the `claude` CLI. Until you do, a resource that references one is not-ready (or
+refused at use) with an "enable plugin `<name>`" hint, never a silent failure. The default local
+path (the `lima` / `wsl2` platforms, the `shell` harness integration, the `env-var` / `prompt`
+secret backends, and the `github` git-credential provider) needs no `[plugins]` entry at all.
+`agw doctor` lists every installed plugin and whether it is enabled.
 
 ## Secrets: configured sources and implementation backends
 

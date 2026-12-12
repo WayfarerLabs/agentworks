@@ -1,4 +1,22 @@
-# Instance State Store
+# Database identities and instance state
+
+## Agent identity
+
+Agents retain their name primary key and VM/account ownership route. Each row also has a required,
+unique `agent_uuid`, minted only by `insert_agent` when a new row is created. Updating or
+reinitializing an agent preserves that UUID; deleting and recreating the same name and account
+creates a different incarnation. Prepared operations compare it along with their existing
+declaration and route checks. The UUID does not change the native VM/account lock key. Only
+workspaces and consoles still have named-slot identity in the shared recheck helpers.
+
+Migration 41 backfills existing agents once in one transaction, preserving timestamps, names,
+grants, session references and foreign keys. Stored malformed UUIDs refuse typed reads instead of
+receiving replacement identities. Whole-database backup and restore preserve existing identities;
+restoring a schema-40 archive obtains its first agent identities during the normal guarded
+migration. VM backup row exports include `agent_uuid` through their existing dataclass export,
+without adding a new import or rename API or changing agent list/describe JSON projections.
+
+## Instance state store
 
 `Database.instance_state` is the typed persistence boundary for desired instance overlays and
 applied-state slices. It uses the owning `Database` connection, so reads share its snapshot and
@@ -135,9 +153,9 @@ unavailable evidence and are preserved for a compatible release.
 Owner deletion uses the existing parent lifecycle and removes its applied state in the same database
 transaction. Native records do not add cleanup prerequisites or change backend failure handling. The
 workspace lifecycle can use those records for best-effort retirement of exact shared Git exclusions;
-unresolved native cleanup warns without vetoing ordinary deletion. The VM-family mutation guard
-prevents parent deletion from racing setup; it is separate from the database transaction. See
-[harness facets](../../../docs/guides/harness-facets.md) for operating guidance.
+unresolved native cleanup warns without vetoing ordinary deletion. The owner's native lock (its VM,
+account or workspace) prevents parent deletion from racing setup; it is separate from the database
+transaction. See [harness facets](../../../docs/guides/harness-facets.md) for operating guidance.
 
 `clear_applied_slice` removes only one supplied registered key for one typed owner. It rejects
 caller-authored strings and keys registered for a different owner kind, treats an already absent key

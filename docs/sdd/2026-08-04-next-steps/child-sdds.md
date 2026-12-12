@@ -314,6 +314,14 @@ that quietly stopped holding.
       accreted unit-test estate can be cut in half). The closeout item stays shrunk exactly as long
       as that premise holds; if the pass ends without the trim, the closeout wave inherits it in
       full, and the closeout wave gates the saga lock
+- [x] Both sweep-map pull requests closed unmerged: #625 on 2026-09-06 (the corrective-inventory box
+      above, which says it remains open, predates that), and its fresh cut #771 on 2026-11-29 (see
+      the 2026-11-29 closure bookkeeping below for the operator's closing comment). The pass's plan
+      still has its estate sweep item unchecked, so the trim the 2026-09-06 ruling counts on has not
+      been shown to land. Whether the standing simplification loop (2026-09-14) carries it or the
+      closeout wave inherits it is the question the 2026-09-14 caveat in this section's preamble
+      leaves open. The operator settles it before the saga locks. The pass's own reassessment and
+      lock also belong to the operator, who took this effort personally
 - [ ] Reassessment delivered; surviving findings proposed individually or dropped
 - [ ] Locked
 
@@ -607,9 +615,10 @@ state home rather than an interim one.
       the interim-state-home question, session start and resume are one method taking a
       `HarnessLaunchIntent` rather than two methods, and the harness-integration contract is at
       version 3 rather than 1
-- [ ] Picked up by an effort lead; HLA, plan, and LLDs are the lead's
-- [ ] Implementation phases per that plan
-- [ ] Locked
+- [x] Picked up by an effort lead; HLA, plan, and LLDs are the lead's
+- [x] Implementation phases per that plan
+- [x] Locked jointly with agent artifacts (PR #887, merged 2026-11-12 as `bd3da970`; lockfiles dated
+      2026-11-11). See the 2026-11-29 closure bookkeeping below
 
 Carried into this charter from the prior "not yet spawned" entry, so the rulings survive the move:
 
@@ -777,6 +786,7 @@ Merged work the ledger owes a line, recorded from the merges themselves.
     2026-08-17 ruling already made it non-gating, so nothing is blocked either way. The saga lead
     recommends winding it down and salvaging its tooling, having seeded its restart and reviewed
     every round, and notes that stake here rather than presenting the recommendation as neutral.
+    **Closed unmerged 2026-11-29** by the operator. See the 2026-11-29 closure bookkeeping below.
   - **Salvage before wind-down, if wind-down is the call:** the sweep tool and its verifier, which
     the integration tester audited by running rather than reading, plus the accumulated
     dispositions. Those are the durable output and should feed the loop.
@@ -909,6 +919,40 @@ Merged work the ledger owes a line, recorded from the merges themselves.
     successor's directory): measured platform facts and contract lessons from the predecessors'
     integration reports, each linked to its source and marked measured, reasoned, or unresolved, so
     the reset does not have to rediscover them.
+
+### Closure bookkeeping (2026-11-29)
+
+Merges and closures since the transport reset entry, recorded from GitHub state.
+
+- **Harness facet convergence** (PR #862, merged 2026-11-08 as `89bb63e4`; harness-scope-framework
+  and agent-artifacts). Implements the 2026-10-31 facet independence ruling and the 2026-11-04
+  continuation ruling (see `target-state.md`): setup adopts matching native entries, preserves and
+  reports differing operator entries, continues independent facets after a failure, and reports
+  every failure at the end. It left both SDDs open, with live acceptance and the lock still to do.
+- **Harness scope framework and agent artifacts locked** (PR #887, merged 2026-11-12 as `bd3da970`;
+  both lockfiles dated 2026-11-11). One joint closeout completes both acceptance plans and adds both
+  locks, which closes wave 4 and the agent-artifacts child.
+- **transport-take2 in four PRs**, merged in stack order:
+  - **Design** (PR #856, merged 2026-11-08 as `f78ffb3f`): the HLA and plan, plus the operator's
+    2026-10-31 FRD amendments. No runtime change.
+  - **PR A, slices 1 and 2** (PR #863, merged 2026-11-11 as `c24173eb`): VM host keys verified
+    against an Agentworks-owned store, and the exec surface on the stdin-framed execution core.
+  - **PR B, slices 3 and 4** (PR #866, merged 2026-11-15 as `432766fa`): a root channel for every
+    platform, attestation of new VMs against the VM contract, and `agw vm recover`. It deletes the
+    legacy native transport and the per-platform transports.
+  - **PR C, slices 5 to 8** (PR #876, merged 2026-11-22 as `2b1d69da`): files, capability delivery,
+    initialization, workspaces, sessions, consoles and backup over VMAccess. Slice 8 removes the
+    rest of the old execution stack.
+  - **What remains:** the live evidence matrix and the lockfile, both in the closeout PR #948.
+- **Underscore hostnames refused in core** (PR #953, merged 2026-11-24 as `d7208d1e`). `vm create`
+  now refuses a composed hostname containing an underscore on every platform, not only WSL2. The
+  take2 closeout's integration run found the failure on Lima and Azure, and the take2 plan said to
+  move the rule into core if that happened. A breaking change, with an entry in the 0.20 upgrade
+  guide. It was the first of the saga lead's two merge-order conditions on #948.
+- **Simplification sweep map closed unmerged** (PR #771, closed 2026-11-29 by the operator). The
+  closing comment, verbatim: "While the principle here still applies, the code has changed so much
+  underneath this that it would take a colossal effort to bring it up to date. Closing." The
+  simplification pass section above records what this leaves open.
 
 ### Efforts that ran without ledger entries (reconstructed 2026-09-06)
 
