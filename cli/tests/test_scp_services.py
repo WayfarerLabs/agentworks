@@ -1,0 +1,184 @@
+"""Copy admission, identity, workspace grants, and CLI argument forwarding."""
+
+from __future__ import annotations
+
+import importlib
+from contextlib import closing, contextmanager
+from types import ModuleType, SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from typer.testing import CliRunner
+
+from agentworks.agents.manager import scp_agent
+from agentworks.cli import app
+from agentworks.config import Config
+from agentworks.db import Database, ProvisioningStatus
+from agentworks.errors import AgentworksError, AuthorizationError, NotFoundError, StateConflictError, ValidationError
+from agentworks.execution.access import Admin, Agent
+from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.vms.manager import scp_vm
+from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
+
+
+def seed(db: Database) -> None:
+    db.insert_vm("box", site="proxmox", hostname="box")
+    db.update_vm_tailscale("box", "100.64.0.9")
+    db.update_vm_provisioning_status("box", ProvisioningStatus.COMPLETE)
+    seed_vm_trust("box")
+    db.insert_agent("worker", "box", "agt-worker", template="default")
+    db._conn.execute(
+        "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group) VALUES (?, ?, ?, ?)",
+        ("project", "box", "/srv/project", "ws-project"),
+    )
+    db._conn.commit()
+    db.insert_agent_grant("worker", "project", "explicit")
+
+
+def module(kind: str) -> ModuleType:
+    return importlib.import_module(f"agentworks.{kind}s.manager.scp")
+
+
+def copy(kind: str, db: Database, config: Config, *, upload: bool = True, workspace: str | None = "project") -> int:
+    remote = f"{'box' if kind == 'vm' else 'worker'}:relative/../literal"
+    operands = ("local", remote) if upload else (remote, "local")
+    service = scp_vm if kind == "vm" else scp_agent
+    return service(
+        db, config, *operands, recursive=True, workspace_name=workspace, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("upload", [True, False])
+@pytest.mark.parametrize("workspace", [None, "project"])
+def test_copy_uses_selected_identity_and_held_gate_without_env_secrets(
+    db, make_config, vm_access_recorder, monkeypatch, resolve_counter, kind, upload, workspace
+):
+    config = make_config(
+        manifests=[
+            ManifestDoc("vm-template", "default", {"env": {"UNRELATED": {"secret": "must-not-resolve"}}}),
+            ManifestDoc("agent-template", "default", {"env": {"UNRELATED": {"secret": "also-unrelated"}}}),
+        ]
+    )
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    mod = module(kind)
+    original = mod.gated_vm_boundary
+    held = []
+    observed = []
+
+    @contextmanager
+    def boundary(*args, **kwargs):
+        assert not kwargs.get("targets")
+        with original(*args, **kwargs) as value:
+            held.append(True)
+            try:
+                yield value
+            finally:
+                held.clear()
+
+    def transfer(access, operands, *, recursive, cwd):
+        assert held
+        assert access.identity == (Admin() if kind == "vm" else Agent("worker", "agt-worker"))
+        assert operands.upload == upload and operands.remote == "relative/../literal" and recursive
+        assert cwd == ("/srv/project" if workspace else None)
+        observed.append(operands)
+        return 0
+
+    monkeypatch.setattr(mod, "gated_vm_boundary", boundary)
+    monkeypatch.setattr(mod, "copy_paths", transfer)
+    assert copy(kind, db, config, upload=upload, workspace=workspace) == 0
+    assert observed and not held and resolve_counter == [["proxmox-token"]]
+    assert all(not getattr(call.request, "elevated", False) for call in vm_access_recorder.calls)
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("change", ["vm-identity", "vm-template", "workspace", "address", "agent", "grant"])
+def test_preparation_changes_refuse_before_copy(db, make_config, vm_access_recorder, monkeypatch, kind, change):
+    from agentworks.secrets.resolver import Resolver
+
+    if kind == "vm" and change in ("agent", "grant"):
+        pytest.skip("agent identity and grants do not apply to admin copies")
+    config = make_config()
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    resolve = Resolver.resolve
+
+    def mutate(resolver):
+        resolve(resolver)
+        with closing(Database(db.path)) as other:
+            if change == "vm-identity":
+                other._conn.execute("UPDATE vms SET vm_uuid = ? WHERE name = 'box'", (str(uuid4()),))
+            elif change == "vm-template":
+                other._conn.execute("UPDATE vms SET template = 'changed' WHERE name = 'box'")
+            elif change == "address":
+                other.update_vm_tailscale("box", "100.64.0.10")
+            elif change == "workspace":
+                other._conn.execute("UPDATE workspaces SET workspace_path = '/different' WHERE name = 'project'")
+            elif change == "agent":
+                other.delete_agent("worker")
+                other.insert_agent("worker", "box", "agt-worker", template="default")
+            else:
+                other.delete_agent_grant("worker", "project", "explicit")
+            other._conn.commit()
+
+    monkeypatch.setattr(Resolver, "resolve", mutate)
+    monkeypatch.setattr(
+        module(kind), "copy_paths", lambda *a, **kw: pytest.fail("copy dispatched after identity change")
+    )
+    error = AuthorizationError if change == "grant" else StateConflictError
+    with pytest.raises(error):
+        copy(kind, db, config)
+    assert vm_access_recorder.calls == []
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("failure", ["unknown", "missing-workspace", "wrong-vm", "local-only", "two-remote", "grant"])
+def test_early_refusals_do_not_open_gate(db, make_config, monkeypatch, kind, failure):
+    if kind == "vm" and failure == "grant":
+        pytest.skip("admin copies do not require an agent grant")
+    config = make_config()
+    seed(db)
+    mod = module(kind)
+    monkeypatch.setattr(mod, "gated_vm_boundary", lambda *a, **kw: pytest.fail("gate opened for invalid input"))
+    source, destination = "local", f"{'box' if kind == 'vm' else 'worker'}:file"
+    workspace = "project"
+    error: type[AgentworksError] = ValidationError
+    if failure == "unknown":
+        destination = "unknown:file"
+        error = NotFoundError
+    elif failure == "missing-workspace":
+        workspace = "missing"
+        error = NotFoundError
+    elif failure == "wrong-vm":
+        db.insert_vm("other", site="proxmox", hostname="other")
+        db._conn.execute("UPDATE workspaces SET vm_name = 'other' WHERE name = 'project'")
+        db._conn.commit()
+    elif failure == "local-only":
+        destination = "local"
+    elif failure == "two-remote":
+        source = "other:source"
+    else:
+        db.delete_agent_grant("worker", "project", "explicit")
+        error = AuthorizationError
+    with pytest.raises(error):
+        getattr(mod, f"scp_{kind}")(
+            db, config, source, destination, workspace_name=workspace, interaction=TtyInteractionPolicy.REFUSE
+        )
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+def test_cli_requires_both_operands_and_forwards_modifiers(monkeypatch, kind):
+    commands = importlib.import_module(f"agentworks.cli.commands.{kind}")
+    observed = []
+    monkeypatch.setattr(commands, "get_db", lambda: SimpleNamespace())
+    monkeypatch.setattr("agentworks.config.load_config", lambda: SimpleNamespace())
+    monkeypatch.setattr(f"agentworks.{kind}s.manager.scp_{kind}", lambda *a, **kw: observed.append((a[2:], kw)) or 7)
+    runner = CliRunner()
+    assert runner.invoke(app, [kind, "scp", "--workspace", "project", "box:."]).exit_code != 0
+    assert not observed
+    assert runner.invoke(app, [kind, "scp", "-r", "--workspace", "project", ".", "box:."]).exit_code == 7
+    assert observed[0][0] == (".", "box:.")
+    assert observed[0][1]["recursive"] and observed[0][1]["workspace_name"] == "project"

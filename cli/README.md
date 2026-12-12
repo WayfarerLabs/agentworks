@@ -102,6 +102,25 @@ agw session delete s1                      # Reports that my-console still refer
 agw console delete my-console              # Extra shells are lost but sessions are preserved
 ```
 
+## Copy files
+
+Use one local operand and one managed `NAME:path` operand. VM copies use the admin account; agent
+copies use the agent account directly.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+agw agent scp -r --workspace my-workspace my-agent:. ./workspace-copy
+```
+
+Both operands are required. Relative remote paths use the account home or the selected workspace;
+absolute paths remain absolute. Source links are followed; recursive destination child links are
+refused. Existing files are overwritten with their destination permissions retained. New entries
+honor ordinary source mode bits and destination creation policy (remote umask `022` and default
+ACLs, local workstation policy). Transfers use private local archive staging proportional to the
+copy size; failures can leave partial destination changes. See
+[Copying files](command-reference.md#copying-files) for placement, path and cleanup details.
+
 ## Prerequisites
 
 - Python 3.12+ (uv will install one for you if needed)

@@ -51,6 +51,7 @@ from .inspect import (
     render_agent_listing,
 )
 from .lifecycle import create_agent, delete_agent, reinit_agent
+from .scp import scp_agent
 
 __all__ = [
     "AGENT_PREFIX",
@@ -79,5 +80,6 @@ __all__ = [
     "reinit_agents",
     "render_agent_description",
     "render_agent_listing",
+    "scp_agent",
     "shell_agent",
 ]

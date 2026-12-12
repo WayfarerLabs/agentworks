@@ -545,3 +545,30 @@ def vm_logs(
         # The log is written as UTF-8, whatever the workstation's locale.
         output.info(log.read_text(encoding="utf-8", errors="replace").rstrip("\n"))
         output.info("")
+
+
+@vm_app.command("scp")
+def vm_scp(
+    source: Annotated[str, typer.Argument(help="Source path (local or NAME:path)")],
+    destination: Annotated[str, typer.Argument(help="Destination path (local or NAME:path)")],
+    recursive: Annotated[bool, typer.Option("--recursive", "-r", help="Copy directories recursively")] = False,
+    workspace: Annotated[
+        str | None, typer.Option("--workspace", help="Base remote relative paths in a workspace")
+    ] = None,
+) -> None:
+    """Copy files between this workstation and the VM's admin account."""
+    interaction = ordinary_tty_interaction_policy()
+    from agentworks.config import load_config
+    from agentworks.vms.manager import scp_vm
+
+    raise typer.Exit(
+        scp_vm(
+            get_db(),
+            load_config(),
+            source,
+            destination,
+            recursive=recursive,
+            workspace_name=workspace,
+            interaction=interaction,
+        )
+    )
