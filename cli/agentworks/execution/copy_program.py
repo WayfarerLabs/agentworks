@@ -112,7 +112,7 @@ class _CopyTarInfo(tarfile.TarInfo):
         return member._proc_member(archive)
 
 
-def pack(source: str, output: BinaryIO, recursive: bool) -> None:
+def pack(source: str, output: BinaryIO, recursive: bool, *, excluded_directory: tuple[int, int] | None = None) -> None:
     """Pack a local operand, following links and detecting ancestor cycles."""
     trailing = source.endswith(os.sep) or bool(os.altsep and source.endswith(os.altsep))
     spelling = source.rstrip(os.sep + (os.altsep or "")) or os.sep
@@ -122,11 +122,16 @@ def pack(source: str, output: BinaryIO, recursive: bool) -> None:
     if trailing and not os.path.isdir(source):
         raise CopyError("trailing separator requires a directory", EXIT_TYPE)
     with tarfile.open(fileobj=output, mode="w|gz", dereference=True) as archive:
-        _pack_entry(archive, source, name, recursive, ())
+        _pack_entry(archive, source, name, recursive, (), excluded_directory)
 
 
 def _pack_entry(
-    archive: tarfile.TarFile, path: str, name: str, recursive: bool, ancestors: tuple[tuple[int, int], ...]
+    archive: tarfile.TarFile,
+    path: str,
+    name: str,
+    recursive: bool,
+    ancestors: tuple[tuple[int, int], ...],
+    excluded_directory: tuple[int, int] | None,
 ) -> None:
     metadata = os.stat(path)
     directory = stat.S_ISDIR(metadata.st_mode)
@@ -135,6 +140,8 @@ def _pack_entry(
     if directory and not recursive:
         raise CopyError("directory source requires --recursive", EXIT_RECURSIVE)
     identity = (metadata.st_dev, metadata.st_ino)
+    if directory and identity == excluded_directory:
+        return
     if directory and identity in ancestors:
         raise CopyError("cyclic source directory link", EXIT_CYCLE)
     member = tarfile.TarInfo(name)
@@ -145,7 +152,9 @@ def _pack_entry(
         archive.members.clear()  # type: ignore[attr-defined]
         with os.scandir(path) as entries:
             for entry in entries:
-                _pack_entry(archive, entry.path, name + "/" + entry.name, recursive, (*ancestors, identity))
+                _pack_entry(
+                    archive, entry.path, name + "/" + entry.name, recursive, (*ancestors, identity), excluded_directory
+                )
     else:
         member.size = metadata.st_size
         with open(path, "rb") as content:

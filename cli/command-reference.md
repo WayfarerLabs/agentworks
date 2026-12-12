@@ -1105,13 +1105,14 @@ and extra local temporary disk proportional to the transfer. Per-entry PAX path 
 to 256 KiB; chained extensions, global headers and GNU metadata are refused. File content has no
 size quota from that metadata limit. Uploads pack locally before sending; downloads finish staging
 locally before destination writes begin. Owned staging is removed on success, failure and
-interruption. Failed or interrupted copies can leave partial destination changes, including
-overwritten files; copying a whole tree is not atomic. Copy failures distinguish missing paths,
-recursive-mode requirements, permission denials, link cycles, incompatible path types, archive
-failures and storage failures, with recovery hints. Arbitrary peer diagnostics, file contents and
-content digests stay out of arguments, errors and operation logs. Completion offers local files,
-managed endpoint prefixes and workspace names from local inventory; it never probes remote
-directories.
+interruption. An upload excludes its own private staging directory, including source links to it,
+when temporary storage is inside the source tree. Other temporary-directory contents are copied
+normally. Failed or interrupted copies can leave partial destination changes, including overwritten
+files; copying a whole tree is not atomic. Copy failures distinguish missing paths, recursive-mode
+requirements, permission denials, link cycles, incompatible path types, archive failures and storage
+failures, with recovery hints. Arbitrary peer diagnostics, file contents and content digests stay
+out of arguments, errors and operation logs. Completion offers local files, managed endpoint
+prefixes and workspace names from local inventory; it never probes remote directories.
 
 #### Host keys
 

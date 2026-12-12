@@ -68,8 +68,11 @@ def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd
             archive = Path(temporary) / "copy.tar.gz"
             args = ("receive" if operands.upload else "pack", operands.remote, "1" if recursive else "0")
             if operands.upload:
+                staging = Path(temporary).stat()
                 with archive.open("wb") as output:
-                    copy_program.pack(operands.local, output, recursive)
+                    copy_program.pack(
+                        operands.local, output, recursive, excluded_directory=(staging.st_dev, staging.st_ino)
+                    )
                 access.run(PythonProgram(source, args, cwd=cwd, stdin=FromFile(archive), log_streams=False), check=True)
             else:
                 access.run(PythonProgram(source, args, cwd=cwd, log_streams=False), stdout=ToFile(archive), check=True)

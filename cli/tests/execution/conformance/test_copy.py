@@ -15,6 +15,26 @@ from agentworks.scp import CopyOperands
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="rootless Linux SSH guest")
 
 
+def test_loopback_upload_excludes_source_nested_stage(sshd_lane, tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    staging = source / "tmp"
+    staging.mkdir(parents=True)
+    (staging / "agw-scp-user").mkdir()
+    (staging / "agw-scp-user" / "file").write_bytes(b"user temporary data")
+    (source / "empty").mkdir()
+    (source / "file").write_bytes(b"\x00\xffordinary data")
+    monkeypatch.setattr("tempfile.tempdir", str(staging))
+    remote = tmp_path / "remote"
+    assert (
+        copy_paths(sshd_lane.access, CopyOperands("box", str(remote), str(source), True), recursive=True, cwd=None) == 0
+    )
+    assert (remote / "file").read_bytes() == b"\x00\xffordinary data"
+    assert (remote / "empty").is_dir()
+    assert (remote / "tmp" / "agw-scp-user" / "file").read_bytes() == b"user temporary data"
+    assert {entry.name for entry in (remote / "tmp").iterdir()} == {"agw-scp-user"}
+    assert {entry.name for entry in staging.iterdir()} == {"agw-scp-user"}
+
+
 @pytest.mark.parametrize("recursive", [True, False])
 def test_loopback_upload_download_and_remote_permissions(sshd_lane, recursive, tmp_path):
     source = tmp_path / "source literal ' ; $() 日本語:colon"
