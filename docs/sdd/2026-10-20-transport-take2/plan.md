@@ -808,8 +808,8 @@ module, and `remote_exec.py` is deleted.
       the operator's [2026-12-12 ruling](./frd.md#2026-12-12): the rows in `locked.md`'s first
       open-evidence group, plus the forced-fault remainders of S2, S6, S7, S8 and I8, and 638's
       backup interruption.
-  - Supersedes the 2026-11-23 ruling to run them first, which the tester session did not run,
-    pending direction in its own channel.
+  - Replaces the box that ran them under the 2026-11-23 ruling. The tester session never ran them,
+    pending direction in its own channel, and the 2026-12-12 ruling superseded that ruling.
 - [x] Confirm that the permanent docs (the `agentworks.execution` README, platform author guidance
       and the operator guides) describe the end state, then write `locked.md`.
   - The docs half is done (`d84924c12`, `f138a6cdc`, `3741269b0`, `c328bd1f5`, `bfa173d2d`): the

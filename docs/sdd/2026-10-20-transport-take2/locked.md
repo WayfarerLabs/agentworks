@@ -1,8 +1,7 @@
 # Transport take 2: locked
 
-**Locked:** set when this file merges, which waits for a soak after the 0.20.0 release (operator,
-2026-11-23). The excluded experiments no longer gate it: the operator ruled them recorded as open
-gaps (2026-12-12).
+**Locked:** set when this file merges, which waits for a soak after the 0.20.0 release
+([2026-11-23](./frd.md#2026-11-23)).
 
 The implementation is complete. Core reaches every managed VM through one platform-agnostic channel,
 the installed OpenSSH client at the VM's tailnet address, with every request on the client's stdin.
@@ -82,10 +81,11 @@ close each:
 
 1. **Excluded from the closeout pass:** 389c, 389n, 389t; 415a to c; 423a to d; 427a, 427c; 432;
    434d; 451; 460a, 460b; delete of a cloud VM with no record; I18; N6, N8, N10; I6a, S4; I48. The
-   matrix says why they were excluded. The operator gave no such direction and ruled that these
-   experiments run before the lock ([2026-11-23](./frd.md#2026-11-23)); when they had not run, the
-   operator ruled them recorded as open gaps instead ([2026-12-12](./frd.md#2026-12-12)). Closes
-   with: their results on the existing beds.
+   matrix says why they were excluded: the testing session cited a stop direction the operator never
+   gave. The operator ruled that these experiments run before the lock
+   ([2026-11-23](./frd.md#2026-11-23)); when they had not run, the operator ruled them recorded as
+   open gaps instead ([2026-12-12](./frd.md#2026-12-12)). Closes with: their results on the existing
+   beds.
 
 2. **Conditions not set up:** pre-python3 WSL2 recovery then reinit; I44; N5; S9, S11. Closes with:
    those fixtures on existing beds (a WSL2 VM without python3, a transcript resume with authorized
@@ -112,10 +112,10 @@ close each:
    - N2: only uv's skip was observed, and the second reinit refreshed the `authorized_keys` mtime;
      existing beds.
    - N12: a forced idle shutdown during a WSL2 create; Windows to WSL2.
-     - I8, S6 and S7 (disconnect and interrupt stages), S2 (a killed pane) and S8 (a clone failure):
-       group 1's experiments.
-     - 638: attach from every workstation to Remote Lima, whose Windows credential route was held,
-       and backup interruption; that route, and group 1's experiments.
+   - I8, S6 and S7 (disconnect and interrupt stages), S2 (a killed pane) and S8 (a clone failure):
+     group 1's experiments.
+   - 638: attach from every workstation to Remote Lima, whose Windows credential route was held, and
+     backup interruption; that route, and group 1's experiments.
 
 The rows the pass observed directly at `main`'s code (N1, N3, N4, N7, N9, N11, S1, S3 and S5) keep
 their historical status, so they stay open too, with the fresh observation recorded in the matrix.
@@ -158,3 +158,11 @@ Filed during the effort and open at the lock:
 Issue #947 (the legacy SSH transport raised `UnicodeEncodeError` rather than `SSHError`) was filed
 against a base before PR C and closed at the lock as resolved by it: that transport is gone, and the
 request envelope encodes every argument as UTF-8.
+
+Filed during the soak after 0.20.0 and open at the lock:
+
+- #1008: `PipeSession` leaves a spawned client unclosed when its startup fails
+  (`execution/pump.py`).
+- #1012: starting a second WSL2 distro removes the first distro's `tailscale0` address, so its
+  management SSH times out. The cause is WSL2 platform networking, which this effort left to
+  platforms, but it cuts the one management channel off from that VM.

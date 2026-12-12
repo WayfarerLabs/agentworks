@@ -481,6 +481,11 @@ recorded as open gaps at the lock or run first, the operator chose:]
 
 > Run them first
 
+[On when the lock merges, given that 0.20.0 was about to be released, the operator wrote:]
+
+> releasing 0.20.0 soon and this lock won't be in it. I want to give us some room to find issues and
+> fix them before locking.
+
 ### 2026-12-12
 
 [Told that the tester session had not run those experiments, pending direction in its own channel,
