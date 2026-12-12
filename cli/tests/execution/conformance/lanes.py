@@ -414,6 +414,8 @@ def generate_key(path: Path) -> Path:
     """A fresh unencrypted ed25519 key at ``path``, from the ``ssh-keygen`` beside the resolved client."""
     keygen = client.tool_beside_ssh(client.resolve_ssh(), "ssh-keygen")
     subprocess.run([str(keygen), "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
+    # Private key creation must remain private beneath a directory with default ACLs.
+    path.chmod(0o600)
     return path
 
 

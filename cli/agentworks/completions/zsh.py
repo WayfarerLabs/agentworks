@@ -118,11 +118,30 @@ _agentworks_guide_topics() {
     topics=(${(f)"$(agw guide list 2>/dev/null)"})
     _describe 'guide topic' topics
 }""",
+    "scp_vms": """\
+_agentworks_scp_vms() {
+    local -a endpoints
+    endpoints=(${(f)"$(agw --completion-probe vm list --names-only 2>/dev/null)"})
+    endpoints=("${(@)^endpoints}:")
+    _files
+    compadd -S '' -a endpoints
+}""",
+    "scp_agents": """\
+_agentworks_scp_agents() {
+    local -a endpoints
+    endpoints=(${(f)"$(agw --completion-probe agent list --names-only 2>/dev/null)"})
+    endpoints=("${(@)^endpoints}:")
+    _files
+    compadd -S '' -a endpoints
+}""",
 }
+
 
 # Maps completer identifiers to their zsh function names.
 COMPLETER_FUNC_NAMES: dict[str, str] = {
     "files": "_agentworks_files",
+    "scp_vms": "_agentworks_scp_vms",
+    "scp_agents": "_agentworks_scp_agents",
     "vms": "_agentworks_vms",
     "sites": "_agentworks_sites",
     "workspaces": "_agentworks_workspaces",

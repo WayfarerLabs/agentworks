@@ -20,6 +20,8 @@ COMPLETION_PROBE_OPTION = "--completion-probe"
 # commands, so they need no hidden probe marker and are intentionally absent.
 DATABASE_BACKED_DYNAMIC_COMPLETIONS: tuple[tuple[str, tuple[str, str]], ...] = (
     ("vms", ("vm", "list")),
+    ("scp_vms", ("vm", "list")),
+    ("scp_agents", ("agent", "list")),
     ("workspaces", ("workspace", "list")),
     ("sessions", ("session", "list")),
     ("agents", ("agent", "list")),
@@ -209,6 +211,9 @@ DYNAMIC_COMPLETIONS: dict[tuple[str, str], str] = {
     ("vm.import-host-keys", "known_hosts"): "files",
     ("vm.reinit", "name"): "vms",
     ("vm.reinit", "admin_template"): "admin_templates",
+    ("vm.scp", "source"): "scp_vms",
+    ("vm.scp", "destination"): "scp_vms",
+    ("vm.scp", "workspace"): "workspaces",
     ("vm.exec", "name"): "vms",
     ("vm.exec", "workspace"): "workspaces",
     ("vm.shell", "name"): "vms",
@@ -239,6 +244,9 @@ DYNAMIC_COMPLETIONS: dict[tuple[str, str], str] = {
     ("agent.grant-workspaces", "workspaces"): "workspaces",
     ("agent.revoke-workspaces", "name"): "agents",
     ("agent.revoke-workspaces", "workspaces"): "workspaces",
+    ("agent.scp", "source"): "scp_agents",
+    ("agent.scp", "destination"): "scp_agents",
+    ("agent.scp", "workspace"): "workspaces",
     ("agent.exec", "name"): "agents",
     ("agent.exec", "workspace"): "workspaces",
     ("agent.shell", "name"): "agents",

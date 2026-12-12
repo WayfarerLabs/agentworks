@@ -64,6 +64,26 @@ holds and future activation; it is not only a per-command keepalive switch. Chan
 when those effects are intended, or retain stopped intent and report the access limitation. Even
 live diagnostic access may report busy briefly while another operation holds the VM family.
 
+## Copy files
+
+`agw vm scp SOURCE DESTINATION` copies as the VM admin; `agw agent scp SOURCE DESTINATION` copies
+directly as the agent. Exactly one operand is a managed `NAME:path`, and the other is a local path.
+Both are required. Use `-r` for directories and `--workspace NAME` to base remote relative paths in
+a workspace on that VM. Agent copies require the workspace grant.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+```
+
+The copy can overwrite destination files. New entries honor source ordinary mode bits and the
+receiving creation policy: remote umask `022` with default ACL inheritance, or local workstation
+policy. Existing file permissions stay in place, and agent copies never elevate. Source links are
+followed, while preexisting links beneath a recursive destination are refused. The workspace is a
+relative base, not confinement. Private archive staging uses local disk proportional to the copy;
+failure or interruption can leave partial destination changes. Inspect each command's help for
+options and the CLI reference's copying-files section for full placement and literal-path rules.
+
 ## Host keys
 
 Agentworks verifies each VM's SSH host key against a per-VM store and may accept a key on first use

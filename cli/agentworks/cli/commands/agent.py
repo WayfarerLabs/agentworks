@@ -335,3 +335,30 @@ def agent_delete(
         yes=yes,
         interaction=interaction,
     )
+
+
+@agent_app.command("scp")
+def agent_scp(
+    source: Annotated[str, typer.Argument(help="Source path (local or NAME:path)")],
+    destination: Annotated[str, typer.Argument(help="Destination path (local or NAME:path)")],
+    recursive: Annotated[bool, typer.Option("--recursive", "-r", help="Copy directories recursively")] = False,
+    workspace: Annotated[
+        str | None, typer.Option("--workspace", help="Base remote relative paths in a workspace")
+    ] = None,
+) -> None:
+    """Copy files between this workstation and the agent's account."""
+    interaction = ordinary_tty_interaction_policy()
+    from agentworks.agents.manager import scp_agent
+    from agentworks.config import load_config
+
+    raise typer.Exit(
+        scp_agent(
+            get_db(),
+            load_config(),
+            source,
+            destination,
+            recursive=recursive,
+            workspace_name=workspace,
+            interaction=interaction,
+        )
+    )
