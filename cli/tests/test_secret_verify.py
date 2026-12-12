@@ -189,3 +189,35 @@ def test_cli_verify_drives_the_real_prompt_broker_without_exposing_the_value(
     assert PreviewStatus.AVAILABLE.value in result.stdout
     assert value not in result.stdout
     assert value not in result.stderr
+
+
+@pytest.mark.parametrize("value", ["private-preview-value", "private-preview-value\ud800"])
+def test_encoded_secret_verification_checks_existence_without_resolution(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    from agentworks.capabilities.secret_backend.env_var import EnvVarBackend, EnvVarSourceConfig, _EnvVarClient
+    from agentworks.resources.graph import Readiness
+    from agentworks.schema import CapabilityBlock
+    from agentworks.secrets import SecretSourceDecl
+    from agentworks.secrets.resolve import ActiveSource
+
+    registry = _Registry("a")
+    registry.declarations["a"] = SecretDecl(name="a", description="test", encoding="base64")
+    source = ActiveSource(
+        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
+        backend_class=EnvVarBackend,
+        config=EnvVarSourceConfig(name="env-var"),
+        readiness=Readiness.ready(),
+    )
+    monkeypatch.setattr("agentworks.capabilities.secret_backend.env_var._read", lambda _request: value)
+    monkeypatch.setattr("agentworks.secrets.resolve.active_sources", lambda *_args: [source])
+    monkeypatch.setattr(_EnvVarClient, "resolve", lambda *_args: pytest.fail("verification resolved a value"))
+    previews = verify_secrets(
+        SimpleNamespace(),  # type: ignore[arg-type]
+        registry,  # type: ignore[arg-type]
+        ["a"],
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+    )
+    assert previews[0].status is PreviewStatus.AVAILABLE
+    assert "private-preview-value" not in repr(previews)
