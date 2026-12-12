@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import gzip
+import ntpath
 import os
 import shutil
 import stat
@@ -159,10 +160,11 @@ def _parts(name: str) -> list[str]:
     if any(part in ("", ".", "..") or "\x00" in part for part in tail):
         raise CopyError("invalid archive name")
     if os.name == "nt":
+        reserved = getattr(ntpath, "isreserved", None)
         for part in tail:
             if (
                 part.rstrip(" .") != part
-                or PureWindowsPath(part).is_reserved()
+                or (reserved(part) if reserved is not None else PureWindowsPath(part).is_reserved())
                 or any(character in '<>:"\\|?*' or ord(character) < 32 for character in part)
             ):
                 raise CopyError("archive name is not representable on Windows")

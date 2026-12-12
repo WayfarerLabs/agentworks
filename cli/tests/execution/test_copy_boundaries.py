@@ -246,3 +246,25 @@ def test_guest_corrupt_gzip_returns_archive_status_without_traceback(tmp_path, l
     assert result.returncode == copy_program.EXIT_ARCHIVE
     assert result.stdout == result.stderr == b""
     assert destination.exists() == late
+
+
+@pytest.mark.parametrize("name,reserved", [("CONOUT$", True), ("ordinary-file", False)])
+def test_available_windows_predicate_avoids_legacy_fallback(monkeypatch, name, reserved):
+    calls = []
+
+    def modern(part):
+        calls.append(part)
+        return reserved
+
+    def legacy(part):
+        raise AssertionError("legacy fallback called despite modern predicate availability")
+
+    monkeypatch.setattr(copy_program, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(copy_program, "ntpath", SimpleNamespace(isreserved=modern))
+    monkeypatch.setattr(copy_program, "PureWindowsPath", legacy)
+    if reserved:
+        with pytest.raises(copy_program.CopyError):
+            copy_program._parts(name)
+    else:
+        assert copy_program._parts(name) == [name]
+    assert calls == [name]

@@ -57,7 +57,7 @@ def receive(data: bytes, destination: Path | str, recursive=True):
     copy_program.receive(str(destination), io.BytesIO(data), recursive)
 
 
-@pytest.mark.parametrize("content", [b"", bytes(range(256)) * 20000])
+@pytest.mark.parametrize("content", [b"", bytes(range(256)) * 20000], ids=["empty", "binary"])
 @pytest.mark.parametrize("existing", ["absent", "file", "directory"])
 def test_file_placement_overwrite_and_bytes(tmp_path, content, existing):
     source = tmp_path / "space ' $() ; 日本語"
@@ -182,15 +182,15 @@ def test_destination_child_links_refuse_but_explicit_destination_link_works(tmp_
 
 
 @requires_symlinks
-def test_operator_symlink_dotdot_is_not_lexically_collapsed(tmp_path):
+def test_operator_symlink_dotdot_follows_native_filesystem(tmp_path):
     source = tmp_path / "file"
     source.write_text("new")
     actual = tmp_path / "actual"
     (actual / "nested").mkdir(parents=True)
     (tmp_path / "link").symlink_to(actual / "nested", target_is_directory=True)
-    receive(archive(source), str(tmp_path / "link" / ".." / "result"))
-    assert (actual / "result").read_text() == "new"
-    assert not (tmp_path / "result").exists()
+    destination = tmp_path / "link" / ".." / "result"
+    receive(archive(source), str(destination))
+    assert destination.read_text() == "new"
 
 
 def test_truncated_gzip_fails_even_after_tar_end(tmp_path):

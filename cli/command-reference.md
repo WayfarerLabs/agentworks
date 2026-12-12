@@ -1071,9 +1071,9 @@ Local relative paths use the workstation's current directory. Remote relative pa
 account's home, or the workspace directory with `--workspace NAME`. The workspace must belong to the
 selected VM; agent copies also require a workspace grant. A missing workspace directory fails.
 Absolute remote paths stay absolute, and the workspace is a relative-path base, not confinement.
-Paths containing `..` retain normal filesystem resolution, including through links. `NAME:` means
-`NAME:.`. Remote `~` and `~/path` select the account home even with `--workspace`; `~other` remains
-literal. Remote paths always use POSIX syntax.
+Paths containing `..` follow the receiving filesystem's native resolution, including its treatment
+of symbolic links. `NAME:` means `NAME:.`. Remote `~` and `~/path` select the account home even with
+`--workspace`; `~other` remains literal. Remote paths always use POSIX syntax.
 
 Operands are literal: quote spaces and shell special characters, and no remote wildcard expansion
 occurs. Use `./file:name` for a local relative filename containing a colon. On native Windows,

@@ -186,8 +186,12 @@ def test_loopback_broken_and_cyclic_source_fail_without_local_destination(sshd_l
         assert not destination.exists()
 
 
-@pytest.mark.parametrize("name", ["日本語" * 25, "long-name-" * 20, os.fsdecode(b"binary-\xff-name")])
+@pytest.mark.parametrize(
+    "name", ["日本語" * 25, "long-name-" * 20, b"binary-\xff-name"], ids=["unicode", "long", "binary"]
+)
 def test_loopback_pax_paths_cross_both_python_versions(sshd_lane, tmp_path, name):
+    if isinstance(name, bytes):
+        name = os.fsdecode(name)
     source = tmp_path / name
     source.write_bytes(b"PAX compatibility bytes")
     remote = tmp_path / "remote-pax"
