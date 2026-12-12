@@ -172,9 +172,10 @@ definitive config for one.
 - **`antigravity`** (via the `antigravity` system plugin) drives the native `agy` TUI. An
   invocation-only title callback records the exact conversation ID. Resume verifies that ID's saved
   SQLite state; missing state can select a fresh launch, while unverifiable state refuses
-  replacement. Its user and workspace facets project supported native artifacts, with separate user
-  settings mapping. See the [Antigravity CLI guide](../../../../docs/guides/antigravity-cli.md) for
-  authentication, controls, native setup and recovery boundaries.
+  replacement. Its user and workspace facets project supported native artifacts, with a separate
+  user settings mapping and account-wide native plugin selection. See the
+  [Antigravity CLI guide](../../../../docs/guides/antigravity-cli.md) for authentication, controls,
+  native setup and recovery boundaries.
 
 ## Conversation Resume Policy
 

@@ -10,4 +10,6 @@ metadata:
 spec:
   user_install_commands: [antigravity]
   harness_integrations:
+    # In a derived template, select packages with plugins: [./native-tools].
+    # Provision that directory in the agent's home before setup.
     antigravity: {}

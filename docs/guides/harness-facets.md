@@ -141,9 +141,11 @@ types to a later facet. Shell publishes files directly at every activated facet,
 `/opt/agentworks/artifacts` at VM scope. An empty config schema does not itself imply facet support
 for another integration.
 
-Antigravity user facets accept JSON settings mapping and native artifacts; workspace facets accept
-artifacts without a settings mapping. Its VM inputs defer to user and its session inputs remain
-unhandled with explicit warnings. It has no session artifact opt-in. See the
+Antigravity user facets accept a JSON settings mapping, native artifacts and a `plugins` list of
+guest directories, GitHub repository URLs or built-in catalog selectors. Plugin selection applies to
+the whole account, and withdrawal can remove the plugin's configured variables. Workspace facets
+accept native artifacts. Its VM inputs defer to user and its session inputs remain unhandled with
+explicit warnings. It has no session artifact opt-in. See the
 [Antigravity CLI guide](antigravity-cli.md) for its separate native roles and discovery boundaries.
 
 For separate project settings, select both workspace facets and give each its own workstation

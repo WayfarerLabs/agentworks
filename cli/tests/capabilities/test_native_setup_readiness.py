@@ -14,7 +14,7 @@ from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.db import Database
 from agentworks.errors import StateError
 from agentworks.execution.results import Completed, Result
-from agentworks.harness_setup.dispatch import destination_id
+from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
 from agentworks.harness_setup.readiness import (
