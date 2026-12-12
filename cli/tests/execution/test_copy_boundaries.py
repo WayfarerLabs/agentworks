@@ -172,3 +172,77 @@ def test_unrelated_remote_status_is_preserved(tmp_path, status):
     with pytest.raises(CommandFailed) as refused:
         copy_paths(SimpleNamespace(run=run), CopyOperands("box", ".", str(source), True), recursive=False, cwd=None)
     assert refused.value is original and refused.value.hint
+
+
+def malformed_gzip(late: bool) -> bytes:
+    import gzip
+
+    if not late:
+        return b"not gzip"
+    # A valid tar member is received before a second gzip member's invalid block.
+    invalid_member = b"\x1f\x8b\x08\x00" + b"\0" * 6 + b"\x07" + b"\0" * 8
+    return gzip.compress(raw_entry(tarfile.REGTYPE) + b"\0" * (16 * 1024)) + invalid_member
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["invalid-magic", "late-deflate"])
+def test_corrupt_gzip_has_archive_category_typed_error_and_staging_cleanup(tmp_path, monkeypatch, late):
+    import gzip
+    import zlib
+
+    import agentworks.execution.copy as copy_service
+
+    data = malformed_gzip(late)
+    raw_destination = tmp_path / "raw-destination"
+    with pytest.raises((gzip.BadGzipFile, zlib.error)) as raw_failure:
+        receive(data, raw_destination)
+    assert copy_program.failure_category(raw_failure.value) == copy_program.EXIT_ARCHIVE
+    assert raw_destination.exists() == late
+    classified = []
+    staging = []
+    original = copy_service._copy_failure
+
+    def classify(category):
+        classified.append(category)
+        return original(category)
+
+    def download(request, *, stdout, check):
+        assert not request.log_streams
+        staging.append(stdout.path)
+        stdout.path.write_bytes(data)
+        return Result(Completed(0), stderr=b"peer diagnostics must remain hidden")
+
+    monkeypatch.setattr(copy_service, "_copy_failure", classify)
+    destination = tmp_path / "destination"
+    with pytest.raises(ExternalError) as refused:
+        copy_paths(
+            SimpleNamespace(run=download),
+            CopyOperands("box", "file", str(destination), False),
+            recursive=False,
+            cwd=None,
+        )
+    assert classified == [copy_program.EXIT_ARCHIVE]
+    assert refused.value.hint
+    assert "peer diagnostics" not in str(refused.value) and "peer diagnostics" not in refused.value.hint
+    assert destination.exists() == late
+    assert staging and all(not path.parent.exists() for path in staging)
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["invalid-magic", "late-deflate"])
+@pytest.mark.parametrize("interpreter", ["controller", "system-guest"])
+def test_guest_corrupt_gzip_returns_archive_status_without_traceback(tmp_path, late, interpreter):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    python = sys.executable if interpreter == "controller" else "/usr/bin/python3"
+    if not Path(python).is_file():
+        pytest.skip("system guest interpreter unavailable on this controller")
+    destination = tmp_path / "destination"
+    result = subprocess.run(
+        [python, "-I", "-S", copy_program.__file__, "receive", str(destination), "1"],
+        input=malformed_gzip(late),
+        capture_output=True,
+    )
+    assert result.returncode == copy_program.EXIT_ARCHIVE
+    assert result.stdout == result.stderr == b""
+    assert destination.exists() == late

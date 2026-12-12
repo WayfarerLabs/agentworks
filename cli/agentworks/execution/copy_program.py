@@ -14,6 +14,7 @@ import shutil
 import stat
 import sys
 import tarfile
+import zlib
 from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING
 
@@ -45,6 +46,8 @@ def failure_category(error: BaseException) -> int:
     """Classify filesystem/archive failures without rendering their values."""
     if isinstance(error, CopyError):
         return error.category
+    if isinstance(error, (gzip.BadGzipFile, zlib.error)):
+        return EXIT_ARCHIVE
     if isinstance(error, OSError):
         if error.errno == errno.ENOENT:
             return EXIT_MISSING
@@ -208,8 +211,6 @@ def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
                 for member in archive:
                     archive.members.clear()  # type: ignore[attr-defined]  # Streaming mode on guest Python also needs bounded metadata.
                     parts = _parts(member.name)
-                    if not member.isdir() and not member.isreg():
-                        raise CopyError("archive contains a link or special file")
                     if member.isdir() and not recursive:
                         raise CopyError("directory source requires --recursive", EXIT_RECURSIVE)
                     if root is None:
@@ -266,7 +267,7 @@ def main() -> int:
             pack(path, sys.stdout.buffer, recursive)
         else:
             receive(path, sys.stdin.buffer, recursive)
-    except (OSError, ValueError, tarfile.TarError, EOFError) as error:
+    except (OSError, ValueError, tarfile.TarError, EOFError, zlib.error) as error:
         return failure_category(error)
     return 0
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tarfile
 import tempfile
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -83,6 +84,6 @@ def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd
     except AgentworksError as error:
         error.add_hint(_PARTIAL)
         raise
-    except (OSError, ValueError, EOFError, tarfile.TarError) as error:
+    except (OSError, ValueError, EOFError, tarfile.TarError, zlib.error) as error:
         raise _copy_failure(copy_program.failure_category(error)) from None
     return 0
