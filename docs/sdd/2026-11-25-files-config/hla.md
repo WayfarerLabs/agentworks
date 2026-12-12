@@ -84,7 +84,7 @@ loads, and the message points to `env` or an agent or admin file instead (R1).
 | Scope     | Path form                      | Also refused                                                                                                       |
 | --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
 | VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup writes, `/etc/fstab` included |
-| Admin     | relative to the account home   | a leading `~`, or a home file Agentworks' setup rewrites each run                                                  |
+| Admin     | relative to the account home   | a leading `~`, a home file Agentworks' setup rewrites each run, or a session's skill package name (`agw-s-...`)    |
 | Agent     | relative to the account home   | as admin                                                                                                           |
 | Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                                       |
 
@@ -93,8 +93,10 @@ LLD names them. Paths are checked twice: at load, and where they land on the VM.
 comes from config; the existing workspaces and the admin's sudoers grant from the VM's rows; the
 selected APT source lists from the VM's resolved setup; and an account's dotfiles destination, an
 admin checkout outside the home included, is rendered from its declaration. So a VM path, or an
-account path beneath that destination, is checked where it lands, and paths harness setup and
-artifact publication choose while they run are guarded there.
+account path that is, holds or lies inside that destination, is checked where it lands, and paths
+harness setup and artifact publication choose while they run are guarded there. A scope's merged
+layers may not declare a path and another beneath it, since one path cannot be both a file and a
+directory; that is refused before anything is written, naming both paths and their layers.
 
 **Modes** are fixed by scope:
 
@@ -133,20 +135,20 @@ The step:
    same request identifies the places it must not enter (`/home`, `/root`, the Agentworks trees, the
    workspaces root, each workspace, the admin's sudoers grant, each selected APT source's list and
    an admin dotfiles checkout outside the home, with each account home recognized by identity too)
-   by path and by device and inode, and a desired path at or beneath one, or whose way passes
-   through one, is refused, so neither a link nor a bind mount of one lets a VM file into another
-   scope. A directory beneath one of them, bind-mounted elsewhere, is not detected (R3). Account and
-   workspace paths are not checked against other scopes' roots: a workspace placed inside another
-   workspace or a home, as `workspace rehome` accepts today (#1022), is not detected, like a
-   bind-mounted directory, and R4 still refuses an existing file whose content differs (R3). Agent
-   setup, before its dotfiles sync, refuses an agent checkout outside its home that holds a recorded
-   VM file. Nothing is written if a desired path fails.
+   by path and by device and inode, and a desired path that is, holds or lies inside one, or whose
+   way passes through one, is refused, so neither a link nor a bind mount of one lets a VM file into
+   another scope. A directory beneath one of them, bind-mounted elsewhere, is not detected (R3).
+   Account and workspace paths are not checked against other scopes' roots: a workspace placed
+   inside another workspace or a home, as `workspace rehome` accepts today (#1022), is not detected,
+   like a bind-mounted directory, and R4 still refuses an existing file whose content differs (R3).
+   Agent setup, before its dotfiles sync, refuses an agent checkout outside its home that is, holds
+   or lies inside a recorded VM file's path. Nothing is written if a desired path fails.
 2. **Checks ownership** (R4). A path in the applied set is Agentworks' and is made to match its
    declaration. A path not in the applied set where a regular file already holds exactly the
    declared content is adopted; any other existing file there is refused. An undeclared recorded
-   path that is no longer a regular file, now lies in a place it may not enter, or no longer holds
-   its recorded digest (for a secret, its recorded file identity) is dropped from the record,
-   untouched, with a warning.
+   path that is no longer a regular file, now meets a place it may not enter, or no longer holds its
+   recorded digest (for a secret, its recorded file identity) is dropped from the record, untouched,
+   with a warning.
 3. **Writes** each entry whose observed content, mode or owner differs from its declaration (an
    adopted file that already matches is only recorded; an unchanged secret is skipped by comparing
    against the observed digest, a rotated one rewritten), and removes the files of the entries no
@@ -173,7 +175,9 @@ a reserved path from its own previous record and leaves the file alone, so an ar
 cost the LLD's section 8 states for a workspace, whose stale artifact entry can last its life. A
 collision is caught on the first create; in the other order, the files step meets an existing
 unrecorded file and refuses it unless it already holds the declared content (R4). Plugin contents
-the native CLIs place inside a tool home are not guarded.
+the native CLIs place inside a tool home are not guarded. A session publishes its skill packages
+under names in its own bounded namespace and retires them at session delete without consulting
+account files, so an account path with a component in that namespace is refused at load.
 
 `workspace repair` today resolves its live template under its lock for git identity. It now resolves
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
@@ -184,18 +188,19 @@ nothing new.
 
 ### Secrets
 
-A secret file's value is resolved with the scope's other setup secrets, before any lock and before
-the scope changes anything (R5). It goes to the guest on the file program's stdin, is added to the
-operation log's redactions with the other setup values, and appears in no record, inspection output,
-log or command line. The applied set records only its name and the device, inode and change time of
-the file written, adopted or healed, never a digest: a digest of a low-entropy secret is a
-fingerprint, while a file's identity says nothing of its value. Retirement removes the file only
-while that identity still matches, so a file seen through an alias, edited or replaced since is left
-in place, with a warning naming it; an application that finds the file holding the declared value
-records its observed identity, so a lost checkpoint heals. As for every kind, retirement can remove
-a file Agentworks did not write only when it holds the recorded content: for a secret, a file that
-held the declared value while declared (R4). Adoption compares the observed file with the resolved
-value in memory, so it needs no recorded digest either.
+A secret file's value is resolved with the scope's other setup secrets, before the command takes the
+lock its setup writes run under and before setup changes anything on the guest (R5). It goes to the
+guest on the file program's stdin, is added to the operation log's redactions with the other setup
+values, and appears in no record, inspection output, log or command line. The applied set records
+only its name and the device, inode and change time of the file written, adopted or healed, never a
+digest: a digest of a low-entropy secret is a fingerprint, while a file's identity says nothing of
+its value. Retirement removes the file only while that identity still matches, so a file seen
+through an alias, edited or replaced since is left in place, with a warning naming it; an
+application that finds the file holding the declared value records its observed identity, so a lost
+checkpoint heals. As for every kind, retirement can remove a file Agentworks did not write only when
+it holds the recorded content: for a secret, a file that held the declared value while declared
+(R4). Adoption compares the observed file with the resolved value in memory, so it needs no recorded
+digest either.
 
 Secret files exist only at the VM, admin and agent scopes, and `vm backup` and `workspace copy`
 archive only workspaces (`vms/backup.py:306-309`, `workspaces/manager/copy.py:218-220`). A VM file
