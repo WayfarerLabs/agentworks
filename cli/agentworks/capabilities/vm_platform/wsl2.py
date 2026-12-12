@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import configparser
 import contextlib
 import functools
 import json
 import os
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -250,6 +252,46 @@ def _wsl_base_path() -> Path:
 def _cache_dir() -> Path:
     """Cache directory for downloaded rootfs tarballs."""
     return _local_app_data() / "agentworks" / "cache"
+
+
+def _warn_short_idle_timeouts() -> None:
+    """Advise from on-disk WSL config, without claiming its values are loaded."""
+    short: list[str] = []
+    try:
+        # WSL does not give [DEFAULT] the inheritance semantics of ConfigParser.
+        config = configparser.ConfigParser(interpolation=None, default_section="")
+        try:
+            with (Path.home() / ".wslconfig").open(encoding="utf-8-sig") as source:
+                config.read_file(source)
+        except FileNotFoundError:
+            pass
+        for section, key, default in (
+            ("general", "instanceIdleTimeout", 15000),
+            ("wsl2", "vmIdleTimeout", 60000),
+        ):
+            raw = config.get(section, key, fallback=None)
+            if raw is not None and re.fullmatch(r"[+-]?[0-9]+", raw) is None:
+                raise ValueError("invalid idle timeout")
+            value = default if raw is None else int(raw)
+            if section == "general" and value < -1:
+                raise ValueError("unsupported distro idle timeout")
+            if 0 <= value < 60000:
+                provenance = " (documented default)" if raw is None else " (configured)"
+                short.append(f"[{section}] {key}={value}ms{provenance}")
+    except (OSError, RuntimeError, UnicodeError, ValueError, configparser.Error):
+        output.warn(
+            "Could not determine WSL idle timers from .wslconfig; provisioning will continue. "
+            "Check [general] instanceIdleTimeout and [wsl2] vmIdleTimeout in WSL Settings. "
+            "Short idle timers can end sessions between commands."
+        )
+        return
+    if short:
+        output.warn(
+            "Short WSL idle timers: " + "; ".join(short) + ". "
+            "We recommend at least 60000ms (60s) for each enabled timer in WSL Settings. "
+            "These are on-disk values; changes require a WSL restart to apply. "
+            "Finite timers give attachment grace, not persistent sessions between commands."
+        )
 
 
 def _ps_quote(path: Path | str) -> str:
@@ -777,6 +819,7 @@ class WSL2Platform(VMPlatform):
                 entity_name=request.vm_name,
                 hint=("unregister it first (wsl --unregister) or pick a different VM name"),
             )
+        _warn_short_idle_timeouts()
         vm_name = distro_name
         swap = request.swap_gib
         admin_username = request.admin_username
