@@ -1,0 +1,139 @@
+# Features plan
+
+Executes [`hla.md`](hla.md) and its low-level designs against [`frd.md`](frd.md).
+
+## Vehicle
+
+A PR stack in this repository, each PR a working increment, all drafts until the operator directs
+otherwise:
+
+1. **SDD**: these artifacts.
+2. **Refactor**: the moves and generalizations both kinds need. No behavior change.
+3. **Feature kind with `feature/azure`**: the kind, setup facets (vm, user, workspace), private env,
+   the setup engine, inspection, the Azure user facet, the guide and the ADR. The kind and its first
+   implementation land together so `main` never carries a kind nothing implements.
+4. **Env emission.**
+5. **Hint emission**, with the Azure hint.
+6. **Session facet.**
+7. **Forwarded interactive Azure login**, after a feasibility check.
+
+Each PR's docs describe exactly what that PR makes true.
+
+Gates for every code PR, from `cli/`: `uv run ruff check`, `uv run ruff format --check`,
+`uv run mypy`, `uv run pytest tests/ -m 'not integration'`; from the root:
+`./scripts/lint-files.sh`. Each PR gets the private quality loop (project review, complexity pass,
+and a generic correctness pass for code) before its first handoff.
+
+## PR 1: SDD
+
+- [x] FRD drafted from the operator direction; rulings recorded; assumptions listed
+- [x] HLA, low-level designs and prior-art research written
+- [x] Independent design review and complexity pass run on the artifacts; material findings resolved
+- [x] Draft PR opened (#1031)
+
+Done when the draft PR is open and each material review finding has a disposition recorded in the
+PR's description or comments.
+
+## PR 2: Refactor
+
+Each a separate commit, existing suite green, no behavior change:
+
+- [ ] Move activation merge, validation and reference projection to `capabilities/activations.py`;
+      parameterize kind and field; `merge_activation_layer` takes the set of activation fields
+- [ ] Extract `capabilities/facet_invocation.py` (the fields and `request_environment` both kinds
+      share); `SetupInvocation` derives from it
+- [ ] Move `harness_setup/outcomes.py` to `owner_setup/outcomes.py`; `SetupFailure` names its entry;
+      add the shared recoverable-or-fatal classification and use it in `run_setup`
+- [ ] Move `harness_setup/lifecycle.py` to `owner_setup/lifecycle.py`; `owner_setup/README.md`
+
+Done when the tree has no behavior difference, the suite and linters pass, and nothing under
+`harness_integration/` or `harness_setup/` is named for one kind while serving two.
+
+## PR 3: Feature kind with `feature/azure`
+
+- [ ] `capabilities/feature/`: `Feature`, `FeatureFacetConfig`, `FeatureEmission`, invocations,
+      `KIND_REGISTRY` entry, descriptor (vm, user and workspace hosts), fifth record in
+      `capability_descriptors()`
+- [ ] Core refuses a non-empty emission until the change that consumes it lands; the record's
+      emission fields exist, empty
+- [ ] The operation's redaction set holds every resolved value whenever features are prepared
+- [ ] Conformance: offered models extend `FeatureFacetConfig`; an overridden `vm_init` or
+      `user_init` requires its retire
+- [ ] `features` map on vm, admin, agent and workspace templates and their resolved forms: merge,
+      `dependencies`, `validate_config`, stored overlays, live publish
+- [ ] `feature_setup/`: model, state (`AppliedStateKey.FEATURE_SETUP`), inputs, dispatch with
+      retirement, inspection
+- [ ] Private env rendered per activation and delivered as `private_environment`; config secrets
+      delivered as `secrets`
+- [ ] `owner_setup/lifecycle.py` prepares one plan per owner and applies features, then harness
+      integrations; `_needed` and `require_prepared_setup` read feature records
+- [ ] Owning `describe` commands, doctor and VM backup handle the feature setup slice
+- [ ] Test double feature and tests per the HLA, including the failure suite run against both
+      engines
+- [ ] `plugins/azure/feature.py` per the LLD (without the hint), with its tests
+- [ ] Collateral: `capabilities/feature/README.md`, `docs/guides/features.md` and its shipped topic,
+      `docs/guides/azure.md`, the kind and plugin enumerations the HLA lists, sample config
+- [ ] ADR: the feature kind, one kind with facets, the private-input boundary, the retirement rule
+- [ ] Live validation of the Azure sign-in on an authorized test bed, or the gap reported
+
+Done when an agent template activating `azure` signs that agent's `az` in during agent create and
+reinit and signs it out when the activation is removed; the test double proves each setup facet's
+order, env and isolation; and `agw resource explain feature/azure` renders.
+
+## PR 4: Env emission
+
+- [ ] Validate and store emitted env in the feature record
+- [ ] `compose_env` takes emitted layers; `env/scopes.py` reads an owner's; the compose sites the
+      LLD lists pass them; every `SecretTarget` stays authored-only
+- [ ] Emission threaded through one owning operation: later features, the admin item, then harness
+      integrations
+- [ ] `agw env show` names the emitting feature
+- [ ] Tests per the LLD, including that emitting leaves harness evidence current
+- [ ] Guide updated
+
+Done when env emitted by the test double at each setup facet reaches a later feature, a harness
+integration, a later session, exec and `agw env show`, and no owner reads as stale because of it.
+
+## PR 5: Hint emission
+
+- [ ] Emitted hints stored, joined to the owner's capture with the feature as producer; `apply_*`
+      returns the capture it used and the buffered create paths persist it
+- [ ] `_needed` covers feature-only owners; declared-over-emitted replacement; inspection labels
+      entries by producer
+- [ ] `feature/azure` emits its hint
+- [ ] Tests per the LLD; guide updated
+
+Done when the Azure hint reaches an agent's sessions through whichever harness integration that
+agent uses, and disappears when the activation is retired.
+
+## PR 6: Session facet
+
+- [ ] `features` on session templates: field, merge in the session walk, references, validation; the
+      session host joins the descriptor with `session_init`
+- [ ] Session nodes hold bound feature instances; their secret references join session resolution;
+      plugin gate and unimplemented-facet refusal at node build
+- [ ] Session invocation and its run on create, start and restart, with emission applied
+- [ ] Failure refuses the launch and leaves a running session intact
+- [ ] Tests per the LLD; guide updated
+
+Done when a session template activating the test double runs it before every launch, its emission
+reaches that launch, and a failing facet leaves no new runtime.
+
+## PR 7: Forwarded interactive Azure login
+
+- [ ] Feasibility: how `az login` chooses its callback port and uses `BROWSER`; whether a setup
+      facet can hold a port forward and interact with the operator; what happens in batches and
+      without a terminal. Written up as an LLD before any code
+- [ ] Implementation per that LLD, if feasible; otherwise the finding reported to the operator
+
+## Closeout
+
+- [ ] Follow-ons filed: typed upstream evidence; private files once the files block lands; managed
+      identity and federated-token Azure login; other emitted artifact types; harness retirement as
+      its own operation
+- [ ] The `next-steps` saga conflict reported to the operator for the saga lead
+- [ ] `locked.md`
+
+## Open questions
+
+Carried in the FRD's "Assumptions awaiting the operator". None blocks PR 1 to PR 6.
