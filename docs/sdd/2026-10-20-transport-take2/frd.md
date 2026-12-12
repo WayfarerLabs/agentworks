@@ -483,7 +483,7 @@ recorded as open gaps at the lock or run first, the operator chose:]
 
 ### 2026-12-12
 
-[Told that the tester session had left those experiments unrun pending direction in its own channel,
+[Told that the tester session had not run those experiments, pending direction in its own channel,
 and asked whether the operator would direct it to run them on the existing beds or record them as
 gaps, the operator chose:]
 
