@@ -13,12 +13,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from agentworks.errors import NotFoundError, ValidationError
+from agentworks.execution.requests import Command
 from agentworks.execution.results import Completed, Result
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
-from agentworks.workspaces.acls import workspace_acl_commands
-from agentworks.workspaces.guest import open_parent_traversal
+from agentworks.workspaces.acls import repair_workspace_acl_commands
+from agentworks.workspaces.guest import open_parent_traversal, repair_tree_command
 from tests.conftest import ManifestDoc, seed_vm_trust
 from tests.workspaces._lifecycle_support import (
     DAMAGED_ACL,
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from tests.conftest import CapturedOutput
 
-CANONICAL_MODE = ("chmod", "-c", "2770", "/srv/ws1")
+CANONICAL_MODE = repair_tree_command("/srv/ws1", Command(("chmod", "-c", "2770", "."), elevated=True))
 
 
 # -- the derived graph (stated once for the lifecycle ops) --------------------
@@ -102,7 +103,7 @@ def test_repair_reachable_vm_is_one_boundary_burst(
     workspace_manager.repair_workspace(db, config, "ws1", interaction=TtyInteractionPolicy.REFUSE)
 
     assert resolve_counter == [["proxmox-token"]]
-    assert CANONICAL_MODE in guest.argvs()
+    assert CANONICAL_MODE in guest.requests
     assert "Repairing workspace 'ws1' on VM 'box'..." in captured_output.info
 
 
@@ -125,7 +126,7 @@ def test_repair_stopped_vm_gate_burst_seeds_the_whole_union(
 
     assert events == ["status", "status", "start", "tailscale"]  # the gate ran
     assert resolve_counter == [["proxmox-token"]]
-    assert CANONICAL_MODE in guest.argvs()
+    assert CANONICAL_MODE in guest.requests
 
 
 def test_repair_unknown_workspace_fails_with_zero_resolves_and_zero_gate(
@@ -362,8 +363,8 @@ def test_repair_healthy_workspace_reports_ok_for_every_step(
     assert "OK: parent traversal" in captured_output.detail
     assert not any(line.startswith("Fixed:") for line in captured_output.detail)
     assert "\nNo issues found" in captured_output.info
-    assert CANONICAL_MODE in fake.argvs()
-    assert all(command in fake.requests for command in workspace_acl_commands("/srv/ws1"))
+    assert CANONICAL_MODE in fake.requests
+    assert all(command in fake.requests for command in repair_workspace_acl_commands("/srv/ws1"))
 
 
 def test_repair_fully_damaged_workspace_reports_fixed_per_step(
@@ -385,7 +386,7 @@ def test_repair_fully_damaged_workspace_reports_fixed_per_step(
     assert "Fixed: parent traversal" in captured_output.detail
     assert "\nRepaired 3 issue(s)" in captured_output.info
     assert "\nNo issues found" not in captured_output.info
-    assert CANONICAL_MODE in fake.argvs()
+    assert CANONICAL_MODE in fake.requests
 
 
 @pytest.mark.parametrize("damaged", ["acl", "sgid", "mode", "owner"])
@@ -447,7 +448,7 @@ def test_repair_acls_indeterminate_when_getfacl_fails(
     # The closing line must agree with the warning: not a clean "No issues
     # found", but qualified with the unverified-step count.
     assert "\nNo issues found (1 step(s) could not be verified)" in captured_output.info
-    assert all(command in fake.requests for command in workspace_acl_commands("/srv/ws1"))
+    assert all(command in fake.requests for command in repair_workspace_acl_commands("/srv/ws1"))
 
 
 def test_repair_opens_traversal_above_a_spaced_path(
@@ -541,7 +542,7 @@ def test_first_repair_after_create_is_a_noop(
     captured_output: CapturedOutput,
 ) -> None:
     """create and repair apply the IDENTICAL canonical ACL through the
-    shared ``apply_workspace_acls`` helper, so a freshly created workspace is
+    shared command builder, so a freshly created workspace is
     already in repair's canonical state: the first repair reports OK: ACLs and
     the truthful No issues found."""
     from agentworks.workspaces.backends.vm import create_vm_workspace, default_workspace_path
@@ -599,7 +600,7 @@ class _OtherStillGrantedGuest(RepairProbeGuest):
         return acl_block("srv/ws1", _HARDENED_ACL if self._hardened else _PRE254_ACL)
 
     def respond(self, request: object) -> Result | None:
-        if request in workspace_acl_commands("/srv/ws1"):
+        if request in repair_workspace_acl_commands("/srv/ws1"):
             self._hardened = True
         return super().respond(request)
 
@@ -622,7 +623,7 @@ def test_repair_hardens_other_bits_on_a_pre254_workspace(
     assert "OK: directory ownership and permissions" in captured_output.detail
     assert "OK: parent traversal" in captured_output.detail
     assert "\nRepaired 1 issue(s)" in captured_output.info
-    assert all(command in fake.requests for command in workspace_acl_commands("/srv/ws1"))
+    assert all(command in fake.requests for command in repair_workspace_acl_commands("/srv/ws1"))
 
 
 class _StaleMemberGuest(RepairProbeGuest):

@@ -10,6 +10,7 @@ workspace grants.
 from __future__ import annotations
 
 import shlex
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agentworks.errors import StateError, ValidationError
@@ -103,7 +104,12 @@ def script(source: str, *args: str, elevated: bool = False, deadline: float | No
 
 
 RESOLVES_TO_ROOT_STATUS = 3
-"""The status of :func:`archive_tree` when its directory resolves to ``/``; neither ``cd`` nor ``tar`` exits 3."""
+"""The status a guarded workspace tree request reserves for a directory that resolves to ``/``."""
+
+_REFUSE_ROOT = (
+    'if [ . -ef / ]; then echo "refusing a workspace path that resolves to /" >&2; '
+    f"exit {RESOLVES_TO_ROOT_STATUS}; fi\n"
+)
 
 
 def archive_tree(path: str) -> Script:
@@ -120,11 +126,39 @@ def archive_tree(path: str) -> Script:
     long as the link needs.
     """
     return script(
-        'cd -P -- "$1" || exit 1\n'
-        'if [ . -ef / ]; then echo "refusing a workspace path that resolves to /" >&2; exit 3; fi\n'
-        "exec tar czf - .",
+        'cd -P -- "$1" || exit 1\n' + _REFUSE_ROOT + "exec tar czf - .",
         path,
     )
+
+
+def repair_tree_command(path: str, command: Command) -> Command:
+    """Run a repair command on ``.`` after entering and checking the stored directory.
+
+    Keep the parent as the launcher's cwd so a final symlink can be inspected
+    without reopening the parent path. The GNU tools differ on a final link.
+    Find skips it, getfacl reads only the referent's own ACL, chmod changes
+    the referent's mode, and recursive chown changes ownership of the link
+    itself. The link-only chown is nonrecursive and never dereferences.
+    """
+    parent, _, entry = path.rpartition("/")
+    source = (
+        "entry=./$1\n"
+        "shift\n"
+        'if [ -L "$entry" ]; then link=yes; else link=no; fi\n'
+        "(\n"
+        'cd -P -- "$entry" || exit 1\n' + _REFUSE_ROOT + 'if [ "$link" = yes ]; then\n'
+        '  case "$1" in\n'
+        "    find|chown) exit 0 ;;\n"
+        "    getfacl) exec getfacl -n . ;;\n"
+        "  esac\n"
+        "fi\n"
+        'exec "$@"\n'
+        ') || exit "$?"\n'
+        'if [ "$link" = yes ] && [ "$1" = chown ]; then\n'
+        '  exec chown -h -c -- "$4" "$entry"\n'
+        "fi\n"
+    )
+    return replace(command, argv=("/bin/sh", "-c", source, "repair-tree", entry, *command.argv), cwd=parent or "/")
 
 
 def path_occupied(path: str) -> Script:
