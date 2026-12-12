@@ -260,11 +260,17 @@ class PipeSession:
             bufsize=0,
             share_console=self._share_console,
         )
-        for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
-            assert pipe is not None
-            os.set_blocking(pipe.fileno(), False)
-        if self._feeder is not None:
-            self._feeder.start()
+        try:
+            for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+                assert pipe is not None
+                os.set_blocking(pipe.fileno(), False)
+            if self._feeder is not None:
+                self._feeder.start()
+        except BaseException:
+            # Failed context entry has no __exit__; retain the startup failure if cleanup fails too.
+            with contextlib.suppress(BaseException):
+                self._cleanup()
+            raise
 
     def pump(self, stop: Callable[[], bool] | None = None, *, budget: Deadline | None = None) -> StopReason:
         """Drive the client until a stop reason applies.
