@@ -132,8 +132,10 @@ def workspace_rehome_request(workspace: WorkspaceRow, new_path: str) -> LockRequ
 def workspace_copy_source_request(workspace: WorkspaceRow) -> LockRequest:
     """A bounded copy using ``workspace``: its tree exclusive, workspace and lookup directories shared.
 
-    Sessions keep running, while maintenance cannot change the selected
-    workspace or its stored tree during the copy.
+    The workspace hold excludes repair, rehome and delete of this named
+    workspace. The tree hold excludes overlapping path-holding copy,
+    rehome and delete requests. Repair of a differently named overlapping
+    workspace is not excluded. Sessions can keep running.
     """
     return LockRequest(
         exclusive=(tree_entity(workspace.vm_name, workspace.workspace_path),),

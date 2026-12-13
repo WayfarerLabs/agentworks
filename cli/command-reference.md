@@ -1079,12 +1079,14 @@ of symbolic links. `NAME:` means `NAME:.`. Remote `~` and `~/path` select the ac
 
 With `--workspace`, the copy holds the selected workspace shared and its stored tree exclusive
 through the transfer, including shared holds for directories traversed by legacy `..` workspace
-paths. Conflicting copies or workspace rehome, delete and repair using the same resolved local state
-database refuse. Conflicts are checked before activation or secret preparation; changes to the
-selected workspace or loss of a required agent grant during preparation refuse before transfer.
-Workspace sessions can keep running. These holds do not coordinate guest file writers, another
-workstation or database, or symbolic-link aliases. Operand paths outside the stored tree receive no
-inferred path holds.
+paths. Repair, rehome and delete of the selected named workspace conflict through the workspace
+hold. Overlapping path-holding copies, rehome and delete conflict through the tree hold. Repair of a
+differently named workspace with an overlapping stored tree is not covered. These holds coordinate
+commands using the same resolved local state database. Conflicts are checked before activation or
+secret preparation; changes to the selected workspace or loss of a required agent grant during
+preparation refuse before transfer. Workspace sessions can keep running. These holds do not
+coordinate guest file writers, another workstation or database, or symbolic-link aliases. Operand
+paths outside the stored tree receive no inferred path holds.
 
 Operands are literal: quote spaces and shell special characters, and no remote wildcard expansion
 occurs. Use `./file:name` for a local relative filename containing a colon. On native Windows,
