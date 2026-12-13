@@ -5,10 +5,10 @@ Owner: effort lead `wf-agw-neon`. Base: `442c17a1537dd738a9e6a4ee0390f8436fbf21b
 The operator requested building native `agy` plugin management from latest main on 2026-12-07.
 Requirements are drafted in [frd.md](frd.md). The operator's authenticated build instruction is the
 implementation charter; the lead withdrew a separate coding-permission gate in Agention thread #519.
-Formal acceptance and governing-SDD designation are not claimed. Round two has green hosted CI,
-clean source re-review and passing backend verification of its directory-permission correction. The
-configured tester found two further unrelated-plugin inventory defects. The third authorized round
-is addressing those findings; its validation and final disposition remain open.
+Formal acceptance and governing-SDD designation are not claimed. All three authorized source
+correction rounds are complete. The final candidate has green hosted checks, clean private and
+separate source reviews, passing local native checks and passing managed-backend plugin lifecycle
+validation. Final operator merge/release disposition and shipped-build acceptance remain open.
 
 ## Vehicle and ownership
 
@@ -59,8 +59,8 @@ integration behavior remains covered.
 - [x] Exercise actual generated setup against isolated native plugin fixtures and independently
       verify cleanup, keeping source/unit evidence distinct from native and backend observations.
 - [x] Publish the complete feature head and pass full hosted CI before Ready.
-- [ ] Complete a separate PR-level review and the configured independent backend validation handoff.
-- [ ] Critically read published findings and complete authorized feedback/fix rounds as needed.
+- [x] Complete a separate PR-level review and the configured independent backend validation handoff.
+- [x] Critically read published findings and complete authorized feedback/fix rounds as needed.
 - [ ] Record final disposition and exact evidence, coverage gaps and remaining operator actions.
 
 Done when the requested native-plugin lifecycle has measured evidence at its real boundaries and the
@@ -245,5 +245,64 @@ proof and adds preservation/recovery regressions. Shared adoption guidance now d
 native-reported associations from Antigravity's package-equivalence evidence. The six-module
 Antigravity suite passed 273 tests; the two strengthened source-omission cases also passed. Full
 Ruff, formatting (1,323 files), mypy (1,283 files), Typer isolation, Python 3.11 guest compile/load
-and changed-document checks exited zero. Private project, complexity and generic review, exact-wheel
-acceptance, current hosted CI and the new configured backend report remain pending.
+and changed-document checks exited zero.
+
+## Validated candidate and publication handoff
+
+All three private lanes returned no material findings at `9c51e64e4e24bbae67e06074a54c212dfb7ee58a`.
+The project lane's optional suggestion to extend the registered source-less neighbor withdrawal test
+was acknowledged through a mandatory real native case rather than more fake-only coverage. Lead full
+file-quality, rulesync and locked-SDD checks exited zero. CI run `49073040594` passed all ten jobs:
+each Linux Python version passed 17,278 tests with 273 skipped; Windows passed 935 with 23 skipped.
+The PR returned Ready at 2026-12-13 05:58:07 UTC through handoff comment `7667076675`.
+
+The exact installed wheel passed four lifecycle scenarios in 60 released Antigravity 1.5.30
+commands. Its SHA-256 was `209a9111e74b1dc4865dabdf437e332cd2b763b9730ebedb575fbaf082fafb6c`. All 31
+checked production payloads matched Git, wheel and installed resources. Actual source-less neighbors
+survived repeat and withdrawal, including the registered case whose omitted source native uninstall
+normalizes to an empty string. Missing or symlinked registered packages stopped before listing,
+preserving metadata and claims. Fresh installation ran only validation while a neighbor was missing;
+restoration allowed install and withdrawal. Actual raw fingerprints under umask 027, preferences/MCP
+composition and acknowledged-install cancellation also passed. The lead independently verified
+cleanup and the 60 successful native exits. Controlled cancellation timing and namespace execution
+remain distinct from actual terminal interrupts and SSH under ordinary accounts.
+
+Separate PR source re-review `6318245500` found F2/F3 fixed, M1 addressed and no new material issue.
+The reviewer independently exercised the guard and target-source boundaries and verified hosted
+conclusions. The lead accepted that reading. No new product change followed this candidate.
+
+Configured integration report `7667715103`, published at 2026-12-13 06:49:26 UTC, tested that exact
+candidate and recommended merge as-is with no Blocking or Important finding. Linux workstation to
+remote Lima and macOS 27.2 to local Lima both exercised native Antigravity 1.5.30, administrator and
+ordinary accounts, and exact installed-wheel provenance. The tester's wheel SHA-256 was
+`d7c76d17a04e0a6b60e756f6986c537136a7bf8407b8b55b39a19e972eddce22`. The tested head and CI
+composition had the same complete tree. Sixteen Linux and 22 Mac structural checks passed.
+
+Both F2 and F3 passed on those routes. A genuine source-less unregistered neighbor survived repeat,
+replacement and explicit-null withdrawal. While a registered neighbor's package was absent, setup
+reported incomplete and retained native documents, registrations, trees and claims; restoring it
+allowed withdrawal to complete. Native directory modes, preferences and managed/unmanaged MCP
+remained correct. The Mac run also exercised public Better Stack Git and Stripe catalog lifecycle
+and a fresh account generation. The testing session independently verified remote cleanup; the
+lead's separate cleanup audit covered local fixtures, not the tester's remote inventory.
+
+The current native model-health attempt returned `Model unavailable` without an assistant response.
+It does not prove successful current-model authentication or inference, and its cause is
+unestablished. No provider fallback, billing or IAM change was made. Earlier successful model-health
+and fresh/resume/force-new results retain their actual versions and fixtures. Current-head Windows,
+cloud/PVE/WSL, private Git, required-variable UI, guest power-cycle and live cancellation were not
+covered by this backend run. CodeQL run `49073036809` passed all three jobs. Copilot's separate
+quota failure supplied no code-review verdict.
+
+The lead accepted the report in critical reading `7667779327`. Its two optional Minors, identifying
+the offending registration in diagnostics and adding more shared-guide signposts, are acknowledged
+without further source changes. Current recovery guidance and corrected adoption documentation are
+adequate. The three-round source correction allowance is exhausted, with every material item
+resolved. A new material correction would require authenticated operator disposition.
+
+This evidence-only update preserves the complete CLI tree from the validated candidate. It leaves
+the SDD unlocked because operator disposition and actual shipping remain open; formal acceptance of
+the draft requirements is not inferred from a review or merge. Final steps are operator-directed
+feature/release publication, verification of the containing published artifact, and bounded native
+acceptance of that shipped build. The earlier authenticated AI Pro research profile remains an
+authorized candidate fixture for this goal, without inspecting or copying credential material.
