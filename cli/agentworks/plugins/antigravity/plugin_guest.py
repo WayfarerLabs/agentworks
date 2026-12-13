@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 # The guest launcher loads these two standard-library modules into its globals.
 if __package__:
     from .plugin_catalog import catalog_capture
-    from .plugin_tree import document, manifest, opened, package_tree, unique
+    from .plugin_tree import checked_name, document, manifest, opened, package_tree, unique
 
 
 def storage(root: Path, limits: dict[str, int]) -> int:
@@ -54,7 +54,7 @@ def storage(root: Path, limits: dict[str, int]) -> int:
 
 def bounded_output(argv: list[str], cwd: Path, directory: Path, limit: int, env: dict[str, str] | None = None) -> bytes:
     with tempfile.TemporaryFile(dir=directory) as stream:
-        # Bound the temporary output file while the read-only native command runs.
+        # Bound the temporary file while the command writes its output.
         import resource
 
         def limit_output() -> None:
@@ -160,27 +160,30 @@ def capture(source: str, slot: Path, home: Path, scratch: Path, limits: dict[str
     return {"name": name, "digest": digest, "package_digest": package_digest}
 
 
-def metadata(config: Path, name: str, limit: int) -> tuple[bool, bool]:
+def metadata(config: Path, name: str, limits: dict[str, int]) -> tuple[bool, bool]:
     try:
-        imports = document(config / "import_manifest.json", limit, shared=True)
+        imports = document(config / "import_manifest.json", limits["member_bytes"], shared=True)
     except FileNotFoundError:
         imports = {"imports": None}
     try:
-        settings = document(config / "config.json", limit, shared=True)
+        settings = document(config / "config.json", limits["member_bytes"], shared=True)
     except FileNotFoundError:
         settings = {}
     rows = imports["imports"]
     if rows is None:
         rows = []
-    if not isinstance(rows, list):
+    if not isinstance(rows, list) or len(rows) > limits["members"]:
         raise ValueError("invalid imports")
     names: set[str] = set()
     for row in rows:
-        registered = row["name"]
-        if not isinstance(registered, str) or not isinstance(row["source"], str) or registered in names:
+        registered = checked_name(row["name"])
+        if registered in names or ("source" in row and not isinstance(row["source"], str)):
             raise ValueError("ambiguous imports")
-        if registered == name and row["source"] != "antigravity":
+        if registered == name and row.get("source") != "antigravity":
             raise ValueError("foreign import")
+        # Native list prunes imports when their personal package directory is missing.
+        with opened(config / "plugins" / registered, directory=True):
+            pass
         names.add(registered)
     plugins = settings.get("plugins", {})
     if not isinstance(plugins, dict) or any(not isinstance(v, dict) for v in plugins.values()):
@@ -190,7 +193,7 @@ def metadata(config: Path, name: str, limit: int) -> tuple[bool, bool]:
 
 def observe(name: str, config: Path, scratch: Path, limits: dict[str, int]) -> dict[str, Any]:
     path = config / "plugins" / name
-    imports, settings = metadata(config, name, limits["member_bytes"])
+    imports, settings = metadata(config, name, limits)
     enabled = None
     data = bounded_output(["agy", "plugin", "list", "--json"], scratch, scratch, limits["member_bytes"])
     rows = json.loads(data, object_pairs_hook=unique)
@@ -198,18 +201,14 @@ def observe(name: str, config: Path, scratch: Path, limits: dict[str, int]) -> d
         raise ValueError("invalid inventory")
     seen: set[str] = set()
     for row in rows:
-        item = row["name"]
-        if not isinstance(item, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", item) is None or item in seen:
+        item = checked_name(row["name"])
+        if item in seen:
             raise ValueError("ambiguous inventory")
-        if (
-            row["path"] != str(config / "plugins" / item)
-            or not isinstance(row["enabled"], bool)
-            or not isinstance(row["source"], str)
-        ):
+        if row["path"] != str(config / "plugins" / item) or not isinstance(row["enabled"], bool):
             raise ValueError("invalid inventory entry")
         seen.add(item)
         if item == name:
-            if row["source"] != "antigravity":
+            if row.get("source") != "antigravity":
                 raise ValueError("unverifiable inventory entry")
             enabled = row["enabled"]
     try:

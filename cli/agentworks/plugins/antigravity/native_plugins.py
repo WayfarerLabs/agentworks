@@ -127,6 +127,11 @@ class Guest:
         except (AgentworksError, ValueError):
             pass
         cancellation.checkpoint()
+        if op == "observe":
+            raise Unverified(
+                "Could not verify Antigravity plugin inventory. Inspect the account's import_manifest.json "
+                "and registered package directories before listing plugins or retrying."
+            )
         raise Unverified(
             f"Antigravity plugin {op} could not be verified. Inspect the account's native plugins and retry."
         )

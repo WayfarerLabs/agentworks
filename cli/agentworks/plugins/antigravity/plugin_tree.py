@@ -173,12 +173,15 @@ def package_tree(
     return TreeDigests(digest.hexdigest(), package.hexdigest())
 
 
+def checked_name(value: object) -> str:
+    if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value) is None:
+        raise ValueError("invalid native plugin name")
+    return value
+
+
 def manifest(package: Path, limit: int) -> tuple[str, object]:
     try:
         data = document(package / ".antigravity-plugin/plugin.json", limit)
     except FileNotFoundError:
         data = document(package / "plugin.json", limit)
-    name = data["name"]
-    if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name) is None:
-        raise ValueError("invalid manifest name")
-    return name, data.get("version")
+    return checked_name(data["name"]), data.get("version")

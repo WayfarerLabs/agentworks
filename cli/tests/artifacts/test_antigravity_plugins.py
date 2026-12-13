@@ -60,9 +60,22 @@ behavior = os.environ.get('NATIVE_TEST', '')
 if op == 'validate':
     sys.exit(1 if (Path(arg) / 'invalid-native').exists() else 0)
 if op == 'list':
-    print(json.dumps([{'name': p.name, 'path': str(p), 'source': 'antigravity',
-                       'enabled': options.get(p.name, {}).get('enabled', True)}
-                      for p in (plugins.iterdir() if plugins.exists() else [])]))
+    with (home/'lists').open('a') as log:
+        print(op, file=log)
+    paths = list(plugins.iterdir()) if plugins.is_dir() else []
+    names = {p.name for p in paths}
+    present = [r for r in rows if r['name'] in names]
+    if present != rows:
+        registry.write_text(json.dumps({'imports': present or None}))
+    sources = {r['name']: r['source'] for r in present if 'source' in r}
+    inventory = []
+    for path in paths:
+        if path.is_dir():
+            item = {'name': path.name, 'path': str(path), 'enabled': options.get(path.name, {}).get('enabled', True)}
+            if path.name in sources:
+                item['source'] = sources[path.name]
+            inventory.append(item)
+    print(json.dumps(inventory))
     sys.exit()
 with (home/'calls').open('a') as log:
     print(op, arg, file=log)
@@ -228,6 +241,119 @@ def test_unacknowledged_install_and_unowned_adoption_require_raw_match(guest, ma
     installed = account.home / ".gemini/config/plugins/sample"
     assert installed.exists() != matching
     assert (account.home / "calls").read_text().count("\n") == (2 if matching else 1)
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_neighbor_without_source_preserves_owned_operations(guest, registered):
+    account, call, history, reports = guest
+    package(account.home / "source")
+    setup(call, "./source")
+    (owned,) = history[-1]
+    neighbor = package(Path(owned.destination).parent / "neighbor", "neighbor")
+    registry = neighbor.parent.parent / "import_manifest.json"
+    rows = [{"name": "neighbor"}] if registered else []
+    imports = json.loads(registry.read_bytes())
+    imports["imports"].extend(rows)
+    registry.write_text(json.dumps(imports))
+    settings = neighbor.parent.parent / "config.json"
+    settings.write_text('{"plugins":{"neighbor":{"variable":"keep"}}}')
+    before = registry.read_bytes(), settings.read_bytes()
+    retry = replace(call, prior=prior(claims=(owned,)))
+    setup(retry, "./source")
+    assert not reports and history == [(owned,)] and (registry.read_bytes(), settings.read_bytes()) == before
+    if not registered:
+        setup(retry)
+        assert not reports and history == [(owned,), ()] and not Path(owned.destination).exists()
+        assert json.loads(registry.read_bytes())["imports"] is None
+    assert (neighbor / "content").read_bytes() == b"payload"
+    assert json.loads(settings.read_bytes())["plugins"] == {"neighbor": {"variable": "keep"}}
+
+
+@pytest.mark.parametrize("source", [None, "claude-code"])
+def test_unverifiable_target_source_retains_ownership(guest, source):
+    account, call, history, reports = guest
+    package(account.home / "source")
+    setup(call, "./source")
+    (owned,) = history[-1]
+    installed = Path(owned.destination)
+    registry = installed.parent.parent / "import_manifest.json"
+    row = {"name": "sample"} if source is None else {"name": "sample", "source": source}
+    saved = json.dumps({"imports": [row]}).encode()
+    registry.write_bytes(saved)
+    setup(replace(call, prior=prior(claims=(owned,))))
+    assert reports and history == [(owned,)] and registry.read_bytes() == saved
+    assert (installed / "content").read_bytes() == b"payload"
+    assert (account.home / "calls").read_text().count("\n") == 1
+
+
+@pytest.mark.parametrize("redirected", [False, True])
+def test_unverifiable_neighbor_directory_blocks_inventory_until_restored(guest, redirected):
+    account, call, history, reports = guest
+    package(account.home / "source")
+    setup(call, "./source")
+    (owned,) = history[-1]
+    installed = Path(owned.destination)
+    config = installed.parent.parent
+    registry = config / "import_manifest.json"
+    data = json.loads(registry.read_bytes())
+    row = {"name": "neighbor", "source": "antigravity"}
+    data["imports"].append(row)
+    registry.write_text(json.dumps(data))
+    settings = config / "config.json"
+    settings.write_text('{"plugins":{"neighbor":{"enabled":false,"variable":"keep"}}}')
+    documents = (registry.read_bytes(), settings.read_bytes())
+    lists = account.home / "lists"
+    before = lists.read_bytes()
+    neighbor = installed.parent / "neighbor"
+    saved = package(account.home / "saved-neighbor", "neighbor")
+    if redirected:
+        neighbor.symlink_to(saved, target_is_directory=True)
+    retry = replace(call, prior=prior(claims=(owned,)))
+    setup(retry, "./source")
+    setup(retry)
+    assert len(reports) == 2 and history == [(owned,)] and lists.read_bytes() == before
+    assert (registry.read_bytes(), settings.read_bytes()) == documents
+    assert (installed / "content").read_bytes() == (saved / "content").read_bytes() == b"payload"
+    assert (account.home / "calls").read_text().count("\n") == 1
+    if redirected:
+        neighbor.unlink()
+    saved.rename(neighbor)
+    reports.clear()
+    setup(retry, "./source")
+    setup(retry)
+    assert not reports and history == [(owned,), ()] and not installed.exists()
+    assert json.loads(registry.read_bytes())["imports"] == [row]
+    assert json.loads(settings.read_bytes()) == json.loads(documents[1])
+    assert (neighbor / "content").read_bytes() == b"payload"
+
+
+def test_withdrawal_rechecks_neighbor_before_native_inventory(guest, monkeypatch):
+    account, call, history, reports = guest
+    package(account.home / "source")
+    setup(call, "./source")
+    (owned,) = history[-1]
+    installed = Path(owned.destination)
+    neighbor = package(installed.parent / "neighbor", "neighbor")
+    registry = installed.parent.parent / "import_manifest.json"
+    imports = json.loads(registry.read_bytes())
+    imports["imports"].append({"name": "neighbor", "source": "antigravity"})
+    saved = json.dumps(imports).encode()
+    registry.write_bytes(saved)
+    run = Guest.run
+
+    def move_before_uninstall(self, operation, **params):
+        if operation == "uninstall":
+            neighbor.rename(account.home / "moved")
+            before = (account.home / "lists").read_bytes()
+            result = run(self, operation, **params)
+            assert (account.home / "lists").read_bytes() == before
+            return result
+        return run(self, operation, **params)
+
+    monkeypatch.setattr(Guest, "run", move_before_uninstall)
+    setup(replace(call, prior=prior(claims=(owned,))))
+    assert reports and history == [(owned,)] and installed.is_dir() and not neighbor.exists()
+    assert registry.read_bytes() == saved and (account.home / "calls").read_text().count("\n") == 1
 
 
 def test_owned_directory_mode_drift_blocks_repeat_and_withdrawal(guest):
