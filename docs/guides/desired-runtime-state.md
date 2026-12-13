@@ -225,6 +225,17 @@ entry waits for acknowledgement from its own guest keeper before allowing comman
 acknowledgement does not prove Tailscale readiness or cancellation of every guest effect if entry
 fails.
 
+Normal WSL holds last for the command, not for the lifetime of its sessions. After a hold ends,
+either the distro's `[general] instanceIdleTimeout` or the utility VM's `[wsl2] vmIdleTimeout` can
+shut down idle work. Their documented defaults are 15000ms and 60000ms respectively. WSL2 creation
+reads the Windows user's `.wslconfig` and warns once when either enabled timer is below 60000ms
+(60s), or when the file cannot be interpreted reliably. Provisioning continues without changing
+settings. The advisory reads on-disk configuration, not WSL's currently loaded settings; setting
+support depends on the Windows and WSL versions. A finite timeout provides attachment grace, not
+persistent sessions between commands. WSL Settings can change these global values; changes require a
+WSL restart to apply. Leave settings unchanged if that global impact is unwanted. See
+[Microsoft's WSL configuration reference](https://learn.microsoft.com/en-us/windows/wsl/wsl-config#wslconfig).
+
 ## Upgrade and rollback
 
 Schema migration 39 replaces the old VM `operator_stopped` storage: true becomes `stopped`, and
