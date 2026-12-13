@@ -87,6 +87,11 @@ relative base, not confinement. Private archive staging uses local disk proporti
 failure or interruption can leave partial destination changes. Inspect each command's help for
 options and the CLI reference's copying-files section for full placement and literal-path rules.
 
+With `--workspace`, the bounded copy holds the selected workspace and stored tree against
+conflicting copies or maintenance using the same local state database. It does not coordinate
+another workstation or database, stop guest file writers, or lock arbitrary paths outside that tree.
+Retry a busy copy after the conflicting command finishes.
+
 ## Host keys
 
 Agentworks verifies each VM's SSH host key against a per-VM store and may accept a key on first use

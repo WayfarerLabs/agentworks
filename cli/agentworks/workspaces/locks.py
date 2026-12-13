@@ -129,6 +129,18 @@ def workspace_rehome_request(workspace: WorkspaceRow, new_path: str) -> LockRequ
     )
 
 
+def workspace_copy_source_request(workspace: WorkspaceRow) -> LockRequest:
+    """A bounded copy using ``workspace``: its tree exclusive, workspace and lookup directories shared.
+
+    Sessions keep running, while maintenance cannot change the selected
+    workspace or its stored tree during the copy.
+    """
+    return LockRequest(
+        exclusive=(tree_entity(workspace.vm_name, workspace.workspace_path),),
+        shared=(workspace_entity_for(workspace), *lookup_entities(workspace.vm_name, workspace.workspace_path)),
+    )
+
+
 def workspace_copy_requests(
     config: Config, source: WorkspaceRow, destination_vm: VMRow, name: str
 ) -> dict[str, LockRequest]:
@@ -142,11 +154,14 @@ def workspace_copy_requests(
     request.
     """
     created = workspace_create_request(config, destination_vm, name)
-    source_tree = tree_entity(source.vm_name, source.workspace_path)
-    source_shared = (workspace_entity_for(source), *lookup_entities(source.vm_name, source.workspace_path))
+    source_request = workspace_copy_source_request(source)
     if source.vm_name == destination_vm.name:
-        return {source.vm_name: LockRequest(exclusive=(*created.exclusive, source_tree), shared=source_shared)}
+        return {
+            source.vm_name: LockRequest(
+                exclusive=(*created.exclusive, *source_request.exclusive), shared=source_request.shared
+            )
+        }
     return {
-        source.vm_name: LockRequest(exclusive=(source_tree,), shared=source_shared),
+        source.vm_name: source_request,
         destination_vm.name: created,
     }

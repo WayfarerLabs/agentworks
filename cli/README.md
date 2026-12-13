@@ -121,6 +121,10 @@ ACLs, local workstation policy). Transfers use private local archive staging pro
 copy size; failures can leave partial destination changes. See
 [Copying files](command-reference.md#copying-files) for placement, path and cleanup details.
 
+Selecting a workspace also coordinates the bounded transfer with conflicting copies and workspace
+maintenance using the same local state database. It does not stop guest file writers or lock
+arbitrary operand paths outside the workspace's stored tree.
+
 ## Prerequisites
 
 - Python 3.12+ (uv will install one for you if needed)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from types import ModuleType, SimpleNamespace
 from uuid import uuid4
 
@@ -16,8 +16,15 @@ from agentworks.config import Config
 from agentworks.db import Database, ProvisioningStatus
 from agentworks.errors import AgentworksError, AuthorizationError, NotFoundError, StateConflictError, ValidationError
 from agentworks.execution.access import Admin, Agent
+from agentworks.native_locks import LockRequest, NativeLockBusyError, native_locks, session_entity
+from agentworks.native_locks.rows import agent_account_entity, workspace_entity_for
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms.manager import scp_vm
+from agentworks.workspaces.locks import (
+    workspace_delete_request,
+    workspace_rehome_request,
+    workspace_repair_request,
+)
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
 
 
@@ -46,6 +53,138 @@ def copy(kind: str, db: Database, config: Config, *, upload: bool = True, worksp
     return service(
         db, config, *operands, recursive=True, workspace_name=workspace, interaction=TtyInteractionPolicy.REFUSE
     )
+
+
+def maintenance(db: Database, operation: str):
+    workspace = db.get_workspace("project")
+    assert workspace is not None
+    if operation == "repair":
+        return workspace_repair_request(workspace)
+    if operation == "rehome":
+        return workspace_rehome_request(workspace, "/moved/project")
+    if operation == "delete":
+        return workspace_delete_request(db, workspace, workspace.workspace_path)
+    if operation == "legacy-lookup":
+        db._conn.execute("UPDATE workspaces SET workspace_path = '/srv/lookup/../project' WHERE name = 'project'")
+        db._conn.commit()
+        path = "/srv/lookup"
+    else:
+        path = "/srv" if operation == "parent-tree" else "/srv/project/nested"
+    db.insert_workspace("neighbor", path, "box", "ws-neighbor")
+    neighbor = db.get_workspace("neighbor")
+    assert neighbor is not None
+    return workspace_delete_request(db, neighbor, path)
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("operation", ["repair", "rehome", "delete", "parent-tree", "nested-tree", "legacy-lookup"])
+def test_workspace_maintenance_conflict_refuses_before_preparation(
+    db, make_config, monkeypatch, resolve_counter, kind, operation
+):
+    config = make_config()
+    seed(db)
+    request = maintenance(db, operation)
+    monkeypatch.setattr(module(kind), "gated_vm_boundary", lambda *a, **kw: pytest.fail("gate opened while busy"))
+    with native_locks(db.path, request), pytest.raises(NativeLockBusyError):
+        copy(kind, db, config)
+    assert resolve_counter == []
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+def test_workspace_conflict_after_preparation_refuses_before_transfer(
+    db, make_config, vm_access_recorder, monkeypatch, kind
+):
+    from agentworks.secrets.resolver import Resolver
+
+    config = make_config()
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    request = maintenance(db, "repair")
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    resolve = Resolver.resolve
+    with ExitStack() as other_operation:
+
+        def prepare(resolver):
+            resolve(resolver)
+            other_operation.enter_context(native_locks(db.path, request))
+
+        monkeypatch.setattr(Resolver, "resolve", prepare)
+        monkeypatch.setattr(module(kind), "copy_paths", lambda *a, **kw: pytest.fail("copy dispatched while busy"))
+        with pytest.raises(NativeLockBusyError):
+            copy(kind, db, config)
+    assert vm_access_recorder.calls == []
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("upload", [True, False])
+@pytest.mark.parametrize("operation", ["repair", "rehome", "delete", "parent-tree", "nested-tree", "legacy-lookup"])
+def test_workspace_transfer_holds_against_maintenance(
+    db, make_config, vm_access_recorder, monkeypatch, kind, upload, operation
+):
+    config = make_config()
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    request = maintenance(db, operation)
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    copied = []
+
+    def transfer(*args, **kwargs):
+        with pytest.raises(NativeLockBusyError), native_locks(db.path, request):
+            pass
+        copied.append(True)
+        return 0
+
+    monkeypatch.setattr(module(kind), "copy_paths", transfer)
+    assert copy(kind, db, config, upload=upload) == 0
+    assert copied == [True]
+    # Success releases the workspace/tree hold.
+    with native_locks(db.path, request):
+        pass
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+def test_workspace_transfer_allows_sessions_and_unrelated_maintenance(
+    db, make_config, vm_access_recorder, monkeypatch, kind
+):
+    config = make_config()
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    workspace, agent = db.get_workspace("project"), db.get_agent("worker")
+    assert workspace is not None and agent is not None
+    session = LockRequest(
+        exclusive=(
+            session_entity("work", workspace=workspace_entity_for(workspace), account=agent_account_entity(agent)),
+        )
+    )
+    db.insert_workspace("other", "/other", "box", "ws-other")
+    other = db.get_workspace("other")
+    assert other is not None
+    unrelated = workspace_delete_request(db, other, other.workspace_path)
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    copied = []
+
+    def transfer(*args, **kwargs):
+        with native_locks(db.path, session), native_locks(db.path, unrelated):
+            copied.append(True)
+        return 0
+
+    monkeypatch.setattr(module(kind), "copy_paths", transfer)
+    assert copy(kind, db, config) == 0
+    assert copied == [True]
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+def test_home_copy_does_not_infer_workspace_coordination(db, make_config, vm_access_recorder, monkeypatch, kind):
+    config = make_config()
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    request = maintenance(db, "repair")
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    copied = []
+    monkeypatch.setattr(module(kind), "copy_paths", lambda *a, **kw: copied.append(True) or 0)
+    with native_locks(db.path, request):
+        assert copy(kind, db, config, workspace=None) == 0
+    assert copied == [True]
 
 
 @pytest.mark.parametrize("kind", ["vm", "agent"])

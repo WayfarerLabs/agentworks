@@ -719,7 +719,9 @@ of the runtime commands (the `reconcile` commands and `session` and `console` `s
 Access commands (`vm shell`, `vm exec`, `agent shell`, `session attach`, `session logs`,
 `vm port-forward` and the like) take the VM shared only to admit their hold, never for their
 interactive body, so only a VM-wide operation (`vm stop`, `delete`, `rekey`, `recover`, `reinit`)
-refuses them; starting a stopped VM first still needs the VM briefly to itself.
+refuses them; starting a stopped VM first still needs the VM briefly to itself. Bounded `vm scp` and
+`agent scp` with `--workspace` additionally retain workspace and stored-tree holds through the
+transfer; see [Copying files](#copying-files).
 
 See [Desired runtime state and recovery](../docs/guides/desired-runtime-state.md) for adoption,
 worked recovery and retry, migration, and WSL2 stopped-intent access limits. Migration 39 preserves
@@ -1074,6 +1076,15 @@ Absolute remote paths stay absolute, and the workspace is a relative-path base, 
 Paths containing `..` follow the receiving filesystem's native resolution, including its treatment
 of symbolic links. `NAME:` means `NAME:.`. Remote `~` and `~/path` select the account home even with
 `--workspace`; `~other` remains literal. Remote paths always use POSIX syntax.
+
+With `--workspace`, the copy holds the selected workspace shared and its stored tree exclusive
+through the transfer, including shared holds for directories traversed by legacy `..` workspace
+paths. Conflicting copies or workspace rehome, delete and repair using the same resolved local state
+database refuse. Conflicts are checked before activation or secret preparation; changes to the
+selected workspace or loss of a required agent grant during preparation refuse before transfer.
+Workspace sessions can keep running. These holds do not coordinate guest file writers, another
+workstation or database, or symbolic-link aliases. Operand paths outside the stored tree receive no
+inferred path holds.
 
 Operands are literal: quote spaces and shell special characters, and no remote wildcard expansion
 occurs. Use `./file:name` for a local relative filename containing a colon. On native Windows,
