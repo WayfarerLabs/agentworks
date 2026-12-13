@@ -49,6 +49,23 @@ malformed/truncated output, symlinks, special files or unreadable state are unve
 inventory. Also inspect the per-plugin import row and configuration-key presence in native metadata,
 returning only presence/absence, never configured values. Malformed metadata is unverifiable.
 
+The native account-wide list is not a read-only boundary. Releases 1.5.25 and 1.5.30 can prune an
+import registration when that registered package directory is missing. Before invoking it, bound the
+import row count, validate every registered name and prove every registered personal package path is
+a real directory with the existing descriptor-based no-follow guard. A failed proof stops before
+native enumeration and retains all package, metadata and ownership state. Restore or otherwise
+reconcile the native registration separately, then retry setup. This can conservatively leave an
+unrelated requested operation incomplete; it cannot silently discard someone else's registration to
+make the operation succeed.
+
+For returned inventory rows, retain name, duplicate, installed-path and enabled-state checks.
+Require the source-format label only on the selected target. A valid unrelated inventory row can
+omit it when its package has no import registration. A present target still requires
+Antigravity-format inventory and import proof before ownership. This does not authenticate
+historical source origin. The persisted import document accepts an omitted unrelated source label,
+while preserving refusal of a present non-string value. Native mutators consume this shared
+document; accepting malformed field types is not needed to support the optional-field case.
+
 The installed-tree digest covers every relative name, entry type, executable permission and file
 byte native uninstall can remove, including unlisted additional files. Compute it on the guest
 through a bounded standard-library helper under the selected access identity. Reuse existing capture
@@ -158,6 +175,12 @@ rows and unrelated native configuration in the measured fixture. Withdrawal ther
 that normal plugin-specific native cleanup; it does not promise to retain the withdrawn plugin's
 configuration. No credential values enter Agentworks state, transport logs or diagnostics. Permanent
 guides must explain this effect alongside declarative withdrawal.
+
+Every install, enable and uninstall precondition already observes the target, so the guarded-list
+boundary also precedes those mutations and their postcondition reads. Native probes preserved stale
+unrelated imports during direct install, enable, uninstall and validate; the observed pruning path
+was list. Do not add metadata rewriting or a second cleanup protocol. As with the existing native
+mutation guard, an external App/CLI change after preflight is outside an atomicity guarantee.
 
 On command failure, observe what can be established safely before deciding whether any mutation was
 confirmed. A provably complete captured package can be recorded even when the native command

@@ -2,6 +2,47 @@
 
 Research date: 2026-12-07. Effort lead: `wf-agw-neon`.
 
+## Inventory safety recheck, 2026-12-13
+
+The configured backend report at `c828d286b` established two additional native boundaries: an
+unrelated inventory row can omit `source`, and account-wide listing can delete an unrelated import
+registration when that package directory is missing. The lead's isolated factual scout reproduced
+both on released 1.5.25 and latest stable 1.5.30. The official ARM64 updater manifest reported
+1.5.30; the downloaded archive matched its full SHA-512. The measured ELF SHA-256 was
+`6c4c301c7aaf7387d9dfd79fdee3a6807b7a65834e99b9652be7162e063c29df`.
+[Official release manifest](https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64.json).
+
+Across 52 native commands in seven fresh offline profiles, JSON list removed the stale unrelated
+import on both releases while retaining its saved settings. Plain list did the same on 1.5.30. With
+the entire personal plugin root missing, that release emitted an empty inventory and reduced the
+import manifest to `{"imports":null}`. Positional target and `--name` list requests failed with the
+native restriction to `--json`; `plugin inspect` was unavailable. There was no established
+target-scoped native observation alternative.
+
+Before each causal command, the scout restored the same stale-registration baseline. Direct install
+of another package, enable, uninstall and validate preserved the unrelated registration on both
+releases; disable did so on 1.5.30. A real directory at the registered name preserved the row even
+with an absent, malformed or differently named manifest. A regular file or dangling symlink also
+preserved the row but was absent from inventory; a working directory symlink was followed and
+listed. A bounded no-follow real-directory proof is therefore deliberately more conservative than
+the observed native presence check. It provides the smallest existing safe filesystem boundary
+before enumeration without inspecting every unrelated package's contents or predicting native
+manifest semantics. It does not prevent an external process changing a path after preflight.
+
+A native-valid package without an import row produced a source-less inventory row and default
+enabled state. A synthetic registered row with an omitted source label was also readable by native
+list. Native uninstall of a different package retained that registration, file bytes and exact
+settings while normalizing the omitted source field to an empty string. This is preserved
+registration semantics, not byte-identical shared import-document representation. No non-string
+source compatibility was measured, so the adapter retains refusal for present malformed persisted
+field types while allowing an omitted unrelated label.
+
+The scout removed all seven profiles and the downloaded archive; the lead independently checked that
+no profiles, associated processes or mount references remained and verified the executable hash.
+Only the public binary, synthetic evidence and reproduction harness remain in owned scratch. These
+native facts do not establish current corrected-wheel, managed-account, SSH or actual-interrupt
+acceptance.
+
 ## Starting point
 
 The work starts at `442c17a1537dd738a9e6a4ee0390f8436fbf21b0`, the fetched `origin/main` tip and

@@ -36,6 +36,13 @@ affected request incomplete and retain prior ownership. Checkpoint failure stops
 native command and persistence are separate operations; the adapter does not promise transactional
 rollback of an external executable.
 
+Native inventory listing is consequential: it can remove an unrelated import registration whose
+package directory is missing. Before every account-wide list, read bounded import metadata and prove
+each registered name resolves to a real directory in the account's personal plugin depot, without
+following links. Refuse before listing if any registration cannot be established safely; retain
+packages, registrations and claims for recovery. Inventory source-format proof applies to the
+selected target; an unrelated inventory entry can legitimately omit that optional field.
+
 Cancellation after an acknowledged native effect must not discard confirmed ownership. Finish its
 bounded verification and checkpoint under the existing receipt shield, then propagate cancellation
 before admitting another native mutation or independent setup write.

@@ -5,10 +5,10 @@ Owner: effort lead `wf-agw-neon`. Base: `442c17a1537dd738a9e6a4ee0390f8436fbf21b
 The operator requested building native `agy` plugin management from latest main on 2026-12-07.
 Requirements are drafted in [frd.md](frd.md). The operator's authenticated build instruction is the
 implementation charter; the lead withdrew a separate coding-permission gate in Agention thread #519.
-Formal acceptance and governing-SDD designation are not claimed. The initial implementation and
-round-one corrections have green hosted CI and completed source reviews. Configured backend testing
-identified a separate directory-permission ownership defect; round-two revalidation is underway.
-Final backend retesting and disposition remain open.
+Formal acceptance and governing-SDD designation are not claimed. Round two has green hosted CI,
+clean source re-review and passing backend verification of its directory-permission correction. The
+configured tester found two further unrelated-plugin inventory defects. The third authorized round
+is addressing those findings; its validation and final disposition remain open.
 
 ## Vehicle and ownership
 
@@ -191,6 +191,59 @@ resources. Wheel SHA-256: `3e585673d6775b8d8e86dfcf316d146ffe09df4d7e0f76ccf09cc
 Cleanup was independently verified. These are local namespace observations with controlled event
 timing, not actual managed account, SSH or terminal-interrupt acceptance.
 
-This record-only update leaves the CLI tree unchanged. Exact-head hosted CI and final PR-level
-re-review remain pending. The configured backend F1 retest follows a new Ready request after the
-gates pass. This is round two of the authorized maximum of three; final disposition remains open.
+The record-only commit `c828d286bfd291ec17a2bfda9f346673a5ca505c` left the complete tested CLI tree
+unchanged. CI run `47978773045` passed all ten jobs: each Linux Python version passed 17,164 tests
+with 273 skipped; Windows passed 870 with 23 skipped. PR source re-review `6233955397` confirmed F1
+fixed in source and B1/I1/I2 still fixed, without new material issues. The PR returned Ready at
+2026-12-08 03:39:45 UTC through handoff comment `7504987932`.
+
+## Backend report and correction round three
+
+Configured integration report `7613393263`, published on 2026-12-11, verified F1 on macOS 27.2 ARM64
+controlling local Lima 2.3 and Windows Server 2025 controlling remote Lima 2.3. Both actual
+administrator and ordinary-agent accounts acquired native installed raw ownership correctly. The
+report also covered public GitHub and Stripe catalog lifecycle, equivalent GitHub URL stability,
+saved settings, preferences/MCP composition, quoted paths and controlled LFS-pointer refusal. Its
+wheel SHA-256 was `35a5480aba292b62ccdd04401179d04a1eac9ef21e05327fda0ee8d65009edd7`. These are the
+configured tester's observations, distinct from the lead's local namespace evidence.
+
+The tester's separate managed Antigravity 1.5.28 health prompt returned `TEST_OK` using Gemini 3.6
+Flash/Medium. Operator-approved first-run terms kept optional interaction sharing off. This verifies
+harness health in an empty-plugin profile, not plugin-specific AI tasks. Live cancellation remained
+unvalidated because the test harness failed before its acknowledgement/interrupt step. Other backend
+cells, exact Windows 11/WSL2, private-source authentication and required-variable UI were outside
+that run. The testing session independently checked cleanup; this lead has not audited its remote
+inventory.
+
+Two Important findings remain from that head. F2: unrelated native inventory can omit optional
+`source`, which the observer reads before selecting its target, blocking otherwise-owned withdrawal.
+F3: account-wide native listing can remove an unrelated import registration when its package is
+missing. A parser-only fix cannot preserve that registration. The lead accepted both in critical
+reading `7666792770`, with moderate localized observation/guard work expected. Optional M1 narrows
+shared adoption guidance to Antigravity's actual package and registration evidence.
+
+Round three freezes F2, F3 and M1 after the original Ready handoff's one-hour window has elapsed.
+The PR was verified Draft before changes. Latest main `e98173d81d36403b8e89ac2e3f03ecae19382fed` was
+integrated at `d4ba0e5ceae7bfddc988728afffa03295d909502`. A bounded native factual scout is checking
+observation and mutator side effects before the lead finalizes the safety boundary. An isolated
+developer owns product, tests and permanent collateral; the lead retains architecture and this SDD.
+The operator explicitly requires waiting for the actual integration report on every iteration, even
+when it takes hours. Ready alone will not end this round's monitoring.
+
+The native scout reproduced account-wide list pruning on released 1.5.25 and checksum-verified
+latest stable 1.5.30. Direct install, enable, uninstall and validate preserved the stale unrelated
+registration in the measured controls. There was no supported target-scoped list. The lead selected
+a bounded no-follow real-directory proof for every registered name before listing, plus target-only
+inventory source-format verification. Missing or unverifiable registered packages refuse the list
+and preserve state for recovery. This is a conservative preflight, not an account-wide cleanup or an
+atomic guard against concurrent native changes. Persisted metadata accepts an omitted unrelated
+source label but continues to reject a present non-string value.
+
+The developer delivered `024ef3e68e20e7a90bd676d465b0961ce41af869`. It guards every persisted
+registered name before listing, accepts source-less unrelated rows, retains target source-format
+proof and adds preservation/recovery regressions. Shared adoption guidance now distinguishes
+native-reported associations from Antigravity's package-equivalence evidence. The six-module
+Antigravity suite passed 273 tests; the two strengthened source-omission cases also passed. Full
+Ruff, formatting (1,323 files), mypy (1,283 files), Typer isolation, Python 3.11 guest compile/load
+and changed-document checks exited zero. Private project, complexity and generic review, exact-wheel
+acceptance, current hosted CI and the new configured backend report remain pending.
