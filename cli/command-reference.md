@@ -1091,7 +1091,9 @@ Source symbolic links are followed, including during recursion; broken or cyclic
 regular files and directories are copied. The explicit destination path follows normal filesystem
 resolution. Beneath that destination, preexisting symbolic links and Windows reparse points are
 refused while receiving archive entries, and incoming archives cannot supply links or traversal
-names. This is an archive boundary restriction, not complete OpenSSH scp compatibility.
+names. Distinct source entries that resolve to the same destination object are refused before
+overwriting an earlier entry. This is an archive boundary restriction, not complete OpenSSH scp
+compatibility.
 
 New remote entries use the non-login execution channel's umask `022` and destination default ACLs;
 local entries use the workstation's current creation policy. Source ordinary read/write/execute bits
@@ -1100,19 +1102,20 @@ setuid and setgid bits are not imported; destination-inherited directory setgid 
 Shared-workspace ACLs therefore continue to apply. No shell startup or shell environment secret
 resolution is needed; normal site activation secrets and SSH identity/trust checks still apply.
 
-Copies use the normal Agentworks execution channel and private gzip/tar staging, with bounded memory
-and extra local temporary disk proportional to the transfer. Per-entry PAX path metadata is limited
-to 256 KiB; chained extensions, global headers and GNU metadata are refused. File content has no
-size quota from that metadata limit. Uploads pack locally before sending; downloads finish staging
-locally before destination writes begin. Owned staging is removed on success, failure and
-interruption. An upload excludes its own private staging directory, including source links to it,
-when temporary storage is inside the source tree. Other temporary-directory contents are copied
-normally. Failed or interrupted copies can leave partial destination changes, including overwritten
-files; copying a whole tree is not atomic. Copy failures distinguish missing paths, recursive-mode
-requirements, permission denials, link cycles, incompatible path types, archive failures and storage
-failures, with recovery hints. Arbitrary peer diagnostics, file contents and content digests stay
-out of arguments, errors and operation logs. Completion offers local files, managed endpoint
-prefixes and workspace names from local inventory; it never probes remote directories.
+Copies use the normal Agentworks execution channel and private gzip/tar staging. File contents are
+streamed; receiving identity metadata grows with the number of entries, and extra local temporary
+disk is proportional to the transfer. Per-entry PAX path metadata is limited to 256 KiB; chained
+extensions, global headers and GNU metadata are refused. File content has no size quota from that
+metadata limit. Uploads pack locally before sending; downloads finish staging locally before
+destination writes begin. Owned staging is removed on success, failure and interruption. An upload
+excludes its own private staging directory, including source links to it, when temporary storage is
+inside the source tree. Other temporary-directory contents are copied normally. Failed or
+interrupted copies can leave partial destination changes, including overwritten files; copying a
+whole tree is not atomic. Copy failures distinguish missing paths, recursive-mode requirements,
+permission denials, link cycles, incompatible path types, archive failures and storage failures,
+with recovery hints. Arbitrary peer diagnostics, file contents and content digests stay out of
+arguments, errors and operation logs. Completion offers local files, managed endpoint prefixes and
+workspace names from local inventory; it never probes remote directories.
 
 #### Host keys
 

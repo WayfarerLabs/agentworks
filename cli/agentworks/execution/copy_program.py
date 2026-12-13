@@ -180,9 +180,18 @@ def _parts(name: str) -> list[str]:
     return parts
 
 
-def _child(root: str, parts: list[str]) -> str:
+def _remember_destination(
+    metadata: os.stat_result, parts: list[str], received: dict[tuple[int, int], tuple[str, ...]]
+) -> None:
+    identity = (metadata.st_dev, metadata.st_ino)
+    name = tuple(parts)
+    if received.setdefault(identity, name) != name:
+        raise CopyError("archive names resolve to the same destination")
+
+
+def _child(root: str, parts: list[str], received: dict[tuple[int, int], tuple[str, ...]] | None = None) -> str:
     path = root
-    for part in parts:
+    for depth, part in enumerate(parts, 1):
         path = os.path.join(path, part)
         if os.path.lexists(path):
             metadata = os.lstat(path)
@@ -190,6 +199,8 @@ def _child(root: str, parts: list[str]) -> str:
                 getattr(metadata, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
             ):
                 raise CopyError("destination child is a symbolic link or reparse point", EXIT_TYPE)
+            if received is not None:
+                _remember_destination(metadata, parts[:depth], received)
     return path
 
 
@@ -213,6 +224,7 @@ def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
     if trailing and not os.path.isdir(destination):
         raise CopyError("trailing separator requires a directory", EXIT_TYPE)
     directories: list[tuple[str, int, list[str]]] = []
+    received: dict[tuple[int, int], tuple[str, ...]] = {}
     root: str | None = None
     root_name: str | None = None
     root_directory = False
@@ -220,7 +232,7 @@ def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
         with gzip.GzipFile(fileobj=source, mode="rb") as compressed:
             with tarfile.open(fileobj=compressed, mode="r|", tarinfo=_CopyTarInfo) as archive:
                 for member in archive:
-                    archive.members.clear()  # type: ignore[attr-defined]  # Streaming mode on guest Python also needs bounded metadata.
+                    archive.members.clear()  # type: ignore[attr-defined]  # Keep only the receiver's identity metadata.
                     parts = _parts(member.name)
                     if member.isdir() and not recursive:
                         raise CopyError("directory source requires --recursive", EXIT_RECURSIVE)
@@ -240,21 +252,24 @@ def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
                     while directories and relative[: len(directories[-1][2])] != directories[-1][2]:
                         path, mode, _ = directories.pop()
                         _finish_directory(path, mode)
-                    target = _child(root, relative)
+                    target = _child(root, relative, received)
                     if member.isdir():
                         if not os.path.isdir(target):
                             os.mkdir(target, (member.mode & 0o777) | 0o700)
                             directories.append((target, member.mode, relative))
+                        _remember_destination(os.stat(target), relative, received)
                     else:
                         if os.path.exists(target) and not stat.S_ISREG(os.stat(target).st_mode):
                             raise CopyError("destination is not a regular file", EXIT_TYPE)
                         content = archive.extractfile(member)
                         if content is None:
                             raise CopyError("archive file has no content")
-                        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+                        flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_BINARY", 0)
                         if relative:
                             flags |= getattr(os, "O_NOFOLLOW", 0)
                         with content, os.fdopen(os.open(target, flags, member.mode & 0o777), "wb") as output:
+                            _remember_destination(os.fstat(output.fileno()), relative, received)
+                            output.truncate(0)
                             shutil.copyfileobj(content, output, CHUNK_SIZE)
                 if root is None:
                     raise CopyError("archive is empty")

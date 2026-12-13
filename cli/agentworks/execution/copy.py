@@ -60,7 +60,7 @@ def _copy_failure(category: int) -> AgentworksError:
 
 
 def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd: str | None) -> int:
-    """Copy with bounded memory and transfer-sized private local disk staging."""
+    """Stream file data with per-entry identity metadata and private local staging."""
     cancellation.checkpoint()
     source = Path(copy_program.__file__).read_text(encoding="utf-8")
     try:

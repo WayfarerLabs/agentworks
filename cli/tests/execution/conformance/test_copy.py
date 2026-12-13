@@ -7,12 +7,32 @@ from pathlib import Path
 
 import pytest
 
-from agentworks.errors import AuthorizationError, NotFoundError, ValidationError
+from agentworks.errors import AuthorizationError, ExternalError, NotFoundError, ValidationError
 from agentworks.execution.copy import copy_paths
 from agentworks.execution.errors import RequestRefused
 from agentworks.scp import CopyOperands
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="rootless Linux SSH guest")
+
+
+@pytest.mark.parametrize("upload", [True, False], ids=["upload", "download"])
+def test_loopback_destination_hardlinks_refuse_member_collision(sshd_lane, tmp_path, upload):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "first").write_bytes(b"first contents")
+    (source / "second").write_bytes(b"second contents")
+    destination = tmp_path / "destination"
+    (destination / "source").mkdir(parents=True)
+    first = destination / "source" / "first"
+    first.write_bytes(b"old")
+    second = destination / "source" / "second"
+    second.hardlink_to(first)
+    remote, local = (destination, source) if upload else (source, destination)
+    with pytest.raises(ExternalError):
+        copy_paths(sshd_lane.access, CopyOperands("box", str(remote), str(local), upload), recursive=True, cwd=None)
+    assert os.path.samefile(first, second)
+    assert first.read_bytes() == second.read_bytes()
+    assert first.read_bytes() in (b"first contents", b"second contents")
 
 
 def test_loopback_upload_excludes_source_nested_stage(sshd_lane, tmp_path, monkeypatch):
