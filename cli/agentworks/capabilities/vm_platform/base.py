@@ -491,7 +491,7 @@ class VMPlatform(Capability):
         surfaces the request's own ``ExecutionIncomplete``, uniformly, rather than a WSL2-only
         reachability retry. Default no-op for platforms without
         an idle-shutdown mechanism (lima, azure, proxmox); wsl2 overrides
-        to anchor the distro against ``vmIdleTimeout``. ``config`` is
+        to anchor the distro against WSL's idle shutdown. ``config`` is
         reserved operator settings, available to a platform whose hold
         needs them (none does today).
 

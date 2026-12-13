@@ -419,6 +419,7 @@ agw secret describe tailscale-auth-key
 #   Kind: secret
 #   Description: (auto) the Tailscale auth key for vm-template:default (and 1 more)
 #   Origin: auto-declared (vm-template:default)
+#   Encoding: none
 #
 # Referenced by:
 #   - vm-template:default -- the Tailscale auth key

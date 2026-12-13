@@ -64,6 +64,10 @@ class _SecretKind:
         it a description and a hint, which are the text an operator reads when they are
         asked to type the value in.
 
+        Set `encoding: base64` in the secret's `spec` to encode the source value once
+        after lookup for every consumer. Without it, the source value is unchanged.
+        Preview and verification check existence without encoding a value.
+
         Every `backend_mappings` key is a secret-source name. Its value overrides what
         that source calls this secret, or `false` opts out of the source entirely. Run
         `agw resource list --kind secret-source` to see the configured sources.
