@@ -1,7 +1,8 @@
 # Transport take 2: locked
 
-**Locked:** set when this file merges, which waits for a soak after the 0.20.0 release
-([2026-11-23](./frd.md#2026-11-23)).
+**Locked:** set when this file merges, after the soak that followed the 0.20.0 release
+([2026-11-23](./frd.md#2026-11-23)), which the operator ruled done
+([2026-12-13](./frd.md#2026-12-13)).
 
 The implementation is complete. Core reaches every managed VM through one platform-agnostic channel,
 the installed OpenSSH client at the VM's tailnet address, with every request on the client's stdin.
@@ -166,3 +167,6 @@ Filed during the soak after 0.20.0 and open at the lock:
 - #1012: starting a second WSL2 distro removes the first distro's `tailscale0` address, so its
   management SSH times out. The cause is WSL2 platform networking, which this effort left to
   platforms, but it cuts the one management channel off from that VM.
+- #1045: the reachability probe's fixed 10-second deadline (`execution/reachability.py`) covers the
+  whole round trip, so `session attach` and `console attach` fail on a slow, high-latency link where
+  plain `ssh` works.

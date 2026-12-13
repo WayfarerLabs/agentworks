@@ -494,6 +494,17 @@ gaps, the operator chose:]
 
 > Record them as gaps
 
+### 2026-12-13
+
+[Asked whether the soak after the 0.20.0 release was done, so this effort could go to the tester and
+lock, the operator chose:]
+
+> Soak done, lock it
+
+[Asked whether the 2026-11-23 soak wording transcribed above was theirs, the operator chose:]
+
+> Yes, that's right
+
 ### Rulings carried forward
 
 These predecessor rulings still hold, quoted from the transport-improv FRD.
