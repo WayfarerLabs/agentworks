@@ -183,9 +183,9 @@ account declarations, so an account path with a component in that namespace is r
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
 apply its files without recreating it. Files resolve the binding strictly, with its stored overlay:
 when the base template is gone, the step changes nothing, keeps its record and says why, as describe
-reports that selection unverifiable. A source repair cannot capture is met the same way, except that
-repair then exits non-zero, after the steps that restore access. Workspace files hold no secret, so
-repair's gate resolves nothing new.
+reports that selection unverifiable. A source repair cannot capture is held until its files step,
+which fails with it, so the steps that restore access still run and repair then exits non-zero.
+Workspace files hold no secret, so repair's gate resolves nothing new.
 
 No scope's `default` is ever gone: without an authored one, selection resolves the built-in empty
 default, so removing an authored `default` is the edit that empties its files, and the next
@@ -273,8 +273,8 @@ it prepared from. Files add:
   does, since it now prepares files from them.
 
 A config or manifest file edited while the command prompts is not re-checked beyond the fences a
-command already has, such as single-agent reinit's re-read of its manifest declarations under its
-lock: the command applies what it read, and describe then shows the edit as pending (R9).
+command already has, such as agent reinit's re-read of its manifest declarations under its lock: the
+command applies what it read, and describe then shows the edit as pending (R9).
 
 ## How `env` maps onto this
 
