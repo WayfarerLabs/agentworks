@@ -82,10 +82,16 @@ agw agent scp -r --workspace my-workspace ./results my-agent:.
 The copy can overwrite destination files. New entries honor source ordinary mode bits and the
 receiving creation policy: remote umask `022` with default ACL inheritance, or local workstation
 policy. Existing file permissions stay in place, and agent copies never elevate. Source links are
-followed, while preexisting links beneath a recursive destination are refused. The workspace is a
-relative base, not confinement. Private archive staging uses local disk proportional to the copy;
-failure or interruption can leave partial destination changes. Inspect each command's help for
-options and the CLI reference's copying-files section for full placement and literal-path rules.
+followed. The workspace is a relative base, not confinement. Private archive staging uses local disk
+proportional to the copy; failure or interruption can leave partial destination changes. Inspect
+each command's help for options and the CLI reference's copying-files section for full placement and
+literal-path rules.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
 
 With `--workspace`, the bounded copy refuses conflicts with repair, rehome and delete of the
 selected named workspace, and with overlapping path-holding copies, rehome and delete using the same

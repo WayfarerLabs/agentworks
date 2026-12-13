@@ -1,8 +1,9 @@
 """Standard-library archive packing and receiving for literal scp operands.
 
 This file also runs on the guest as a PythonProgram. Archives contain regular
-files and directories only. Source links are followed; destination child links
-are refused so incoming archive names cannot redirect writes outside the target.
+files and directories only. Source links are followed. Receiving requires trusted,
+stable destination directories; checks reject encountered child links but do not
+confine writes against concurrent directory replacement.
 """
 
 from __future__ import annotations
@@ -215,10 +216,14 @@ def _finish_directory(path: str, source_mode: int) -> None:
 def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
     """Receive an untrusted archive into an operator-selected destination.
 
-    The explicit destination may follow links. Names inside the archive cannot
-    traverse links or leave that destination. Overwrites retain file metadata;
-    new entries inherit the receiving process's creation policy and ACLs.
-    Failures can leave destination entries already copied.
+    The explicit destination may follow links. Receiving requires a trusted
+    destination directory namespace: its directory ancestors must remain stable
+    during the copy. Archive checks reject unsupported names and the descendant
+    links or reparse points they encounter. They do not confine writes against
+    processes replacing destination directories while the copy runs. Coordinate
+    those writers separately or choose a destination they cannot change.
+    Overwrites retain file metadata; new entries inherit the receiving process's
+    creation policy and ACLs. Failures can leave destination entries already copied.
     """
     trailing = destination.endswith(os.sep) or bool(os.altsep and destination.endswith(os.altsep))
     if trailing and not os.path.isdir(destination):

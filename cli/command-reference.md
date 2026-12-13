@@ -1102,11 +1102,15 @@ place, and unrelated destination entries remain.
 
 Source symbolic links are followed, including during recursion; broken or cyclic links fail. Only
 regular files and directories are copied. The explicit destination path follows normal filesystem
-resolution. Beneath that destination, preexisting symbolic links and Windows reparse points are
-refused while receiving archive entries, and incoming archives cannot supply links or traversal
-names. Distinct source entries that resolve to the same destination object are refused before
-overwriting an earlier entry. This is an archive boundary restriction, not complete OpenSSH scp
-compatibility.
+resolution. Incoming archives cannot supply links or traversal names. Distinct source entries that
+resolve to the same destination object are refused before overwriting an earlier entry. This is an
+archive boundary restriction, not complete OpenSSH scp compatibility.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
 
 New remote entries use the non-login execution channel's umask `022` and destination default ACLs;
 local entries use the workstation's current creation policy. Source ordinary read/write/execute bits
