@@ -457,8 +457,12 @@ the VM once no backup is running.
   workspace can then be recreated under the same name. A stored path with a `..` component, from an
   absolute value typed with one or a relative value such as `../ws` once rewritten, names its
   directory only once the VM resolves it: the session commands defer delivering MCP servers to its
-  sessions, `workspace delete` removes its directory, `workspace repair` runs its other steps and
-  warns that the parent traversal fix failed, and `workspace rehome` moves it to a path without one.
+  sessions, `workspace repair` runs its other steps and warns that the parent traversal fix failed,
+  and `workspace rehome` moves it to a path without one. If the stored path's parent is unreachable
+  at preflight, delete and rehome refuse before changing workspace state. If the parent becomes
+  unreachable while rehome is removing the old directory, the row already points to the new
+  location. Inspect the location suggested in the error on the VM. Symlinks can make the actual
+  workspace location different.
 - **`paths.vm_workspaces` must be printable.** A value holding a control character (a line break, a
   tab), a format character, or any space but the plain one (such as a no-break space) is refused
   when the configuration loads, since the file program refuses such a path and so cannot write a
