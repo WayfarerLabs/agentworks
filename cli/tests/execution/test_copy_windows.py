@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -49,13 +50,14 @@ $result = @(foreach ($path in (ConvertFrom-Json $env:AGW_COPY_ACL_PATHS)) {
 })
 ConvertTo-Json -InputObject $result -Depth 4 -Compress
 """
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
     result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
         env={**os.environ, "AGW_COPY_ACL_PATHS": json.dumps([str(path) for path in paths])},
         capture_output=True,
         text=True,
-        check=True,
     )
+    assert result.returncode == 0, {"returncode": result.returncode, "stderr": result.stderr, "stdout": result.stdout}
     return cast("list[dict[str, object]]", json.loads(result.stdout))
 
 
