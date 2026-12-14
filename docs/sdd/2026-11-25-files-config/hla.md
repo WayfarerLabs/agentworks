@@ -81,12 +81,12 @@ loads, and the message points to `env` or an agent or admin file instead (R1).
 **Paths are checked when the declaration loads** (R3), with the rules of
 `sources.normalize_destination`: no empty, `.` or `..` component and no `~user`.
 
-| Scope     | Path form                      | Also refused                                                                                                       |
-| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup writes, `/etc/fstab` included |
-| Admin     | relative to the account home   | a leading `~`, a home file Agentworks' setup rewrites each run, or a session's skill package name (`agw-s-...`)    |
-| Agent     | relative to the account home   | as admin                                                                                                           |
-| Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                                       |
+| Scope     | Path form                      | Also refused                                                                                                               |
+| --------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup writes, `/etc/fstab` included         |
+| Admin     | relative to the account home   | a leading `~`, a home file Agentworks' setup rewrites or removes each run, or a session's skill package name (`agw-s-...`) |
+| Agent     | relative to the account home   | as admin                                                                                                                   |
+| Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                                               |
 
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
 LLD names them. Paths are checked twice: at load, and where they land on the VM. The workspaces root
@@ -96,7 +96,8 @@ admin checkout outside the home included, is rendered from its declaration. So a
 account path that is, holds or lies inside that destination, is checked where it lands, and paths
 harness setup and artifact publication choose while they run are guarded there. A scope's merged
 layers may not declare a path and another beneath it, since one path cannot be both a file and a
-directory; that is refused before anything is written, naming both paths and their layers.
+directory; that is refused before anything is written, naming both paths and their layers, and in
+`workspace repair` it fails the files step instead, so access recovery still runs.
 
 **Modes** are fixed by scope:
 
@@ -183,9 +184,9 @@ account declarations, so an account path with a component in that namespace is r
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
 apply its files without recreating it. Files resolve the binding strictly, with its stored overlay:
 when the base template is gone, the step changes nothing, keeps its record and says why, as describe
-reports that selection unverifiable. A source repair cannot capture is held until its files step,
-which fails with it, so the steps that restore access still run and repair then exits non-zero.
-Workspace files hold no secret, so repair's gate resolves nothing new.
+reports that selection unverifiable. A source repair cannot capture, or merged layers that nest, is
+held until its files step, which fails with it, so the steps that restore access still run and
+repair then exits non-zero. Workspace files hold no secret, so repair's gate resolves nothing new.
 
 No scope's `default` is ever gone: without an authored one, selection resolves the built-in empty
 default, so removing an authored `default` is the edit that empties its files, and the next
