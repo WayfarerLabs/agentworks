@@ -40,9 +40,8 @@ LLD's test plan pass, and the repository's gates are green.
       against recorded VM files, and the file program's changes (`_replace` reporting the written
       file's identity, `write` and `write_if` returning it, `remove_if(identity=...)`, `observe`
       reporting identity), in every create, reinit and repair, with repair resolving its template
-      before its gate and keeping its files when a source cannot be captured or its layers nest; and
-      the retired tmuxinator cleanup in `vm reinit` honoring a workspace's files record (LLD
-      sections 4 to 8).
+      before its gate and keeping its files when their preparation fails; and the retired tmuxinator
+      cleanup in `vm reinit` honoring a workspace's files record (LLD sections 4 to 8).
 - [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
       describe and show, the warning at the composition roots, the remedies (LLD section 9).
 - [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide

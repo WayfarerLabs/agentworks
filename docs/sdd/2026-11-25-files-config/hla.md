@@ -96,8 +96,8 @@ admin checkout outside the home included, is rendered from its declaration. So a
 account path that is, holds or lies inside that destination, is checked where it lands, and paths
 harness setup and artifact publication choose while they run are guarded there. A scope's merged
 layers may not declare a path and another beneath it, since one path cannot be both a file and a
-directory; that is refused before anything is written, naming both paths and their layers, and in
-`workspace repair` it fails the files step instead, so access recovery still runs.
+directory; that is refused before anything is written, naming both paths and their layers (repair
+holds it, as below).
 
 **Modes** are fixed by scope:
 
@@ -184,9 +184,9 @@ account declarations, so an account path with a component in that namespace is r
 the template, and captures its files' sources, before its gate, so repair is the workspace's way to
 apply its files without recreating it. Files resolve the binding strictly, with its stored overlay:
 when the base template is gone, the step changes nothing, keeps its record and says why, as describe
-reports that selection unverifiable. A source repair cannot capture, or merged layers that nest, is
-held until its files step, which fails with it, so the steps that restore access still run and
-repair then exits non-zero. Workspace files hold no secret, so repair's gate resolves nothing new.
+reports that selection unverifiable. Any other failure preparing its files is held until its files
+step, which fails with it, so the steps that restore access still run and repair then exits
+non-zero. Workspace files hold no secret, so repair's gate resolves nothing new.
 
 No scope's `default` is ever gone: without an authored one, selection resolves the built-in empty
 default, so removing an authored `default` is the edit that empties its files, and the next
