@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import configparser
 import contextlib
 import functools
 import json
 import os
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -250,6 +252,65 @@ def _wsl_base_path() -> Path:
 def _cache_dir() -> Path:
     """Cache directory for downloaded rootfs tarballs."""
     return _local_app_data() / "agentworks" / "cache"
+
+
+def _warn_short_idle_timeouts() -> None:
+    """Advise from on-disk WSL config, without claiming its values are loaded."""
+    short: list[str] = []
+    try:
+        # WSL does not give [DEFAULT] the inheritance semantics of ConfigParser.
+        config = configparser.ConfigParser(interpolation=None, default_section="", delimiters=("=",))
+        # WSL requires a complete header, followed only by space/tab or a hash comment.
+        config.SECTCRE = re.compile(r"\[(?P<header>[a-zA-Z][a-zA-Z0-9]*)\][ \t]*(?:#[^\r\n]*)?$")
+        try:
+            with (Path.home() / ".wslconfig").open(encoding="utf-8-sig") as source:
+                lines = list(source)
+            for line in lines:
+                if line.lstrip().startswith("[") and not config.SECTCRE.fullmatch(line.rstrip("\r\n").lstrip(" \t")):
+                    raise ValueError("invalid WSL section header")
+                line_key, _, line_value = line.rstrip("\r\n").partition("=")
+                if line_key.strip().lower() in ("instanceidletimeout", "vmidletimeout") and any(
+                    part.strip(" \t") != part.strip() for part in (line_key, line_value)
+                ):
+                    raise ValueError("unsupported WSL timer whitespace")
+            config.read_file(line.lstrip(" \t") for line in lines)
+        except FileNotFoundError:
+            pass
+        for section, key, default in (
+            ("general", "instanceIdleTimeout", 15000),
+            ("wsl2", "vmIdleTimeout", 60000),
+        ):
+            matching = [name for name in config.sections() if name.lower() == section]
+            if len(matching) > 1:
+                raise ValueError("ambiguous WSL config sections")
+            raw = config.get(matching[0], key, fallback=None) if matching else None
+            value = default
+            if raw is not None:
+                # WSL uses strtol with base zero: leading zero means octal, 0x means hex.
+                if re.fullmatch(r"[+-]?(?:0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)", raw) is None:
+                    raise ValueError("invalid idle timeout")
+                digits = raw.lstrip("+-")
+                base = 16 if digits.lower().startswith("0x") else 8 if digits.startswith("0") else 10
+                value = int(raw, base)
+            if section == "general" and value < -1:
+                raise ValueError("unsupported distro idle timeout")
+            if 0 <= value < 60000:
+                provenance = " (documented default)" if raw is None else " (configured)"
+                short.append(f"[{section}] {key}={value}ms{provenance}")
+    except (OSError, RuntimeError, ValueError, configparser.Error):
+        output.warn(
+            "Could not determine WSL idle timers from .wslconfig; provisioning will continue. "
+            "Check [general] instanceIdleTimeout and [wsl2] vmIdleTimeout in WSL Settings. "
+            "Short idle timers can end sessions between commands."
+        )
+        return
+    if short:
+        output.warn(
+            "Short WSL idle timers: " + "; ".join(short) + ". "
+            "We recommend at least 60000ms (60s) for each enabled timer in WSL Settings. "
+            "These are on-disk values; changes require a WSL restart to apply. "
+            "Finite timers give attachment grace, not persistent sessions between commands."
+        )
 
 
 def _ps_quote(path: Path | str) -> str:
@@ -777,6 +838,7 @@ class WSL2Platform(VMPlatform):
                 entity_name=request.vm_name,
                 hint=("unregister it first (wsl --unregister) or pick a different VM name"),
             )
+        _warn_short_idle_timeouts()
         vm_name = distro_name
         swap = request.swap_gib
         admin_username = request.admin_username

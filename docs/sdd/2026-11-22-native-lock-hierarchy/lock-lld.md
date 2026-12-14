@@ -3,9 +3,9 @@
 <!-- cspell:ignore contextmanager contextvar ctypes wintypes inodes -->
 <!-- cspell:ignore argtypes restype LPOVERLAPPED dpkg Putzolu Traiger pids -->
 
-Status: implemented. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). "Today" means
-the code before this effort. Code citations are `file:line` under `cli/agentworks/` at 27b215e9b
-unless a path says otherwise.
+Status: implemented and locked ([locked.md](./locked.md)). Builds on the accepted [FRD](./frd.md)
+and the [HLA](./hla.md). "Today" means the code before this effort. Code citations are `file:line`
+under `cli/agentworks/` at 27b215e9b unless a path says otherwise.
 
 This document fixes the primitive, the one sequence every operation follows, the holder records, the
 lock set of every command, the mechanism for each piece of shared state, the tests and the
@@ -815,7 +815,7 @@ database write-locked, and is reported as an agent not added. A membership add t
 cancelled after the row committed keeps the row and warns: the agent was just read to be due the
 grant, a row with no membership grants no access, and `workspace repair` adds the membership a grant
 row lacks (its step 6, `to_add` in `workspaces/manager/repair.py`). The pass deletes nothing: the
-table has no uniqueness constraint (#1000), so an agent create or `grant --all` beside the workspace
+table has no uniqueness constraint (#975), so an agent create or `grant --all` beside the workspace
 create can record the same grant in a row of its own, and SQLite reuses a deleted row's id, so an
 agent deleted and recreated meanwhile can hold the same relationship at the same id; neither says
 whose row it is. An agent deleted meanwhile takes the row with it by its cascade. A cancelled insert
