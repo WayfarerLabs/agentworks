@@ -51,13 +51,15 @@ $result = @(foreach ($path in (ConvertFrom-Json $env:AGW_COPY_ACL_PATHS)) {
 ConvertTo-Json -InputObject $result -Depth 4 -Compress
 """
     encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    environment = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    environment["AGW_COPY_ACL_PATHS"] = json.dumps([str(path) for path in paths])
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-        env={**os.environ, "AGW_COPY_ACL_PATHS": json.dumps([str(path) for path in paths])},
+        env=environment,
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, {"returncode": result.returncode, "stderr": result.stderr, "stdout": result.stdout}
+    assert result.returncode == 0, f"returncode={result.returncode}\nstderr:\n{result.stderr}\nstdout:\n{result.stdout}"
     return cast("list[dict[str, object]]", json.loads(result.stdout))
 
 
