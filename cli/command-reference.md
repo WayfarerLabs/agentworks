@@ -1106,6 +1106,10 @@ resolution. Incoming archives cannot supply links or traversal names. Distinct s
 resolve to the same destination object are refused before overwriting an earlier entry. This is an
 archive boundary restriction, not complete OpenSSH scp compatibility.
 
+Uploads check the local source root before activation or secret preparation: missing or broken-link
+roots, unsupported types and directories without recursive mode fail early. This check does not walk
+the source tree; packing validates entries again when used.
+
 Receiving requires a trusted destination directory namespace: its directory ancestors must remain
 stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
 points they encounter. They do not confine writes against processes replacing destination
@@ -1113,11 +1117,13 @@ directories while the copy runs. Coordinate those writers separately or choose a
 cannot change.
 
 New remote entries use the non-login execution channel's umask `022` and destination default ACLs;
-local entries use the workstation's current creation policy. Source ordinary read/write/execute bits
-limit creation modes. Existing files retain destination permissions and ACLs. Source ownership,
-setuid and setgid bits are not imported; destination-inherited directory setgid and ACLs remain.
-Shared-workspace ACLs therefore continue to apply. No shell startup or shell environment secret
-resolution is needed; normal site activation secrets and SSH identity/trust checks still apply.
+local entries use the workstation's current creation policy. On POSIX, source ordinary
+read/write/execute bits limit creation modes. New Windows directories use native parent ACL
+inheritance. Existing files and directories retain destination permissions and ACLs. Source
+ownership, setuid and setgid bits are not imported; destination-inherited directory setgid and ACLs
+remain. Shared-workspace ACLs therefore continue to apply. No shell startup or shell environment
+secret resolution is needed; normal site activation secrets and SSH identity/trust checks still
+apply.
 
 Copies use the normal Agentworks execution channel and private gzip/tar staging. File contents are
 streamed; receiving identity metadata grows with the number of entries, and extra local temporary

@@ -126,6 +126,20 @@ def pack(source: str, output: BinaryIO, recursive: bool, *, excluded_directory: 
         _pack_entry(archive, source, name, recursive, (), excluded_directory)
 
 
+def source_metadata(path: str, recursive: bool) -> os.stat_result:
+    """Check a caller-supplied source root or an entry at packing time, following links."""
+    metadata = os.stat(path)
+    directory = stat.S_ISDIR(metadata.st_mode)
+    trailing = path.endswith(os.sep) or bool(os.altsep and path.endswith(os.altsep))
+    if trailing and not directory:
+        raise CopyError("trailing separator requires a directory", EXIT_TYPE)
+    if not directory and not stat.S_ISREG(metadata.st_mode):
+        raise CopyError("source is not a regular file or directory", EXIT_TYPE)
+    if directory and not recursive:
+        raise CopyError("directory source requires --recursive", EXIT_RECURSIVE)
+    return metadata
+
+
 def _pack_entry(
     archive: tarfile.TarFile,
     path: str,
@@ -134,12 +148,8 @@ def _pack_entry(
     ancestors: tuple[tuple[int, int], ...],
     excluded_directory: tuple[int, int] | None,
 ) -> None:
-    metadata = os.stat(path)
+    metadata = source_metadata(path, recursive)
     directory = stat.S_ISDIR(metadata.st_mode)
-    if not directory and not stat.S_ISREG(metadata.st_mode):
-        raise CopyError("source is not a regular file or directory", EXIT_TYPE)
-    if directory and not recursive:
-        raise CopyError("directory source requires --recursive", EXIT_RECURSIVE)
     identity = (metadata.st_dev, metadata.st_ino)
     if directory and identity == excluded_directory:
         return
@@ -260,8 +270,12 @@ def receive(destination: str, source: BinaryIO, recursive: bool) -> None:
                     target = _child(root, relative, received)
                     if member.isdir():
                         if not os.path.isdir(target):
-                            os.mkdir(target, (member.mode & 0o777) | 0o700)
-                            directories.append((target, member.mode, relative))
+                            if os.name == "nt":
+                                # Exact 0700 requests a restricted Windows DACL instead of ordinary inheritance.
+                                os.mkdir(target)
+                            else:
+                                os.mkdir(target, (member.mode & 0o777) | 0o700)
+                                directories.append((target, member.mode, relative))
                         _remember_destination(os.stat(target), relative, received)
                     else:
                         if os.path.exists(target) and not stat.S_ISREG(os.stat(target).st_mode):

@@ -79,13 +79,14 @@ agw vm scp ./report.txt my-vm:report.txt
 agw agent scp -r --workspace my-workspace ./results my-agent:.
 ```
 
-The copy can overwrite destination files. New entries honor source ordinary mode bits and the
+The copy can overwrite destination files. New POSIX entries honor source ordinary mode bits and the
 receiving creation policy: remote umask `022` with default ACL inheritance, or local workstation
-policy. Existing file permissions stay in place, and agent copies never elevate. Source links are
-followed. The workspace is a relative base, not confinement. Private archive staging uses local disk
-proportional to the copy; failure or interruption can leave partial destination changes. Inspect
-each command's help for options and the CLI reference's copying-files section for full placement and
-literal-path rules.
+policy. New Windows directories inherit native parent ACLs. Existing permissions stay in place, and
+agent copies never elevate. Uploads check the local source root before activation or secret
+preparation; packing checks entries when used. Source links are followed. The workspace is a
+relative base, not confinement. Private archive staging uses local disk proportional to the copy;
+failure or interruption can leave partial destination changes. Inspect each command's help for
+options and the CLI reference's copying-files section for full placement and literal-path rules.
 
 Receiving requires a trusted destination directory namespace: its directory ancestors must remain
 stable during the copy. Archive checks reject unsupported names and the descendant links or reparse

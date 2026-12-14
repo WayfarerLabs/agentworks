@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import os
 from contextlib import ExitStack, closing, contextmanager
 from types import ModuleType, SimpleNamespace
 from uuid import uuid4
@@ -25,7 +26,15 @@ from agentworks.workspaces.locks import (
     workspace_rehome_request,
     workspace_repair_request,
 )
-from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
+from tests.conftest import ManifestDoc, requires_symlinks, seed_vm_trust, stub_vm_ssh_identity
+
+
+@pytest.fixture(autouse=True)
+def local_source(tmp_path, monkeypatch):
+    source = tmp_path / "local"
+    source.write_bytes(b"owned upload source")
+    monkeypatch.chdir(tmp_path)
+    return source
 
 
 def seed(db: Database) -> None:
@@ -46,13 +55,120 @@ def module(kind: str) -> ModuleType:
     return importlib.import_module(f"agentworks.{kind}s.manager.scp")
 
 
-def copy(kind: str, db: Database, config: Config, *, upload: bool = True, workspace: str | None = "project") -> int:
+def copy(
+    kind: str,
+    db: Database,
+    config: Config,
+    *,
+    upload: bool = True,
+    workspace: str | None = "project",
+    local: str = "local",
+    recursive: bool = True,
+) -> int:
     remote = f"{'box' if kind == 'vm' else 'worker'}:relative/../literal"
-    operands = ("local", remote) if upload else (remote, "local")
+    operands = (local, remote) if upload else (remote, local)
     service = scp_vm if kind == "vm" else scp_agent
     return service(
-        db, config, *operands, recursive=True, workspace_name=workspace, interaction=TtyInteractionPolicy.REFUSE
+        db, config, *operands, recursive=recursive, workspace_name=workspace, interaction=TtyInteractionPolicy.REFUSE
     )
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize(
+    "root",
+    [
+        "missing",
+        pytest.param("broken-link", marks=requires_symlinks),
+        pytest.param("fifo", marks=pytest.mark.skipif(os.name != "posix", reason="POSIX FIFO")),
+        "directory-without-recursive",
+        "file-with-separator",
+    ],
+)
+def test_invalid_upload_root_refuses_before_registry_preparation_gate_or_dispatch(
+    db, make_config, monkeypatch, tmp_path, resolve_counter, vm_access_recorder, kind, root
+):
+    config = make_config()
+    seed(db)
+    source = tmp_path / "invalid-source"
+    error: type[AgentworksError] = ValidationError
+    if root == "broken-link":
+        source.symlink_to(tmp_path / "absent")
+    elif root == "fifo":
+        os.mkfifo(source)
+    elif root == "directory-without-recursive":
+        source.mkdir()
+    elif root == "file-with-separator":
+        source.write_bytes(b"file")
+    if root in ("missing", "broken-link"):
+        error = NotFoundError
+    spelling = str(source) + (os.sep if root == "file-with-separator" else "")
+    mod = module(kind)
+    for operation in ("load_request_registry", "gated_vm_boundary", "copy_paths"):
+        monkeypatch.setattr(mod, operation, lambda *a, **kw: pytest.fail("invalid upload reached preparation"))
+    with pytest.raises(error):
+        copy(kind, db, config, local=spelling, recursive=False)
+    assert resolve_counter == []
+    assert vm_access_recorder.calls == []
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize(
+    "root",
+    [
+        "file",
+        "directory",
+        "directory-with-separator",
+        pytest.param("file-link", marks=requires_symlinks),
+        pytest.param("directory-link-with-separator", marks=requires_symlinks),
+        "download-missing-destination",
+    ],
+)
+def test_valid_local_operand_reaches_transfer_without_preflight_walk(
+    db, make_config, monkeypatch, tmp_path, vm_access_recorder, kind, root
+):
+    config = make_config()
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    source = tmp_path / "source"
+    directory = "directory" in root
+    if directory:
+        source.mkdir()
+        # A shallow root check must leave descendant inspection to packing.
+        (source / "nested").mkdir()
+        (source / "nested" / "payload").write_bytes(b"nested payload")
+        scandir = os.scandir
+
+        def guarded_scandir(path="."):
+            if path == source or path == str(source):
+                pytest.fail("preflight walked the source")
+            return scandir(path)
+
+        monkeypatch.setattr(os, "scandir", guarded_scandir)
+    elif root != "download-missing-destination":
+        source.write_bytes(b"payload")
+    if "link" in root:
+        link = tmp_path / "link"
+        link.symlink_to(source, target_is_directory=directory)
+        source = link
+    spelling = str(source) + (os.sep if "separator" in root else "")
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    transferred = []
+    monkeypatch.setattr(module(kind), "copy_paths", lambda *a, **kw: transferred.append(a[1]) or 0)
+    assert (
+        copy(
+            kind,
+            db,
+            config,
+            local=spelling,
+            upload=root != "download-missing-destination",
+            recursive=directory,
+        )
+        == 0
+    )
+    assert len(transferred) == 1
+    assert transferred[0].local == spelling
 
 
 def maintenance(db: Database, operation: str):
@@ -282,6 +398,7 @@ def test_early_refusals_do_not_open_gate(db, make_config, monkeypatch, kind, fai
     seed(db)
     mod = module(kind)
     monkeypatch.setattr(mod, "gated_vm_boundary", lambda *a, **kw: pytest.fail("gate opened for invalid input"))
+    monkeypatch.setattr(mod, "check_local_upload", lambda *a, **kw: pytest.fail("local check before resource checks"))
     source, destination = "local", f"{'box' if kind == 'vm' else 'worker'}:file"
     workspace = "project"
     error: type[AgentworksError] = ValidationError

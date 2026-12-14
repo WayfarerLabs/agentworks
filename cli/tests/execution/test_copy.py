@@ -17,7 +17,7 @@ import pytest
 
 from agentworks.errors import ExternalError, NotFoundError, ValidationError
 from agentworks.execution import copy_program
-from agentworks.execution.copy import copy_paths
+from agentworks.execution.copy import check_local_upload, copy_paths
 from agentworks.execution.requests import FromFile, PythonProgram, ToFile
 from agentworks.execution.results import Completed, Result
 from agentworks.scp import CopyOperands, parse_operands
@@ -308,10 +308,13 @@ def test_source_read_failure_does_not_dispatch_or_leave_staging(tmp_path, monkey
     staging = tmp_path / "staging"
     staging.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(staging))
+    source = tmp_path / "source"
+    source.write_bytes(b"source removed after preflight")
+    operands = CopyOperands("box", ".", str(source), True)
+    check_local_upload(operands, recursive=False)
+    source.unlink()
     with pytest.raises(NotFoundError):
-        copy_paths(
-            SimpleNamespace(), CopyOperands("box", ".", str(tmp_path / "missing"), True), recursive=False, cwd=None
-        )
+        copy_paths(SimpleNamespace(), operands, recursive=False, cwd=None)
     assert list(staging.iterdir()) == []
 
 
@@ -326,6 +329,7 @@ def test_default_acl_inheritance_and_existing_file_acl_survive(tmp_path):
     source.chmod(0o550)
     parent = tmp_path / "shared"
     parent.mkdir()
+    parent.chmod(0o2770)
     # Named group entry exercises the inherited mask, beyond basic mode bits.
     subprocess.run(
         ["setfacl", "-m", f"d:u::rwx,d:g::rwx,d:g:{os.getgid()}:rwx,d:m::rwx,d:o::---", str(parent)], check=True
@@ -333,6 +337,7 @@ def test_default_acl_inheritance_and_existing_file_acl_survive(tmp_path):
     destination = parent / "new"
     try:
         receive(archive(source), destination)
+        assert destination.stat().st_mode & stat.S_ISGID
         acl = subprocess.check_output(["getfacl", "-ncp", str(destination)], text=True)
         assert f"group:{os.getgid()}:rwx" in acl
         assert "mask::r-x" in acl

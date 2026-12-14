@@ -54,9 +54,18 @@ _FAILURES: dict[int, tuple[type[AgentworksError], str, str]] = {
 _PARTIAL = "The destination may contain partial changes."
 
 
-def _copy_failure(category: int) -> AgentworksError:
+def _copy_failure(category: int, *, partial: bool = True) -> AgentworksError:
     error_type, message, hint = _FAILURES[category]
-    return error_type(message, hint=f"{hint} {_PARTIAL}")
+    return error_type(message, hint=f"{hint} {_PARTIAL}" if partial else hint)
+
+
+def check_local_upload(operands: CopyOperands, *, recursive: bool) -> None:
+    """Reject invalid caller-supplied local upload roots before preparation, without walking them."""
+    if operands.upload:
+        try:
+            copy_program.source_metadata(operands.local, recursive)
+        except (OSError, ValueError) as error:
+            raise _copy_failure(copy_program.failure_category(error), partial=False) from None
 
 
 def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd: str | None) -> int:
