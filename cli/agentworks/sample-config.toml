@@ -118,7 +118,10 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # dotfiles. Harness integrations own native marketplace/plugin setup and
 # declared MCP registrations. Artifact bundles, direct declarations and per-scope
 # activation belong in resource manifests; enabling a plugin alone does not
-# register MCP servers.
+# register MCP servers. To select native Antigravity plugins, set
+# `harness_integrations.antigravity.plugins` in the admin or agent template.
+# The list accepts guest directories, HTTPS GitHub repositories and built-in
+# catalog names. See the Antigravity CLI guide for native withdrawal effects.
 # `agw doctor` shows a System plugins roster with each plugin's state. For a
 # template that selects an apt catalog entry, add `apt`; for one that selects a
 # shipped user install command, add `install-command`. Keep existing names. If

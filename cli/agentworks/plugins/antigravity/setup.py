@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from pydantic import ConfigDict, Field
+
 from agentworks.artifacts.application import ArtifactApplication
 from agentworks.artifacts.config_files import publish_config
 from agentworks.artifacts.model import ArtifactInputs
@@ -14,6 +16,8 @@ from agentworks.capabilities.harness_integration.settings import SettingsMapping
 from agentworks.execution.files import guest_path
 from agentworks.plugins.antigravity.artifacts import outer_artifacts
 from agentworks.plugins.antigravity.discovery import check_discovery
+from agentworks.plugins.antigravity.native_plugins import apply_plugins
+from agentworks.plugins.antigravity.plugin_requests import PluginRequest
 from agentworks.schema import AgwModel
 
 if TYPE_CHECKING:
@@ -25,7 +29,12 @@ if TYPE_CHECKING:
 
 
 class AntigravityUserConfig(AgwModel):
-    """One generic mapping to the native user's CLI preferences role."""
+    """Native plugins and preferences for one actual account."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    plugins: list[PluginRequest] | None = Field(default_factory=list, exclude_if=lambda value: value == [])
+    """Guest directories, HTTPS GitHub repositories or built-in catalog selectors. Null clears inherited selection."""
 
     settings: SettingsMapping | None = None
     """Map a workstation JSON document to ~/.gemini/antigravity-cli/settings.json.
@@ -60,10 +69,14 @@ def user_init(
     )
     validate_user_placement(application, invocation.home)
     application = check_discovery(invocation, application, root=root, preferences=prepared is not None)
+    destination = guest_path(invocation.home) + "/.gemini/antigravity-cli/settings.json"
+    mapped = None
+    observed = None
     if prepared is not None:
-        destination = guest_path(invocation.home) + "/.gemini/antigravity-cli/settings.json"
         observed = invocation.files.read(destination)
         mapped = prepared.apply(observed, destination_path=destination)
+    claims = apply_plugins(invocation, () if retiring else config.plugins or ())
+    if mapped is not None:
         publish_config(
             invocation.files,
             destination,
@@ -76,6 +89,7 @@ def user_init(
         "antigravity",
         replace(invocation, artifacts=ArtifactInputs()) if retiring else invocation,
         destination=root + "/mcp_config.json",
+        claims=claims,
     )
     return replace(
         application,
