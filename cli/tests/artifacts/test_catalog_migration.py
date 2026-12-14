@@ -26,6 +26,7 @@ from agentworks.capabilities.harness_integration.setup import UserSetupInvocatio
 from agentworks.errors import StateError
 from agentworks.execution.files import Files
 from agentworks.harness_setup import dispatch
+from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.lifecycle import prepare_vm_setup
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
@@ -136,7 +137,7 @@ def test_vm_reinit_replaces_a_same_declaration_codex_catalog(db, monkeypatch, tm
     prior = SetupRecord(
         component="vm",
         integration="codex",
-        destination_id=dispatch.destination_id(vm, access),
+        destination_id=destination_id(vm, access),
         declaration=baseline.declaration("codex", declaration),
         complete=True,
         artifact_inputs=tuple(item.identity for item in captured.inputs.items()),
