@@ -251,13 +251,17 @@ value-presence claim and never invokes provider preview.
 
 ```text
 {secret: {
-  name, kind, origin, description, hint, references, used_by, source_mappings,
+  name, kind, origin, description, hint, encoding, references, used_by, source_mappings,
   resolution: {
     category, source, identifier, skipped_not_ready: [{source, reason}],
     preview: {status, source, identifier, reason?, attempts: [{source, identifier, status, reason?}]}
   }
 }}
 ```
+
+`encoding` is `"base64"` when the secret is configured for base64 delivery, or `null` when the
+source value is delivered unchanged. This is value-free configuration metadata. Current producers
+always include it; older JSON v1 producers may omit this additive field.
 
 `source_mappings` is an array of exactly
 `{source, backend, provenance, would_attempt, identifier, not_ready_reason}`. `source` names the

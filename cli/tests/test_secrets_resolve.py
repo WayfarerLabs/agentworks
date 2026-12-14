@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 from collections.abc import Iterator, Mapping
 from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import ClassVar, Literal, cast
 
 import pytest
@@ -1221,7 +1223,8 @@ def test_backend_cannot_forge_core_owned_reasons(result: BackendResolution) -> N
     assert outcome.reason is FailureReason.BACKEND_PROTOCOL
 
 
-def test_forged_resolved_result_is_revalidated_before_value_copy() -> None:
+@pytest.mark.parametrize("encoding", [None, "base64"])
+def test_forged_resolved_result_is_revalidated_before_value_copy(encoding: Literal["base64"] | None) -> None:
     forged = object.__new__(BackendResolved)
     object.__setattr__(forged, "value", "must-not-escape\0")
 
@@ -1229,7 +1232,7 @@ def test_forged_resolved_result_is_revalidated_before_value_copy() -> None:
         resolution_results = {"a": forged}
 
     batch = resolve_batch(
-        [_decl("a")],
+        [SecretDecl(name="a", description="test", encoding=encoding)],
         [_source("forged", client_type=Client)],
         tty_access=TtyInteractionAccess.DISABLED,
         interaction_broker=None,
@@ -1262,3 +1265,150 @@ def test_duplicate_declarations_use_the_first_mapping_in_preview_and_resolution(
     assert preview.status is PreviewStatus.BLOCKED
     assert outcome.reason is BlockReason.NO_ATTEMPTABLE_SOURCE
     assert Client.calls == []
+
+
+@pytest.mark.parametrize(
+    ("value", "encoded"),
+    [
+        ("secret", "c2VjcmV0"),
+        ("", ""),
+        ("  first\r\nsecond\n", "ICBmaXJzdA0Kc2Vjb25kCg=="),
+        ("café", "Y2Fmw6k="),
+        ("os-\udc80\udcff", "b3MtgP8="),
+    ],
+)
+@pytest.mark.parametrize("source_name", ["first", "second"])
+def test_encoding_is_source_independent_and_preserves_value_content(value: str, encoded: str, source_name: str) -> None:
+    class Missing(_Client):
+        resolution_results = {"a": BackendMissing(), "ordinary": BackendMissing()}
+
+    class Found(_Client):
+        resolution_results = {"a": BackendResolved(value), "ordinary": BackendResolved(value)}
+
+    sources = [_source(source_name, client_type=Found)]
+    if source_name == "second":
+        sources.insert(0, _source("first", client_type=Missing))
+    batch = resolve_batch(
+        [SecretDecl(name="a", description="encoded", encoding="base64"), _decl("ordinary")],
+        sources,
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )
+    assert batch.complete_or_raise() == {"a": encoded, "ordinary": value}
+    assert all(outcome.source == source_name for outcome in batch.outcomes)
+
+
+@pytest.mark.parametrize("first_encoded", [False, True])
+def test_duplicate_declarations_use_first_delivery_encoding(first_encoded: bool) -> None:
+    class Found(_Client):
+        resolution_results = {"a": BackendResolved("secret")}
+        calls = []
+
+    batch = resolve_batch(
+        [
+            SecretDecl(name="a", description="first", encoding="base64" if first_encoded else None),
+            SecretDecl(name="a", description="second", encoding=None if first_encoded else "base64"),
+        ],
+        [_source("found", client_type=Found)],
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )
+    assert batch.complete_or_raise() == {"a": "c2VjcmV0" if first_encoded else "secret"}
+    assert Found.calls == [("a",)]
+
+
+def test_unencodable_secret_failure_does_not_retain_codec_exception_or_value() -> None:
+    from agentworks.errors import ExternalError
+
+    value = "private-codec-marker\ud800"
+
+    class Found(_Client):
+        resolution_results = {"a": BackendResolved(value)}
+
+    batch = resolve_batch(
+        [SecretDecl(name="a", description="encoded", encoding="base64")],
+        [_source("found", client_type=Found)],
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )
+    assert batch.outcomes[0].reason is FailureReason.MALFORMED_VALUE
+    with pytest.raises(ExternalError) as failure:
+        batch.complete_or_raise()
+    assert failure.value.__context__ is None
+    assert failure.value.__cause__ is None
+    assert "private-codec-marker" not in repr(batch) + repr(batch.outcomes) + str(failure.value)
+
+
+@pytest.mark.parametrize("gate_value", ["shared-private-token", ""])
+def test_actual_gate_and_boundary_encode_once_and_register_delivered_values(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, gate_value: str
+) -> None:
+    from agentworks.config import Config
+    from agentworks.execution.oplog import OperationLogFile
+    from agentworks.harness_setup.outcomes import Redactor
+    from agentworks.resources.registry import Registry
+    from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.secrets.resolver import Resolver
+    from agentworks.sessions.tmux import _trim_captured_output
+
+    class Found(_Client):
+        resolution_results = {"gate": BackendResolved(gate_value), "workload": BackendResolved("boundary-private")}
+        calls = []
+
+    declarations = {name: SecretDecl(name=name, description=name, encoding="base64") for name in ("gate", "workload")}
+
+    class Declared:
+        def lookup(self, kind: str, name: str) -> SecretDecl:
+            assert kind == "secret"
+            return declarations[name]
+
+    sources = [_source("found", client_type=Found)]
+    monkeypatch.setattr("agentworks.secrets.resolve.active_sources", lambda *_args: sources)
+    resolver = Resolver(cast("Config", object()), cast("Registry", Declared()), interaction=TtyInteractionPolicy.REFUSE)
+    delivered = base64.b64encode(gate_value.encode()).decode()
+    assert resolver.resolve_gate("gate") == delivered
+    assert resolver.resolve_gate("gate") == delivered
+    assert resolver.get("gate") == delivered
+    resolver.register_name("gate")
+    resolver.register_name("workload")
+    resolver.resolve()
+    resolver.resolve()
+    assert Found.calls == [("gate",), ("workload",)]
+    values = resolver.values
+    assert values == {"gate": delivered, "workload": "Ym91bmRhcnktcHJpdmF0ZQ=="}
+    monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path)
+    logger = OperationLogFile("encoding", "boundary", redactions=tuple(values.values()))
+    diagnostic = "harmless-prefix " + values["workload"] + " " + delivered + " harmless-suffix"
+    try:
+        logger.log_error(diagnostic)
+        assert logger.redactions == tuple(value for value in values.values() if value)
+        surfaces = (
+            logger.path.read_text(),
+            Redactor(logger.redactions).sanitize(diagnostic),
+            _trim_captured_output(diagnostic, redactions=values.values()),
+        )
+        for surface in surfaces:
+            for value in filter(None, values.values()):
+                assert value not in surface
+            assert "harmless-prefix" in surface and "harmless-suffix" in surface
+    finally:
+        logger.close()
+        resolver.close()
+
+
+def test_partial_reveal_encodes_success_without_losing_independent_failure() -> None:
+    from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.secrets.resolve import resolve_partial_for_reveal
+
+    class Found(_Client):
+        resolution_results = {"a": BackendResolved("secret"), "b": BackendFailed(FailureReason.CONNECTIVITY)}
+
+    result = resolve_partial_for_reveal(
+        [SecretDecl(name=name, description=name, encoding="base64") for name in ("a", "b")],
+        [_source("found", client_type=Found)],
+        interaction=TtyInteractionPolicy.REFUSE,
+    )
+    assert result.values == {"a": "c2VjcmV0"}
+    assert result.outcomes[0].status is ResolutionStatus.RESOLVED
+    assert result.outcomes[1].reason is FailureReason.CONNECTIVITY
+    assert "c2VjcmV0" not in repr(result) + repr(result.outcomes)

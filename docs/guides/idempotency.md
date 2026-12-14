@@ -325,11 +325,12 @@ owning ancestor and restart the session to reconsider those inputs.
 Cleanup is deliberately bounded. Settings mappings retain their native document when removed and
 have no separate ownership claims; they do not restore overwritten values. Native plugins and
 marketplaces are removed only when their recorded identity still proves ownership, without affecting
-unowned or project dependencies. Matching pre-existing entries are adopted after native identity and
-source verification against the native tool's reported association, with a recorded claim and
-adoption report. Adoption makes a matching pre-existing entry managed and permits safe removal when
-it is no longer declared. Mutable native plugin versions do not change association ownership;
-historical cache origin is not verified. Differing unowned entries are preserved and reported
+unowned or project dependencies. Claude Code and Codex adopt entries whose native-reported source
+and association match the request. Their installed versions can change while the association remains
+owned. Antigravity adopts an enabled personal plugin when its registration and entire installed tree
+match the captured package, including directory and file executable bits. These checks do not
+authenticate historical package origin. Adoption records and reports the claim and permits safe
+removal when the entry is no longer declared. Differing unowned entries are preserved and reported
 individually while other setup continues. See [native harness setup](native-harness-setup.md) for
 collision and retirement behavior, and [migrating Claude setup](migrating-claude-setup.md) for old
 declarations and stored overlays.

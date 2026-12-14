@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 from agentworks.capabilities.secret_backend import OperatorImpact, TtyInteractionAccess
@@ -405,6 +405,7 @@ class SecretDescription:
     origin: Origin | None
     description: str
     hint: str | None
+    encoding: Literal["base64"] | None
     references: tuple[ReferenceEntry, ...]
     used_by: tuple[InstanceRef, ...]
     source_mappings: tuple[SourceMapping, ...]
@@ -426,6 +427,7 @@ def secret_description_data(description: SecretDescription) -> JsonObject:
             "origin": project_origin(description.origin),
             "description": description.description,
             "hint": description.hint,
+            "encoding": description.encoding,
             "references": references,
             "used_by": used_by,
             "source_mappings": [
@@ -553,6 +555,7 @@ def describe_secret(
         origin=origin,
         description=description,
         hint=decl.hint,
+        encoding=decl.encoding,
         references=references,
         used_by=registry.graph.compatibility_live_users_of(SECRET_KIND_NAME, name) or (),
         source_mappings=tuple(mappings),
@@ -574,6 +577,7 @@ def render_secret_description(desc: SecretDescription) -> None:
     else:
         output.detail("Description: (none)")
     output.detail(f"Origin: {format_origin_line(desc.origin)}")
+    output.detail(f"Encoding: {desc.encoding or 'none'}")
     if desc.hint:
         output.detail(f"Hint: {desc.hint}")
 

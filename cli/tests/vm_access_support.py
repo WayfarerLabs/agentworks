@@ -587,7 +587,7 @@ def local_files(vm_name: str = "box") -> Files:
 def answer_destination_identity(call: Call) -> Result | None:
     """Answer setup's destination identity probes with one fixed identity; ``None`` for any other request.
 
-    They are ``harness_setup.dispatch.destination_id``'s two ``Command``s:
+    They are ``harness_setup.identity.destination_id``'s two ``Command``s:
     ``cat /etc/machine-id`` and ``stat`` of the destination.
     """
     from agentworks.execution.requests import Command
