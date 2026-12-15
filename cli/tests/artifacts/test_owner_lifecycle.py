@@ -380,7 +380,7 @@ def test_same_declaration_reinit_migrates_recorded_guidance_packages(owner, monk
     from agentworks.artifacts.native.guidance import guidance_skills
     from agentworks.artifacts.publication import publish_artifacts
     from agentworks.execution.files import Files
-    from agentworks.harness_setup.dispatch import destination_id
+    from agentworks.harness_setup.identity import destination_id
     from agentworks.harness_setup.model import NativeSetupState, SetupRecord
     from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.harness_setup.state import write_native_setup

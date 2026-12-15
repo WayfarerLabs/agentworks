@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from agentworks.artifacts import publication
 from agentworks.artifacts.application import ArtifactApplication, ArtifactDeferral
 from agentworks.artifacts.model import ArtifactType
+from agentworks.artifacts.native.mcp import MCP_CLAIM_ROLE
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation
 from agentworks.errors import ExternalError
 from agentworks.execution.requests import Bytes, CaptureOutput, PythonProgram
@@ -197,7 +198,7 @@ def check_discovery(
                 application.files
                 or previous
                 or any(item.content.type is ArtifactType.MCP_SERVER for item in invocation.artifacts.items())
-                or (invocation.prior and invocation.prior.claims)
+                or (invocation.prior and any(c.role == MCP_CLAIM_ROLE for c in invocation.prior.claims))
             ),
             "home": invocation.home if isinstance(invocation, UserSetupInvocation) else None,
             "workspace": "" if isinstance(invocation, UserSetupInvocation) else invocation.root,

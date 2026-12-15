@@ -9,7 +9,7 @@ from agentworks.artifacts.git_excludes import GIT_EXCLUDE_ROLE, reconcile_worksp
 from agentworks.artifacts.native.mcp import MCP_CLAIM_ROLE
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.execution.files import guest_path
-from agentworks.harness_setup.dispatch import destination_id
+from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.outcomes import Redactor
 from agentworks.harness_setup.state import read_native_setup, replace_setup_record, write_native_setup
 from agentworks.workspaces.guest import stored_workspace_path
