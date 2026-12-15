@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import agentworks.execution as execution
 from agentworks.bootstrap import load_request_registry
 from agentworks.execution.access import Admin
-from agentworks.execution.copy import check_local_upload, copy_paths
+from agentworks.execution.copy import check_local_copy, copy_paths
 from agentworks.native_locks import probe_locks
 from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
 from agentworks.scp import parse_operands
@@ -42,7 +42,7 @@ def scp_vm(
     request = workspace_copy_source_request(ws) if ws is not None else None
     if request is not None:
         probe_locks(db.path, request)
-    check_local_upload(operands, recursive=recursive)
+    check_local_copy(operands, recursive=recursive)
     registry = load_request_registry(config, live_database=db)
     with (
         gated_vm_boundary(db, config, registry, vm, interaction=interaction) as (node, _resolver, _ctx),

@@ -114,6 +114,70 @@ def test_invalid_upload_root_refuses_before_registry_preparation_gate_or_dispatc
 
 @pytest.mark.windows
 @pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("spelling", ["relative", "absolute", pytest.param("parent-link", marks=requires_symlinks)])
+def test_missing_download_parent_refuses_before_registry_preparation_gate_or_dispatch(
+    db, make_config, monkeypatch, tmp_path, resolve_counter, vm_access_recorder, kind, spelling
+):
+    config = make_config()
+    seed(db)
+    parent = tmp_path / "missing"
+    if spelling == "parent-link":
+        link = tmp_path / "parent-link"
+        link.symlink_to(parent, target_is_directory=True)
+        parent = link
+    destination = str(parent / "new") if spelling != "relative" else os.path.join("missing", "new")
+    for operation in ("load_request_registry", "gated_vm_boundary", "copy_paths"):
+        monkeypatch.setattr(
+            module(kind), operation, lambda *a, **kw: pytest.fail("invalid download reached preparation")
+        )
+    with pytest.raises(NotFoundError):
+        copy(kind, db, config, upload=False, local=destination, recursive=False)
+    assert resolve_counter == []
+    assert vm_access_recorder.calls == []
+    assert not (tmp_path / "missing").exists()
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize(
+    "destination", ["new-leaf", "existing-directory", pytest.param("parent-link", marks=requires_symlinks)]
+)
+def test_download_parent_preflight_preserves_valid_destination_placement(
+    db, make_config, monkeypatch, tmp_path, vm_access_recorder, kind, destination
+):
+    config = make_config()
+    stub_vm_ssh_identity(monkeypatch)
+    seed(db)
+    monkeypatch.setattr(
+        "agentworks.execution.ssh_process.spawn",
+        lambda *a, **kw: pytest.fail("service control reached a real transport"),
+    )
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    target = parent / "new"
+    if destination == "existing-directory":
+        target.mkdir()
+    elif destination == "parent-link":
+        link = tmp_path / "link"
+        link.symlink_to(parent, target_is_directory=True)
+        target = link / "new"
+    scandir = os.scandir
+
+    def guarded_scandir(path="."):
+        if str(path) in (str(parent), str(target)):
+            pytest.fail("download preflight walked the destination")
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", guarded_scandir)
+    monkeypatch.setattr("agentworks.vms.manager._is_tailscale_reachable", lambda host: True)
+    transferred = []
+    monkeypatch.setattr(module(kind), "copy_paths", lambda *a, **kw: transferred.append(a[1].local) or 0)
+    assert copy(kind, db, config, upload=False, local=str(target)) == 0
+    assert transferred == [str(target)]
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("kind", ["vm", "agent"])
 @pytest.mark.parametrize(
     "root",
     [
@@ -398,7 +462,7 @@ def test_early_refusals_do_not_open_gate(db, make_config, monkeypatch, kind, fai
     seed(db)
     mod = module(kind)
     monkeypatch.setattr(mod, "gated_vm_boundary", lambda *a, **kw: pytest.fail("gate opened for invalid input"))
-    monkeypatch.setattr(mod, "check_local_upload", lambda *a, **kw: pytest.fail("local check before resource checks"))
+    monkeypatch.setattr(mod, "check_local_copy", lambda *a, **kw: pytest.fail("local check before resource checks"))
     source, destination = "local", f"{'box' if kind == 'vm' else 'worker'}:file"
     workspace = "project"
     error: type[AgentworksError] = ValidationError

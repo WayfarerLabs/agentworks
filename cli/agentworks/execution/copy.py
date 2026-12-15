@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import tarfile
 import tempfile
 import zlib
@@ -59,13 +60,15 @@ def _copy_failure(category: int, *, partial: bool = True) -> AgentworksError:
     return error_type(message, hint=f"{hint} {_PARTIAL}" if partial else hint)
 
 
-def check_local_upload(operands: CopyOperands, *, recursive: bool) -> None:
-    """Reject invalid caller-supplied local upload roots before preparation, without walking them."""
-    if operands.upload:
-        try:
+def check_local_copy(operands: CopyOperands, *, recursive: bool) -> None:
+    """Check caller-supplied upload roots or download parents before preparation, without walking them."""
+    try:
+        if operands.upload:
             copy_program.source_metadata(operands.local, recursive)
-        except (OSError, ValueError) as error:
-            raise _copy_failure(copy_program.failure_category(error), partial=False) from None
+        else:
+            os.stat(os.path.dirname(operands.local) or os.curdir)
+    except (OSError, ValueError) as error:
+        raise _copy_failure(copy_program.failure_category(error), partial=False) from None
 
 
 def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd: str | None) -> int:

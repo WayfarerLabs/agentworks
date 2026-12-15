@@ -7,6 +7,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,83 @@ printf '%s\\n' "${{COMPREPLY[@]}}"
     assert complete([endpoint + "remote"]) == [""]
     assert complete(["--workspace", ""]) == ["project"]
     assert complete(["local"]) == ["local space"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Bash Tab completion requires a POSIX pseudo-terminal")
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("upload", [True, False])
+@pytest.mark.parametrize("compopt", [True, False], ids=["native-compopt", "without-compopt"])
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory-continuation"])
+def test_bash_tab_keeps_space_and_unicode_filename_in_one_argv_operand(tmp_path, kind, upload, compopt, directory):
+    import pty
+    import select
+
+    filename = "Client café.txt" if kind == "vm" else "Input binary.bin"
+    if directory:
+        (tmp_path / filename).mkdir()
+        (tmp_path / filename / "child").write_bytes(b"owned fixture")
+    else:
+        (tmp_path / filename).write_bytes(b"owned fixture")
+    capture = tmp_path / "argv"
+    startup = tmp_path / "bashrc"
+    startup.write_text(
+        generate("bash")
+        + f"""
+{"enable -n compopt" if not compopt else ""}
+PS1='__AGW_PROMPT__ '
+agw() {{
+    case "$*" in
+        '--completion-probe vm list --names-only') printf '%s\\n' box ;;
+        '--completion-probe agent list --names-only') printf '%s\\n' worker ;;
+        '--completion-probe workspace list --names-only') printf '%s\\n' project ;;
+        *) printf '%s\\0' "$@" > {shlex.quote(str(capture))}; printf '__AGW_CAPTURED__\\n' ;;
+    esac
+}}
+""",
+        encoding="utf-8",
+    )
+    endpoint = "box:copy" if kind == "vm" else "worker:copy"
+    prefix = [kind, "scp", "--workspace", "project"]
+    first_word = filename.partition(" ")[0]
+    before_tab = shlex.join(["agw", *prefix]) + " "
+    if not upload:
+        before_tab += f"'{endpoint}' "
+    before_tab += first_word
+    after_tab = ("child" if directory else "") + (f" {endpoint}\n" if upload else "\n")
+    filename += "/child" if directory else ""
+    expected = [*prefix, filename, endpoint] if upload else [*prefix, endpoint, filename]
+    master, slave = pty.openpty()
+    process = subprocess.Popen(
+        ["bash", "--noprofile", "--rcfile", str(startup), "-i"],
+        stdin=slave,
+        stdout=slave,
+        stderr=slave,
+        cwd=tmp_path,
+        close_fds=True,
+    )
+    os.close(slave)
+    output = bytearray()
+    try:
+        deadline = time.monotonic() + 10
+        while b"__AGW_PROMPT__" not in output and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                output.extend(os.read(master, 65536))
+        assert b"__AGW_PROMPT__" in output, output.decode(errors="replace")
+        os.write(master, (before_tab + "\t" + after_tab).encode())
+        deadline = time.monotonic() + 10
+        while b"__AGW_CAPTURED__" not in output and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                output.extend(os.read(master, 65536))
+        assert b"__AGW_CAPTURED__" in output, output.decode(errors="replace")
+        assert capture.read_bytes().split(b"\0") == [arg.encode() for arg in expected] + [b""]
+    finally:
+        os.write(master, b"exit\n")
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=2)
+        os.close(master)
 
 
 @pytest.mark.skipif(os.name != "posix" or shutil.which("zsh") is None, reason="requires Zsh")

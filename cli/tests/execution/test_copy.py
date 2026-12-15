@@ -17,7 +17,7 @@ import pytest
 
 from agentworks.errors import ExternalError, NotFoundError, ValidationError
 from agentworks.execution import copy_program
-from agentworks.execution.copy import check_local_upload, copy_paths
+from agentworks.execution.copy import check_local_copy, copy_paths
 from agentworks.execution.requests import FromFile, PythonProgram, ToFile
 from agentworks.execution.results import Completed, Result
 from agentworks.scp import CopyOperands, parse_operands
@@ -189,8 +189,11 @@ def test_operator_symlink_dotdot_follows_native_filesystem(tmp_path):
     (actual / "nested").mkdir(parents=True)
     (tmp_path / "link").symlink_to(actual / "nested", target_is_directory=True)
     destination = tmp_path / "link" / ".." / "result"
+    check_local_copy(CopyOperands("box", "file", str(destination), False), recursive=False)
     receive(archive(source), str(destination))
     assert destination.read_text() == "new"
+    assert (actual / "result").read_text() == "new"
+    assert not (tmp_path / "result").exists()
 
 
 def test_truncated_gzip_fails_even_after_tar_end(tmp_path):
@@ -311,11 +314,27 @@ def test_source_read_failure_does_not_dispatch_or_leave_staging(tmp_path, monkey
     source = tmp_path / "source"
     source.write_bytes(b"source removed after preflight")
     operands = CopyOperands("box", ".", str(source), True)
-    check_local_upload(operands, recursive=False)
+    check_local_copy(operands, recursive=False)
     source.unlink()
     with pytest.raises(NotFoundError):
         copy_paths(SimpleNamespace(), operands, recursive=False, cwd=None)
     assert list(staging.iterdir()) == []
+
+
+def test_download_parent_removed_after_preflight_still_refuses_at_receive_and_cleans_staging(tmp_path):
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    (remote / "file").write_bytes(b"download")
+    parent = tmp_path / "parent"
+    parent.mkdir()
+    operands = CopyOperands("box", "file", str(parent / "new"), False)
+    check_local_copy(operands, recursive=False)
+    parent.rmdir()
+    access = LocalAccess(remote)
+    with pytest.raises(NotFoundError):
+        copy_paths(access, operands, recursive=False, cwd=None)
+    assert access.staging and all(not path.parent.exists() for path in access.staging)
+    assert not parent.exists()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX ACL inheritance")

@@ -168,6 +168,10 @@ def _emit_file_completion(lines: list[str], indent: str) -> None:
     """Emit native file completion that keeps names with spaces intact."""
     lines.append(f"{indent}COMPREPLY=()")
     lines.append(f"{indent}while IFS= read -r candidate; do")
+    # Bash 3.2 has no compopt to ask Readline to quote filenames.
+    lines.append(f"{indent}    if ! type compopt &>/dev/null; then")
+    lines.append(f'{indent}        printf -v candidate "%q" "$candidate"')
+    lines.append(f"{indent}    fi")
     lines.append(f'{indent}    COMPREPLY+=("$candidate")')
     lines.append(f'{indent}done < <(compgen -f -- "$cur")')
     lines.append(f"{indent}compopt -o filenames 2>/dev/null || true")

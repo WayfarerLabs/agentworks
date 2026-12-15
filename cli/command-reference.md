@@ -1108,7 +1108,9 @@ archive boundary restriction, not complete OpenSSH scp compatibility.
 
 Uploads check the local source root before activation or secret preparation: missing or broken-link
 roots, unsupported types and directories without recursive mode fail early. This check does not walk
-the source tree; packing validates entries again when used.
+the source tree; packing validates entries again when used. Downloads check for a missing local
+destination parent before activation or secret preparation. A new final name beneath an existing
+parent is valid; the receiver still checks paths when used.
 
 Receiving requires a trusted destination directory namespace: its directory ancestors must remain
 stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
