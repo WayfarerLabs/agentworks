@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.22.0](https://github.com/WayfarerLabs/agentworks/compare/v0.21.0...v0.22.0) (2026-12-16)
+
+
+### Features
+
+* integrate native Antigravity plugin management ([cba271b](https://github.com/WayfarerLabs/agentworks/commit/cba271b0ffff8b023dbe995f0620e1aa1214b941))
+* manage native Antigravity plugins ([c84ddbd](https://github.com/WayfarerLabs/agentworks/commit/c84ddbde8b86ccbdbf7bd55e1b4e860e43145006))
+* manage native Antigravity user plugins ([ff70c2c](https://github.com/WayfarerLabs/agentworks/commit/ff70c2ce59de56a6aa7dd95ce71bac28066d52b4))
+* **secrets:** add per-secret base64 delivery encoding ([58c646a](https://github.com/WayfarerLabs/agentworks/commit/58c646a8042545ee0a74b0297d93e7b4b94958bb))
+* **secrets:** add per-secret base64 delivery encoding ([438538a](https://github.com/WayfarerLabs/agentworks/commit/438538a9f38b6cbe25322d17a280d58224b9d9a1))
+* **wsl2:** warn about short idle timeouts during create ([c421608](https://github.com/WayfarerLabs/agentworks/commit/c4216082ef096c68f825a7801a4edee6074578a1))
+* **wsl2:** warn about short idle timers during create ([cab4186](https://github.com/WayfarerLabs/agentworks/commit/cab418661902d15039168d08f1287559918e605d))
+
+
+### Bug Fixes
+
+* activate the user facet in the bundled example agent templates ([d2343d3](https://github.com/WayfarerLabs/agentworks/commit/d2343d3985cd65ec1705d7f7831952fa04fb60ac))
+* activate the user facet in the bundled example agent templates ([c615bba](https://github.com/WayfarerLabs/agentworks/commit/c615bba1e34c3d0e728a13ea800905a563f0949c))
+* **antigravity:** preserve unrelated plugin registrations during setup ([024ef3e](https://github.com/WayfarerLabs/agentworks/commit/024ef3e68e20e7a90bd676d465b0961ce41af869))
+* **execution:** clean up clients after failed pipe session startup ([99a7ef4](https://github.com/WayfarerLabs/agentworks/commit/99a7ef4057cc8773b782817ffffcd78a2a841556))
+* **execution:** clean up clients after failed pipe session startup ([7fbdecb](https://github.com/WayfarerLabs/agentworks/commit/7fbdecbeb0973abbb96638f47c2dddd702b8dd3a))
+* guard native plugin replacement and cancellation ([93527e0](https://github.com/WayfarerLabs/agentworks/commit/93527e01d662f79b0982ad67ecd1c1f5e3c9d6da))
+* preserve native plugin ownership across equivalent requests and cancellation ([c097320](https://github.com/WayfarerLabs/agentworks/commit/c097320add92b95f0a1ef67740c1064c48f1d7f1))
+* reject ambiguous native plugin directory traversal ([db02ac2](https://github.com/WayfarerLabs/agentworks/commit/db02ac205cbe2cd5b5ea7cd535a1a5dfc9c2433e))
+* retain Git transport spelling and native checkpoint errors ([7857a12](https://github.com/WayfarerLabs/agentworks/commit/7857a12c4459dc75484d4e0561aaaf59b3f2a76b))
+* verify native-created plugin directory permissions after install ([f350727](https://github.com/WayfarerLabs/agentworks/commit/f350727bd72ae191689512372ec96bcde5e322a3))
+* **workspace:** refuse repair of the resolved filesystem root ([2374dc6](https://github.com/WayfarerLabs/agentworks/commit/2374dc6db34e820a34a660628762769bf275a634))
+* **workspaces:** qualify repair when tree steps fail ([db73f96](https://github.com/WayfarerLabs/agentworks/commit/db73f962e9024c521a0391bf74a63d89bf01ea61))
+* **workspaces:** refuse stale legacy removal paths ([e98173d](https://github.com/WayfarerLabs/agentworks/commit/e98173d81d36403b8e89ac2e3f03ecae19382fed))
+* **wsl2:** align idle advisory with WSL configuration parsing ([ea0eb77](https://github.com/WayfarerLabs/agentworks/commit/ea0eb778690de4ec4b71395e40e3629fd0db6078))
+* **wsl2:** parse indented timer keys independently ([69814ec](https://github.com/WayfarerLabs/agentworks/commit/69814ec876f9bd5dc6a615d80477b49f85dcec30))
+* **wsl2:** reject malformed idle configuration boundaries ([646ee49](https://github.com/WayfarerLabs/agentworks/commit/646ee49b217c3badef30daa95f4f1fa3cf40c0c0))
+
+
+### Documentation
+
+* **sdd:** lock the native lock hierarchy ([63bf5b1](https://github.com/WayfarerLabs/agentworks/commit/63bf5b1cfc42b0f48ada72907559b187a5fb263f))
+* **secrets:** document describe encoding metadata ([3bba690](https://github.com/WayfarerLabs/agentworks/commit/3bba69057d88c2f168363224599a77e93bd8de28))
+
 ## [0.21.0](https://github.com/WayfarerLabs/agentworks/compare/v0.20.2...v0.21.0) (2026-12-01)
 
 
