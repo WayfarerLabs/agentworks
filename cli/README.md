@@ -535,7 +535,7 @@ vault, add its name to `[secret_config].sources`, and map secrets to that source
 
 A `files` map beside `env` on a vm-template, admin-template, agent-template or workspace-template
 writes whole files at that scope. Each key is a path and each entry holds exactly one of `text`,
-`secret` or `source`:
+`secret` or `source`, and optionally the file's `mode`:
 
 ```yaml
 apiVersion: agentworks/v1
@@ -549,20 +549,38 @@ spec:
         endpoint = "https://tool.example.invalid"
     .kube/config: { secret: kubeconfig }
     .config/tool/team.toml: { source: "file::~/team/tool.toml" }
+    bin/team-tool:
+      source: "git::https://git.example.invalid/team/tools.git//bin/team-tool?ref=v1.4.0"
+      mode: "0755"
 ```
 
-| Template           | Key                                        | Mode and owner                                  | Applied by                             |
+| Template           | Key                                        | Default mode and owner                          | Applied by                             |
 | ------------------ | ------------------------------------------ | ----------------------------------------------- | -------------------------------------- |
 | vm-template        | absolute path, outside `/home` and `/root` | 0644, or 0600 for a secret; root's              | `vm create`, `vm reinit`               |
 | admin-template     | relative to the admin's home               | 0600; the admin and its primary group           | `vm create`, `vm reinit`               |
 | agent-template     | relative to the agent's home               | 0600; the agent and its primary group           | `agent create`, `agent reinit`         |
 | workspace-template | relative to the workspace root             | 0660; the admin, in the workspace's Linux group | `workspace create`, `workspace repair` |
 
-- Modes and owners are fixed by scope, as the table gives, and a parent directory a write creates is
-  0755 and root's for a VM file, 0700 and the account's for an admin or agent file, and 2770 and the
-  admin's, in the workspace's group, for a workspace file. Applying the files warns, naming the
-  paths, when it changes an existing file's mode or owner, or writes a file from an executable
-  source without an execute bit.
+- `mode` is the file's permission bits as a quoted octal string, `"0755"` or `"755"`; without it,
+  the file takes its scope's mode from the table. It may not set setuid, setgid or sticky, a secret
+  file's mode grants its group and others nothing, and a workspace file's mode must be one the
+  workspace's ACL keeps: the group's bits `rw-`, or `rwx` when any execute bit is set, and others'
+  none (`"0660"`, `"0770"`). Owners are fixed by scope, as the table gives, and a parent directory a
+  write creates is 0755 and root's for a VM file, 0700 and the account's for an admin or agent file,
+  and 2770 and the admin's, in the workspace's group, for a workspace file.
+- An [instance spec](command-reference.md#instance-specs) declares files too, and its entry for a
+  key replaces the template's whole entry, so it restates the content beside the mode it chooses. A
+  supplied spec on `agent reinit` (or `--admin-spec` on `vm reinit`) replaces the stored one whole,
+  so it restates the rest of that spec too; a VM's own spec and a workspace's are set only at
+  create, so change their files' modes in the template:
+
+  ```bash
+  agw agent reinit dev --spec '{"files": {"bin/team-tool": {"source": "file::~/bin/team-tool", "mode": "0700"}}}'
+  ```
+
+- Applying the files warns, naming the paths, when it changes an existing file's mode or owner, or
+  writes a file from an executable source that declares no `mode`, since no scope's mode has an
+  execute bit. Each warning ends by saying how to declare a `mode`.
 - `text` is literal: it takes no `${agw:...}` references. `source` is a workstation file
   (`file::~/path`) or a Git file (`git::<repo>//<path>?ref=<ref>`), captured as artifact sources
   are. `secret` names a declared secret whose value is written and kept at rest on the VM; see

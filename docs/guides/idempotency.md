@@ -220,10 +220,11 @@ declarations:
   Otherwise it leaves the record with a warning naming it and stays in place. Parent directories are
   never removed.
 - Nothing is written or removed through a symbolic link.
-- Every file takes its scope's mode and owner, and a parent directory a write creates its scope's
-  directory mode. The step warns, naming the paths, when it changes an existing file's mode or
-  owner, or writes a file from an executable source without an execute bit. A run that does neither
-  warns of neither.
+- Every file takes the `mode` its entry declares, or its scope's mode without one, and its scope's
+  owner, and a parent directory a write creates its scope's directory mode. A changed `mode` is a
+  pending change that the scope's next application writes. The step warns, naming the paths, when it
+  changes an existing file's mode or owner, or writes a file from an executable source that declares
+  no `mode`, and each warning says how to declare one. A run that does neither warns of neither.
 - The VM's files are checked again once initialization has installed packages, since apt replaces a
   configuration file a package ships with the package's version. A declared file a package replaced
   is rewritten, and dpkg's copy of the previous file, `<path>.dpkg-old`, is left in place; beside a
