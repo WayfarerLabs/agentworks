@@ -265,10 +265,10 @@ class Files:
         (a link on the place itself followed; a missing place has none), so
         a path whose way reaches one names it in ``reaches``. Comparing
         spellings is the caller's. An absent path names each parent
-        directory missing on its way in ``missing_parents``. The paths and places travel on stdin, so
-        a batch has no size of its own and stays out of the operation log,
-        as does the reply, which holds digests. A reply over 64 MiB is
-        ``ExecutionIncomplete``.
+        directory missing on its way in ``missing_parents``. The paths and
+        places travel on stdin, so a batch has no size of its own and stays
+        out of the operation log, as does the reply, which holds digests. A
+        reply over 64 MiB is ``ExecutionIncomplete``.
         """
         paths = list(dict.fromkeys(guest_path(path) for path in paths))
         forbidden = [guest_path(place) for place in forbidden]
