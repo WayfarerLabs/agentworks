@@ -561,8 +561,8 @@ spec:
 - Modes and owners are fixed by scope, as the table gives, and a parent directory a write creates is
   0755 and root's for a VM file, 0700 and the account's for an admin or agent file, and 2770 and the
   admin's, in the workspace's group, for a workspace file. Applying the files warns, naming the
-  paths, when it writes a new file, creates a parent directory, changes an existing file's mode or
-  owner, or writes a file from an executable source without an execute bit.
+  paths, when it changes an existing file's mode or owner, or writes a file from an executable
+  source without an execute bit.
 - `text` is literal: it takes no `${agw:...}` references. `source` is a workstation file
   (`file::~/path`) or a Git file (`git::<repo>//<path>?ref=<ref>`), captured as artifact sources
   are. `secret` names a declared secret whose value is written and kept at rest on the VM; see

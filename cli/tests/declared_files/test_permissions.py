@@ -1,8 +1,7 @@
-"""The permissions the files step assumes: which situations a run's decisions put each path in, and their warnings.
+"""The permissions the files step changes: which situations a run's decisions put each path in, and their warnings.
 
-:func:`assumed_permissions` is driven by built observations; the step's
-warnings run against :class:`ModeledGuest`, and the parents a write creates
-on a real filesystem are in ``test_apply_local.py``.
+:func:`permission_changes` is driven by built observations; the step's
+warnings run against :class:`ModeledGuest`.
 """
 
 from __future__ import annotations
@@ -11,16 +10,16 @@ from typing import TYPE_CHECKING
 
 from agentworks.declared_files.apply import apply_files
 from agentworks.declared_files.permissions import (
-    AssumedPermissions,
     Ownership,
-    assumed_permissions,
+    PermissionChanges,
     force_permissions_hint,
+    permission_changes,
 )
 from agentworks.declared_files.places import FilesPlace
 from agentworks.declared_files.prepare import CapturedSource, PreparedFiles
 from agentworks.declared_files.record import PlaintextContent, RecordedFile
 from agentworks.execution.files import Absent, FileIdentity, FilesObservation, ObservedFile, ObservedPath
-from tests.declared_files._apply_support import DECLARER, ModeledGuest, digest, plan, split_warnings
+from tests.declared_files._apply_support import DECLARER, ModeledGuest, digest, plan
 
 if TYPE_CHECKING:
     from agentworks.declared_files.record import ComponentFiles
@@ -38,13 +37,8 @@ def _observed(data: bytes, mode: int, uid: int = 0, gid: int = 0) -> ObservedFil
     return ObservedFile(digest(data), mode, uid, gid, FileIdentity(2049, 7, 99))
 
 
-def _observation(states: dict[str, ObservedState | tuple[str, ...]]) -> FilesObservation:
-    """An observation of ``states``, each a path's state or, for an absent path, the parents missing on its way."""
-    paths = {
-        path: ObservedPath(Absent(), (), state) if isinstance(state, tuple) else ObservedPath(state, ())
-        for path, state in states.items()
-    }
-    return FilesObservation(paths, 0, 0)
+def _observation(states: dict[str, ObservedState]) -> FilesObservation:
+    return FilesObservation({path: ObservedPath(state, ()) for path, state in states.items()}, 0, 0)
 
 
 def _prepared(entries: dict[str, dict[str, str]]) -> PreparedFiles:
@@ -64,30 +58,15 @@ def test_an_existing_file_is_changed_only_when_its_mode_or_owner_differ_from_its
         }
     )
 
-    assumed = assumed_permissions(
+    changes = permission_changes(
         VM_PLACE, files, observation, ROOT_OWNER, written=["/etc/edited", "/etc/moded", "/etc/owned"], adopted=[]
     )
 
-    assert assumed.changed == {
+    assert changes.changed == {
         "/etc/moded": (Ownership(0o755, 0, 0), Ownership(0o644, 0, 0)),
         "/etc/owned": (Ownership(0o644, 1000, 0), Ownership(0o644, 0, 0)),
     }
-    assert (assumed.new, assumed.created, assumed.unexecutable) == ({}, (), {})
-
-
-def test_a_file_written_where_none_was_is_new_and_each_missing_parent_is_created_once() -> None:
-    files = _prepared({"/etc/a/b/one": {"text": "1\n"}, "/etc/a/b/two": {"secret": "s"}, "/etc/top": {"text": "t\n"}})
-    observation = _observation(
-        {"/etc/a/b/one": ("/etc/a", "/etc/a/b"), "/etc/a/b/two": ("/etc/a", "/etc/a/b"), "/etc/top": ()}
-    )
-
-    assumed = assumed_permissions(
-        VM_PLACE, files, observation, ROOT_OWNER, written=["/etc/a/b/one", "/etc/a/b/two", "/etc/top"], adopted=[]
-    )
-
-    assert assumed.new == {"/etc/a/b/one": 0o644, "/etc/a/b/two": 0o600, "/etc/top": 0o644}
-    assert assumed.created == ("/etc/a", "/etc/a/b")
-    assert assumed.changed == {}
+    assert changes.unexecutable == {}
 
 
 def test_a_file_from_an_executable_source_written_or_adopted_loses_its_execute_bit() -> None:
@@ -101,14 +80,14 @@ def test_a_file_from_an_executable_source_written_or_adopted_loses_its_execute_b
     )
     observation = _observation(
         {
-            "/usr/local/bin/written": (),
+            "/usr/local/bin/written": Absent(),
             "/usr/local/bin/adopted": _observed(b"#!/bin/sh\n", 0o644),
             "/usr/local/bin/kept": _observed(b"#!/bin/sh\n", 0o644),
-            "/usr/local/share/plain": (),
+            "/usr/local/share/plain": Absent(),
         }
     )
 
-    assumed = assumed_permissions(
+    changes = permission_changes(
         VM_PLACE,
         files,
         observation,
@@ -117,39 +96,32 @@ def test_a_file_from_an_executable_source_written_or_adopted_loses_its_execute_b
         adopted=["/usr/local/bin/adopted"],
     )
 
-    assert assumed.unexecutable == {"/usr/local/bin/adopted": EXECUTABLE, "/usr/local/bin/written": EXECUTABLE}
+    assert changes.unexecutable == {"/usr/local/bin/adopted": EXECUTABLE, "/usr/local/bin/written": EXECUTABLE}
 
 
 # -- The warnings ----------------------------------------------------------------------------
 
 
 def test_each_situation_that_occurred_draws_one_warning_naming_each_of_its_paths_and_the_hint() -> None:
-    assumed = AssumedPermissions(
+    changes = PermissionChanges(
         VM_PLACE,
         ROOT_OWNER,
         changed={"/c1": (Ownership(0o755, 0, 0), Ownership(0o644, 0, 0)), "/c2": (Ownership(0o600, 9, 9),) * 2},
         unexecutable={"/u1": EXECUTABLE},
-        created=("/d1", "/d2"),
-        new={"/n1": 0o644},
     )
-    named = ["/c1", "/c2", "/u1", "/d1", "/d2", "/n1"]
+    named = ["/c1", "/c2", "/u1"]
 
-    warnings = assumed.warnings()
+    warnings = changes.warnings()
 
-    assert [[path for path in named if path in warning] for warning in warnings] == [
-        ["/c1", "/c2"],
-        ["/u1"],
-        ["/d1", "/d2"],
-        ["/n1"],
-    ]
+    assert [[path for path in named if path in warning] for warning in warnings] == [["/c1", "/c2"], ["/u1"]]
     assert all(warning.endswith(force_permissions_hint("vm", "root")) for warning in warnings)
 
 
 def test_a_situation_that_did_not_occur_draws_no_warning() -> None:
-    nothing = AssumedPermissions(VM_PLACE, ROOT_OWNER, {}, {}, (), {})
-    created_only = AssumedPermissions(VM_PLACE, ROOT_OWNER, {}, {}, ("/d1",), {})
+    nothing = PermissionChanges(VM_PLACE, ROOT_OWNER, {}, {})
+    unexecutable_only = PermissionChanges(VM_PLACE, ROOT_OWNER, {}, {"/u1": EXECUTABLE})
 
-    assert (nothing.warnings(), len(created_only.warnings())) == ([], 1)
+    assert (nothing.warnings(), len(unexecutable_only.warnings())) == ([], 1)
 
 
 # -- The step ----------------------------------------------------------------------------------
@@ -162,22 +134,29 @@ def _apply(guest: ModeledGuest, files: PreparedFiles, recorded: ComponentFiles |
     return dict(applied.entries)
 
 
-def test_the_step_warns_once_per_situation_and_a_second_run_with_nothing_changed_is_silent(
+def test_new_files_and_their_parents_draw_no_warning_but_a_dropped_execute_bit_does_once(
     captured_output: CapturedOutput,
 ) -> None:
-    guest = ModeledGuest(missing_parents={"/opt/team/bin/tool": 2, "/opt/team/bin/other": 2})
-    files = _prepared({"/opt/team/bin/tool": {"source": EXECUTABLE}, "/opt/team/bin/other": {"source": EXECUTABLE}})
+    guest = ModeledGuest()
+    files = _prepared(
+        {
+            "/opt/team/bin/tool": {"source": EXECUTABLE},
+            "/opt/team/bin/other": {"source": EXECUTABLE},
+            "/opt/team/notes": {"text": "n\n"},
+        }
+    )
 
     recorded = _apply(guest, files)
     first = list(captured_output.warnings)
-    guest.missing_parents.clear()
     _apply(guest, files, recorded)
 
-    hinted, others = split_warnings(first, "vm", "root")
-    # The executable bit dropped, the parents created and the new files: one warning each.
-    assert (len(hinted), others) == (3, [])
-    # The two about files name both; the one about parents names the directories (test above).
-    assert sum("/opt/team/bin/tool" in warning and "/opt/team/bin/other" in warning for warning in hinted) == 2
+    [warning] = first
+    assert warning.endswith(force_permissions_hint("vm", "root"))
+    assert ["/opt/team/bin/tool" in warning, "/opt/team/bin/other" in warning, "/opt/team/notes" in warning] == [
+        True,
+        True,
+        False,
+    ]
     assert captured_output.warnings == first
 
 

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry
-from agentworks.declared_files.permissions import Ownership, assumed_permissions
+from agentworks.declared_files.permissions import Ownership, permission_changes
 from agentworks.declared_files.prepare import FILE_LABELS
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, SecretContent, SourceContent, write_files
 from agentworks.errors import AgentworksError, StateError
@@ -166,7 +166,7 @@ def apply_files(
     sibling is observed in the same request, and a file there, the copy dpkg
     kept when it replaced the secret file with a package's, draws a warning
     naming it; the step never removes it. Before it writes, it warns of
-    each permission it assumes (:func:`assumed_permissions`).
+    each file whose permissions it changes (:func:`permission_changes`).
     """
     plan = prepared.plan
     if not plan.files and not recorded:
@@ -184,8 +184,8 @@ def apply_files(
     decided = _decide(place, plan, contents, recorded, observation, (uid, gid))
     entries = decided.entries
     written = tuple(write.key for write in decided.writes)
-    assumed = assumed_permissions(place, prepared, observation, (uid, gid), written=written, adopted=decided.adopted)
-    for warning in [*decided.warnings, *assumed.warnings()]:
+    changes = permission_changes(place, prepared, observation, (uid, gid), written=written, adopted=decided.adopted)
+    for warning in [*decided.warnings, *changes.warnings()]:
         output.warn(warning)
     for leftover in leftovers:
         if isinstance(observation.paths[leftover].state, ObservedFile):

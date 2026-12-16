@@ -224,12 +224,11 @@ identity once a clock tick has passed, and is `FileConflict`. `observe` is the b
 request walks every path as the writers do and reports `Absent()`, `Directory()`, `Link()`,
 `OtherType()`, `Denied()`, `Unreadable(error)` for any other error reaching or reading that path, or
 an `ObservedFile` with its digest, mode, owner, group and identity; no one path's error fails the
-batch. An absent path also names, in `missing_parents`, each parent directory missing on its way,
-which a write creating its parents would create. It stats each forbidden place on the guest,
-following a link on the place itself, and names in `reaches` each place that is a directory a path's
-walk entered below `/`, or is what is at the path, by device and inode, so a link to a place or a
-bind mount of one is caught whatever its spelling; comparing spellings is the caller's. Its reply is
-captured up to 64 MiB, about 250,000 states.
+batch. It stats each forbidden place on the guest, following a link on the place itself, and names
+in `reaches` each place that is a directory a path's walk entered below `/`, or is what is at the
+path, by device and inode, so a link to a place or a bind mount of one is caught whatever its
+spelling; comparing spellings is the caller's. Its reply is captured up to 64 MiB, about 250,000
+states.
 
 Every mutating operation holds one VM-wide lock, `/run/lock/agentworks-files.lock`, from its walk to
 its last system call, whichever identity runs it: opened read-only, created world-readable only when

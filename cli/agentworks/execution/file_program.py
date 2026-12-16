@@ -563,10 +563,8 @@ def _observe_path(path: str, places: dict[tuple[int, int], list[int]]) -> Params
     type at it, or anything but a directory where a parent belongs),
     ``denied`` (the observer may not look) or ``unreadable`` (any other error
     walking to it or reading it, its ``errno`` name in ``error``), so one
-    path's refusal never fails the batch. An ``absent`` path also has
-    ``missing_parents``, how many of its parent directories, the innermost
-    ones, do not exist. A ``file`` also has ``mode``, ``uid``, ``gid`` and
-    ``identity``, read before its ``digest``. ``reaches``
+    path's refusal never fails the batch. A ``file`` also has ``mode``,
+    ``uid``, ``gid`` and ``identity``, read before its ``digest``. ``reaches``
     lists, in order, the index of each place in ``places`` that is a
     directory the walk entered below ``/``, or is what is at the path; it is
     empty when the walk itself was refused.
@@ -585,12 +583,8 @@ def _observe_path(path: str, places: dict[tuple[int, int], list[int]]) -> Params
             state, metadata = _refused_state(path, error), None
         if metadata is not None:
             passed.append(metadata)
-        missing: Params = {}
-        if state["kind"] == "absent":
-            # The walk entered each parent that exists, outermost first, and stopped at the first missing one.
-            missing["missing_parents"] = path.count("/") - 1 - len(walk.opened)
         reached = {index for seen in passed for index in places.get((seen.st_dev, seen.st_ino), ())}
-        return {**state, **missing, "reaches": sorted(reached)}
+        return {**state, "reaches": sorted(reached)}
     finally:
         walk.close()
 
