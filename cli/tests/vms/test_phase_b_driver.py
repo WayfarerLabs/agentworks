@@ -17,7 +17,9 @@ import pytest
 
 from agentworks.capabilities.vm_platform.cloud_init import INIT_SYSTEM_PACKAGES
 from agentworks.capabilities.vm_platform.sudoers import repair_admin_sudoers_script
+from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.debian import DebianRelease
+from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
 from agentworks.errors import StateError
 from agentworks.execution.errors import (
     CommandFailed,
@@ -49,7 +51,7 @@ from agentworks.vms.system_layout import (
     SSH_PRESERVE_KEYS_PATH,
 )
 from agentworks.vms.templates import ResolvedVMTemplate
-from agentworks.workspaces.retired_tmuxinator import _LINKS_SCRIPT, _PROJECTS_SCRIPT
+from agentworks.workspaces.retired_tmuxinator import _LINKS_SCRIPT, _PROJECTS_SCRIPT, PROJECT_NAME
 from tests.phase_b_support import StepGuest, is_file_operation
 from tests.test_tailscale_dns import DNS_PROBE, READ_RESOLV, RESOLVED_ACTIVE
 
@@ -232,6 +234,45 @@ def test_only_reinit_removes_the_workspace_tmuxinator_projects(
         ]
         assert projects.argv[4:] == ("/srv/proj",)
         assert commands.index(install_run("bash", "install-user-tool")) < commands.index(projects)
+
+
+def _projects_sent(guest: Guest) -> tuple[str, ...]:
+    """The workspace paths reinit's project removal was sent."""
+    [projects] = [
+        request for request in guest.commands() if isinstance(request, Command) and _PROJECTS_SCRIPT in request.argv
+    ]
+    return projects.argv[4:]
+
+
+def test_reinit_keeps_a_workspace_project_its_files_record_holds_and_still_removes_the_others(
+    db: Database, run_section: Callable[..., None]
+) -> None:
+    db.insert_workspace("kept", vm_name="box", workspace_path="/srv/kept", template="default", linux_group="ws-kept")
+    db.insert_workspace("proj", vm_name="box", workspace_path="/srv/proj", template="default", linux_group="ws-proj")
+    project = RecordedFile(0o660, ("workspace", "kept"), PlaintextContent("a" * 64))
+    write_files(db, "workspace", "kept", "workspace", {PROJECT_NAME: project}, operation="workspace-repair")
+    guest = Guest()
+
+    run_section(guest)
+
+    assert _projects_sent(guest) == ("/srv/proj",)
+    assert guest.log.warned == []
+
+
+def test_reinit_leaves_out_with_a_warning_a_workspace_whose_files_record_does_not_decode(
+    db: Database, run_section: Callable[..., None]
+) -> None:
+    db.insert_workspace("odd", vm_name="box", workspace_path="/srv/odd", template="default", linux_group="ws-odd")
+    db.insert_workspace("proj", vm_name="box", workspace_path="/srv/proj", template="default", linux_group="ws-proj")
+    db.instance_state.replace_applied_slices(
+        "workspace", "odd", "workspace-repair", {AppliedStateKey.FILES: VersionedPayload(1, {"components": []})}
+    )
+    guest = Guest()
+
+    run_section(guest)
+
+    assert _projects_sent(guest) == ("/srv/proj",)
+    assert len(guest.log.warned) == 1
 
 
 def _retirements(guest: Guest) -> list[RunRequest]:

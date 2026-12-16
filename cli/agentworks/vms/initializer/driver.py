@@ -298,13 +298,35 @@ def run_initialization(
 def _retire_workspace_tmuxinator_projects(db: Database, vm_name: str, files: Files, log: InitLog) -> None:
     """Remove the workspace tmuxinator projects and admin discovery links earlier
     releases generated, for every workspace on this VM. Non-fatal: a failure
-    warns once and reinit continues."""
-    from agentworks.workspaces.retired_tmuxinator import retire_tmuxinator_projects
+    warns once and reinit continues.
+
+    A workspace whose ``files`` record holds the project file is left out, since
+    that file is a declared file's now; so is one whose record does not decode,
+    with a warning, since it may hold it.
+    """
+    from agentworks.declared_files.record import read_files
+    from agentworks.errors import StateError
+    from agentworks.workspaces.retired_tmuxinator import PROJECT_NAME, retire_tmuxinator_projects
 
     log.step("Remove leftover workspace tmuxinator projects")
-    failures = retire_tmuxinator_projects(
-        files.access, [workspace.workspace_path for workspace in db.list_workspaces(vm_name=vm_name)]
-    )
+    paths: list[str] = []
+    for workspace in db.list_workspaces(vm_name=vm_name):
+        try:
+            declared = PROJECT_NAME in read_files(db, "workspace", workspace.name).get("workspace", {})
+        except StateError:
+            warn(
+                log,
+                f"The declared files record of workspace '{workspace.name}' could not be read, so a leftover "
+                f"tmuxinator project in it was left in place. Inspect it with 'agw workspace describe "
+                f"{workspace.name}'.",
+            )
+            continue
+        except ValueError:
+            # The state tables refuse a name a damaged row can carry, so no record can hold its project.
+            declared = False
+        if not declared:
+            paths.append(workspace.workspace_path)
+    failures = retire_tmuxinator_projects(files.access, paths)
     if failures:
         warn(
             log,
