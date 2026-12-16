@@ -184,7 +184,7 @@ def apply_files(
     decided = _decide(place, plan, contents, recorded, observation, (uid, gid))
     entries = decided.entries
     written = tuple(write.key for write in decided.writes)
-    changes = permission_changes(place, prepared, observation, (uid, gid), written=written, adopted=decided.adopted)
+    changes = permission_changes(place, prepared, observation, (uid, gid), recorded, written=written)
     for warning in [*decided.warnings, *changes.warnings()]:
         output.warn(warning)
     for leftover in leftovers:

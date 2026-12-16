@@ -18,7 +18,7 @@ from agentworks.bootstrap import build_registry
 from agentworks.config import load_config
 from agentworks.declared_files.apply import apply_files
 from agentworks.declared_files.entry import FileEntry, declared_mode
-from agentworks.declared_files.permissions import force_permissions_hint, permission_changes
+from agentworks.declared_files.permissions import MODE_HINT, permission_changes
 from agentworks.declared_files.places import FilesPlace
 from agentworks.declared_files.prepare import CapturedSource, PreparedFiles, files_plan, workspace_files_plan
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
@@ -201,22 +201,30 @@ def _apply(guest: ModeledGuest, files: PreparedFiles, recorded: ComponentFiles |
     return dict(applied.entries)
 
 
-def test_a_declared_mode_is_written_recorded_and_applied_again_when_it_changes(
+def test_a_declared_mode_is_written_recorded_and_applied_again_when_it_changes_without_a_warning(
     captured_output: CapturedOutput,
 ) -> None:
     guest = ModeledGuest()
 
     recorded = _apply(guest, _prepared({"/usr/local/bin/tool": {"source": EXECUTABLE, "mode": "0755"}}))
-    first = list(captured_output.warnings)
     recorded = _apply(guest, _prepared({"/usr/local/bin/tool": {"source": EXECUTABLE, "mode": "0750"}}), recorded)
-    second = captured_output.warnings[len(first) :]
 
     assert (guest.states["/usr/local/bin/tool"]["mode"], recorded["/usr/local/bin/tool"].mode) == (0o750, 0o750)
-    # Nothing changed on the guest the first time; the second run changed an existing file's mode.
-    assert first == []
-    [changed] = second
-    assert "/usr/local/bin/tool" in changed
-    assert changed.endswith(force_permissions_hint("vm", "root"))
+    assert captured_output.warnings == []
+
+
+def test_healing_a_declared_mode_changed_on_the_guest_warns(captured_output: CapturedOutput) -> None:
+    guest = ModeledGuest()
+    files = _prepared({"/usr/local/bin/tool": {"source": EXECUTABLE, "mode": "0755"}})
+    recorded = _apply(guest, files)
+    guest.states["/usr/local/bin/tool"]["mode"] = 0o700
+
+    _apply(guest, files, recorded)
+
+    [healed] = captured_output.warnings
+    assert "/usr/local/bin/tool" in healed
+    assert healed.endswith(MODE_HINT)
+    assert guest.states["/usr/local/bin/tool"]["mode"] == 0o755
 
 
 def test_only_a_source_declaring_no_mode_draws_the_executable_warning() -> None:
@@ -230,6 +238,6 @@ def test_only_a_source_declaring_no_mode_draws_the_executable_warning() -> None:
     keys = sorted(files.plan.files)
     observation = FilesObservation({key: ObservedPath(Absent(), ()) for key in keys}, 0, 0)
 
-    changes = permission_changes(VM_PLACE, files, observation, (0, 0), written=keys, adopted=[])
+    changes = permission_changes(VM_PLACE, files, observation, (0, 0), {}, written=keys)
 
     assert changes.unexecutable == {"/usr/local/bin/assumed": EXECUTABLE}

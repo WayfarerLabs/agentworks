@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING
 
 from agentworks.declared_files.apply import apply_files
 from agentworks.declared_files.permissions import (
+    MODE_HINT,
     Ownership,
     PermissionChanges,
-    force_permissions_hint,
     permission_changes,
 )
 from agentworks.declared_files.places import FilesPlace
@@ -59,7 +59,7 @@ def test_an_existing_file_is_changed_only_when_its_mode_or_owner_differ_from_its
     )
 
     changes = permission_changes(
-        VM_PLACE, files, observation, ROOT_OWNER, written=["/etc/edited", "/etc/moded", "/etc/owned"], adopted=[]
+        VM_PLACE, files, observation, ROOT_OWNER, {}, written=["/etc/edited", "/etc/moded", "/etc/owned"]
     )
 
     assert changes.changed == {
@@ -69,11 +69,10 @@ def test_an_existing_file_is_changed_only_when_its_mode_or_owner_differ_from_its
     assert changes.unexecutable == {}
 
 
-def test_a_file_from_an_executable_source_written_or_adopted_loses_its_execute_bit() -> None:
+def test_a_file_written_from_an_executable_source_loses_its_execute_bit() -> None:
     files = _prepared(
         {
             "/usr/local/bin/written": {"source": EXECUTABLE},
-            "/usr/local/bin/adopted": {"source": EXECUTABLE},
             "/usr/local/bin/kept": {"source": EXECUTABLE},
             "/usr/local/share/plain": {"source": PLAIN},
         }
@@ -81,22 +80,16 @@ def test_a_file_from_an_executable_source_written_or_adopted_loses_its_execute_b
     observation = _observation(
         {
             "/usr/local/bin/written": Absent(),
-            "/usr/local/bin/adopted": _observed(b"#!/bin/sh\n", 0o644),
             "/usr/local/bin/kept": _observed(b"#!/bin/sh\n", 0o644),
             "/usr/local/share/plain": Absent(),
         }
     )
 
     changes = permission_changes(
-        VM_PLACE,
-        files,
-        observation,
-        ROOT_OWNER,
-        written=["/usr/local/bin/written", "/usr/local/share/plain"],
-        adopted=["/usr/local/bin/adopted"],
+        VM_PLACE, files, observation, ROOT_OWNER, {}, written=["/usr/local/bin/written", "/usr/local/share/plain"]
     )
 
-    assert changes.unexecutable == {"/usr/local/bin/adopted": EXECUTABLE, "/usr/local/bin/written": EXECUTABLE}
+    assert changes.unexecutable == {"/usr/local/bin/written": EXECUTABLE}
 
 
 # -- The warnings ----------------------------------------------------------------------------
@@ -114,7 +107,7 @@ def test_each_situation_that_occurred_draws_one_warning_naming_each_of_its_paths
     warnings = changes.warnings()
 
     assert [[path for path in named if path in warning] for warning in warnings] == [["/c1", "/c2"], ["/u1"]]
-    assert all(warning.endswith(force_permissions_hint("vm", "root")) for warning in warnings)
+    assert all(warning.endswith(MODE_HINT) for warning in warnings)
 
 
 def test_a_situation_that_did_not_occur_draws_no_warning() -> None:
@@ -151,7 +144,7 @@ def test_new_files_and_their_parents_draw_no_warning_but_a_dropped_execute_bit_d
     _apply(guest, files, recorded)
 
     [warning] = first
-    assert warning.endswith(force_permissions_hint("vm", "root"))
+    assert warning.endswith(MODE_HINT)
     assert ["/opt/team/bin/tool" in warning, "/opt/team/bin/other" in warning, "/opt/team/notes" in warning] == [
         True,
         True,
@@ -180,7 +173,7 @@ def test_existing_files_whose_mode_or_owner_differ_draw_one_warning_naming_each(
     _apply(guest, files, recorded)
 
     [warning] = first
-    assert warning.endswith(force_permissions_hint("vm", "root"))
+    assert warning.endswith(MODE_HINT)
     assert ["/etc/adopted.conf" in warning, "/etc/owned.conf" in warning, "/etc/kept.conf" in warning] == [
         True,
         True,
