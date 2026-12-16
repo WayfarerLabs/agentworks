@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from agentworks import output
 from agentworks.artifacts.git_excludes import GIT_EXCLUDE_ROLE, reconcile_workspace_excludes
 from agentworks.artifacts.native.mcp import MCP_CLAIM_ROLE
-from agentworks.declared_files.record import read_files
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.execution.files import guest_path
 from agentworks.harness_setup.identity import destination_id
@@ -81,19 +80,6 @@ def _relocated_record(record: SetupRecord, old_path: str, new_path: str, identit
     )
 
 
-def _declared_paths(db: Database, workspace: WorkspaceRow, roots: Iterable[str]) -> frozenset[str] | None:
-    """The guest path of each of ``workspace``'s declared files under each of ``roots``.
-
-    ``None`` when its ``files`` record does not decode, so which paths it
-    declares is unknown.
-    """
-    try:
-        keys = read_files(db, "workspace", workspace.name).get("workspace", {})
-    except StateError:
-        return None
-    return frozenset(f"{root.rstrip('/')}/{key}" for root in roots for key in keys)
-
-
 def _workspace_excludes(
     db: Database,
     workspace: WorkspaceRow,
@@ -109,14 +95,6 @@ def _workspace_excludes(
     ``//``; both callers have already refused one that is not absolute. One
     with a ``..`` component is checked only where a file is addressed under
     it, so a record with nothing there to retire or rebase still relocates.
-
-    A ``.git`` gitfile can place Git's exclude file anywhere, a declared
-    workspace file included, so the workspace's declared files are reserved
-    from it: under the old root, and on rehome under both, since the copy
-    keeps the gitfile and the old tree still holds its files. When the
-    ``files`` record does not decode, the exclusions are left as they are
-    and reported unfinished, as the retirement of leftover tmuxinator
-    projects leaves a workspace whose record may hold one.
     """
     operation = "workspace-rehome" if new_path is not None else "workspace-delete"
     action = "workspace rehome" if new_path is not None else "workspace deletion"
@@ -129,11 +107,6 @@ def _workspace_excludes(
             f"its unreadable native setup evidence. Continuing {action}; inspect shared Git metadata."
         )
         return
-    reserved = _declared_paths(db, workspace, (old_path,) if new_path is None else (old_path, new_path))
-    unreadable = StateError(
-        "its declared files record could not be read, so its Git exclusions were left as they are, since one "
-        f"may be a declared file. Inspect it with 'agw workspace describe {workspace.name}'."
-    )
     failed = []
     admin = None
     identity = None
@@ -173,8 +146,6 @@ def _workspace_excludes(
 
         checkpoint(current.claims)
         try:
-            if reserved is None:
-                raise unreadable
             if admin is None:
                 admin = access()
             reconcile_workspace_excludes(
@@ -187,7 +158,6 @@ def _workspace_excludes(
                 group=workspace.linux_group,
                 report_incomplete=incomplete,
                 redactor=redactor,
-                reserved=reserved,
             )
         except UserAbort:
             raise
@@ -204,8 +174,6 @@ def _workspace_excludes(
             # The snapshot predates old-location retirement: a complete .git
             # copy still contains those pairs even when the old ones are gone.
             try:
-                if reserved is None:
-                    raise unreadable
                 if admin is None:
                     admin = access()
                 reconcile_workspace_excludes(
@@ -224,7 +192,6 @@ def _workspace_excludes(
                         for claim in (() if relocated is None else relocated.claims)
                         if claim.role == MCP_CLAIM_ROLE
                     ),
-                    reserved=reserved,
                 )
             except UserAbort:
                 raise
