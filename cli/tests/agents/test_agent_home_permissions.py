@@ -679,7 +679,7 @@ def test_dotfiles_that_supply_a_mise_config_get_an_install_without_mise_packages
 def _model_files_step(*paths: str) -> tuple[ModeledGuest, Callable[[AccessRecorder], None]]:
     """A guest modeling the files step, and the hook routing its requests there: every observation, and each
     write or removal of ``paths``."""
-    modeled = ModeledGuest(users={"root": 0, LINUX_USER: 1001}, groups={"root": 0, LINUX_USER: 1001})
+    modeled = ModeledGuest(users={"root": 0, LINUX_USER: 1001}, primary_groups={"root": 0, LINUX_USER: 1001})
 
     def install(recorder: AccessRecorder) -> None:
         answer = recorder.answer
