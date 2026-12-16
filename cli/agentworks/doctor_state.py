@@ -290,6 +290,7 @@ def _report_instance_state(
     """Append value-free integrity and SSH comparison checks from one fleet read."""
     from agentworks.artifacts.state import UnsupportedArtifactCaptureVersionError, decode_captures
     from agentworks.db import AppliedStateKey, InstanceRecordMetadata, ProvisioningStatus
+    from agentworks.declared_files.record import UnsupportedFilesVersionError, decode_files
     from agentworks.doctor import (
         HealthCheck,
         InstanceStateHealthFact,
@@ -465,6 +466,15 @@ def _report_instance_state(
                     InstanceStateHealthFactType.COVERAGE,
                     metadata,
                 )
+            elif applied_record.record.key is AppliedStateKey.FILES:
+                decode_files(applied_record.record)
+                add(
+                    Status.OK,
+                    label(metadata),
+                    "declared files recorded",
+                    InstanceStateHealthFactType.COVERAGE,
+                    metadata,
+                )
             elif applied_record.record.key is AppliedStateKey.HARNESS_NATIVE_SETUP:
                 native = decode_native_setup(applied_record.record)
                 incomplete = any(not record.complete for record in native.records)
@@ -484,6 +494,7 @@ def _report_instance_state(
             UnsupportedAppliedStateVersionError,
             UnsupportedNativeSetupVersionError,
             UnsupportedArtifactCaptureVersionError,
+            UnsupportedFilesVersionError,
         ):
             add(
                 Status.INFO,
