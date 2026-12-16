@@ -71,16 +71,21 @@ files:
 - `text` and `source` content is not secret: a VM file is world-readable, Agentworks records the
   content's digest in its database, and a workspace file travels in `workspace copy` archives.
   Declare anything private as a `secret`.
-- `mode` is a quoted octal string such as `"0755"`, permission bits only. Without it a file takes
-  its scope's mode: a VM file is 0644 and a VM secret file 0600, an admin or agent file 0600, and a
-  workspace file 0660. A secret file's mode grants its group and others nothing, and a workspace
-  file's must be one the workspace's ACL keeps, `"0660"` or `"0770"`, say.
+- `mode` is a quoted octal string such as `"0755"`, permission bits only, that lets the file's owner
+  read it. Without it a file takes its scope's mode: a VM file is 0644 and a VM secret file 0600, an
+  admin or agent file 0600, and a workspace file 0660. A secret file's mode grants its group and
+  others nothing, and a workspace file's must be one the workspace's ACL keeps, `"0660"` or
+  `"0770"`, say.
 - Owners are fixed by scope: root for a VM file, the account and its primary group for an admin or
   agent file, and the admin in the workspace's group for a workspace file.
-- Applying the files warns, naming the paths, when it changes an existing file's mode or owner, or
-  writes a file from an executable source that declares no `mode`. Each warning says how to declare
-  one: in the template, or in an instance spec given to a create command, `agw agent reinit --spec`
-  or `agw vm reinit --admin-spec`, whose entry for a key replaces the template's whole entry.
+- Applying the files warns, naming the paths, when it changes the mode or owner of an existing file
+  that was not as last applied, or writes a file from an executable source that declares no `mode`;
+  applying a changed `mode` draws no warning. Each warning says to declare a `mode`: in the
+  template, or in an instance spec given to a create command, `agw agent reinit --spec` or
+  `agw vm reinit --admin-spec`, whose entry for a key replaces the template's whole entry. A spec
+  given to a reinit replaces the whole stored spec, so restate the rest of it, which
+  `agw agent describe NAME --output json` (or `agw vm describe NAME --output json` for the admin)
+  shows.
 - A workspace takes no `secret` entry, since its group shares the file. Use `env`, or declare the
   file on an agent or the admin.
 - A file already at a declared path with the same content is adopted: Agentworks records it as its
