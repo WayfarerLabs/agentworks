@@ -1,7 +1,7 @@
 """A modeled guest for the files step's tests, and plans to apply on it.
 
-:class:`ModeledGuest` answers the file program's ``observe``, ``write_if`` and
-``remove_if`` requests from a table of path states, as root sees them,
+:class:`ModeledGuest` answers the file program's ``observe``, ``write_if``,
+``remove_if`` and ``read`` requests from a table of path states, as root sees them,
 applying each write and removal to that table, so a test can set what is on
 the VM (root's files, a bind-mounted alias, a failing write) that a local
 filesystem cannot show. Every request is recorded on its access, in order.
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from agentworks.declared_files.apply import AppliedComponent
 from agentworks.declared_files.entry import FileEntry, declared_mode
 from agentworks.declared_files.prepare import FilesPlan, PlannedFile, PreparedFiles
+from agentworks.execution import file_program
 from agentworks.execution import files as file_client
 from agentworks.execution.requests import Bytes, Command, PythonProgram
 from agentworks.execution.results import Completed, Result
@@ -124,6 +125,11 @@ class ModeledGuest:
             return self._write_if(params, data, elevated=request.elevated, as_admin=isinstance(call.identity, Admin))
         if operation == "remove_if":
             return self._remove_if(params)
+        if operation == "read":
+            current = self.states.get(params["path"])
+            if current is None:
+                return Result(Completed(file_program.EXIT_ABSENT))
+            return Result(Completed(0), current["data"])
         raise AssertionError(f"the files step does not send {operation}")
 
     def _observe(self, params: dict[str, Any]) -> Result:

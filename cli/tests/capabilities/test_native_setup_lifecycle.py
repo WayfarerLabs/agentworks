@@ -255,6 +255,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 template=ResolvedTemplate("default"),
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
+                declared_files=no_files("workspace"),
                 held=held,
             )
 

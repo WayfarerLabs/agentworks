@@ -105,6 +105,8 @@ class SessionGraph:
     agent_tmpl_node: AgentTemplateNode | None
     workspace_tmpl: ResolvedWorkspaceTemplate | None
     agent_tmpl: ResolvedAgentTemplate | None
+    workspace_files: PreparedFiles | None
+    """A new workspace's prepared files, its sources captured."""
     agent_files: PreparedFiles | None
     """A new agent's prepared files, its sources captured and its secrets registered."""
     resolver: Resolver

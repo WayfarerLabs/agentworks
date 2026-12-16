@@ -88,7 +88,7 @@ def vm_place(
         *VM_OUTSIDE,
         *VM_SETUP_WRITTEN,
         vm_workspaces,
-        *(_workspace_root(workspace) for workspace in workspaces),
+        *(workspace_root(workspace.name, workspace.workspace_path) for workspace in workspaces),
         *homes,
         admin_sudoers_path(vm.admin_username),
         *(f"{APT_SOURCES_DIR}/{source.source_file}" for source in apt_sources),
@@ -126,6 +126,23 @@ def workspace_place(root: str, *, group: str, admin_username: str) -> FilesPlace
     """A workspace's place: its addressable ``root``, the admin's files in the workspace's ``group``."""
     forbidden = tuple(f"{root.rstrip('/')}/{path}" for path in workspace_layout.SETUP_WRITTEN)
     return FilesPlace("workspace", root, admin_username, group, False, forbidden)
+
+
+def workspace_root(name: str, path: str) -> str:
+    """Workspace ``name``'s stored ``path`` as the file operations address it, refusing one they cannot.
+
+    A refusal is ``addressable_workspace_path``'s, naming the workspace: a
+    tilde path an earlier release kept, or one with a ``..`` component.
+    """
+    try:
+        return addressable_workspace_path(path)
+    except ValidationError as error:
+        raise ValidationError(
+            f"workspace '{name}': {error}",
+            entity_kind="workspace",
+            entity_name=name,
+            hint=error.hint,
+        ) from None
 
 
 def dotfiles_checkout(destination: str, home: str) -> str | None:
@@ -174,15 +191,3 @@ def check_agent_dotfiles_destination(db: Database, vm_name: str, *, destination:
                     f"'agw vm reinit {vm_name}' first."
                 ),
             )
-
-
-def _workspace_root(workspace: WorkspaceRow) -> str:
-    try:
-        return addressable_workspace_path(workspace.workspace_path)
-    except ValidationError as error:
-        raise ValidationError(
-            f"workspace '{workspace.name}': {error}",
-            entity_kind="workspace",
-            entity_name=workspace.name,
-            hint=error.hint,
-        ) from None

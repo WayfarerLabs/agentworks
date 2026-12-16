@@ -242,6 +242,7 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
                 vm=owner.vm,
                 template=workspace_template,
                 setup_inputs=inputs,
+                declared_files=no_files("workspace"),
                 held=held,
             )
 

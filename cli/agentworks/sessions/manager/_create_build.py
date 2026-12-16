@@ -148,37 +148,32 @@ def _build_session_graph(
     workspace_node: LiveWorkspaceNode | PendingWorkspaceNode
     pending_workspace: PendingWorkspaceNode | None = None
     workspace_tmpl: ResolvedWorkspaceTemplate | None = None
+    workspace_files_plan: FilesPlan | None = None
     if new_workspace:
         # Cheap validation now, before the gate and before any secret
         # is touched: template resolution, the repo advisories
         # (config-only, no tokens), and the VM init-status guard fail
         # with zero prompts and zero VM starts, the bail-early
         # precedence every migrated command keeps.
+        from agentworks.declared_files.prepare import files_plan
         from agentworks.workspaces.manager import _guard_vm_status
         from agentworks.workspaces.templates import (
-            resolve_template as _resolve_ws_tmpl,
+            resolve_template_with_provenance as resolve_workspace_with_provenance,
         )
 
-        workspace_tmpl = _resolve_ws_tmpl(
+        layered_workspace = resolve_workspace_with_provenance(
             registry,
             workspace_template,
             overlay=None if workspace_overlay is None else cast("WorkspaceTemplate", workspace_overlay.declaration),
             instance_name=workspace_name,
         )
+        workspace_tmpl = layered_workspace.value
+        # Declared files that cannot all be applied refuse before anything prompts or resolves.
+        workspace_files_plan = files_plan("workspace", layered_workspace)
         if workspace_overlay is not None:
             from agentworks.instance_specs import ensure_effective_references_enabled
             from agentworks.workspaces.template import effective_references as workspace_effective_references
-            from agentworks.workspaces.templates import (
-                resolve_template_with_provenance as resolve_workspace_with_provenance,
-            )
 
-            layered_workspace = resolve_workspace_with_provenance(
-                registry,
-                workspace_template,
-                overlay=cast("WorkspaceTemplate", workspace_overlay.declaration),
-                instance_name=workspace_name,
-            )
-            workspace_tmpl = layered_workspace.value
             ensure_effective_references_enabled(
                 registry,
                 workspace_effective_references(
@@ -366,10 +361,12 @@ def _build_session_graph(
         )
         if pending_agent.setup_inputs is not None:
             pending_agent.setup_inputs.register(resolver, registry)
+    from agentworks.declared_files.prepare import prepare_files
+
+    # A workspace's files hold no secret, so they join neither the prompt nor the log's redactions.
+    workspace_files = None if workspace_files_plan is None else prepare_files(workspace_files_plan)
     agent_files = None
     if agent_files_plan is not None:
-        from agentworks.declared_files.prepare import prepare_files
-
         agent_files = prepare_files(agent_files_plan)
         agent_files.plan.register_secrets(resolver)
 
@@ -392,6 +389,7 @@ def _build_session_graph(
         agent_tmpl_node=agent_tmpl_node,
         workspace_tmpl=workspace_tmpl,
         agent_tmpl=agent_tmpl,
+        workspace_files=workspace_files,
         agent_files=agent_files,
         resolver=resolver,
         registry=registry,

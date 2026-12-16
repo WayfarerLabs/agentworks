@@ -68,7 +68,7 @@ def _realize_ephemerals(
     if graph.pending_workspace is not None:
         from agentworks.workspaces.realize import realize_workspace
 
-        assert graph.workspace_tmpl is not None  # resolved at build above
+        assert graph.workspace_tmpl is not None and graph.workspace_files is not None  # prepared at build above
         # The realizer emits its own "Creating workspace ..." line
         # (used by the standalone `workspace create` path too), so the
         # session flow must not echo it a second time here.
@@ -84,6 +84,7 @@ def _realize_ephemerals(
                     setup_failures=setup_failures,
                     setup_inputs=graph.pending_workspace.setup_inputs,
                     setup_values=secret_values,
+                    declared_files=graph.workspace_files,
                     overlay=graph.workspace_overlay,
                     defer_overlay_report=True,
                     held=held,
