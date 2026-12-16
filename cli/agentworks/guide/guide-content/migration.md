@@ -71,6 +71,10 @@ requires a full compatible pre-migration backup and the matching release. Restor
 external runtime changes. Use `agw database --help` for backup and restore operations and
 `agw guide show concept-management` for recovery signposts. Refresh completions after upgrading.
 
+Bash completions require `compopt` (Bash 4.0 or newer). Older Bash can still run the CLI, but the
+refreshed script refuses to load there with guidance. Open a newer Bash or use
+`agw completion install --shell zsh` from Zsh for completions.
+
 ## Retired resource model
 
 Agentworks 0.14 moved resource declarations out of `config.toml` and into YAML manifests. This is an
