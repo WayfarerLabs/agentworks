@@ -424,6 +424,7 @@ def _workspace_instance_state(
     )
     return single_declaration_instance_state(
         instance_kind="workspace",
+        instance_name=workspace.name,
         selection=selection,
         inspection=inspection,
         resolve=(

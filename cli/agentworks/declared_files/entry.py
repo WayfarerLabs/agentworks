@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING, Annotated
 
 from pydantic import AfterValidator, ConfigDict, field_validator
@@ -15,6 +16,8 @@ from agentworks.sources import SourceRefError
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agentworks.declared_files.record import FilesComponent
+    from agentworks.machine_output import JsonObject
     from agentworks.resources.reference import SecretReference
 
 
@@ -32,6 +35,10 @@ class TextFileEntry(AgwModel):
         if len(text.encode()) > DEFAULT_CAPTURE_LIMITS.member_bytes:
             raise ValueFreeError(f"a file's text may hold at most {DEFAULT_CAPTURE_LIMITS.member_bytes} bytes")
         return text
+
+    def sha256(self) -> str:
+        """The digest of the bytes this entry writes, which a record keeps in place of its text."""
+        return _text_sha256(self.text)
 
 
 class SecretFileEntry(AgwModel):
@@ -158,3 +165,43 @@ def file_references(
     for key, entry in files.items():
         out.extend(entry.referenced_resources(key, source, (declarers or {}).get(key)))
     return out
+
+
+def declared_mode(component: FilesComponent, entry: FileEntry) -> int:
+    """The mode a declared file is written with, fixed by its scope and content kind.
+
+    A VM file is world-readable unless it holds a secret; an account's files
+    are its own; a workspace's are shared with the workspace's group, as its
+    canonical ACL keeps them.
+    """
+    match component:
+        case "vm":
+            return 0o600 if isinstance(entry.root, SecretFileEntry) else 0o644
+        case "admin" | "agent":
+            return 0o600
+        case "workspace":
+            return 0o660
+
+
+def project_file_texts(declaration: JsonObject) -> JsonObject:
+    """Return ``declaration`` with each declared file's ``text`` replaced by its content kind and digest.
+
+    ``declaration`` is the JSON of a declaration, resolved or stored, whose
+    top-level ``files`` field, where it has one, is a declared files table.
+    Describe and show print declarations through this, so no ``text`` value
+    reaches their output; secret and source entries hold only references.
+    """
+    files = declaration.get("files")
+    if not isinstance(files, dict) or not files:
+        return declaration
+    projected: JsonObject = {}
+    for key, entry in files.items():
+        text = entry.get("text") if isinstance(entry, dict) else None
+        projected[key] = (
+            {"text": {"kind": "plaintext", "sha256": _text_sha256(text)}} if isinstance(text, str) else entry
+        )
+    return {**declaration, "files": projected}
+
+
+def _text_sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
