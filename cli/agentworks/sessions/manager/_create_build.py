@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
+    from agentworks.declared_files.prepare import FilesPlan
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.resources.registry import Registry
     from agentworks.secrets import SecretTarget
@@ -215,33 +216,28 @@ def _build_session_graph(
     agent_node: LiveAgentNode | PendingAgentNode | None = None
     pending_agent: PendingAgentNode | None = None
     agent_tmpl: ResolvedAgentTemplate | None = None
+    agent_files_plan: FilesPlan | None = None
     agent_tmpl_node: AgentTemplateNode | None = None
     if new_agent:
         from agentworks.agents.templates import (
-            resolve_template as _resolve_agent_tmpl,
+            resolve_template_with_provenance as resolve_agent_with_provenance,
         )
+        from agentworks.declared_files.prepare import files_plan
 
         assert agent_name is not None  # defaulted to ``name`` above
-        agent_tmpl = _resolve_agent_tmpl(
+        layered_agent = resolve_agent_with_provenance(
             registry,
             agent_template,
             overlay=None if agent_overlay is None else cast("AgentTemplate", agent_overlay.declaration),
             instance_name=agent_name,
         )
+        agent_tmpl = layered_agent.value
+        # Declared files that cannot all be applied refuse before anything prompts or resolves.
+        agent_files_plan = files_plan("agent", layered_agent)
         if agent_overlay is not None:
             from agentworks.agents.template import effective_references as agent_effective_references
-            from agentworks.agents.templates import (
-                resolve_template_with_provenance as resolve_agent_with_provenance,
-            )
             from agentworks.instance_specs import ensure_effective_references_enabled
 
-            layered_agent = resolve_agent_with_provenance(
-                registry,
-                agent_template,
-                overlay=cast("AgentTemplate", agent_overlay.declaration),
-                instance_name=agent_name,
-            )
-            agent_tmpl = layered_agent.value
             ensure_effective_references_enabled(
                 registry,
                 agent_effective_references(agent_tmpl, ("agent", agent_name), layered_agent.provenance),
@@ -370,6 +366,12 @@ def _build_session_graph(
         )
         if pending_agent.setup_inputs is not None:
             pending_agent.setup_inputs.register(resolver, registry)
+    agent_files = None
+    if agent_files_plan is not None:
+        from agentworks.declared_files.prepare import prepare_files
+
+        agent_files = prepare_files(agent_files_plan)
+        agent_files.plan.register_secrets(resolver)
 
     scope = OperationScope(
         level=ScopeLevel.SESSION,
@@ -390,6 +392,7 @@ def _build_session_graph(
         agent_tmpl_node=agent_tmpl_node,
         workspace_tmpl=workspace_tmpl,
         agent_tmpl=agent_tmpl,
+        agent_files=agent_files,
         resolver=resolver,
         registry=registry,
         scope=scope,

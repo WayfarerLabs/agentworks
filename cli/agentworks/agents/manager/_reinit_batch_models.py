@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.db import AgentRow, Database, VMRow
+    from agentworks.declared_files.prepare import CapturedSources
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.native_locks import LockRequest
     from agentworks.resources.declaration_inputs import DeclarationInputs
@@ -25,7 +26,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class AgentTarget:
-    """Detached value-free preparation evidence, not a live execution graph."""
+    """Detached value-free preparation evidence, not a live execution graph.
+
+    ``captured_files`` holds the bytes of each source the agent's declared
+    files name, captured once by the coordinator; the worker writes them
+    for the plan it rebuilds from ``template``, which it compares.
+    """
 
     agent: AgentRow
     vm: VMRow
@@ -35,6 +41,7 @@ class AgentTarget:
     layers: tuple[object, ...] | None
     inputs: SetupInputs | None
     secret_names: tuple[str, ...]
+    captured_files: CapturedSources = field(repr=False)
     declaration_inputs: DeclarationInputs = field(repr=False)
     blocked: str | None = None
 
@@ -58,7 +65,7 @@ class AgentWork:
     values: dict[str, str] = field(repr=False)
 
 
-def snapshot(setup: ReinitSetup, *, blocked: str | None = None) -> AgentTarget:
+def snapshot(setup: ReinitSetup, captured_files: CapturedSources, *, blocked: str | None = None) -> AgentTarget:
     candidate = setup.candidate
     return AgentTarget(
         candidate.agent,
@@ -69,6 +76,7 @@ def snapshot(setup: ReinitSetup, *, blocked: str | None = None) -> AgentTarget:
         setup.layers,
         setup.inputs,
         setup.secret_names,
+        captured_files,
         candidate.declaration_inputs,
         blocked,
     )

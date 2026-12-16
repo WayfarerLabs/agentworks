@@ -102,7 +102,7 @@ def _realize_ephemerals(
         )
 
         assert plan.agent_name is not None  # defaulted to ``name`` above
-        assert graph.agent_tmpl is not None and graph.agent_tmpl_node is not None
+        assert graph.agent_tmpl is not None and graph.agent_tmpl_node is not None and graph.agent_files is not None
         with output.section("Creating Agent"):
             output.info(f"Creating agent '{plan.agent_name}' on VM '{vm.name}' (template: {graph.agent_tmpl.name})...")
             credential_ops = credential_requests(graph.agent_tmpl_node.credentials, scoped_ctx)
@@ -119,6 +119,7 @@ def _realize_ephemerals(
                     credential_redactions=git_redactions,
                     setup_failures=setup_failures,
                     setup_inputs=graph.pending_agent.setup_inputs,
+                    declared_files=graph.agent_files,
                     setup_values=secret_values,
                     overlay=graph.agent_overlay,
                     defer_overlay_report=True,

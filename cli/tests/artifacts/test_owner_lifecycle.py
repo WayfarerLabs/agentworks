@@ -31,6 +31,7 @@ from agentworks.vms.templates import ResolvedVMTemplate
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.conftest import _StubRegistry
+from tests.declared_files._apply_support import applying_no_files, no_files
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.nested_locks_support import holding_vm, run_setup_held
 from tests.vm_access_support import RecordingVMAccess
@@ -185,7 +186,7 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
     import agentworks.artifacts.state as captures
 
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", applying_no_files(lambda *a, **k: None))
     monkeypatch.setattr("agentworks.agents.initializer.delete_agent_on_vm", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
     project = owner.target.root / "project"
@@ -224,6 +225,7 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
                 credential_requests=(),
                 credential_redactions=(),
                 setup_inputs=inputs,
+                declared_files=no_files("agent"),
                 held=held,
             )
     else:

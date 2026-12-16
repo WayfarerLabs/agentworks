@@ -15,6 +15,7 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agentworks.declared_files.apply import AppliedComponent
 from agentworks.declared_files.entry import FileEntry, declared_mode
 from agentworks.declared_files.prepare import FilesPlan, PlannedFile, PreparedFiles
 from agentworks.execution import files as file_client
@@ -23,6 +24,8 @@ from agentworks.execution.results import Completed, Result
 from tests.vm_access_support import Admin, Agent, RecordingVMAccess
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from agentworks.declared_files.record import FilesComponent
     from agentworks.execution.files import Files
     from tests.vm_access_support import Call
@@ -40,6 +43,16 @@ def plan(component: FilesComponent, entries: dict[str, dict[str, str]]) -> Files
         entry = FileEntry.model_validate(raw)
         files[key] = PlannedFile(declared_mode(component, entry), DECLARER, entry.root)
     return FilesPlan(component, files)
+
+
+def applying_no_files(step: Callable[..., object]) -> Callable[..., AppliedComponent]:
+    """A stand-in for ``create_agent_on_vm`` that runs ``step`` and reports no declared file applied."""
+
+    def run(*args: object, **kwargs: object) -> AppliedComponent:
+        step(*args, **kwargs)
+        return AppliedComponent.nothing()
+
+    return run
 
 
 def no_files(component: FilesComponent) -> PreparedFiles:

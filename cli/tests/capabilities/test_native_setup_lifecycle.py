@@ -33,7 +33,7 @@ from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
-from tests.declared_files._apply_support import no_files
+from tests.declared_files._apply_support import applying_no_files, no_files
 from tests.nested_locks_support import holding_vm
 from tests.vm_access_support import answer_destination_identity
 
@@ -138,7 +138,7 @@ def native(monkeypatch, tmp_path, vm_access_recorder):
     vm_access_recorder.answer = answer_destination_identity
     monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *a: "fixture")
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", applying_no_files(lambda *a, **k: None))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.workspaces.backends.vm.create_vm_workspace", lambda *a, **k: "/work/project")
     monkeypatch.setattr(
@@ -241,6 +241,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 credential_redactions=(),
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
+                declared_files=no_files("agent"),
                 held=held,
             )
         else:
@@ -328,6 +329,7 @@ def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm
             template=ResolvedAgentTemplate("default"),
             credential_requests=(),
             credential_redactions=(),
+            declared_files=no_files("agent"),
             held=held,
         )
     native.removed_agent.assert_not_called()
@@ -435,6 +437,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
             credential_requests=(),
             credential_redactions=(),
             setup_inputs=prepared,
+            declared_files=no_files("agent"),
             held=held,
         )
     exclusive.assert_not_called()
