@@ -6,10 +6,8 @@ Linux only for the same reason.
 
 from __future__ import annotations
 
-import grp
 import json
 import os
-import pwd
 import stat
 import sys
 import time
@@ -20,6 +18,10 @@ import pytest
 from agentworks.execution import file_program
 from tests.execution._file_program_support import Guest, digest
 from tests.execution._file_program_support import guest as guest
+
+if sys.platform == "linux":
+    import grp
+    import pwd
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the file program walks paths with Linux's O_PATH")
 
