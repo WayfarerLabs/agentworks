@@ -22,6 +22,7 @@ from agentworks.vms.initializer.packages import _run_install_commands, install_c
 from agentworks.vms.initializer.shell_env import profile_fragment
 from agentworks.vms.templates import ResolvedVMTemplate
 from tests.conftest import requires_posix_shell
+from tests.declared_files._apply_support import no_files
 from tests.phase_b_support import StepGuest
 from tests.vm_access_support import install_access_recorder
 
@@ -271,5 +272,8 @@ def _admin_phase_b(
         guest.log,
         debian_release=DebianRelease.TRIXIE,
         operation=VMInitializationOperation.VM_REINIT,
+        declared_vm_files=no_files("vm"),
+        declared_admin_files=no_files("admin"),
+        values={},
     )
     return guest

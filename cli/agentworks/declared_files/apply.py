@@ -114,7 +114,8 @@ class AppliedComponent:
     ``dropped`` holds each recorded key let go from the record with its
     path left as it is, whether nothing was there any more or the step
     warned why it kept it. ``permission_changes`` holds each existing file
-    whose mode or owner the step changed.
+    whose mode or owner the step changed. ``reserved`` holds the guest path
+    of each declared file, which the scope's harness setup leaves alone.
     """
 
     entries: Mapping[str, RecordedFile]
@@ -122,6 +123,12 @@ class AppliedComponent:
     removed: tuple[str, ...]
     dropped: tuple[str, ...]
     permission_changes: tuple[PermissionChange, ...]
+    reserved: frozenset[str]
+
+    @classmethod
+    def nothing(cls) -> AppliedComponent:
+        """The step's result for a component with nothing declared and nothing recorded."""
+        return cls({}, (), (), (), (), frozenset())
 
 
 @dataclass(frozen=True)
@@ -166,7 +173,7 @@ def apply_files(
     if plan.component != place.component:
         raise ValueError("a files plan applies to its own component's place")
     if not plan.files and not recorded:
-        return AppliedComponent({}, (), (), (), ())
+        return AppliedComponent.nothing()
     observation = admin.observe(
         [place.path(key) for key in sorted({*plan.files, *recorded})],
         forbidden=place.forbidden,
@@ -207,6 +214,7 @@ def apply_files(
         tuple(decided.removals),
         tuple(decided.dropped),
         tuple(write.change for write in decided.writes if write.change is not None),
+        frozenset(place.path(key) for key in plan.files),
     )
 
 

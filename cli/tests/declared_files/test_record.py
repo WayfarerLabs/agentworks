@@ -210,3 +210,20 @@ def test_write_refuses_a_component_its_owner_does_not_have(db: Database) -> None
     with pytest.raises(StateError):
         write_files(db, "agent", "dev", "admin", VM_RECORD["admin"], operation="agent-create")
     assert read_files(db, "agent", "dev") == {}
+
+
+def test_deleting_an_owner_leaves_no_files_record(db: Database) -> None:
+    """R6: a VM's delete takes its own record and its agents'; an agent's delete takes the agent's."""
+    agent_file = {".config/tool": RecordedFile(0o600, ("agent-template", "default"), PlaintextContent(DIGEST))}
+    db.insert_vm("box", site="proxmox", hostname="box")
+    for agent in ("a1", "a2"):
+        db.insert_agent(agent, "box", f"agt-{agent}")
+        write_files(db, "agent", agent, "agent", agent_file, operation="agent-create")
+    for component in ("vm", "admin"):
+        write_files(db, "vm", "box", component, VM_RECORD[component], operation="vm-create")
+
+    db.delete_agent("a1")
+    assert read_files(db, "agent", "a1") == {}
+    db.delete_vm("box")
+
+    assert (read_files(db, "vm", "box"), read_files(db, "agent", "a2")) == ({}, {})

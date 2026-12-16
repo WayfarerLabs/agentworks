@@ -2,10 +2,11 @@
 
 A command builds one :class:`FilesPlan` per component from the resolved
 template and its provenance, then, before it locks, registers the plan's
-secrets on its resolver and captures its sources with :func:`capture_files`.
-After the operation's one resolve pass, :meth:`FilesPlan.contents` gives each
-key's bytes and :meth:`FilesPlan.redactions` the values its operation log
-redacts. Nothing here connects to a VM.
+secrets on its resolver and captures its sources with :func:`prepare_files`
+(:func:`capture_files` for a batch, which carries the bytes to its workers).
+After the operation's one resolve pass, :meth:`PreparedFiles.contents` gives
+each key's bytes and :meth:`PreparedFiles.redactions` the values its operation
+log redacts. Nothing here connects to a VM.
 """
 
 from __future__ import annotations
@@ -121,6 +122,27 @@ class FilesPlan:
         return tuple(dict.fromkeys(values[name] for name in self.secret_names))
 
 
+@dataclass(frozen=True)
+class PreparedFiles:
+    """A component's plan with its sources captured: all its files step needs but the resolved secrets.
+
+    A command prepares it before its lock and hands it to the step, which
+    takes each key's bytes from :meth:`contents` once the operation's one
+    resolve pass has run.
+    """
+
+    plan: FilesPlan
+    captured: CapturedSources
+
+    def contents(self, values: Mapping[str, str]) -> dict[str, bytes]:
+        """Each key's bytes, given the operation's resolved secrets (:meth:`FilesPlan.contents`)."""
+        return self.plan.contents(self.captured, values)
+
+    def redactions(self, values: Mapping[str, str]) -> tuple[str, ...]:
+        """The values of the plan's secrets (:meth:`FilesPlan.redactions`)."""
+        return self.plan.redactions(values)
+
+
 def files_plan(component: FilesComponent, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:
     """Plan ``component``'s declared files from its resolved template and that resolution's provenance.
 
@@ -160,6 +182,11 @@ def workspace_files_plan(db: Database, registry: Registry, workspace: WorkspaceR
     return files_plan(
         "workspace", resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template)
     )
+
+
+def prepare_files(plan: FilesPlan) -> PreparedFiles:
+    """``plan`` with each of its sources captured once (:func:`capture_files`)."""
+    return PreparedFiles(plan, capture_files(plan))
 
 
 def capture_files(plan: FilesPlan) -> dict[str, bytes]:

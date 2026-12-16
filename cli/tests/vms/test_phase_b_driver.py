@@ -19,7 +19,9 @@ from agentworks.capabilities.vm_platform.cloud_init import INIT_SYSTEM_PACKAGES
 from agentworks.capabilities.vm_platform.sudoers import repair_admin_sudoers_script
 from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.debian import DebianRelease
-from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
+from agentworks.declared_files.apply import DeclaredFileRefused
+from agentworks.declared_files.prepare import PreparedFiles
+from agentworks.declared_files.record import PlaintextContent, RecordedFile, read_files, write_files
 from agentworks.errors import StateError
 from agentworks.execution.errors import (
     CommandFailed,
@@ -52,14 +54,16 @@ from agentworks.vms.system_layout import (
 )
 from agentworks.vms.templates import ResolvedVMTemplate
 from agentworks.workspaces.retired_tmuxinator import _LINKS_SCRIPT, _PROJECTS_SCRIPT, PROJECT_NAME
+from tests.declared_files._apply_support import ModeledGuest, no_files, plan, request_parameters
 from tests.phase_b_support import StepGuest, is_file_operation
 from tests.test_tailscale_dns import DNS_PROBE, READ_RESOLV, RESOLVED_ACTIVE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from agentworks.db import Database
+    from agentworks.declared_files.record import FilesComponent
     from agentworks.execution.requests import RunRequest
     from tests.vm_access_support import Call
 
@@ -71,7 +75,7 @@ def _file_operation(request: RunRequest) -> tuple[str, str] | None:
     """``(operation, path)`` for a file operation, or ``None`` for any other request."""
     if not isinstance(request, PythonProgram) or not is_file_operation(request):
         return None
-    return request.args[0], str(json.loads(request.args[1])["path"])
+    return request.args[0], str(request_parameters(request)[0].get("path", ""))
 
 
 def _is_write_of(path: str) -> Callable[[RunRequest], bool]:
@@ -138,7 +142,7 @@ class Guest(StepGuest):
 
 
 @pytest.fixture
-def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., frozenset[str]]:
     db.insert_vm("box", site="lima-local", hostname="box")
     monkeypatch.setattr("agentworks.vms.sites.site_platform_name", lambda site, registry: "lima")
     kinds: dict[str, dict[str, Any]] = {
@@ -168,9 +172,12 @@ def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
         operation: driver.VMInitializationOperation = driver.VMInitializationOperation.VM_REINIT,
         system_install_commands: tuple[str, ...] = ("sys-tool",),
         mise_enabled: bool = True,
-    ) -> None:
+        declared_vm_files: PreparedFiles | None = None,
+        declared_admin_files: PreparedFiles | None = None,
+        values: Mapping[str, str] | None = None,
+    ) -> frozenset[str]:
         log: Any = guest.log
-        driver._phase_b_setup(
+        return driver._phase_b_setup(
             db,
             config,
             registry,
@@ -189,6 +196,9 @@ def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
             log,
             debian_release=DebianRelease.TRIXIE,
             operation=operation,
+            declared_vm_files=declared_vm_files or no_files("vm"),
+            declared_admin_files=declared_admin_files or no_files("admin"),
+            values=values or {},
         )
 
     return run
@@ -612,3 +622,96 @@ def test_vm_mise_toggle_controls_admin_config_and_install(run_section: Callable[
     requests = guest.access.requests()
     assert any(_is_write_of(f"{HOME}/.config/mise/config.toml")(request) for request in requests) is enabled
     assert any(_runs_mise(request) for request in requests) is enabled
+
+
+# -- The VM's and the admin's declared files (R2, R6) ---------------------------------------
+
+
+class FilesGuest(Guest):
+    """A steady guest where a :class:`ModeledGuest` answers the files step: every observation, and each
+    write or removal of a declared file's ``paths``."""
+
+    def __init__(self, *paths: str) -> None:
+        super().__init__()
+        self.paths = paths
+        self.modeled = ModeledGuest(users={"root": 0, "agentworks": 1000}, groups={"root": 0, "agentworks": 1000})
+        self.access.answer = self._answer_files_step
+
+    def _answer_files_step(self, call: Call) -> Result | BaseException | None:
+        return self.modeled.answer(call) if self._is_files_step(call.request) else self._steady(call)
+
+    def _is_files_step(self, request: RunRequest) -> bool:
+        operation = _file_operation(request)
+        return operation is not None and (operation[0] == "observe" or operation[1] in self.paths)
+
+    def operations(self, name: str) -> list[RunRequest]:
+        """The files step's requests of operation ``name``, in order."""
+        return [
+            request
+            for request in self.access.requests()
+            if self._is_files_step(request) and (_file_operation(request) or ("",))[0] == name
+        ]
+
+
+VM_FILE = "/etc/tool/config"
+ADMIN_FILE = f"{HOME}/.config/tool/settings"
+
+
+def _declared(component: FilesComponent, key: str) -> PreparedFiles:
+    return PreparedFiles(plan(component, {key: {"text": "x\n"}}), {})
+
+
+def test_the_vm_s_then_the_admin_s_files_are_applied_first_each_in_its_own_place(
+    db: Database, run_section: Callable[..., frozenset[str]]
+) -> None:
+    guest = FilesGuest(VM_FILE, ADMIN_FILE)
+
+    reserved = run_section(
+        guest,
+        declared_vm_files=_declared("vm", VM_FILE),
+        declared_admin_files=_declared("admin", ".config/tool/settings"),
+    )
+
+    requests = guest.access.requests()
+    vm_observe, admin_observe = guest.operations("observe")
+    vm_write, admin_write = guest.operations("write_if")
+    [preserve] = [request for request in requests if _is_write_of(SSH_PRESERVE_KEYS_PATH)(request)]
+    order = [requests.index(request) for request in (vm_observe, vm_write, admin_observe, admin_write, preserve)]
+    assert order == sorted(order)
+    assert [_observed_paths(vm_observe), _observed_paths(admin_observe)] == [[VM_FILE], [ADMIN_FILE]]
+    assert vm_write.elevated and not admin_write.elevated
+    assert reserved == {VM_FILE, ADMIN_FILE}
+    record = read_files(db, "vm", "box")
+    assert {component: set(entries) for component, entries in record.items()} == {
+        "vm": {VM_FILE},
+        "admin": {".config/tool/settings"},
+    }
+
+
+def test_a_refused_vm_file_stops_initialization_before_any_other_step(
+    run_section: Callable[..., frozenset[str]],
+) -> None:
+    guest = FilesGuest(f"{HOME}/.profile")
+
+    with pytest.raises(DeclaredFileRefused):
+        run_section(guest, declared_vm_files=_declared("vm", f"{HOME}/.profile"))
+
+    # The observation is the only request initialization made.
+    [observe] = guest.access.requests()
+    assert _observed_paths(observe) == [f"{HOME}/.profile"]
+
+
+def test_a_vm_without_files_sends_no_files_request_and_does_not_check_workspace_paths(
+    db: Database, run_section: Callable[..., frozenset[str]]
+) -> None:
+    db.insert_workspace("old", "~/old", "box", "ws-old")
+    guest = FilesGuest()
+
+    assert run_section(guest) == frozenset()
+
+    assert guest.operations("observe") == []
+
+
+def _observed_paths(request: RunRequest) -> list[str]:
+    assert isinstance(request, PythonProgram)
+    return list(request_parameters(request)[0]["paths"])

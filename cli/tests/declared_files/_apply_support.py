@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agentworks.declared_files.entry import FileEntry, declared_mode
-from agentworks.declared_files.prepare import FilesPlan, PlannedFile
+from agentworks.declared_files.prepare import FilesPlan, PlannedFile, PreparedFiles
 from agentworks.execution import files as file_client
 from agentworks.execution.requests import Bytes, Command, PythonProgram
 from agentworks.execution.results import Completed, Result
@@ -40,6 +40,11 @@ def plan(component: FilesComponent, entries: dict[str, dict[str, str]]) -> Files
         entry = FileEntry.model_validate(raw)
         files[key] = PlannedFile(declared_mode(component, entry), DECLARER, entry.root)
     return FilesPlan(component, files)
+
+
+def no_files(component: FilesComponent) -> PreparedFiles:
+    """A component's prepared files with nothing declared."""
+    return PreparedFiles(FilesPlan(component, {}), {})
 
 
 def digest(data: bytes) -> str:
@@ -86,7 +91,7 @@ class ModeledGuest:
         for call in self.calls:
             request = call.request
             if isinstance(request, PythonProgram) and request.args[0] in names:
-                found.append((request.args[0], _parameters(request)[0]))
+                found.append((request.args[0], request_parameters(request)[0]))
         return found
 
     def answer(self, call: Call) -> Result | BaseException | None:
@@ -96,7 +101,7 @@ class ModeledGuest:
         if not isinstance(request, PythonProgram) or request.source != file_client.program_source():
             return None
         operation = request.args[0]
-        params, data = _parameters(request)
+        params, data = request_parameters(request)
         if operation == "observe":
             return self._observe(params)
         status = self.failures.get((operation, params["path"]))
@@ -150,7 +155,7 @@ class ModeledGuest:
         return Result(Completed(0))
 
 
-def _parameters(request: PythonProgram) -> tuple[dict[str, Any], bytes]:
+def request_parameters(request: PythonProgram) -> tuple[dict[str, Any], bytes]:
     """A request's parameters, its sealed ones from stdin's first line merged in, and the data after that line."""
     params: dict[str, Any] = json.loads(request.args[1])
     stdin = request.stdin.data if isinstance(request.stdin, Bytes) else b""

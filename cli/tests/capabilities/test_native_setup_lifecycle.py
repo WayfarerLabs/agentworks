@@ -33,6 +33,7 @@ from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
+from tests.declared_files._apply_support import no_files
 from tests.nested_locks_support import holding_vm
 from tests.vm_access_support import answer_destination_identity
 
@@ -463,13 +464,15 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
         with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive(vm.name)):
             pass
         events.append("core")
-        return AuthorizedKeysUnproven()
+        # The paths of the VM's and the admin's declared files, which both setups leave alone.
+        return frozenset({"/etc/tool/config", "/home/admin/.config/tool"})
 
     def vm_setup(self, invocation):
         assert events == ["core"]
         # Setup runs on Phase B's own access and bound.
         assert invocation.access is vm_access_recorder.access(vm_name=vm.name)
         assert invocation.files.deadline == 60
+        assert invocation.reserved == {"/etc/tool/config", "/home/admin/.config/tool"}
         assert invocation.environment["TOKEN"] == "vm-private"
         assert "ADMIN_ONLY" not in invocation.environment
         assert "AGENTWORKS_AGENT" not in invocation.environment
@@ -481,6 +484,7 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
     def user_setup(self, invocation):
         assert events == ["core", "vm"]
         assert invocation.username == vm.admin_username
+        assert invocation.reserved == {"/etc/tool/config", "/home/admin/.config/tool"}
         assert invocation.environment["ADMIN_ONLY"] == "admin"
         assert self.owner_kind == "vm" and self.owner_name == vm.name
         assert db.get_vm(vm.name).init_status != InitStatus.COMPLETE.value
@@ -519,6 +523,8 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
             debian_release=DebianRelease.TRIXIE,
             operation=VMInitializationOperation.VM_REINIT,
             setup_inputs=inputs,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
             setup_values={"vm-token": "vm-private"},
             setup_failures=failures,
             held=held,

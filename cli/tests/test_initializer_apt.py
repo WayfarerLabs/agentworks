@@ -34,6 +34,7 @@ from agentworks.vms.initializer import (
 )
 from agentworks.vms.initializer.driver import VMInitializationOperation, _phase_b_setup
 from agentworks.vms.initializer.packages import install_command_paths
+from tests.declared_files._apply_support import no_files
 from tests.phase_b_support import StepGuest, requires_file_program
 
 from ._initializer_support import _make_entries, _make_vm_template
@@ -236,6 +237,9 @@ def test_phase_b_resolves_all_release_maps_before_any_guest_call(monkeypatch: py
             MagicMock(),
             debian_release=DebianRelease.BOOKWORM,
             operation=VMInitializationOperation.VM_REINIT,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
+            values={},
         )
 
     assert caught.value.entity_kind == "apt-source"
