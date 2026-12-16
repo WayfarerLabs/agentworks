@@ -261,6 +261,8 @@ def reconcile_workspace_excludes(
                 observed=current,
                 group=group,
                 operation="artifact exclusion",
+                # A declared workspace file may not be .git/info/exclude (workspaces/layout.SETUP_WRITTEN).
+                reserved=frozenset(),
                 preserve_metadata=current is not None,
             )
             current = replacement
