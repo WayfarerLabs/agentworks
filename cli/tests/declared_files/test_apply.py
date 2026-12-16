@@ -346,6 +346,38 @@ def test_an_undeclared_recorded_key_already_gone_is_dropped_silently(captured_ou
     assert captured_output.warnings == []
 
 
+def test_the_step_names_each_path_it_writes_adopts_and_removes_once(captured_output: CapturedOutput) -> None:
+    guest = ModeledGuest()
+    guest.file("/etc/adopted.conf", b"a\n", mode=0o644)
+    guest.file("/etc/same.conf", b"s\n", mode=0o644)
+    guest.file("/etc/old.conf", b"o\n", mode=0o644)
+    declared = {name: {"text": text} for name, text in [("/etc/adopted.conf", "a\n"), ("/etc/same.conf", "s\n")]}
+    declared["/etc/new.conf"] = {"text": "n\n"}
+    recorded = {"/etc/same.conf": _text_record(b"s\n"), "/etc/old.conf": _text_record(b"o\n")}
+
+    applied = _apply(guest, plan("vm", declared), recorded)
+
+    assert (applied.written, applied.adopted, applied.removed) == (
+        ("/etc/new.conf",),
+        ("/etc/adopted.conf",),
+        ("/etc/old.conf",),
+    )
+    assert applied.changed
+    for path in ("/etc/new.conf", "/etc/adopted.conf", "/etc/old.conf"):
+        assert len([line for line in captured_output.info if path in line]) == 1
+    assert not any("/etc/same.conf" in line for line in captured_output.info)
+
+
+def test_a_step_with_nothing_to_change_reports_no_change(captured_output: CapturedOutput) -> None:
+    guest = ModeledGuest()
+    guest.file("/etc/same.conf", b"s\n", mode=0o644)
+
+    applied = _apply(guest, plan("vm", {"/etc/same.conf": {"text": "s\n"}}), {"/etc/same.conf": _text_record(b"s\n")})
+
+    assert not applied.changed
+    assert captured_output.info == []
+
+
 def test_nothing_declared_and_nothing_recorded_sends_no_request() -> None:
     guest = ModeledGuest()
 

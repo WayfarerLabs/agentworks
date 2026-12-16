@@ -101,22 +101,30 @@ class Ownership:
 class AppliedComponent:
     """What the files step left: the component's record and each key it changed.
 
-    ``dropped`` holds each recorded key let go from the record with its
-    path left as it is, whether nothing was there any more or the step
-    warned why it kept it. ``reserved`` holds the guest path
-    of each declared file, which the scope's harness setup leaves alone.
+    ``written`` holds each key written, new or rewritten; ``adopted`` each
+    unrecorded key already holding its declaration, now recorded without a
+    write. ``dropped`` holds each recorded key let go from the record with
+    its path left as it is, whether nothing was there any more or the step
+    warned why it kept it. ``reserved`` holds the guest path of each
+    declared file, which the scope's harness setup leaves alone.
     """
 
     entries: Mapping[str, RecordedFile]
     written: tuple[str, ...]
+    adopted: tuple[str, ...]
     removed: tuple[str, ...]
     dropped: tuple[str, ...]
     reserved: frozenset[str]
 
+    @property
+    def changed(self) -> bool:
+        """Whether the step changed a file or the record: wrote, adopted, removed or dropped a key."""
+        return bool(self.written or self.adopted or self.removed or self.dropped)
+
     @classmethod
     def nothing(cls) -> AppliedComponent:
         """The step's result for a component with nothing declared and nothing recorded."""
-        return cls({}, (), (), (), frozenset())
+        return cls({}, (), (), (), (), frozenset())
 
 
 @dataclass(frozen=True)
@@ -131,6 +139,7 @@ class _Decisions:
 
     entries: dict[str, RecordedFile]
     """The record once the keys needing no change are settled: adopted or healed, and dropped."""
+    adopted: list[str]
     writes: list[_Write]
     removals: list[str]
     dropped: list[str]
@@ -173,6 +182,7 @@ def apply_files(
         output.warn(warning)
     if entries != recorded:
         checkpoint(dict(entries))
+    _report(place, "Adopted", decided.adopted)
     for write in decided.writes:
         planned = plan.files[write.key]
         data = contents[write.key]
@@ -187,16 +197,19 @@ def apply_files(
         )
         entries[write.key] = _recorded(planned, data, identity)
         checkpoint(dict(entries))
+    written = tuple(write.key for write in decided.writes)
+    _report(place, "Wrote", written)
     for key in decided.removals:
         _remove(writer, place, key, recorded[key].content)
         del entries[key]
         checkpoint(dict(entries))
-    written = tuple(write.key for write in decided.writes)
+    _report(place, "Removed", decided.removals)
     if place.component == "workspace" and written:
         warn_unignored(admin.access, place.root, written)
     return AppliedComponent(
         entries,
         written,
+        tuple(decided.adopted),
         tuple(decided.removals),
         tuple(decided.dropped),
         frozenset(place.path(key) for key in plan.files),
@@ -230,9 +243,8 @@ def warn_unignored(admin: VMAccess, root: str, keys: Sequence[str]) -> None:
     One ``git check-ignore`` runs as the admin, who owns the clone, with the
     keys NUL-separated on its input and ``core.fsmonitor`` off, so a clone
     config the workspace group can write starts no monitor process as the
-    admin. Exit 0 or 1 is its answer, and each key
-    it does not list is named; a tracked file is not listed either, which
-    ``git status`` would show too. Anything else (no clone, no Git, a path in
+    admin. Exit 0 or 1 is its answer, and each key it does not list is named;
+    a tracked file is not listed either, which ``git status`` would show too. Anything else (no clone, no Git, a path in
     a submodule, a timeout, a failed request) warns nothing. A key under
     ``.git/`` is never checked, since Git never lists one.
     """
@@ -271,7 +283,7 @@ def _decide(
     """Decide every declared and recorded key by the ownership table; the first refusal raises."""
     uid, gid = fixed_owner
     label = FILE_LABELS[place.component]
-    decided = _Decisions(dict(recorded), [], [], [], [])
+    decided = _Decisions(dict(recorded), [], [], [], [], [])
     for key in sorted({*plan.files, *recorded}):
         path = place.path(key)
         seen = observation.paths[path]
@@ -283,6 +295,8 @@ def _decide(
                 decided.writes.append(declared)
             else:
                 decided.entries[key] = declared
+                if key not in recorded:
+                    decided.adopted.append(key)
             continue
         kept = _kept_reason(place, path, recorded[key], seen)
         if kept is None:
@@ -293,6 +307,13 @@ def _decide(
         if kept:
             decided.warnings.append(f"{label} {path} is no longer declared, but {kept}, so it was left in place.")
     return decided
+
+
+def _report(place: FilesPlace, action: str, keys: Sequence[str]) -> None:
+    """Name each of ``keys`` the step ``action`` (wrote, adopted, removed) by its guest path, as publication does."""
+    if keys:
+        label = output.count(len(keys), FILE_LABELS[place.component])
+        output.info(f"{action} {label} ({', '.join(place.path(key) for key in keys)}).")
 
 
 def _fixed_owner(place: FilesPlace, observation: FilesObservation) -> tuple[int, int]:

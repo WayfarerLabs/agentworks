@@ -76,7 +76,7 @@ def mutations(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         # The command clears its values once it settles, so the bytes are read while it runs.
         declared: PreparedFiles = kwargs["declared_files"]
         calls.append({**kwargs, "contents": declared.contents(kwargs["values"])})
-        return AppliedComponent(RECORDED, (), (), (), frozenset({"/home/agt-dev/.config/tool/config"}))
+        return AppliedComponent(RECORDED, (), (), (), (), frozenset({"/home/agt-dev/.config/tool/config"}))
 
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", mutate)
     return calls

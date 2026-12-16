@@ -242,7 +242,7 @@ def repair_workspace(
                 prepared=declared_files,
                 operation="workspace-repair",
             )
-            if applied.written or applied.removed or applied.dropped:
+            if applied.changed:
                 output.detail("Fixed: declared files")
                 fixes += 1
             elif applied.entries:
