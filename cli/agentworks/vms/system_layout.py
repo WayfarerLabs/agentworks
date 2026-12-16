@@ -39,6 +39,11 @@ SVE_NOSVE_GRUB_PATH = "/etc/default/grub.d/99-agentworks-nosve.cfg"
 """The GRUB drop-in masking SVE on Apple Virtualization guests, written by the bootstrap script
 and rewritten during reinit (``vms.initializer.ssh_keys._apply_sve_mask``)."""
 
+REBOOT_SENTINEL_PATH = "/run/agentworks-reboot-required"
+"""The sentinel a bootstrap step that needs a restart touches (currently only the Apple-vz SVE
+mask). A platform probes it after create and restarts the instance once, whatever step set it
+(``capabilities.vm_platform.lima``); it lives on tmpfs, so the restart clears it."""
+
 HARDENING_SYSCTL_PATH = "/etc/sysctl.d/99-agentworks.conf"
 """The sysctl hardening baseline, rewritten each run (``vms.hardening``)."""
 
@@ -85,6 +90,7 @@ SETUP_WRITTEN = (
     SKEL_ZSHRC_PATH,
     SSH_PRESERVE_KEYS_PATH,
     SVE_NOSVE_GRUB_PATH,
+    REBOOT_SENTINEL_PATH,
     HARDENING_SYSCTL_PATH,
     HARDENING_FSTAB_PATH,
     MISE_GPG_KEY_PATH,

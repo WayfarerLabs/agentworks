@@ -10,13 +10,13 @@ from pathlib import Path
 import pytest
 
 from agentworks.capabilities.vm_platform.bootstrap_script import (
-    REBOOT_SENTINEL_PATH,
     generate_bootstrap_script,
     parse_bootstrap_steps,
     run_once_marker,
     run_once_script,
 )
 from agentworks.execution import root_script
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 from tests.conftest import requires_posix_shell
 
 

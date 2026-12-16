@@ -735,7 +735,7 @@ any future platform:
 #### A Create-Time Step That Needs a Reboot: The Restart Sentinel
 
 Some bootstrap steps only take effect after a reboot, and rebooting mid-provision is unreliable.
-Currently only the Apple-vz SVE grub mask needs this. The convention (`bootstrap_script.py`'s
+Currently only the Apple-vz SVE grub mask needs this. The convention (`vms/system_layout.py`'s
 `REBOOT_SENTINEL_PATH`) is that such a step drops a sentinel file on tmpfs; the platform's
 `create()` probes for it after provisioning and restarts the instance once if present (Lima does
 this). The probe stays why-agnostic: the host restarts on the sentinel without needing to know which

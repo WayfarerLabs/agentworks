@@ -31,7 +31,7 @@ from agentworks.capabilities.vm_platform.skel import BASHRC, ZSHRC
 from agentworks.capabilities.vm_platform.sudoers import admin_sudoers_script
 from agentworks.errors import ProvisioningError
 from agentworks.execution import root_script
-from agentworks.vms.system_layout import SSH_PRESERVE_KEYS_PATH, SVE_NOSVE_GRUB_PATH
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH, SSH_PRESERVE_KEYS_PATH, SVE_NOSVE_GRUB_PATH
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -47,14 +47,6 @@ if TYPE_CHECKING:
 # existed get repaired on `vm reinit`. Its path is vms.system_layout's.
 SSH_PRESERVE_KEYS_LINES = ("ssh_deletekeys: false", "ssh_genkeytypes: []")
 SSH_PRESERVE_KEYS_CONTENT = "".join(f"{line}\n" for line in SSH_PRESERVE_KEYS_LINES)
-
-# Generic "a bootstrap step needs a reboot to take effect" sentinel. A step
-# that cannot finish without a restart touches this path; the lima platform
-# probes it after create and restarts the instance once (see
-# LimaPlatform._restart_sentinel_present), why-agnostically. Currently only
-# the Apple-vz SVE mask writes it. It lives on tmpfs, so the restart clears
-# it. Shared so the writers and the probe cannot drift apart.
-REBOOT_SENTINEL_PATH = "/run/agentworks-reboot-required"
 
 # grub drop-in that disables SVE at the kernel cmdline on Apple Virtualization
 # guests (see the "Mask SVE" step below for the why). Shared by the create-time
