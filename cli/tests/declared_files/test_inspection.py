@@ -206,8 +206,8 @@ def test_a_workspace_whose_base_template_is_gone_is_unverifiable_by_strict_selec
     state = workspace_description(db, make_config(), "work").instance_state
 
     assert _comparison(state, "files").state == "unverifiable"
-    assert (InstanceStateIssueCode.CURRENT_DECLARATION_UNRESOLVED, "workspace", "files") in [
-        (issue.code, issue.slot, issue.record_key) for issue in state.issues
+    assert (InstanceStateIssueCode.CURRENT_DECLARATION_UNRESOLVED, "workspace") in [
+        (issue.code, issue.slot) for issue in state.issues
     ]
 
 

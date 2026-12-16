@@ -105,22 +105,15 @@ def include_declared_files(
     ``declared`` maps each of the owner's components to its current declared
     table, or ``None`` when the declaration does not resolve. A component is
     ``match`` or ``drift`` against its record, and ``unverifiable`` when either
-    side is unavailable.
+    side is unavailable. An unavailable declaration adds no issue of its own:
+    its slot already reports why, as an unavailable spec, an unavailable
+    registry or an unresolved declaration.
     """
     record, state = _inspected_record(state, inspection)
     comparisons: list[InstanceComparison] = []
-    issues: list[InstanceStateIssue] = []
     remedy = files_remedy(owner_kind, owner_name)
     for component, files in declared.items():
         key = _COMPARISON_KEYS[component]
-        if files is None:
-            issues.append(
-                InstanceStateIssue(
-                    InstanceStateIssueCode.CURRENT_DECLARATION_UNRESOLVED,
-                    slot=component,
-                    record_key=_KEY,
-                )
-            )
         if files is None or record is None:
             comparisons.append(InstanceComparison(key, "unverifiable"))
             continue
@@ -140,7 +133,7 @@ def include_declared_files(
             if changes.current
             else InstanceComparison(key, "drift", differences, remedy=remedy)
         )
-    return replace(state, comparisons=(*state.comparisons, *comparisons), issues=(*state.issues, *issues))
+    return replace(state, comparisons=(*state.comparisons, *comparisons))
 
 
 def warn_if_pending(

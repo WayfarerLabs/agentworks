@@ -194,9 +194,8 @@ def test_workspace_and_agent_descriptions_retain_database_facts_when_registry_is
         assert slot.instance_spec.spec == expected_spec
         assert slot.current.status == "unresolved"
         assert slot.current.reason == "registry-unavailable"
-        assert [(issue.code, issue.slot, issue.record_key) for issue in state.issues] == [
-            (InstanceStateIssueCode.REGISTRY_UNAVAILABLE, slot.name, None),
-            (InstanceStateIssueCode.CURRENT_DECLARATION_UNRESOLVED, slot.name, "files"),
+        assert [(issue.code, issue.slot) for issue in state.issues] == [
+            (InstanceStateIssueCode.REGISTRY_UNAVAILABLE, slot.name)
         ]
         assert [(item.key, item.state) for item in state.comparisons] == [("files", "unverifiable")]
 
