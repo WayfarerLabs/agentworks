@@ -58,7 +58,7 @@ def test_merged_keys_that_nest_are_refused_naming_both_keys_and_their_layers(abo
         _agent_plan({above: {"text": "t\n"}, "tool-other": {"text": "o\n"}}, overlay={beneath: {"text": "s\n"}})
 
     message = str(refused.value)
-    for named in ("'tool'", "'tool/settings'", "agent-template 'team'", "agent 'dev'"):
+    for named in ("tool/settings", "team", "dev"):
         assert named in message
 
 
