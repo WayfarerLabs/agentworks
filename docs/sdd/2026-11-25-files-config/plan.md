@@ -26,11 +26,11 @@ One implementation PR after the design merges, as the HLA's Delivery section set
 pieces are useless apart. Each box is done when its LLD section is implemented, its tests in the
 LLD's test plan pass, and the repository's gates are green.
 
-- [ ] Schema: `files` on the four templates, merge, graph edges, and the key rules at load (LLD
+- [x] Schema: `files` on the four templates, merge, graph edges, and the key rules at load (LLD
       section 2).
-- [ ] Applied set: the `files` key, its codec in backup and doctor, and the kind-neutral `compare`
+- [x] Applied set: the `files` key, its codec in backup and doctor, and the kind-neutral `compare`
       (LLD section 3).
-- [ ] Application: preparation and redactions with each source captured once by the command's own
+- [x] Application: preparation and redactions with each source captured once by the command's own
       flow or batch coordinator, the forbidden places under the lock (the VM's, each account's
       dotfiles destination, and each scope's setup-written list with the VM's `LOCK_PATH`), the
       `observe` operation with the VM's containment check, its batch on stdin and its fixed reply
@@ -42,11 +42,11 @@ LLD's test plan pass, and the repository's gates are green.
       reporting identity), in every create, reinit and repair, with repair resolving its template
       before its gate and keeping its files when their preparation fails; and the retired tmuxinator
       cleanup in `vm reinit` honoring a workspace's files record (LLD sections 4 to 8).
-- [ ] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
+- [x] Pending changes: the describe comparisons and lifecycle evidence, the `text` projection in
       describe and show, the warning at the composition roots, the remedies (LLD section 9).
-- [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
+- [x] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
       topics, `db/README.md` and field docstrings (LLD section 11).
-- [ ] Permissions, per the operator's 2026-12-16 rulings: an optional per-entry `mode` (LLD section
+- [x] Permissions, per the operator's 2026-12-16 rulings: an optional per-entry `mode` (LLD section
       2), and a warning wherever the step changes an existing file's mode or owner or drops an
       executable source's execute bit, each naming `mode` as the remedy (LLD section 6).
 - [ ] The implementation PR passes the private review loop and integration testing, its published

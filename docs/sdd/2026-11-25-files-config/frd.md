@@ -393,3 +393,7 @@ optional `mode`, set in its template or through an instance spec; owners stay fi
 secret's mode grants no group or other access. The step warns only when it changes an existing
 file's mode or owner, or drops an executable source's execute bit where no `mode` is declared, and
 each warning points at `mode`.]
+
+[Shown that reading, the operator replied in the inbox:]
+
+> Love it! Make it happen!
