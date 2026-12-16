@@ -102,25 +102,23 @@ lies inside one of `paths`): the dotfiles destination passes `MANAGED`, files pa
 | Workspace | relative                 | is, holds or lies inside `workspaces/layout.SETUP_WRITTEN`                                             |
 
 Account keys refuse `~` so that one file has one key. Each list holds every file core setup rewrites
-or removes each run in its scope's place, and the trees Agentworks keeps there:
+or removes in its scope's place, and the trees Agentworks keeps there:
 
 - `home_layout.SETUP_WRITTEN`: `MANAGED` (`vms/home_layout.py:40`), the profile and rc files that
   receive source lines (`.profile`, `.bashrc`, `.zprofile`, `.zshrc`;
   `vms/initializer/shell_env.py:57-58`; and `.bash_profile` and `.bash_login` where they exist,
   `:140`), `.gitconfig` (`git_config.py:19`, `git_credentials/reconcile.py:284`), and the mise
-  config and lockfile (`vms/initializer/mise.py:89`, `:121`), and the three released Git credential
-  files that credential reconciliation removes on every run, whatever the desired credentials
-  (`.agentworks-git-cred-helper.sh`, `.agentworks-git-scopes.gitconfig`,
-  `.agentworks-git-cred-warn.sh`; `git_credentials/reconcile.py:214-216`). Those names become one
-  tuple constant in `git_credentials`, rendered into the reconciliation script as `@STATE_DIR@` is
-  (`:291`), at each removal and registration string that names them (`:199-200`, `:214-218`), which
-  `SETUP_WRITTEN` imports, so the two cannot drift. `.git-credentials` is not listed: reconciliation
-  removes it only while the released helper is registered (`:211-213`), and that same pass removes
-  the registration (`:217`), so it is a one-time migration. On that run the files step comes first
-  (`vms/initializer/driver.py:411-422`, reconciliation at `:638`), so a declared `.git-credentials`
-  either meets the released store, which R4 refuses when it differs, or is written, removed once and
-  restored by the next application. `MANAGED` alone stays the dotfiles destination's rule, since
-  dotfiles may own the mise config.
+  config and lockfile (`vms/initializer/mise.py:89`, `:121`), and the four released Git credential
+  files credential reconciliation removes: `.agentworks-git-cred-helper.sh`,
+  `.agentworks-git-scopes.gitconfig` and `.agentworks-git-cred-warn.sh` on every run, whatever the
+  desired credentials (`git_credentials/reconcile.py:214-216`), and `.git-credentials` while the
+  released helper is registered (`:211-213`). That last removal is a one-time migration, but the
+  files step runs before reconciliation (`vms/initializer/driver.py:411-422`, reconciliation at
+  `:638`), so an unreserved key there could be adopted and recorded, then removed by the same run.
+  Those names become one tuple constant in `git_credentials`, rendered into the reconciliation
+  script as `@STATE_DIR@` is (`:291`), at each removal and registration string that names them
+  (`:199-200`, `:211-218`), which `SETUP_WRITTEN` imports, so the two cannot drift. `MANAGED` alone
+  stays the dotfiles destination's rule, since dotfiles may own the mise config.
 - `vms/system_layout.SETUP_WRITTEN`: the trees `/opt/agentworks`, `/var/lib/agentworks` and
   `/run/agentworks` (`artifacts/publication.py:31`, `execution/detached_program.py:42`,
   `sessions/tmux.py:30`, `:44`), and these files, each by the constant its writer uses:
