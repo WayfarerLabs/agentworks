@@ -518,11 +518,13 @@ def test_a_held_lock_times_out_creating_nothing_while_reads_proceed(guest: Guest
         written = guest.write_if(guest.tree / "new" / "file", b"content")
         read = guest.run("read", {"path": str(existing)})
         observed = guest.run("stat", {"path": str(existing)})
+        batch = {"paths": [str(existing)], "forbidden": [], "owner": None, "group": None}
+        batched = guest.run("observe", batch)
 
     assert written.returncode == file_program.EXIT_LOCK_TIMEOUT
     assert sorted(os.listdir(guest.tree)) == ["existing"]
     assert (read.returncode, read.stdout) == (0, b"content")
-    assert observed.returncode == 0
+    assert (observed.returncode, batched.returncode) == (0, 0)
 
 
 def test_a_lock_another_identity_created_is_opened_not_recreated(guest: Guest, as_root: None) -> None:

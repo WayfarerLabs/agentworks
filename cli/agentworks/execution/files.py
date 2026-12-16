@@ -6,7 +6,8 @@ connection, the parameters as one JSON argument, and content and its digests
 on stdin, so the operation log, which records arguments, holds neither.
 Nothing is read or written through a symbolic link, and every mutation holds
 the VM-wide file lock. :meth:`Files.write` replaces a file whatever it holds;
-every other mutation is conditional on what the caller observed.
+every other mutation is conditional on what the caller observed, which
+:meth:`Files.stat` or, for a batch, :meth:`Files.observe` reports.
 ``elevated=True`` runs the operation as root, which an agent's access refuses
 before dispatch.
 
@@ -37,15 +38,17 @@ from agentworks.execution.errors import (
 from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, Bytes, CaptureOutput, NoInput, PythonProgram
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from agentworks.execution.access import VMAccess
     from agentworks.execution.results import Result
 
 _NO_INPUT = NoInput()
 _CAPTURE = CaptureOutput()
-_UNLOGGED_STREAMS = frozenset({"read", "stat"})
+_UNLOGGED_STREAMS = frozenset({"read", "stat", "observe"})
 """Operations whose output is file content or its digest, so their streams stay out of the log."""
+_OBSERVE_OUTPUT = CaptureOutput(64 * CAPTURE_LIMIT_BYTES)
+"""What :meth:`Files.observe` keeps of its reply: about 250,000 states, past any batch a caller sends."""
 
 
 def _encode(params: Mapping[str, object]) -> bytes:
@@ -126,6 +129,61 @@ class FileIdentity:
         return [self.device, self.inode, self.change_time_ns]
 
 
+@dataclass(frozen=True)
+class ObservedFile:
+    """A regular file at an observed path: its metadata, read before its SHA-256."""
+
+    digest: str
+    mode: int
+    uid: int
+    gid: int
+    identity: FileIdentity
+
+
+@dataclass(frozen=True)
+class Link:
+    """A symbolic link is at the path or at one of its parents."""
+
+
+@dataclass(frozen=True)
+class OtherType:
+    """Another file type is at the path, or something other than a directory where a parent belongs."""
+
+
+@dataclass(frozen=True)
+class Denied:
+    """The observing identity may not look at the path."""
+
+
+ObservedState = Absent | Directory | ObservedFile | Link | OtherType | Denied
+
+
+@dataclass(frozen=True)
+class ObservedPath:
+    """One path's state, and the forbidden places its way reaches by identity.
+
+    ``reaches`` holds each forbidden place, as the caller spelled it, that
+    is a directory the walk entered below ``/`` or is what is at the path,
+    compared by device and inode, so a link to the place or a bind mount of
+    it is caught whatever its spelling.
+    """
+
+    state: ObservedState
+    reaches: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FilesObservation:
+    """What :meth:`Files.observe` saw: each path's state, and the owner and group named, resolved.
+
+    ``uid`` and ``gid`` are ``None`` for a name not given or unknown on the VM.
+    """
+
+    paths: Mapping[str, ObservedPath]
+    uid: int | None
+    gid: int | None
+
+
 class Pruned(Enum):
     """What :meth:`Files.prune_empty_parents` did."""
 
@@ -172,6 +230,46 @@ class Files:
             return RegularFile(_digest(digest), _mode(mode))
         except (ValueError, KeyError, TypeError):
             raise self._unreadable("stat", f"'{path}'") from None
+
+    def observe(
+        self,
+        paths: Sequence[str],
+        *,
+        forbidden: Sequence[str] = (),
+        owner: str | None = None,
+        group: str | None = None,
+        elevated: bool = False,
+    ) -> FilesObservation:
+        """What is at each of ``paths``, in one request, and the uid and gid of ``owner`` and ``group``.
+
+        Each path is walked from ``/`` without following a link, and each
+        ``forbidden`` place is known by the device and inode it has on the VM
+        (a link on the place itself followed; a missing place has none), so
+        a path whose way reaches one names it in ``reaches``. Comparing
+        spellings is the caller's. The paths and places travel on stdin, so
+        a batch has no size of its own and stays out of the operation log,
+        as does the reply, which holds digests. A reply over 64 MiB is
+        ``ExecutionIncomplete``.
+        """
+        paths = list(dict.fromkeys(guest_path(path) for path in paths))
+        forbidden = [guest_path(place) for place in forbidden]
+        params = {"paths": paths, "forbidden": forbidden, "owner": owner, "group": group}
+        status, result = self._run("observe", params, elevated=elevated, stdout=_OBSERVE_OUTPUT)
+        if status != 0:
+            # Each path's refusal is its state, so any status is the program's own failure.
+            raise CommandFailed(self.access.vm_name, status, result, streams_logged=False)
+        try:
+            reply = json.loads(result.stdout)
+            states = reply["paths"]
+            if not isinstance(states, list) or len(states) != len(paths):
+                raise ValueError
+            observed = {
+                path: ObservedPath(_observed_state(state), tuple(forbidden[index] for index in _reaches(state)))
+                for path, state in zip(paths, states, strict=True)
+            }
+            return FilesObservation(observed, _optional_id(reply["uid"]), _optional_id(reply["gid"]))
+        except (ValueError, KeyError, TypeError, IndexError):
+            raise self._unreadable("observe", f"{len(paths)} paths") from None
 
     def write_if(
         self,
@@ -408,6 +506,10 @@ def _mode(value: object) -> int:
     return mode
 
 
+def _optional_id(value: object) -> int | None:
+    return None if value is None else _natural(value)
+
+
 def _file_identity(value: object) -> FileIdentity:
     if not isinstance(value, list) or len(value) != 3:
         raise ValueError
@@ -418,3 +520,34 @@ def _digest(value: object) -> str:
     if not isinstance(value, str) or len(value) != 64 or value.strip("0123456789abcdef"):
         raise ValueError
     return value
+
+
+def _reaches(state: object) -> list[int]:
+    if not isinstance(state, dict) or not isinstance(state["reaches"], list):
+        raise ValueError
+    return [_natural(index) for index in state["reaches"]]
+
+
+_KINDS: dict[str, ObservedState] = {
+    "absent": Absent(),
+    "directory": Directory(),
+    "link": Link(),
+    "other": OtherType(),
+    "denied": Denied(),
+}
+
+
+def _observed_state(state: dict[str, object]) -> ObservedState:
+    """One path's state from the guest's report. Boundary: the reply is an external process's output."""
+    kind = state["kind"]
+    if kind != "file":
+        if not isinstance(kind, str) or kind not in _KINDS:
+            raise ValueError
+        return _KINDS[kind]
+    return ObservedFile(
+        _digest(state["digest"]),
+        _mode(state["mode"]),
+        _natural(state["uid"]),
+        _natural(state["gid"]),
+        _file_identity(state["identity"]),
+    )

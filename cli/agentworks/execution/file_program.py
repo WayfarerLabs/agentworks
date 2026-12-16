@@ -2,21 +2,23 @@
 
 ``files.Files`` sends this file's source as a ``PythonProgram`` whose arguments
 are the operation's name and one JSON object of parameters. Content travels on
-stdin, never as an argument, and so do content digests (``SEALED``): stdin
-starts with one JSON line of them, then the content. The operation log records
-arguments, so neither ever reaches it. ``write`` replaces a file whatever it
-holds; every other mutation is conditional on what its caller observed. The
-exit status is the answer (the ``EXIT_*`` constants). stdout carries nothing
-but ``read``'s bytes or one JSON line: ``stat``'s report, or the identity
-``[dev, ino, ctime_ns]`` of the file a ``write`` or ``write_if`` published.
-stderr carries a traceback for status 1.
+stdin, never as an argument, and so does every parameter an argument cannot
+carry (``SEALED``): a content digest, or a batch too large for one argument.
+stdin starts with one JSON line of them, then the content. The operation log
+records arguments, so none of them ever reaches it. ``write`` replaces a file
+whatever it holds; every other mutation is conditional on what its caller
+observed. The exit status is the answer (the ``EXIT_*`` constants). stdout
+carries nothing but ``read``'s bytes or one JSON line: ``stat``'s or
+``observe``'s report, or the identity ``[dev, ino, ctime_ns]`` of the file a
+``write`` or ``write_if`` published. stderr carries a traceback for status 1.
 
 Every path component is opened relative to its parent without following links,
 so nothing is read or written through a symbolic link anywhere on the path. Every
 mutating operation holds one VM-wide lock (``LOCK_PATH``) from its walk to its
-last system call; ``read`` and ``stat`` take none, since a rename replaces a file
-whole. Writers that bypass the lock are out of scope: the program is consistent
-among Agentworks operations, not a defense against a hostile account.
+last system call; the readers (``read``, ``stat`` and ``observe``) take none,
+since a rename replaces a file whole. Writers that bypass the lock are out of
+scope: the program is consistent among Agentworks operations, not a defense
+against a hostile account.
 
 Plain syntax and the standard library only, as for agw-launch: the guest's
 python3 may be any release a supported Debian ships. It has no import-time effect,
@@ -73,8 +75,14 @@ SEALED = {
     "write_if": ("expected", "sha256"),
     "write": ("sha256",),
     "remove_if": ("expected",),
+    "observe": ("paths", "forbidden"),
 }
-"""The parameters each operation takes from stdin's first line rather than its arguments: content digests."""
+"""The parameters each operation takes from stdin's first line rather than its arguments.
+
+They are those an argument cannot carry: content digests, which the operation
+log must not hold, and ``observe``'s batches, which have no size of their own
+while each argument has a cap.
+"""
 
 Params = dict[str, Any]
 """One operation's decoded JSON parameters, its ``SEALED`` ones included (an operation that takes content
@@ -111,16 +119,25 @@ class _Walk:
         components = path.split("/")[1:]
         self.name = components[-1]
         self.parent = os.open("/", _TRAVERSE)
-        for component in components[:-1]:
-            try:
-                child = os.open(component, _TRAVERSE, dir_fd=self.parent)
-            except FileNotFoundError:
-                if create_mode is None:
-                    self.complete = False
-                    return
-                child = self.open_or_make(component, create_mode, gid)
-            self.opened.append((self.parent, component))
-            self.parent = child
+        try:
+            for component in components[:-1]:
+                try:
+                    child = os.open(component, _TRAVERSE, dir_fd=self.parent)
+                except FileNotFoundError:
+                    if create_mode is None:
+                        self.complete = False
+                        return
+                    child = self.open_or_make(component, create_mode, gid)
+                self.opened.append((self.parent, component))
+                self.parent = child
+        except BaseException:
+            # ``observe`` walks many paths in one process, so a refused walk must not leak.
+            self.close()
+            raise
+
+    def entered(self) -> list[int]:
+        """The descriptors of the directories entered below ``/``, outermost first."""
+        return [descriptor for descriptor, _ in self.opened[1:]] + ([self.parent] if self.opened else [])
 
     def open_or_make(self, component: str, mode: int, gid: int) -> int:
         """The directory ``component`` of ``parent``, made with ``mode`` (and group ``gid``) when absent."""
@@ -492,7 +509,124 @@ def _is_same_empty_directory(parent: int, component: str, walked: int) -> bool:
         os.close(check)
 
 
-_READERS = {"read": _read, "stat": _stat}
+def _observe(params: Params) -> int:
+    """Report what is at each of ``paths``, which of ``forbidden`` each reaches, and who ``owner`` and ``group`` are.
+
+    One JSON line: ``uid`` and ``gid``, the names resolved (``null`` for a
+    name not given or unknown), and ``paths``, each path's state in order
+    (:func:`_observe_path`). A forbidden place is known by the device and
+    inode it has now, a link on the place itself followed; one that cannot
+    be statted (missing, or unreachable) has none, so no path reaches it.
+    It changes nothing and decides nothing: what a state or a reached place
+    means for a path is its caller's.
+    """
+    import grp
+    import pwd
+
+    uid = gid = None
+    if params["owner"] is not None:
+        with contextlib.suppress(KeyError):
+            uid = pwd.getpwnam(params["owner"]).pw_uid
+    if params["group"] is not None:
+        with contextlib.suppress(KeyError):
+            gid = grp.getgrnam(params["group"]).gr_gid
+    places: dict[tuple[int, int], list[int]] = {}
+    for index, place in enumerate(params["forbidden"]):
+        try:
+            metadata = os.stat(place)
+        except OSError:
+            continue
+        places.setdefault((metadata.st_dev, metadata.st_ino), []).append(index)
+    report = {"uid": uid, "gid": gid, "paths": [_observe_path(path, places) for path in params["paths"]]}
+    sys.stdout.write(json.dumps(report, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+    return 0
+
+
+def _observe_path(path: str, places: dict[tuple[int, int], list[int]]) -> Params:
+    """One path's state, read through ``_Walk`` and so never through a link.
+
+    ``kind`` is ``absent`` (it, or a parent, is missing), ``directory``,
+    ``file``, ``link`` (a link at it or at a parent), ``other`` (another file
+    type at it, or anything but a directory where a parent belongs) or
+    ``denied`` (the observer may not look). A ``file`` also has ``mode``,
+    ``uid``, ``gid`` and ``identity``, read before its ``digest``. ``reaches``
+    lists, in order, the index of each place in ``places`` that is a
+    directory the walk entered below ``/``, or is what is at the path; it is
+    empty when the walk itself was refused.
+    """
+    try:
+        walk = _Walk(path)
+    except OSError as error:
+        return {"kind": _refused_kind(path, error), "reaches": []}
+    try:
+        passed = [os.fstat(descriptor) for descriptor in walk.entered()]
+        try:
+            state, metadata = _destination_state(walk) if walk.complete else ({"kind": "absent"}, None)
+        except _Exit:  # it became another file type after its type was read
+            state, metadata = {"kind": "other"}, None
+        except OSError as error:
+            state, metadata = {"kind": _refused_kind(path, error)}, None
+        if metadata is not None:
+            passed.append(metadata)
+        reached = {index for seen in passed for index in places.get((seen.st_dev, seen.st_ino), ())}
+        return {**state, "reaches": sorted(reached)}
+    finally:
+        walk.close()
+
+
+def _destination_state(walk: _Walk) -> tuple[Params, os.stat_result | None]:
+    """The state at the end of a complete walk, and the metadata it was read from (``None``: absent)."""
+    try:
+        metadata = os.stat(walk.name, dir_fd=walk.parent, follow_symlinks=False)
+    except FileNotFoundError:
+        return {"kind": "absent"}, None
+    if stat.S_ISLNK(metadata.st_mode):
+        return {"kind": "link"}, metadata
+    if stat.S_ISDIR(metadata.st_mode):
+        return {"kind": "directory"}, metadata
+    if not stat.S_ISREG(metadata.st_mode):
+        return {"kind": "other"}, metadata
+    descriptor = _open_regular(walk.parent, walk.name)
+    if descriptor is None:
+        return {"kind": "absent"}, None
+    try:
+        metadata = os.fstat(descriptor)
+        state = {
+            "kind": "file",
+            "mode": stat.S_IMODE(metadata.st_mode),
+            "uid": metadata.st_uid,
+            "gid": metadata.st_gid,
+            "identity": _identity(metadata),
+            "digest": _digest(descriptor),
+        }
+        return state, metadata
+    finally:
+        os.close(descriptor)
+
+
+def _refused_kind(path: str, error: OSError) -> str:
+    """What refused a walk or an open of ``path``: ``denied``, or its first component that is a ``link`` or ``other``.
+
+    The kernel reports a link and a non-directory parent alike, so the
+    components are read again, outermost first, to tell them apart. Any
+    other error is re-raised.
+    """
+    if error.errno in (errno.EACCES, errno.EPERM):
+        return "denied"
+    if error.errno not in (errno.ELOOP, errno.ENOTDIR):
+        raise error
+    components = path.split("/")[1:]
+    for depth in range(1, len(components) + 1):
+        mode = os.lstat("/" + "/".join(components[:depth])).st_mode
+        if stat.S_ISLNK(mode):
+            return "link"
+        if not stat.S_ISDIR(mode):
+            return "other"
+    return "other"
+
+
+_READERS = {"read": _read, "stat": _stat, "observe": _observe}
 _MUTATORS = {
     "write": _write,
     "write_if": _write_if,
@@ -514,9 +648,6 @@ def main(argv: list[str], *, lock_path: str = LOCK_PATH, lock_wait: float = LOCK
     signal.signal(signal.SIGHUP, end)
     signal.signal(signal.SIGTERM, end)
     operation, params = argv[0], json.loads(argv[1])
-    if operation in _READERS:
-        return _status(_READERS[operation], params)
-    mutate = _MUTATORS[operation]
     if operation in SEALED:
         # The whole input arrives before anything is created, so a dropped connection
         # (a short stdin) publishes nothing.
@@ -527,6 +658,9 @@ def main(argv: list[str], *, lock_path: str = LOCK_PATH, lock_wait: float = LOCK
             if len(data) != params["size"] or hashlib.sha256(data).hexdigest() != params["sha256"]:
                 return EXIT_CORRUPT_INPUT
             params["data"] = data
+    if operation in _READERS:
+        return _status(_READERS[operation], params)
+    mutate = _MUTATORS[operation]
     lock = _lock(lock_path, lock_wait)
     if lock is None:
         return EXIT_LOCK_TIMEOUT

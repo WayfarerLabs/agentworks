@@ -176,13 +176,15 @@ arrived; then stdout is read to its end and the guest's status stands. With no s
 of the guest file program (`file_program.py`, sent as a `PythonProgram` like agw-launch's source,
 with no import-time effect): the operation and one JSON object of parameters are its arguments, and
 content travels as `Bytes` on stdin, never as an argument. So do the digests `write`, `write_if` and
-`remove_if` compare and verify, so the operation log, which records arguments, holds no content and
-no digest of it. The deadline bounds every request.
+`remove_if` compare and verify, and `observe`'s paths and places, which have no size of their own
+while each argument is capped, so the operation log, which records arguments, holds no content, no
+digest of it and no batch. The deadline bounds every request.
 
 | Method                                          | Does                                                                                                     |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `read(path, limit=1 MiB)`                       | The file's bytes, or `None` when the file or a parent is absent                                          |
 | `stat(path)`                                    | `Absent()`, `Directory()` or `RegularFile(digest, mode)`, hashed on the guest                            |
+| `observe(paths, forbidden=, owner=, group=)`    | A `FilesObservation`: each path's state and the forbidden places it reaches, and the names' uid and gid  |
 | `write(path, data, mode=, owner=, group=, ...)` | Replaces the file whatever it holds, with that mode and ownership; creates missing parents               |
 | `write_if(path, data, expected=, mode=, ...)`   | Replaces the file only while its digest is `expected` (`None`: still absent)                             |
 | `update(path, data, observed=, mode=, ...)`     | `write_if` against what the caller read; data equal to `observed` sends nothing, returns false           |
@@ -209,13 +211,19 @@ its inode, mode and ACLs, and a file another writer changed since the read is `F
 retried. `ensure_directory` leaves an existing directory as it is, unless given an `owner` or
 `group`: then it opens the directory, new or existing, without following a link and sets them and
 `mode` on that descriptor, which is how an elevated caller places a directory inside another
-account's home. `read` and `stat` keep their streams out of the operation log.
+account's home. `read`, `stat` and `observe` keep their streams out of the operation log.
 
 `write` and `write_if` return the published file's `FileIdentity`: its device, inode and change
 time, read on the guest through the descriptor that wrote it, after the rename that changes the
 change time. `remove_if(identity=)` compares that identity, not content, so a caller can retire a
 file whose bytes it does not hold; a file edited in place or recreated at the path since has another
-identity once a clock tick has passed, and is `FileConflict`.
+identity once a clock tick has passed, and is `FileConflict`. `observe` is the batched read: one
+request walks every path as the writers do and reports `Absent()`, `Directory()`, `Link()`,
+`OtherType()`, `Denied()` or an `ObservedFile` with its digest, mode, owner, group and identity. It
+stats each forbidden place on the guest, following a link on the place itself, and names in
+`reaches` each place that is a directory a path's walk entered below `/`, or is what is at the path,
+by device and inode, so a link to a place or a bind mount of one is caught whatever its spelling;
+comparing spellings is the caller's. Its reply is captured up to 64 MiB, about 250,000 states.
 
 Every mutating operation holds one VM-wide lock, `/run/lock/agentworks-files.lock`, from its walk to
 its last system call, whichever identity runs it: opened read-only, created world-readable only when

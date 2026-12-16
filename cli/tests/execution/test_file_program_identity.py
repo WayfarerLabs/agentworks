@@ -1,4 +1,4 @@
-"""The guest file program's identities, against a real local filesystem.
+"""The guest file program's identities and its batched ``observe``, against a real local filesystem.
 
 Runs through ``_file_program_support`` as ``test_file_program.py`` does, and is
 Linux only for the same reason.
@@ -6,8 +6,11 @@ Linux only for the same reason.
 
 from __future__ import annotations
 
+import grp
 import json
 import os
+import pwd
+import stat
 import sys
 import time
 from pathlib import Path
@@ -27,6 +30,20 @@ _TICK = 0.05
 def _identity(path: Path) -> list[int]:
     metadata = os.stat(path, follow_symlinks=False)
     return [metadata.st_dev, metadata.st_ino, metadata.st_ctime_ns]
+
+
+def _observe(guest: Guest, paths: list[Path], *, forbidden: tuple[Path, ...] = (), **names: str | None) -> dict:
+    params = {
+        "paths": [str(path) for path in paths],
+        "forbidden": [str(place) for place in forbidden],
+        "owner": names.get("owner"),
+        "group": names.get("group"),
+    }
+    result = guest.run("observe", params)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count(b"\n") == 1
+    report: dict = json.loads(result.stdout)
+    return report
 
 
 # -- Written identities --------------------------------------------------------------------
@@ -106,3 +123,97 @@ def test_remove_if_by_identity_refuses_a_link_leaving_its_target(guest: Guest) -
 
     assert refused.returncode == file_program.EXIT_UNSUITABLE
     assert target.read_bytes() == b"target"
+
+
+# -- Observe -----------------------------------------------------------------------------------
+
+
+def test_observe_reports_each_path_s_state_in_order(guest: Guest) -> None:
+    tree = guest.tree
+    (tree / "dir").mkdir()
+    (tree / "dir" / "file").write_bytes(b"content")
+    (tree / "dir" / "file").chmod(0o640)
+    (tree / "plain").write_bytes(b"plain")
+    os.mkfifo(tree / "fifo")
+    paths = [tree / "dir" / "file", tree / "dir", tree / "missing", tree / "gone" / "file", tree / "plain" / "x"]
+    paths.append(tree / "fifo")
+
+    observed = _observe(guest, paths)["paths"]
+
+    metadata = os.stat(tree / "dir" / "file")
+    assert observed[0] == {
+        "kind": "file",
+        "mode": 0o640,
+        "uid": metadata.st_uid,
+        "gid": metadata.st_gid,
+        "identity": _identity(tree / "dir" / "file"),
+        "digest": digest(b"content"),
+        "reaches": [],
+    }
+    assert [state["kind"] for state in observed[1:]] == ["directory", "absent", "absent", "other", "other"]
+
+
+@pytest.mark.parametrize("where", ["destination", "parent", "root"])
+def test_observe_reports_a_link_on_any_component_and_reads_nothing_through_it(guest: Guest, where: str) -> None:
+    real = guest.root / "real"
+    (real / "place").mkdir(parents=True)
+    (real / "place" / "file").write_bytes(b"target")
+    if where == "destination":
+        (guest.tree / "file").symlink_to(real / "place" / "file")
+        path = guest.tree / "file"
+    elif where == "parent":
+        (guest.tree / "place").mkdir()
+        (guest.tree / "place" / "sub").symlink_to(real / "place", target_is_directory=True)
+        path = guest.tree / "place" / "sub" / "file"
+    else:
+        # The place's own root is a link: every key beneath it is reached through one.
+        (guest.tree / "place").symlink_to(real / "place", target_is_directory=True)
+        path = guest.tree / "place" / "file"
+
+    (observed,) = _observe(guest, [path])["paths"]
+
+    assert observed["kind"] == "link"
+    assert "digest" not in observed
+
+
+def test_observe_resolves_the_owner_and_group_names(guest: Guest) -> None:
+    owner, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
+
+    named = _observe(guest, [], owner=owner, group=group)
+    unknown = _observe(guest, [], owner="agw-no-such-user", group="agw-no-such-group")
+    unnamed = _observe(guest, [])
+
+    assert (named["uid"], named["gid"]) == (os.getuid(), os.getgid())
+    assert (unknown["uid"], unknown["gid"]) == (None, None)
+    assert (unnamed["uid"], unnamed["gid"]) == (None, None)
+
+
+def test_observe_names_each_forbidden_place_a_path_reaches_by_identity(guest: Guest) -> None:
+    tree = guest.tree
+    (tree / "workspaces" / "ws").mkdir(parents=True)
+    (tree / "elsewhere").mkdir()
+    (tree / "grant").write_bytes(b"grant")
+    os.link(tree / "grant", tree / "elsewhere" / "hard")
+    # A link to a place stands for the place: the program stats it following the link.
+    (tree / "alias").symlink_to(tree / "workspaces", target_is_directory=True)
+    forbidden = (tree / "alias", tree / "grant", tree / "never")
+    paths = [tree / "workspaces" / "ws" / "file", tree / "elsewhere" / "hard", tree / "workspaces", tree / "elsewhere"]
+
+    observed = _observe(guest, paths, forbidden=forbidden)["paths"]
+
+    assert [state["reaches"] for state in observed] == [[0], [1], [0], []]
+
+
+def test_observe_reports_a_path_it_may_not_look_at_as_denied(guest: Guest) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root is never denied a search")
+    closed = guest.tree / "closed"
+    closed.mkdir()
+    (closed / "file").write_bytes(b"x")
+    closed.chmod(0)
+    try:
+        observed = _observe(guest, [closed / "file", guest.tree])["paths"]
+    finally:
+        closed.chmod(stat.S_IRWXU)
+
+    assert [state["kind"] for state in observed] == ["denied", "directory"]

@@ -128,7 +128,7 @@ conflicts, truncated input, links at the destination, a parent and the lock path
 wait and sharing, cleanup after a failure or `SIGTERM`, and pruning. `test_file_program_metadata.py`
 runs it the same way (`_file_program_support.py` holds the shared harness) for metadata preservation
 and the temporary file's privacy until publication, and `test_file_program_identity.py` for the
-identities writes print and removal by identity. Their sudo lane (a lock root created
+identities writes print, removal by identity, and `observe`. Their sudo lane (a lock root created
 first, owner preservation, a root-owned write) needs the runner's passwordless `sudo -n` and follows
 the elevation vectors' rule. `test_files.py` covers `Files`: the status-to-error mapping and
 refusals before dispatch over the recording access, and a round trip, a link refusal and the private
