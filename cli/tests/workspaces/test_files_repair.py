@@ -16,15 +16,17 @@ from agentworks.db import VersionedPayload
 from agentworks.declared_files.apply import DeclaredFileRefused
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, read_files, write_files
 from agentworks.errors import ConfigError, NotFoundError, StateConflictError, StateError
+from agentworks.execution.requests import Command
 from agentworks.instance_specs import parse_instance_spec
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sources import SourceRefError
 from agentworks.workspaces import manager as workspace_manager
+from agentworks.workspaces.guest import repair_tree_command
 from tests.conftest import ManifestDoc
 from tests.declared_files._apply_support import ADMIN_UID, WORKSPACE_GID, digest
 from tests.vm_access_support import install_access_recorder
 from tests.workspaces._files_support import ADMIN, routed, workspace_guest
-from tests.workspaces._lifecycle_support import Guest, reachable, seed
+from tests.workspaces._lifecycle_support import Guest, label, reachable, seed
 from tests.workspaces._lifecycle_support import make_config as make_config
 from tests.workspaces._lifecycle_support import stub_ssh_identity as stub_ssh_identity
 
@@ -38,7 +40,7 @@ if TYPE_CHECKING:
 
 ROOT = "/srv/ws1"
 JOIN = f"usermod -aG ws-ws1 {ADMIN}"
-CHOWN = f"chown -R -c {ADMIN}:ws-ws1 {ROOT}"
+CHOWN = label(repair_tree_command(ROOT, Command(("chown", "-R", "-c", f"{ADMIN}:ws-ws1", "."), elevated=True)))
 MEMBERS = "getent group ws-ws1"
 """The group step's probe, and the membership step's, repair's last."""
 
