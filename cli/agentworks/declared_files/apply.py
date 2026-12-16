@@ -41,6 +41,9 @@ if TYPE_CHECKING:
 type Checkpoint = Callable[[Mapping[str, RecordedFile]], None]
 """Records a component's entries after a change: the whole component, replacing what was recorded."""
 
+DPKG_OLD = ".dpkg-old"
+"""The suffix dpkg gives the copy it keeps of a configuration file it replaces with a package's."""
+
 GIT_CHECK_DEADLINE = 30
 """Seconds the workspace's ignore check may take before it is given up, warning nothing."""
 
@@ -154,22 +157,29 @@ def apply_files(
     contents: Mapping[str, bytes],
     recorded: ComponentFiles,
     checkpoint: Checkpoint,
+    *,
+    dpkg_leftovers: bool = False,
 ) -> AppliedComponent:
     """Apply ``plan`` in ``place`` against what the component ``recorded``, checkpointing after each change.
 
-    ``contents`` holds each planned key's bytes (``FilesPlan.contents``).
+    ``contents`` holds each planned key's bytes (``PreparedFiles.contents``).
     ``admin`` observes, as root; ``writer`` writes and removes, as
     ``place`` says. With nothing declared and nothing recorded, nothing is
     sent. A declared key that cannot be applied raises
     :class:`DeclaredFileRefused` before anything is written or recorded. A
     write or removal that fails raises with each earlier change recorded.
     For a workspace, the paths written that its clone does not ignore draw a
-    warning (:func:`warn_unignored`).
+    warning (:func:`warn_unignored`). With ``dpkg_leftovers``, after a
+    package installation, each declared secret file's :data:`DPKG_OLD`
+    sibling is observed in the same request, and a file there, the copy dpkg
+    kept when it replaced the secret file with a package's, draws a warning
+    naming it; the step never removes it.
     """
     if not plan.files and not recorded:
         return AppliedComponent.nothing()
+    leftovers = _secret_paths(place, plan, DPKG_OLD) if dpkg_leftovers else []
     observation = admin.observe(
-        [place.path(key) for key in sorted({*plan.files, *recorded})],
+        [*(place.path(key) for key in sorted({*plan.files, *recorded})), *leftovers],
         forbidden=place.forbidden,
         owner=place.owner,
         group=place.group,
@@ -180,6 +190,12 @@ def apply_files(
     entries = decided.entries
     for warning in decided.warnings:
         output.warn(warning)
+    for leftover in leftovers:
+        if isinstance(observation.paths[leftover].state, ObservedFile):
+            output.warn(
+                f"{leftover} is the copy a package installation kept of {FILE_LABELS[place.component]} "
+                f"{leftover.removesuffix(DPKG_OLD)}, so it may hold the secret; Agentworks does not remove it."
+            )
     if entries != recorded:
         checkpoint(dict(entries))
     _report(place, "Adopted", decided.adopted)
@@ -307,6 +323,15 @@ def _decide(
         if kept:
             decided.warnings.append(f"{label} {path} is no longer declared, but {kept}, so it was left in place.")
     return decided
+
+
+def _secret_paths(place: FilesPlace, plan: FilesPlan, suffix: str) -> list[str]:
+    """The guest path of each declared secret file in ``plan``, with ``suffix``."""
+    return [
+        place.path(key) + suffix
+        for key, planned in sorted(plan.files.items())
+        if isinstance(planned.content, SecretFileEntry)
+    ]
 
 
 def _report(place: FilesPlace, action: str, keys: Sequence[str]) -> None:

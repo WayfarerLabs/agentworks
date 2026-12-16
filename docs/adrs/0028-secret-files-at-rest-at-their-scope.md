@@ -81,6 +81,10 @@ other existing file at a declared path is refused, and nothing is changed.
   the operator removes it.
 - Aliases the containment check does not detect can place a secret file inside a workspace, and an
   archive of that workspace then carries it.
+- A package that ships a declared VM secret file's path replaces it during initialization, and dpkg
+  keeps the previous file, holding the secret, as `<path>.dpkg-old`. Setup rewrites the declared
+  file after installing packages and warns, naming that copy, but leaves it in place, so the secret
+  also rests there until the operator removes it.
 
 ## Alternatives considered
 

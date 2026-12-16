@@ -593,6 +593,24 @@ def _phase_b_setup(
         # Non-fatal: apt packages (direct list + apt-package entries)
         _install_apt_packages(files, vm_template, apt_packages, logger)
 
+        # The VM's declared files again: apt's `--force-confnew` replaces a
+        # declared file a package ships, keeping ours as `.dpkg-old`, so this
+        # pass rewrites it, and warns of that copy beside a secret file. It
+        # changes nothing when no installation touched a declared file.
+        apply_vm_files(
+            db,
+            config,
+            files,
+            vm_name,
+            declared_vm_files,
+            values,
+            logger,
+            apt_sources=[source for source, _ in resolved_apt_sources.values()],
+            admin_dotfiles_destination=admin_dotfiles_destination,
+            operation=operation.value,
+            after_packages=True,
+        )
+
         # Identity profile fragments. Runs AFTER apt install because apt uses
         # `--force-confnew`, which would replace the agentworks block in
         # `/etc/zsh/zprofile` with zsh-common's package default if zsh got

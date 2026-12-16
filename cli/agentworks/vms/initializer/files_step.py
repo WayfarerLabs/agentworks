@@ -1,6 +1,8 @@
 """Phase B's files steps: the VM's declared files, then the admin's, before any other setup step.
 
-Each step reads its component's ``files`` record and the rows its place is
+The VM's files are applied again once the packages are installed, since
+apt's ``--force-confnew`` replaces a declared file a package ships with the
+package's version (:func:`apply_vm_files`). Each step reads its component's ``files`` record and the rows its place is
 built from under the caller's VM exclusive, applies the prepared plan through
 the admin's ``Files`` (root's for the VM, the admin's own for its home), and
 records each change directly, since the VM row exists. A refusal raises, which
@@ -40,6 +42,7 @@ def apply_vm_files(
     apt_sources: Iterable[AptSourceEntry],
     admin_dotfiles_destination: str | None,
     operation: str,
+    after_packages: bool = False,
 ) -> AppliedComponent:
     """Apply the VM's declared files as root, kept out of every place another scope or Agentworks owns.
 
@@ -48,12 +51,21 @@ def apply_vm_files(
     it, or ``None`` without a dotfiles source. With nothing declared or
     recorded no place is built, so a stored workspace path the file
     operations cannot address refuses only a VM that has files.
+
+    ``after_packages`` is the second pass, once the packages are installed:
+    it converges a file a package installation replaced, changing nothing
+    otherwise, and warns of a ``.dpkg-old`` copy beside a declared secret
+    file, which it leaves in place.
     """
-    log.step("VM files")
+    log.step("VM files after packages" if after_packages else "VM files")
     recorded = read_files(db, "vm", vm_name).get("vm", {})
     if not prepared.plan.files and not recorded:
         return AppliedComponent.nothing()
-    output.info("Applying the VM's declared files...")
+    output.info(
+        "Checking the VM's declared files after package installation..."
+        if after_packages
+        else "Applying the VM's declared files..."
+    )
     vm = db.get_vm(vm_name)
     assert vm is not None, f"VM '{vm_name}' missing from DB mid-init"
     place = vm_place(
@@ -72,6 +84,7 @@ def apply_vm_files(
         prepared.contents(values),
         recorded,
         direct_checkpoint(db, "vm", vm_name, "vm", operation=operation),
+        dpkg_leftovers=after_packages,
     )
 
 

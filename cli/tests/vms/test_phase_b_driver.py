@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.declared_files.record import FilesComponent
     from agentworks.execution.requests import RunRequest
+    from tests.conftest import CapturedOutput
     from tests.vm_access_support import Call
 
 HOME = "/home/agentworks"
@@ -648,6 +649,11 @@ class FilesGuest(Guest):
         operation = _file_operation(request)
         return operation is not None and (operation[0] == "observe" or operation[1] in self.paths)
 
+    def positions(self, name: str) -> list[int]:
+        """Where each of the files step's requests of operation ``name`` falls among every request."""
+        found = self.operations(name)
+        return [index for index, request in enumerate(self.access.requests()) if any(request is f for f in found)]
+
     def operations(self, name: str) -> list[RunRequest]:
         """The files step's requests of operation ``name``, in order."""
         return [
@@ -677,7 +683,7 @@ def test_the_vm_s_then_the_admin_s_files_are_applied_first_each_in_its_own_place
     )
 
     requests = guest.access.requests()
-    vm_observe, admin_observe = guest.operations("observe")
+    vm_observe, admin_observe, _after_packages = guest.operations("observe")
     vm_write, admin_write = guest.operations("write_if")
     [preserve] = [request for request in requests if _is_write_of(SSH_PRESERVE_KEYS_PATH)(request)]
     order = [requests.index(request) for request in (vm_observe, vm_write, admin_observe, admin_write, preserve)]
@@ -703,6 +709,53 @@ def test_a_refused_vm_file_stops_initialization_before_any_other_step(
     # The observation is the only request initialization made.
     [observe] = guest.access.requests()
     assert _observed_paths(observe) == [f"{HOME}/.profile"]
+
+
+@pytest.mark.parametrize("replaced", [True, False], ids=["replaced", "untouched"])
+def test_the_vm_files_are_checked_again_after_the_package_installs_and_before_the_seeds(
+    run_section: Callable[..., frozenset[str]], replaced: bool
+) -> None:
+    """apt's ``--force-confnew`` replaces a declared file a package ships; the second pass puts it back."""
+    guest = FilesGuest(VM_FILE)
+    answer = guest.access.answer
+
+    def installing(call: Call) -> Result | BaseException | None:
+        if replaced and call.request == apt_install(["jq"]):
+            guest.modeled.file(VM_FILE, b"the package's\n", mode=0o644)
+        return answer(call) if answer is not None else None
+
+    guest.access.answer = installing
+
+    run_section(guest, declared_vm_files=_declared("vm", VM_FILE))
+
+    requests = guest.access.requests()
+    first, second = guest.positions("observe")
+    writes = guest.positions("write_if")
+    install = requests.index(apt_install(["jq"]))
+    seeds = [index for index, request in enumerate(requests) if _is_write_of(SKEL_BASHRC_PATH)(request)]
+    assert first < writes[0] < install < second < min(seeds)
+    assert writes[1:] == ([writes[1]] if replaced else [])
+    assert all(second < index < min(seeds) for index in writes[1:])
+    assert guest.modeled.states[VM_FILE]["data"] == b"x\n"
+
+
+@pytest.mark.parametrize("secret", [True, False], ids=["secret", "text"])
+def test_a_dpkg_old_copy_beside_a_declared_vm_secret_file_warns_and_is_left_in_place(
+    run_section: Callable[..., frozenset[str]], captured_output: CapturedOutput, secret: bool
+) -> None:
+    leftover = f"{VM_FILE}.dpkg-old"
+    guest = FilesGuest(VM_FILE, leftover)
+    guest.modeled.file(leftover, b"an earlier value\n", mode=0o600)
+    entry = {"secret": "kube"} if secret else {"text": "x\n"}
+
+    run_section(guest, declared_vm_files=PreparedFiles(plan("vm", {VM_FILE: entry}), {}), values={"kube": "k"})
+
+    first, second = guest.operations("observe")
+    assert _observed_paths(first) == [VM_FILE]
+    assert _observed_paths(second) == ([VM_FILE, leftover] if secret else [VM_FILE])
+    assert len([warning for warning in captured_output.warnings if leftover in warning]) == int(secret)
+    assert leftover in guest.modeled.states
+    assert guest.operations("remove_if") == []
 
 
 def test_a_vm_without_files_sends_no_files_request_and_does_not_check_workspace_paths(
