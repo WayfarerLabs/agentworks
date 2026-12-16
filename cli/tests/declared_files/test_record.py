@@ -25,6 +25,7 @@ from agentworks.declared_files.record import (
     write_files,
 )
 from agentworks.errors import StateError
+from agentworks.execution.files import FileIdentity
 
 if TYPE_CHECKING:
     from agentworks.db import Database
@@ -40,7 +41,9 @@ VM_RECORD = {
         "/etc/team/a.conf": RecordedFile(0o644, ("vm", "box"), SourceContent("file::~/team/a.conf", OTHER_DIGEST)),
     },
     "admin": {
-        ".kube/config": RecordedFile(0o600, ("admin-template", "default"), SecretContent("kubeconfig", (2049, 7, 99))),
+        ".kube/config": RecordedFile(
+            0o600, ("admin-template", "default"), SecretContent("kubeconfig", FileIdentity(2049, 7, 99))
+        ),
     },
 }
 

@@ -52,7 +52,7 @@ def test_a_destination_changed_after_it_was_read_is_a_conflict_and_keeps_the_new
     destination.write_bytes(b"changed by another writer")
 
     replaced = guest.write_if(destination, b"replacement", expected=digest(b"observed"))
-    removed = guest.run("remove_if", {"path": str(destination), "expected": digest(b"observed")})
+    removed = guest.remove_if(destination, expected=digest(b"observed"))
 
     assert (replaced.returncode, removed.returncode) == (file_program.EXIT_CONFLICT, file_program.EXIT_CONFLICT)
     assert destination.read_bytes() == b"changed by another writer"
@@ -85,8 +85,8 @@ def test_remove_if_removes_only_the_expected_file_and_an_absent_one_is_a_conflic
     destination = guest.tree / "file"
     destination.write_bytes(b"owned")
 
-    removed = guest.run("remove_if", {"path": str(destination), "expected": digest(b"owned")})
-    again = guest.run("remove_if", {"path": str(destination), "expected": digest(b"owned")})
+    removed = guest.remove_if(destination, expected=digest(b"owned"))
+    again = guest.remove_if(destination, expected=digest(b"owned"))
 
     assert (removed.returncode, again.returncode) == (0, file_program.EXIT_CONFLICT)
     assert not destination.exists()
@@ -411,7 +411,7 @@ def _all_operations(path: Path) -> list[tuple[str, dict, bytes]]:
         ("read", {"path": str(path)}, b""),
         ("stat", {"path": str(path)}, b""),
         ("write_if", write, data),
-        ("remove_if", {"path": str(path), "expected": digest(b"target")}, b""),
+        ("remove_if", {"path": str(path), "expected": digest(b"target"), "identity": None}, b""),
         ("ensure_directory", {"path": str(path), "mode": 0o700, "owner": None, "group": None}, b""),
         ("prune_empty_parents", {"path": str(path / "member"), "root": str(path)}, b""),
     ]

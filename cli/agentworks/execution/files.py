@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from enum import Enum
 from importlib import resources
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution import file_program
@@ -107,6 +107,25 @@ class RegularFile:
 PathState = Absent | Directory | RegularFile
 
 
+@dataclass(frozen=True)
+class FileIdentity:
+    """Which file is at a path, and its change time, as the guest read them.
+
+    A change to the file (content, owner, mode, links), or a new file at the
+    path even on a reused inode, gives it another identity once the change
+    time's clock tick has passed, so an unchanged identity says the file is
+    the one a write left there, without reading its content.
+    """
+
+    device: int
+    inode: int
+    change_time_ns: int
+
+    def as_list(self) -> list[int]:
+        """The ``[dev, ino, ctime_ns]`` form the file program prints and the ``files`` record keeps."""
+        return [self.device, self.inode, self.change_time_ns]
+
+
 class Pruned(Enum):
     """What :meth:`Files.prune_empty_parents` did."""
 
@@ -148,20 +167,11 @@ class Files:
                 return Absent()
             if kind == "directory":
                 return Directory()
-            if (
-                kind != "file"
-                or type(mode) is not int
-                or not 0 <= mode <= 0o7777
-                or not isinstance(digest, str)
-                or len(digest) != 64
-                or digest.strip("0123456789abcdef")
-            ):
+            if kind != "file":
                 raise ValueError
-            return RegularFile(digest, mode)
+            return RegularFile(_digest(digest), _mode(mode))
         except (ValueError, KeyError, TypeError):
-            raise ExternalError(
-                f"the file program's stat of '{path}' on VM '{self.access.vm_name}' was unreadable"
-            ) from None
+            raise self._unreadable("stat", f"'{path}'") from None
 
     def write_if(
         self,
@@ -174,7 +184,7 @@ class Files:
         group: str | None = None,
         preserve_metadata: bool = False,
         elevated: bool = False,
-    ) -> None:
+    ) -> FileIdentity:
         """Replace ``path`` with ``data`` only while it still has digest ``expected`` (``None``: still absent).
 
         The file is written beside the destination, private to the writer until
@@ -183,7 +193,8 @@ class Files:
         are created with ``parent_mode``; otherwise a missing parent is a
         conflict. ``preserve_metadata`` gives the new file the existing
         one's owner, group, mode and extended attributes instead. A changed
-        destination is ``FileConflict``, and nothing is written.
+        destination is ``FileConflict``, and nothing is written. Returns the
+        identity of the file written, read on the guest after the rename.
         """
         path = guest_path(path)
         params = {
@@ -198,6 +209,7 @@ class Files:
         }
         status, result = self._run("write_if", params, data=data, elevated=elevated)
         self._require_done("write_if", path, status, result)
+        return self._written("write_if", path, result)
 
     def write(
         self,
@@ -209,7 +221,7 @@ class Files:
         owner: str | None = None,
         group: str | None = None,
         elevated: bool = False,
-    ) -> None:
+    ) -> FileIdentity:
         """Replace ``path`` with ``data`` whatever it holds, creating missing parents with ``parent_mode``.
 
         The file is written beside the destination, private to the writer until
@@ -219,6 +231,8 @@ class Files:
         them. The existing file's metadata is not kept, and a
         link or anything but a regular file at the destination is
         ``PathRefused``. A created parent belongs to the writing identity.
+        Returns the identity of the file written, read on the guest after the
+        rename.
         """
         path = guest_path(path)
         params = {
@@ -232,6 +246,7 @@ class Files:
         }
         status, result = self._run("write", params, data=data, elevated=elevated)
         self._require_done("write", path, status, result)
+        return self._written("write", path, result)
 
     def update(
         self,
@@ -288,10 +303,29 @@ class Files:
         status, result = self._run("ensure_directory", params, elevated=elevated)
         self._require_done("ensure_directory", path, status, result)
 
-    def remove_if(self, path: str, *, expected: str, elevated: bool = False) -> None:
-        """Remove the regular file at ``path`` only while it has digest ``expected``; absent is a conflict."""
+    @overload
+    def remove_if(self, path: str, *, expected: str, elevated: bool = False) -> None: ...
+    @overload
+    def remove_if(self, path: str, *, identity: FileIdentity, elevated: bool = False) -> None: ...
+    def remove_if(
+        self, path: str, *, expected: str | None = None, identity: FileIdentity | None = None, elevated: bool = False
+    ) -> None:
+        """Remove the regular file at ``path`` only while it has digest ``expected``, or else ``identity``.
+
+        Exactly one is given. An identity is compared from the file's
+        metadata, its content unread, and a file edited in place or recreated
+        at the path no longer has it. A file without it, or an absent one, is
+        ``FileConflict``, and nothing is removed.
+        """
+        if (expected is None) == (identity is None):
+            raise TypeError("remove_if takes exactly one of expected and identity")
         path = guest_path(path)
-        status, result = self._run("remove_if", {"path": path, "expected": expected}, elevated=elevated)
+        params = {
+            "path": path,
+            "expected": expected,
+            "identity": None if identity is None else identity.as_list(),
+        }
+        status, result = self._run("remove_if", params, elevated=elevated)
         self._require_done("remove_if", path, status, result)
 
     def prune_empty_parents(self, path: str, *, root: str, elevated: bool = False) -> Pruned:
@@ -333,6 +367,17 @@ class Files:
         result = self.access.run(request, stdout=stdout)
         return result.require_completed(self.access.vm_name), result
 
+    def _written(self, operation: str, path: str, result: Result) -> FileIdentity:
+        """The identity a write printed, or ``ExternalError`` when its reply is not one."""
+        try:
+            return _file_identity(json.loads(result.stdout))
+        except (ValueError, TypeError):
+            raise self._unreadable(operation, f"'{path}'") from None
+
+    def _unreadable(self, operation: str, subject: str) -> ExternalError:
+        vm_name = self.access.vm_name
+        return ExternalError(f"the file program's {operation} of {subject} on VM '{vm_name}' was unreadable")
+
     def _require_done(self, operation: str, path: str, status: int, result: Result) -> None:
         """Raise the error for any status but 0."""
         vm_name = self.access.vm_name
@@ -348,3 +393,28 @@ class Files:
         if status == file_program.EXIT_CORRUPT_INPUT:
             raise FileContentMismatch(vm_name, path)
         raise CommandFailed(vm_name, status, result, streams_logged=operation not in _UNLOGGED_STREAMS)
+
+
+def _natural(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError
+    return value
+
+
+def _mode(value: object) -> int:
+    mode = _natural(value)
+    if mode > 0o7777:
+        raise ValueError
+    return mode
+
+
+def _file_identity(value: object) -> FileIdentity:
+    if not isinstance(value, list) or len(value) != 3:
+        raise ValueError
+    return FileIdentity(*(_natural(part) for part in value))
+
+
+def _digest(value: object) -> str:
+    if not isinstance(value, str) or len(value) != 64 or value.strip("0123456789abcdef"):
+        raise ValueError
+    return value

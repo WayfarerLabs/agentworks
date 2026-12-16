@@ -22,14 +22,24 @@ from agentworks.execution.errors import (
     PathRefused,
     PermissionDenied,
 )
-from agentworks.execution.files import Absent, Directory, Files, Pruned, RegularFile, guest_path
+from agentworks.execution.files import (
+    Absent,
+    Directory,
+    FileIdentity,
+    Files,
+    Pruned,
+    RegularFile,
+    guest_path,
+)
 from agentworks.execution.oplog import format_record
-from agentworks.execution.requests import PythonProgram
+from agentworks.execution.requests import Bytes, PythonProgram
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
 from tests.vm_access_support import Admin, Agent, RecordingVMAccess, account_shell, local_vm_access
 from tests.vm_access_support import local_files as recorded_local_files
 
 DIGEST = hashlib.sha256(b"current").hexdigest()
+WRITTEN = Result(Completed(0), b"[2049,7,99]\n")
+"""A write's reply: the identity of the file it published."""
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="the file program walks paths with Linux's O_PATH")
 
@@ -134,7 +144,7 @@ def test_an_incomplete_outcome_raises_its_transport_error() -> None:
 
 
 def test_the_operation_log_holds_no_content_and_no_digest_of_it() -> None:
-    files, access = recording(Result(Completed(0)), Result(Completed(0)), Result(Completed(0)))
+    files, access = recording(WRITTEN, WRITTEN, Result(Completed(0)))
 
     files.write_if("/home/a/file", b"secret content", expected=DIGEST, mode=0o640, parent_mode=0o750, group="ws")
     files.write("/home/a/file", b"secret content", mode=0o640, parent_mode=0o750, owner="a", group="ws")
@@ -144,6 +154,49 @@ def test_the_operation_log_holds_no_content_and_no_digest_of_it() -> None:
     assert "/home/a/file" in records
     for secret in ("secret content", DIGEST, hashlib.sha256(b"secret content").hexdigest()):
         assert secret not in records
+
+
+# -- Identities ----------------------------------------------------------------------------------
+
+
+def test_writes_return_the_identity_the_program_printed() -> None:
+    files, _ = recording(WRITTEN, WRITTEN)
+
+    conditional = files.write_if("/home/a/file", b"x", expected=None, mode=0o600, parent_mode=0o700)
+    unconditional = files.write("/home/a/file", b"x", mode=0o600, parent_mode=0o700)
+
+    assert conditional == unconditional == FileIdentity(2049, 7, 99)
+
+
+@pytest.mark.parametrize("reply", [b"", b"[1, 2]", b"[1, 2, -3]", b"[1, 2, true]", b'{"dev": 1}'])
+def test_an_unreadable_write_reply_is_an_external_error(reply: bytes) -> None:
+    from agentworks.errors import ExternalError
+
+    files, _ = recording(Result(Completed(0), reply))
+
+    with pytest.raises(ExternalError):
+        files.write_if("/home/a/file", b"x", expected=None, mode=0o600, parent_mode=0o700)
+
+
+def test_remove_if_by_identity_sends_the_identity_and_no_digest() -> None:
+    files, access = recording(Result(Completed(0)))
+
+    files.remove_if("/home/a/file", identity=FileIdentity(2049, 7, 99))
+
+    request = access.requests()[0]
+    assert isinstance(request, PythonProgram) and isinstance(request.stdin, Bytes)
+    assert json.loads(request.args[1]) == {"path": "/home/a/file", "identity": [2049, 7, 99]}
+    assert json.loads(request.stdin.data) == {"expected": None}
+
+
+def test_remove_if_takes_exactly_one_of_a_digest_and_an_identity() -> None:
+    files, access = recording()
+
+    with pytest.raises(TypeError):
+        files.remove_if("/home/a/file")  # type: ignore[call-overload]
+    with pytest.raises(TypeError):
+        files.remove_if("/home/a/file", expected=DIGEST, identity=FileIdentity(1, 2, 3))  # type: ignore[call-overload]
+    assert access.requests() == []
 
 
 # -- Update ------------------------------------------------------------------------------------
@@ -257,8 +310,10 @@ def test_operations_round_trip_on_a_real_filesystem(local_files: Files, tmp_path
     package = tmp_path / "package"
     destination = package / "nested" / "file"
 
-    local_files.write_if(str(destination), b"first", expected=None, mode=0o640, parent_mode=0o700)
+    written = local_files.write_if(str(destination), b"first", expected=None, mode=0o640, parent_mode=0o700)
     first = hashlib.sha256(b"first").hexdigest()
+    metadata = destination.stat()
+    assert written == FileIdentity(metadata.st_dev, metadata.st_ino, metadata.st_ctime_ns)
     assert local_files.read(str(destination)) == b"first"
     assert local_files.stat(str(destination)) == RegularFile(first, 0o640)
     assert local_files.stat(str(destination.parent)) == Directory()
@@ -270,8 +325,10 @@ def test_operations_round_trip_on_a_real_filesystem(local_files: Files, tmp_path
     local_files.ensure_directory(str(package / "made"), mode=0o700)
     assert local_files.stat(str(package / "made")) == Directory()
     local_files.write(str(package / "written"), b"whatever was there", mode=0o644, parent_mode=0o700)
-    local_files.write(str(package / "written"), b"replaced", mode=0o600, parent_mode=0o700)
+    replaced = local_files.write(str(package / "written"), b"replaced", mode=0o600, parent_mode=0o700)
     assert local_files.stat(str(package / "written")) == RegularFile(hashlib.sha256(b"replaced").hexdigest(), 0o600)
+    local_files.remove_if(str(package / "written"), identity=replaced)
+    assert not (package / "written").exists()
 
 
 def test_programs_run_on_this_machine_take_the_private_lock(

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
 from agentworks.declared_files.paths import has_key_form
 from agentworks.errors import StateError
+from agentworks.execution.files import FileIdentity
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -22,8 +23,6 @@ if TYPE_CHECKING:
     from agentworks.db.instance_state import InstanceKind, JsonObject, JsonValue
 
 type FilesComponent = Literal["vm", "admin", "agent", "workspace"]
-type FileIdentity = tuple[int, int, int]
-"""A written file's ``[dev, ino, ctime_ns]``."""
 
 _VERSION = 1
 _COMPONENTS: dict[str, frozenset[FilesComponent]] = {
@@ -164,7 +163,7 @@ def _encode_entry(key: str, entry: RecordedFile) -> JsonValue:
         case PlaintextContent(sha256=sha256):
             content = {"kind": "plaintext", "sha256": sha256}
         case SecretContent(name=secret, identity=identity):
-            content = {"kind": "secret", "name": secret, "identity": list(identity)}
+            content = {"kind": "secret", "name": secret, "identity": list(identity.as_list())}
         case SourceContent(source=source, sha256=sha256):
             content = {"kind": "source", "source": source, "sha256": sha256}
     kind, declarer = entry.declared_by
@@ -224,4 +223,4 @@ def _sha256(value: object) -> str:
 def _identity(value: object) -> FileIdentity:
     if not isinstance(value, list) or len(value) != 3 or any(type(part) is not int or part < 0 for part in value):
         raise ValueError
-    return (value[0], value[1], value[2])
+    return FileIdentity(value[0], value[1], value[2])

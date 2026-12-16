@@ -3,12 +3,13 @@
 ``files.Files`` sends this file's source as a ``PythonProgram`` whose arguments
 are the operation's name and one JSON object of parameters. Content travels on
 stdin, never as an argument, and so do content digests (``SEALED``): stdin
-starts with one JSON line of them, then the content. ``write`` replaces a file
-whatever it holds; every other mutation is conditional on what its caller
-observed. The operation log records
-arguments, so neither ever reaches it. The exit status is the answer (the
-``EXIT_*`` constants). stdout carries ``read``'s bytes or ``stat``'s one JSON line and
-nothing else. stderr carries a traceback for status 1.
+starts with one JSON line of them, then the content. The operation log records
+arguments, so neither ever reaches it. ``write`` replaces a file whatever it
+holds; every other mutation is conditional on what its caller observed. The
+exit status is the answer (the ``EXIT_*`` constants). stdout carries nothing
+but ``read``'s bytes or one JSON line: ``stat``'s report, or the identity
+``[dev, ino, ctime_ns]`` of the file a ``write`` or ``write_if`` published.
+stderr carries a traceback for status 1.
 
 Every path component is opened relative to its parent without following links,
 so nothing is read or written through a symbolic link anywhere on the path. Every
@@ -284,6 +285,10 @@ def _replace(params: Params, *, uid: int, expected: str | None, compare: bool, p
     metadata, and the destination never holds content without that metadata.
     ``compare`` checks the destination's digest against ``expected``; without
     it, an existing destination need only be a regular file.
+
+    Once renamed, the published file's identity goes to stdout. The rename
+    changes the file's change time, so the identity is read after it, through
+    the descriptor that wrote the file rather than by its name.
     """
     import grp
 
@@ -296,6 +301,7 @@ def _replace(params: Params, *, uid: int, expected: str | None, compare: bool, p
         return EXIT_CONFLICT
     parent = walk.parent
     temporary = _temporary_name()
+    output = -1
     created = renamed = False
     try:
         # Exclusive: a name that is already taken is someone else's, and fails the write untouched.
@@ -303,30 +309,28 @@ def _replace(params: Params, *, uid: int, expected: str | None, compare: bool, p
             temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent
         )
         created = True
+        view = memoryview(params["data"])
+        while view:
+            view = view[os.write(output, view) :]
+        # Opening the destination is also its type check: a link or anything but a regular file is unsuitable.
+        existing = _open_regular(parent, walk.name)
         try:
-            view = memoryview(params["data"])
-            while view:
-                view = view[os.write(output, view) :]
-            # Opening the destination is also its type check: a link or anything but a regular file is unsuitable.
-            existing = _open_regular(parent, walk.name)
-            try:
-                if compare and (None if existing is None else _digest(existing)) != expected:
-                    return EXIT_CONFLICT
-                if preserve and existing is not None:
-                    _copy_metadata(existing, output)
-                else:
-                    # chown first: it clears set-id bits that fchmod then sets.
-                    if uid != -1 or gid != -1:
-                        os.fchown(output, uid, gid)
-                    os.fchmod(output, params["mode"])
-            finally:
-                if existing is not None:
-                    os.close(existing)
-            os.fsync(output)
+            if compare and (None if existing is None else _digest(existing)) != expected:
+                return EXIT_CONFLICT
+            if preserve and existing is not None:
+                _copy_metadata(existing, output)
+            else:
+                # chown first: it clears set-id bits that fchmod then sets.
+                if uid != -1 or gid != -1:
+                    os.fchown(output, uid, gid)
+                os.fchmod(output, params["mode"])
         finally:
-            os.close(output)
+            if existing is not None:
+                os.close(existing)
+        os.fsync(output)
         os.rename(temporary, walk.name, src_dir_fd=parent, dst_dir_fd=parent)
         renamed = True
+        published = os.fstat(output)
         # The write is done once renamed; making the rename durable is best effort, not its outcome.
         with contextlib.suppress(OSError):
             directory = os.open(".", _OPEN_DIRECTORY, dir_fd=parent)
@@ -334,8 +338,12 @@ def _replace(params: Params, *, uid: int, expected: str | None, compare: bool, p
                 os.fsync(directory)
             finally:
                 os.close(directory)
+        sys.stdout.write(json.dumps(_identity(published)) + "\n")
+        sys.stdout.flush()
         return 0
     finally:
+        if output != -1:
+            os.close(output)
         if created and not renamed:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(temporary, dir_fd=parent)
@@ -383,17 +391,36 @@ def _attributes(descriptor: int) -> dict[str, bytes]:
     return attributes
 
 
+def _identity(metadata: os.stat_result) -> list[int]:
+    """A file's ``[dev, ino, ctime_ns]``: which file it is, and a change time anything changing it moves."""
+    return [metadata.st_dev, metadata.st_ino, metadata.st_ctime_ns]
+
+
 def _remove_if(params: Params) -> int:
+    """Remove the file only while it has digest ``expected`` or, given an ``identity``, that identity instead."""
     walk = _Walk(params["path"])
     try:
         if not walk.complete:
             return EXIT_CONFLICT
-        if _destination_digest(walk.parent, walk.name) != params["expected"]:
+        if params["identity"] is None:
+            if _destination_digest(walk.parent, walk.name) != params["expected"]:
+                return EXIT_CONFLICT
+        elif _destination_identity(walk.parent, walk.name) != params["identity"]:
             return EXIT_CONFLICT
         os.unlink(walk.name, dir_fd=walk.parent)
         return 0
     finally:
         walk.close()
+
+
+def _destination_identity(parent: int, name: str) -> list[int] | None:
+    descriptor = _open_regular(parent, name)
+    if descriptor is None:
+        return None
+    try:
+        return _identity(os.fstat(descriptor))
+    finally:
+        os.close(descriptor)
 
 
 def _ensure_directory(params: Params) -> int:

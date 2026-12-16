@@ -186,7 +186,7 @@ no digest of it. The deadline bounds every request.
 | `write(path, data, mode=, owner=, group=, ...)` | Replaces the file whatever it holds, with that mode and ownership; creates missing parents               |
 | `write_if(path, data, expected=, mode=, ...)`   | Replaces the file only while its digest is `expected` (`None`: still absent)                             |
 | `update(path, data, observed=, mode=, ...)`     | `write_if` against what the caller read; data equal to `observed` sends nothing, returns false           |
-| `remove_if(path, expected=)`                    | Removes the file only while its digest is `expected`                                                     |
+| `remove_if(path, expected= or identity=)`       | Removes the file only while its digest is `expected`, or its `FileIdentity` is `identity`                |
 | `ensure_directory(path, mode=, owner=, group=)` | Creates the directory and missing parents with `mode`; with an owner or group, converges an existing one |
 | `prune_empty_parents(path, root=)`              | Removes empty parents up to and including `root`; returns a `Pruned`                                     |
 
@@ -210,6 +210,12 @@ retried. `ensure_directory` leaves an existing directory as it is, unless given 
 `group`: then it opens the directory, new or existing, without following a link and sets them and
 `mode` on that descriptor, which is how an elevated caller places a directory inside another
 account's home. `read` and `stat` keep their streams out of the operation log.
+
+`write` and `write_if` return the published file's `FileIdentity`: its device, inode and change
+time, read on the guest through the descriptor that wrote it, after the rename that changes the
+change time. `remove_if(identity=)` compares that identity, not content, so a caller can retire a
+file whose bytes it does not hold; a file edited in place or recreated at the path since has another
+identity once a clock tick has passed, and is `FileConflict`.
 
 Every mutating operation holds one VM-wide lock, `/run/lock/agentworks-files.lock`, from its walk to
 its last system call, whichever identity runs it: opened read-only, created world-readable only when
