@@ -1,7 +1,8 @@
-"""A batch agent reinit's declared files: captured once by the coordinator, carried to each worker as bytes."""
+"""A batch agent reinit's declared files: captured once per batch by the coordinator, carried to each worker."""
 
 from __future__ import annotations
 
+import sys
 from threading import get_ident
 from typing import TYPE_CHECKING, Any
 
@@ -30,31 +31,41 @@ pytestmark = pytest.mark.windows
 KEY = ".config/tool/settings"
 
 
-def _declare(config: Config, files: dict[str, Any]) -> None:
+def _declare(config: Config, files: dict[str, Any], first: dict[str, Any] | None = None) -> None:
+    """Declare ``files`` on the default template, and ``first`` on a template only agent ``first`` selects."""
+    templates = [ManifestDoc("agent-template", "default", {"git_credentials": ["gh"], "files": files})]
+    if first is not None:
+        templates.append(ManifestDoc("agent-template", "only-first", {"git_credentials": ["gh"], "files": first}))
     write_manifests(
         config.source_path.parent,
         proxmox_site(),
         ManifestDoc("git-credential", "gh", {"provider": {"name": "github", "source": {"mode": "secret"}}}),
-        ManifestDoc("agent-template", "default", {"git_credentials": ["gh"], "files": files}),
+        *templates,
     )
 
 
+def _count_captures(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, str]]:
+    """Record the thread and source of each capture."""
+    captured: list[tuple[int, str]] = []
+    capture = PackageCapture.capture
+
+    def counting(self: PackageCapture, reference: str, *args: Any, **kwargs: Any) -> Any:
+        captured.append((get_ident(), reference))
+        return capture(self, reference, *args, **kwargs)
+
+    monkeypatch.setattr(PackageCapture, "capture", counting)
+    return captured
+
+
 @pytest.mark.usefixtures("fleet")
-def test_the_coordinator_captures_each_target_s_sources_once_and_workers_write_its_bytes(
+def test_the_coordinator_captures_each_distinct_source_once_per_batch_and_workers_write_its_bytes(
     db: Any, config: Config, monkeypatch: pytest.MonkeyPatch, outcomes: list[Any], tmp_path: Path
 ) -> None:
     source = tmp_path / "settings.json"
     source.write_bytes(b'{"theme": "dark"}\n')
-    _declare(config, {KEY: {"source": f"file::{source.as_posix()}"}})
-    caller = get_ident()
-    captured_on: list[int] = []
-    capture = PackageCapture.capture
-
-    def counting(self: PackageCapture, reference: str, *args: Any, **kwargs: Any) -> Any:
-        captured_on.append(get_ident())
-        return capture(self, reference, *args, **kwargs)
-
-    monkeypatch.setattr(PackageCapture, "capture", counting)
+    reference = f"file::{source.as_posix()}"
+    _declare(config, {KEY: {"source": reference}})
+    captured = _count_captures(monkeypatch)
     written: dict[str, dict[str, bytes]] = {}
 
     def apply(*args: Any, **kwargs: Any) -> None:
@@ -65,9 +76,71 @@ def test_the_coordinator_captures_each_target_s_sources_once_and_workers_write_i
 
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
 
-    assert captured_on == [caller, caller]
+    assert captured == [(get_ident(), reference)]
     assert written == {name: {KEY: b'{"theme": "dark"}\n'} for name in ("first", "second")}
     assert [outcome.status for outcome in outcomes] == ["success", "success"]
+
+
+@pytest.mark.usefixtures("fleet")
+def test_nothing_is_captured_before_the_batch_is_confirmed(
+    db: Any, config: Config, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "settings.json").write_bytes(b"{}\n")
+    _declare(config, {KEY: {"source": f"file::{(tmp_path / 'settings.json').as_posix()}"}})
+    captured = _count_captures(monkeypatch)
+
+    with pytest.raises(StateError):
+        manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=False, interaction=REFUSE)
+
+    assert captured == []
+
+
+@pytest.mark.usefixtures("fleet")
+def test_a_blocked_targets_sources_are_not_captured(
+    db: Any, config: Config, monkeypatch: pytest.MonkeyPatch, outcomes: list[Any], tmp_path: Path
+) -> None:
+    from agentworks.agents.locks import agent_reinit_request
+    from agentworks.native_locks import native_locks
+
+    shared, own = tmp_path / "shared.json", tmp_path / "own.json"
+    shared.write_bytes(b"{}\n")
+    own.write_bytes(b"{}\n")
+    _declare(
+        config,
+        {KEY: {"source": f"file::{shared.as_posix()}"}},
+        first={KEY: {"source": f"file::{own.as_posix()}"}},
+    )
+    db.update_agent_template("first", "only-first")
+    captured = _count_captures(monkeypatch)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: None))
+
+    with native_locks(db.path, agent_reinit_request(db, db.get_agent("first"))), pytest.raises(StateError):
+        manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
+
+    assert [reference for _, reference in captured] == [f"file::{shared.as_posix()}"]
+    assert [outcome.status for outcome in outcomes] == ["blocked", "success"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a Windows file has no executable bit to capture")
+@pytest.mark.usefixtures("fleet")
+def test_a_workers_plan_carries_its_sources_executable_bit_and_keeps_the_scopes_mode(
+    db: Any, config: Config, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source = tmp_path / "tool"
+    source.write_bytes(b"#!/bin/sh\n")
+    source.chmod(0o755)
+    _declare(config, {KEY: {"source": f"file::{source.as_posix()}"}})
+    planned: dict[str, tuple[bool, int]] = {}
+
+    def apply(*args: Any, **kwargs: Any) -> None:
+        file = kwargs["declared_files"].plan.files[KEY]
+        planned[kwargs["agent_name"]] = (file.executable, file.mode)
+
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
+
+    manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
+
+    assert planned == {"first": (True, 0o600), "second": (True, 0o600)}
 
 
 @pytest.mark.usefixtures("fleet")

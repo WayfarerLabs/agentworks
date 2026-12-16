@@ -71,7 +71,6 @@ def _prepare(
 
     setups: list[ReinitSetup] = []
     blocked: dict[str, str] = {}
-    captured: dict[str, CapturedSources] = {}
     for row in selected:
         with output.target_output(f"agent:{row.name}"):
             candidate = prepare_candidate(
@@ -83,10 +82,8 @@ def _prepare(
             except NativeLockBusyError as error:
                 blocked[row.name] = str(error)
             setup = prepare_setup(db, config, candidate)
-            # Each source is captured here once; the worker writes these bytes.
-            captured[row.name] = capture_files(candidate.files)
             setups.append(setup)
-            planning.append(snapshot(setup, captured[row.name], blocked=blocked.get(row.name)))
+            planning.append(snapshot(setup, {}, blocked=blocked.get(row.name)))
 
     def report_overlay(name: str, outcome: OverlayOutcome | None) -> None:
         with output.target_output(f"agent:{name}"):
@@ -109,7 +106,14 @@ def _prepare(
             layers = (*layers[:2], candidate.declaration)
         setup = replace(setup, candidate=candidate, layers=layers)
         setups[index] = setup
-        planning[index] = snapshot(setup, captured[candidate.agent.name], blocked=blocked.get(candidate.agent.name))
+        planning[index] = snapshot(setup, {}, blocked=blocked.get(candidate.agent.name))
+    # Once confirmed, each distinct source the unblocked agents declare is captured once; their workers write it.
+    plans = {setup.candidate.agent.name: setup.candidate.files for setup in setups}
+    plans = {name: plan for name, plan in plans.items() if name not in blocked}
+    sources = capture_files(*plans.values())
+    captured: dict[str, CapturedSources] = {
+        name: {source: sources[source] for source in plan.sources} for name, plan in plans.items()
+    }
     for setup in setups:
         if setup.candidate.agent.name not in blocked:
             resolver.register(secret_declarations(setup.secret_names, setup.candidate.registry))

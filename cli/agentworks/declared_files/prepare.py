@@ -11,7 +11,7 @@ log redacts. Nothing here connects to a VM.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
@@ -33,8 +33,17 @@ if TYPE_CHECKING:
 
 type FileContent = TextFileEntry | SecretFileEntry | SourceFileEntry
 
-type CapturedSources = Mapping[str, bytes]
-"""Each captured source's bytes, by its source reference."""
+
+@dataclass(frozen=True)
+class CapturedSource:
+    """The one file a ``source`` selects, as captured: its bytes and whether it was executable there."""
+
+    data: bytes
+    executable: bool
+
+
+type CapturedSources = Mapping[str, CapturedSource]
+"""Each captured source, by its source reference."""
 
 FILE_LABELS: dict[FilesComponent, str] = {
     "vm": "VM file",
@@ -58,11 +67,15 @@ class PlannedFile:
 
     ``content`` is the declaration itself, so a ``text`` entry carries its
     literal text and a ``secret`` or ``source`` entry only its reference.
+    ``executable`` says, for a ``source`` entry once its source is captured
+    (:class:`PreparedFiles`), whether the captured file was executable. It
+    is carried as data only: ``mode`` is the scope's either way.
     """
 
     mode: int
     declared_by: tuple[str, str]
     content: FileContent
+    executable: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,11 +119,21 @@ class PreparedFiles:
 
     A command prepares it before its lock and hands it to the step, which
     takes each key's bytes from :meth:`contents` once the operation's one
-    resolve pass has run.
+    resolve pass has run. ``captured`` holds each of the plan's sources;
+    each ``source`` entry of ``plan`` takes its capture's executable bit.
     """
 
     plan: FilesPlan
     captured: CapturedSources
+
+    def __post_init__(self) -> None:
+        files = {
+            key: replace(planned, executable=self.captured[planned.content.source].executable)
+            if isinstance(planned.content, SourceFileEntry)
+            else planned
+            for key, planned in self.plan.files.items()
+        }
+        object.__setattr__(self, "plan", FilesPlan(self.plan.component, files))
 
     def contents(self, values: Mapping[str, str]) -> dict[str, bytes]:
         """Each key's bytes: a ``text`` entry's own text and a secret's value as UTF-8, and a source's bytes verbatim.
@@ -126,7 +149,7 @@ class PreparedFiles:
                 case SecretFileEntry(secret=name):
                     result[key] = values[name].encode()
                 case SourceFileEntry(source=source):
-                    result[key] = self.captured[source]
+                    result[key] = self.captured[source].data
         return result
 
     def redactions(self, values: Mapping[str, str]) -> tuple[str, ...]:
@@ -180,30 +203,40 @@ def prepare_files(plan: FilesPlan) -> PreparedFiles:
     return PreparedFiles(plan, capture_files(plan))
 
 
-def capture_files(plan: FilesPlan) -> dict[str, bytes]:
-    """Capture each of the plan's sources once, on the workstation, as artifact sources are.
+def capture_files(*plans: FilesPlan) -> dict[str, CapturedSource]:
+    """Capture each distinct source the plans declare once, on the workstation, as artifact sources are.
 
-    A source must select one file. A failure is a ``SourceRefError`` naming
-    the source and the keys that declare it.
+    ``plans`` are one component's: a batch passes every plan it will apply,
+    so a source several declare is captured once. A source must select one
+    file. A failure is a ``SourceRefError`` naming the source and the keys
+    that declare it.
     """
-    if not plan.sources:
+    sources = dict.fromkeys(source for plan in plans for source in plan.sources)
+    if not sources:
         return {}
-    captured: dict[str, bytes] = {}
+    captured: dict[str, CapturedSource] = {}
     with PackageCapture() as operation:
-        for source in plan.sources:
+        for source in sources:
             try:
                 package = operation.capture(source)
                 if package.is_directory or len(package.members) != 1:
                     raise SourceRefError("a file's source must select one file")
             except SourceRefError as error:
-                keys = ", ".join(
-                    repr(key)
-                    for key, planned in plan.files.items()
-                    if isinstance(planned.content, SourceFileEntry) and planned.content.source == source
-                )
-                raise SourceRefError(f"{FILE_LABELS[plan.component]} {keys} from {source!r}: {error}") from None
-            captured[source] = package.members[0].data
+                raise SourceRefError(f"{_declaring(plans, source)} from {source!r}: {error}") from None
+            member = package.members[0]
+            captured[source] = CapturedSource(member.data, member.executable)
     return captured
+
+
+def _declaring(plans: tuple[FilesPlan, ...], source: str) -> str:
+    """The files that declare ``source``, by their component's label and each key once."""
+    keys = dict.fromkeys(
+        key
+        for plan in plans
+        for key, planned in plan.files.items()
+        if isinstance(planned.content, SourceFileEntry) and planned.content.source == source
+    )
+    return f"{FILE_LABELS[plans[0].component]} {', '.join(repr(key) for key in keys)}"
 
 
 def _declarer(resolution: LayeredResolution[DeclaresFiles], key: str) -> tuple[str, str]:

@@ -6,6 +6,7 @@ for and requests nothing; capture reads only the workstation.
 
 from __future__ import annotations
 
+import sys
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict_with_provenance
 from agentworks.declared_files.prepare import (
+    CapturedSource,
     FilesPlan,
     PreparedFiles,
     capture_files,
@@ -77,7 +79,7 @@ def test_contents_take_text_from_the_plan_secrets_as_utf8_and_sources_verbatim()
         }
     )
 
-    contents = PreparedFiles(plan, {"file::~/team/a": b"\x00raw\r\n"}).contents(
+    contents = PreparedFiles(plan, {"file::~/team/a": CapturedSource(b"\x00raw\r\n", executable=False)}).contents(
         {"kubeconfig": "k\u00e9y", "unrelated": "x"}
     )
 
@@ -141,6 +143,23 @@ def test_each_source_is_captured_once_however_many_keys_declare_it(
         "c": b"single\n",
         "d": b"t\n",
     }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a Windows file has no executable bit to capture")
+@pytest.mark.parametrize("mode", [0o755, 0o644])
+def test_a_source_entry_carries_its_captures_executable_bit_and_keeps_the_scopes_mode(
+    tmp_path: Path, mode: int
+) -> None:
+    source = tmp_path / "tool"
+    source.write_bytes(b"#!/bin/sh\n")
+    source.chmod(mode)
+    plan = _agent_plan({"bin/tool": {"source": f"file::{source.as_posix()}"}, "notes": {"text": "n\n"}})
+
+    prepared = prepare_files(plan)
+
+    assert prepared.plan.files["bin/tool"].executable is (mode == 0o755)
+    assert prepared.plan.files["notes"].executable is False
+    assert {planned.mode for planned in prepared.plan.files.values()} == {0o600}
 
 
 def test_a_plan_without_sources_captures_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

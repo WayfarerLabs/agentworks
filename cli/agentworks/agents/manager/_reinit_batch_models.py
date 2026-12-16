@@ -28,9 +28,10 @@ if TYPE_CHECKING:
 class AgentTarget:
     """Detached value-free preparation evidence, not a live execution graph.
 
-    ``captured_files`` holds the bytes of each source the agent's declared
-    files name, captured once by the coordinator; the worker writes them
-    for the plan it rebuilds from ``template``, which it compares.
+    ``captured_files`` holds each source the agent's declared files name,
+    which the coordinator captures once per batch after confirmation; the
+    worker writes them for the plan it rebuilds from ``template``, which it
+    compares. A blocked agent's is empty.
     """
 
     agent: AgentRow
