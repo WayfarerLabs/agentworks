@@ -531,6 +531,52 @@ vault, add its name to `[secret_config].sources`, and map secrets to that source
 [Key Vault source examples](agentworks/secrets/README.md#configuring-azure-key-vault) and
 `agw resource explain secret-backend/azure-keyvault` for the installed configuration contract.
 
+### Declared Files
+
+A `files` map beside `env` on a vm-template, admin-template, agent-template or workspace-template
+writes whole files at that scope. Each key is a path and each entry holds exactly one of `text`,
+`secret` or `source`:
+
+```yaml
+apiVersion: agentworks/v1
+kind: agent-template
+metadata:
+  name: default
+spec:
+  files:
+    .config/tool/config.toml:
+      text: |
+        endpoint = "https://tool.example.invalid"
+    .kube/config: { secret: kubeconfig }
+    .config/tool/team.toml: { source: "file::~/team/tool.toml" }
+```
+
+| Template           | Key                                        | Mode and owner                                  | Applied by                             |
+| ------------------ | ------------------------------------------ | ----------------------------------------------- | -------------------------------------- |
+| vm-template        | absolute path, outside `/home` and `/root` | 0644, or 0600 for a secret; root's              | `vm create`, `vm reinit`               |
+| admin-template     | relative to the admin's home               | 0600; the admin and its own group               | `vm create`, `vm reinit`               |
+| agent-template     | relative to the agent's home               | 0600; the agent and its own group               | `agent create`, `agent reinit`         |
+| workspace-template | relative to the workspace root             | 0660; the admin, in the workspace's Linux group | `workspace create`, `workspace repair` |
+
+- `text` is literal: it takes no `${agw:...}` references. `source` is a workstation file
+  (`file::~/path`) or a Git file (`git::<repo>//<path>?ref=<ref>`), captured as artifact sources
+  are. `secret` names a declared secret whose value is written and kept at rest on the VM; see
+  `agw guide show concept-secrets`. A workspace-template takes no `secret` entry, since the
+  workspace's group shares its files.
+- A key may not be a path Agentworks setup writes, and a VM secret file may not lie under the
+  skeleton directories new accounts are copied from. `agw resource explain <kind>` gives each
+  scope's path rules.
+- A file already at a declared path with the same content is adopted: Agentworks records it as its
+  own and removes it when its declaration goes. A file with other content is refused before anything
+  is written.
+- A file no longer declared is removed while it still holds what Agentworks wrote; one changed on
+  the VM since is left in place with a warning.
+- Workspace files are not excluded from Git, unlike workspace artifacts. A written file the
+  workspace's clone does not ignore draws a warning naming it.
+
+`agw vm describe`, `agw agent describe` and `agw workspace describe` compare each scope's declared
+files with what was last applied.
+
 ### System Plugins
 
 Agentworks ships optional vendor, tool, and installer catalogs as **system plugins**: separable

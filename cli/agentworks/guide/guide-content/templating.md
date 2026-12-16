@@ -50,3 +50,37 @@ valid choice. Rendering this guide performs none of those operations.
 <!-- agw:include path="_guide_sources/docs/arch/runtime-context.md" heading="Commands and shell quoting" -->
 
 <!-- agw:include path="_guide_sources/docs/arch/runtime-context.md" heading="Installer PATH contributions" -->
+
+## Declared files
+
+`files` sits beside `env` on a VM, admin, agent or workspace template and writes whole files at that
+scope. A key is an absolute path for the VM, a path relative to the home for the admin or an agent,
+and a path relative to the workspace root for a workspace. Each entry holds exactly one of `text`,
+`secret` or `source`:
+
+```yaml
+files:
+  .config/tool/config.toml:
+    text: |
+      endpoint = "https://tool.example.invalid"
+  .config/tool/token: { secret: tool-token }
+```
+
+- `text` is literal: it takes no `${agw:...}` references, and nothing in it is expanded.
+- Modes are fixed by scope. A VM file is 0644 and a VM secret file 0600, both root's. An admin or
+  agent file is 0600, owned by that account and its own group. A workspace file is 0660, owned by
+  the admin in the workspace's group.
+- A workspace takes no `secret` entry, since its group shares the file. Use `env`, or declare the
+  file on an agent or the admin.
+- A file already at a declared path with the same content is adopted: Agentworks records it as its
+  own and removes it with its declaration. A file with other content there is refused before
+  anything is written.
+- Workspace files are not excluded from Git, unlike workspace artifacts. A written file the
+  workspace's clone does not ignore draws a warning naming it, since Git can commit it.
+
+`agw resource explain <kind>` gives each scope's path rules. `agw vm describe`, `agw agent describe`
+and `agw workspace describe` compare the declarations with what was last applied, changing nothing.
+`agw vm reinit` applies the VM's and the admin's files, `agw agent reinit` an agent's, and
+`agw workspace repair` a workspace's, writing, rewriting or removing files on the VM to match the
+declarations; leaving a changed declaration unapplied until the operator wants it is a valid choice.
+Rendering this guide performs none of those operations.
