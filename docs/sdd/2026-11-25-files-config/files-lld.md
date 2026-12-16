@@ -2,7 +2,7 @@
 
 <!-- cspell:ignore lstat kubeconfig unlogged -->
 
-Status: draft. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). Code citations are
+Status: merged with the design in #968. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). Code citations are
 `file:line` under `cli/agentworks/` at `442c17a15` (0.21.0) unless a path says otherwise.
 
 ## 1. Modules
@@ -118,11 +118,11 @@ keeps there. A removal that checks the record first, as the retired tmuxinator c
   files step runs before reconciliation, the admin's (`vms/initializer/driver.py:411-422`,
   reconciliation at `:638`) and the agent's (`agents/initializer.py:308-311`, reconciliation at
   `:393`), so an unreserved key there could be adopted or written and recorded, then removed by the
-  same run. Those names become one tuple constant in `git_credentials`, rendered into the
-  reconciliation script as `@STATE_DIR@` is (`:291`), at each removal and registration string that
-  names them (`:199-200`, `:211-218`), with the `.git-credentials` removal keeping its registration
-  guard; `SETUP_WRITTEN` imports the constant, so the two cannot drift. `MANAGED` alone stays the
-  dotfiles destination's rule, since dotfiles may own the mise config.
+  same run. Those names become one tuple constant in `home_layout`, beside `SETUP_WRITTEN`, which
+  `git_credentials` imports and renders into the reconciliation script as `@STATE_DIR@` is (`:291`),
+  at each removal and registration string that names them (`:199-200`, `:211-218`), with the
+  `.git-credentials` removal keeping its registration guard, so the two cannot drift. `MANAGED`
+  alone stays the dotfiles destination's rule, since dotfiles may own the mise config.
 - `vms/system_layout.SETUP_WRITTEN`: the trees `/opt/agentworks`, `/var/lib/agentworks` and
   `/run/agentworks` (`artifacts/publication.py:31`, `execution/detached_program.py:42`,
   `sessions/tmux.py:30`, `:44`), and these files, each by the constant its writer uses:

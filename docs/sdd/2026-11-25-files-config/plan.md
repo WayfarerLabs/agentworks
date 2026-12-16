@@ -1,7 +1,7 @@
 # Files config: plan
 
-Status: in design review. The operator accepted the [FRD](./frd.md) on 2026-11-28; the
-[HLA](./hla.md) and the [LLD](./files-lld.md) are drafted.
+Status: in implementation. The operator accepted the [FRD](./frd.md) on 2026-11-28, and the design
+merged in #968 on 2026-12-16.
 
 ## Design
 
@@ -13,9 +13,9 @@ Status: in design review. The operator accepted the [FRD](./frd.md) on 2026-11-2
       files at rest.
 - [x] Write the [LLD](./files-lld.md) for path rules and application records, citing the code at
       HEAD.
-- [ ] Run the private review loop on the design (project review and complexity pass), address its
+- [x] Run the private review loop on the design (project review and complexity pass), address its
       findings, then mark the design PR ready and address published feedback.
-- [ ] Merge the design PR.
+- [x] Merge the design PR.
 
 Done when the FRD is accepted, the HLA and LLD agree with each other and with the code at HEAD, no
 review finding is left undisposed, and the design PR is merged.
