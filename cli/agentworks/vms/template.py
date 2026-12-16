@@ -186,8 +186,10 @@ class VMTemplate(DeclaredResource):
     """Files written on this VM as root, keyed by absolute path, each as
     ``{text: <content>}``, ``{secret: <name>}`` or ``{source: <reference>}``.
     Mode 0644, or 0600 for a secret. A path may not lie in /home or /root,
-    or be one Agentworks setup writes. Merged by path, child over parent;
-    the next vm reinit applies changes and removes files no longer declared."""
+    or be one Agentworks setup writes, and a secret may not lie in
+    /etc/skel or /usr/etc/skel, which new accounts are copied from. Merged
+    by path, child over parent; the next vm reinit applies changes and
+    removes files no longer declared."""
 
     # Bare-string only, no ``{secret: ...}`` polymorphism: the field IS the
     # secret reference. The marker carries NO default_template, and the row
