@@ -1,9 +1,13 @@
 """What core setup keeps and writes on every VM outside the account homes, as absolute paths.
 
-Each writer imports its path from here, so :data:`SETUP_WRITTEN`, the set a
-declared VM file may not be, hold, or lie inside (``declared_files.paths``),
-cannot drift from what setup writes. This module imports nothing, so any
-writer can use it, the bootstrap script renderer included.
+:data:`SETUP_WRITTEN` is the set a declared VM file may not be, hold, or lie
+inside (``declared_files.paths``). A writer of one file imports its path from
+here, so the set cannot drift from what that writer writes. The trees in
+:data:`AGENTWORKS_TREES` are listed whole instead: the modules writing beneath
+them spell their own paths, a guest program among them that imports nothing.
+:data:`SKELETON_SOURCES` is not written by setup; the VM key rules read it.
+This module imports nothing, so any writer can use it, the bootstrap script
+renderer included.
 """
 
 AGENTWORKS_TREES = ("/opt/agentworks", "/var/lib/agentworks", "/run/agentworks")
@@ -66,6 +70,27 @@ TAILSCALED_DROPIN_DIR = "/etc/systemd/system/tailscaled.service.d"
 TAILSCALED_DROPIN_PATH = f"{TAILSCALED_DROPIN_DIR}/10-after-network-online.conf"
 """tailscaled's unit drop-in, made to match each run (``vms.tailscale_dns``)."""
 
+PASSWD_PATH = "/etc/passwd"
+"""The account database, which account creation and removal rewrite (``useradd``, ``usermod``, ``userdel``)."""
+
+GROUP_PATH = "/etc/group"
+"""The group database, which group and account changes rewrite (``groupadd``, ``useradd -U``, ``usermod -aG``)."""
+
+SHADOW_PATH = "/etc/shadow"
+"""The account password database, which account creation and removal rewrite."""
+
+GSHADOW_PATH = "/etc/gshadow"
+"""The group password database, which group and account changes rewrite."""
+
+SUBUID_PATH = "/etc/subuid"
+"""The subordinate uid ranges, which account creation and removal rewrite."""
+
+SUBGID_PATH = "/etc/subgid"
+"""The subordinate gid ranges, which account creation and removal rewrite."""
+
+ACCOUNT_DATABASES = (PASSWD_PATH, GROUP_PATH, SHADOW_PATH, GSHADOW_PATH, SUBUID_PATH, SUBGID_PATH)
+"""The account and group databases the shadow tools rewrite as setup adds, changes and removes accounts."""
+
 RETIRED_SUDOERS_FRAGMENTS = (
     "/etc/sudoers.d/50-agentworks-env-keep",
     "/etc/sudoers.d/51-agentworks-console-setenv",
@@ -99,6 +124,7 @@ SETUP_WRITTEN = (
     MISE_GPG_KEY_PATH,
     MISE_SOURCE_FILE,
     TAILSCALED_DROPIN_PATH,
+    *ACCOUNT_DATABASES,
     *RETIRED_SUDOERS_FRAGMENTS,
     RETIRED_SSHD_ACCEPT_ENV_PATH,
     RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH,

@@ -74,6 +74,13 @@ FORM_REFUSED_RELATIVE = ["a//b", "a/", "./a", "a/./b", "a/../b", "..", "", "a\\b
             "/etc/apt/sources.list.d/mise.list",
             "/etc/sudoers.d/50-agentworks-env-keep",
             "/etc/cloud/cloud.cfg.d",
+            # The account and group databases the shadow tools rewrite.
+            "/etc/passwd",
+            "/etc/group",
+            "/etc/shadow",
+            "/etc/gshadow",
+            "/etc/subuid",
+            "/etc/subgid",
             # The file program's lock.
             "/run/lock/agentworks-files.lock",
         ],
