@@ -12,7 +12,7 @@ admin is in the workspace's group, recording each change as it is made
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.declared_files.apply import AppliedComponent, apply_files, direct_checkpoint
@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from agentworks.declared_files.apply import Checkpoint
     from agentworks.execution.files import Files
     from agentworks.resources.registry import Registry
-    from agentworks.workspaces.template import WorkspaceTemplate
 
 
 @dataclass(frozen=True)
@@ -34,13 +33,10 @@ class UnresolvedBinding:
     """A workspace whose stored template binding strict selection cannot resolve, as when its template is gone.
 
     Its files step changes nothing, so the template's files are neither
-    retired nor rewritten from the overlay alone. ``overlay_declares_files``
-    says whether the stored overlay declares any, which makes the step warn
-    as a record of applied files does.
+    retired nor rewritten from the overlay alone.
     """
 
     template: str
-    overlay_declares_files: bool
 
 
 @dataclass(frozen=True)
@@ -85,16 +81,15 @@ def prepare_repair_files(db: Database, registry: Registry, workspace: WorkspaceR
 
     A binding strict selection cannot resolve is :class:`UnresolvedBinding`.
     Any other ``AgentworksError`` (merged keys that nest, a source that
-    cannot be captured, a stored overlay that no longer validates) is held
-    rather than raised, so repair's other steps still run. Nothing here
-    prompts: a workspace's files register no secret.
+    cannot be captured) is held rather than raised, so repair's other steps
+    still run. A stored overlay that no longer validates never reaches here:
+    the request registry refuses it as it loads, before the gate. Nothing
+    here prompts: a workspace's files register no secret.
     """
     try:
         plan = workspace_files_plan(db, registry, workspace)
     except NotFoundError:
-        return UnresolvedBinding(
-            "default" if workspace.template is None else workspace.template, _overlay_declares_files(db, workspace)
-        )
+        return UnresolvedBinding("default" if workspace.template is None else workspace.template)
     except AgentworksError as error:
         return HeldPreparation(error)
     try:
@@ -116,14 +111,13 @@ def repair_workspace_files(
 
     A held preparation failure raises before anything is observed. An
     unresolved binding changes nothing, keeping every path and its record,
-    and warns, naming the template, when a record exists or the stored
-    overlay declares files.
+    and warns, naming the template, when a record exists.
     """
     match prepared:
         case HeldPreparation(error=error):
             raise error
-        case UnresolvedBinding(template=template, overlay_declares_files=declares):
-            if declares or read_files(db, "workspace", workspace.name).get("workspace"):
+        case UnresolvedBinding(template=template):
+            if read_files(db, "workspace", workspace.name).get("workspace"):
                 output.warn(
                     f"The declared files of workspace '{workspace.name}' were left as they are: its template "
                     f"'{template}' does not resolve, so which files it declares is unknown."
@@ -139,10 +133,3 @@ def repair_workspace_files(
         prepared=prepared,
         checkpoint=direct_checkpoint(db, "workspace", workspace.name, "workspace", operation=operation),
     )
-
-
-def _overlay_declares_files(db: Database, workspace: WorkspaceRow) -> bool:
-    from agentworks.instance_specs import get_instance_overlay
-
-    overlay = get_instance_overlay(db, "workspace", workspace.name)
-    return overlay is not None and bool(cast("WorkspaceTemplate", overlay.declaration).files)

@@ -225,8 +225,8 @@ and reinit, since later setup may rely on the files. `workspace repair` reports 
 including a refusal, a failed request or a failure preparing the template's files, still runs its
 remaining steps, and exits non-zero. When a workspace's bound template no longer exists, repair
 changes none of its files and keeps their record, warning and naming the template if the workspace
-has recorded files or its instance spec declares any. After writing a workspace's files, the step
-warns, naming each written path the workspace's clone does not ignore.
+has recorded files. After writing a workspace's files, the step warns, naming each written path the
+workspace's clone does not ignore.
 
 Each confirmed change is recorded as it happens, so an interrupted run leaves at most one file the
 record does not show; the next run adopts it while it still holds its declared content. Re-applying
