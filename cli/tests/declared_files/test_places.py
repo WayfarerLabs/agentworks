@@ -227,8 +227,6 @@ def test_an_account_file_in_another_group_is_rewritten_into_the_accounts_own() -
 
     assert applied.written == ("notes",)
     assert guest.states["/home/agt-a1/notes"]["gid"] == 1001
-    [change] = applied.permission_changes
-    assert (change.observed.gid, change.applied.gid) == (0, 1001)
 
 
 def test_a_recorded_account_key_setup_now_writes_is_dropped_and_left(captured_output: CapturedOutput) -> None:

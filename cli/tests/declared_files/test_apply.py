@@ -16,8 +16,6 @@ from agentworks.declared_files.apply import (
     AppliedComponent,
     Blocker,
     DeclaredFileRefused,
-    Ownership,
-    PermissionChange,
     apply_files,
     direct_checkpoint,
 )
@@ -121,7 +119,6 @@ def test_an_unrecorded_file_holding_the_declared_content_is_adopted_without_a_wr
     applied = _apply(guest, plan("vm", {"/etc/kube/config": entry}))
 
     assert _writes(guest) == []
-    assert applied.permission_changes == ()
     recorded = applied.entries["/etc/kube/config"].content
     assert recorded == (
         SecretContent("kube", FileIdentity(*identity))
@@ -135,7 +132,7 @@ def test_an_unrecorded_file_holding_the_declared_content_is_adopted_without_a_wr
     [(0o755, ROOT_UID, 0), (0o600, 1000, 0), (0o600, ROOT_UID, 50)],
     ids=["mode", "owner", "group"],
 )
-def test_an_adopted_file_whose_mode_or_owner_differs_is_rewritten_and_the_change_is_reported(
+def test_an_adopted_file_whose_mode_or_owner_differs_is_rewritten_to_its_scopes_mode_and_owner(
     mode: int, uid: int, gid: int
 ) -> None:
     guest = ModeledGuest()
@@ -145,10 +142,8 @@ def test_an_adopted_file_whose_mode_or_owner_differs_is_rewritten_and_the_change
 
     [write] = _writes(guest)
     assert write["expected"] == digest(SECRET_VALUE.encode())
-    assert applied.permission_changes == (
-        PermissionChange("/etc/kube/config", Ownership(mode, uid, gid), Ownership(0o600, ROOT_UID, 0)),
-    )
     written = guest.states["/etc/kube/config"]
+    assert (written["mode"], written["uid"], written["gid"]) == (0o600, ROOT_UID, 0)
     assert applied.entries["/etc/kube/config"].content == SecretContent("kube", FileIdentity(*written["identity"]))
 
 
@@ -175,8 +170,8 @@ def test_a_recorded_file_edited_or_re_owned_on_the_guest_is_rewritten(on_guest: 
 
     [write] = _writes(guest)
     assert write["expected"] == digest(on_guest)
-    assert guest.states["/etc/team.conf"]["data"] == b"team\n"
-    assert [change.key for change in applied.permission_changes] == (["/etc/team.conf"] if uid != ROOT_UID else [])
+    assert (guest.states["/etc/team.conf"]["data"], guest.states["/etc/team.conf"]["uid"]) == (b"team\n", ROOT_UID)
+    assert applied.written == ("/etc/team.conf",)
 
 
 def test_a_declared_secret_holding_its_value_records_the_observed_identity_without_a_write() -> None:

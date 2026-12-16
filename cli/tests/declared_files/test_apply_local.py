@@ -20,8 +20,6 @@ from agentworks.declared_files.apply import (
     AppliedComponent,
     Blocker,
     DeclaredFileRefused,
-    Ownership,
-    PermissionChange,
     apply_files,
     buffered_checkpoint,
 )
@@ -113,10 +111,7 @@ def test_an_unrecorded_matching_file_with_another_mode_is_rewritten_to_the_scope
     applied = _apply(files, _place(home), plan("agent", {"notes": {"text": "n\n"}}))
 
     assert existing.stat().st_mode & 0o7777 == 0o600
-    uid, gid = os.getuid(), os.getgid()
-    assert applied.permission_changes == (
-        PermissionChange("notes", Ownership(0o755, uid, gid), Ownership(0o600, uid, gid)),
-    )
+    assert applied.written == ("notes",)
 
 
 def test_an_unrecorded_file_with_other_content_is_refused_and_left_as_it_is(home: Path) -> None:

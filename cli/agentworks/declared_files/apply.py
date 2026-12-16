@@ -95,26 +95,12 @@ class Ownership:
 
 
 @dataclass(frozen=True)
-class PermissionChange:
-    """An existing file the step rewrote whose mode, owner or group differed from what its scope fixes.
-
-    That is an adopted file, or a recorded one edited or re-owned on the
-    VM. ``observed`` is what it had, ``applied`` what the rewrite gave it.
-    """
-
-    key: str
-    observed: Ownership
-    applied: Ownership
-
-
-@dataclass(frozen=True)
 class AppliedComponent:
     """What the files step left: the component's record and each key it changed.
 
     ``dropped`` holds each recorded key let go from the record with its
     path left as it is, whether nothing was there any more or the step
-    warned why it kept it. ``permission_changes`` holds each existing file
-    whose mode or owner the step changed. ``reserved`` holds the guest path
+    warned why it kept it. ``reserved`` holds the guest path
     of each declared file, which the scope's harness setup leaves alone.
     """
 
@@ -122,20 +108,18 @@ class AppliedComponent:
     written: tuple[str, ...]
     removed: tuple[str, ...]
     dropped: tuple[str, ...]
-    permission_changes: tuple[PermissionChange, ...]
     reserved: frozenset[str]
 
     @classmethod
     def nothing(cls) -> AppliedComponent:
         """The step's result for a component with nothing declared and nothing recorded."""
-        return cls({}, (), (), (), (), frozenset())
+        return cls({}, (), (), (), frozenset())
 
 
 @dataclass(frozen=True)
 class _Write:
     key: str
     expected: str | None
-    change: PermissionChange | None
 
 
 @dataclass(frozen=True)
@@ -213,7 +197,6 @@ def apply_files(
         written,
         tuple(decided.removals),
         tuple(decided.dropped),
-        tuple(write.change for write in decided.writes if write.change is not None),
         frozenset(place.path(key) for key in plan.files),
     )
 
@@ -333,7 +316,7 @@ def _decide_declared(
         raise DeclaredFileRefused(label, path, Blocker.FORBIDDEN, forbidden)
     match seen.state:
         case Absent():
-            return _Write(key, None, None)
+            return _Write(key, None)
         case ObservedFile() as observed:
             digest = hashlib.sha256(data).hexdigest()
             if not recorded and observed.digest != digest:
@@ -343,8 +326,7 @@ def _decide_declared(
             ownership = Ownership(observed.mode, observed.uid, observed.gid)
             if observed.digest == digest and ownership == fixed:
                 return _recorded(planned, data, observed.identity)
-            change = None if ownership == fixed else PermissionChange(key, ownership, fixed)
-            return _Write(key, observed.digest, change)
+            return _Write(key, observed.digest)
         case Directory():
             raise DeclaredFileRefused(label, path, Blocker.DIRECTORY, "a directory is there")
         case Link():
