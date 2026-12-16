@@ -186,7 +186,8 @@ class ObservedPath:
 class FilesObservation:
     """What :meth:`Files.observe` saw: each path's state, and the owner and group named, resolved.
 
-    ``uid`` and ``gid`` are ``None`` for a name not given or unknown on the VM.
+    ``uid`` and ``gid`` are ``None`` for a name not given or unknown on the VM;
+    with no group named, ``gid`` is the owner's primary group.
     """
 
     paths: Mapping[str, ObservedPath]
@@ -252,6 +253,9 @@ class Files:
     ) -> FilesObservation:
         """What is at each of ``paths``, in one request, and the uid and gid of ``owner`` and ``group``.
 
+        With no ``group`` named, the gid is ``owner``'s primary group, as the
+        VM's account database has it.
+
         Each path is walked from ``/`` without following a link, and each
         ``forbidden`` place is known by the device and inode it has on the VM
         (a link on the place itself followed; a missing place has none), so
@@ -289,15 +293,15 @@ class Files:
         expected: str | None,
         mode: int,
         parent_mode: int,
-        group: str | None = None,
+        group: str | int | None = None,
         preserve_metadata: bool = False,
         elevated: bool = False,
     ) -> FileIdentity:
         """Replace ``path`` with ``data`` only while it still has digest ``expected`` (``None``: still absent).
 
         The file is written beside the destination, private to the writer until
-        the destination is checked, then given ``mode`` (and ``group``, set
-        first) and renamed over it. With ``expected=None`` missing parents
+        the destination is checked, then given ``mode`` (and ``group``, a name
+        or a gid, set first) and renamed over it. With ``expected=None`` missing parents
         are created with ``parent_mode``; otherwise a missing parent is a
         conflict. ``preserve_metadata`` gives the new file the existing
         one's owner, group, mode and extended attributes instead. A changed

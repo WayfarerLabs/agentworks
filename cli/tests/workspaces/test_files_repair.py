@@ -81,8 +81,8 @@ def test_the_files_follow_the_admin_joining_the_group_and_precede_ownership(
 
     assert events.index(JOIN) < events.index("files:observe") < events.index("files:write_if") < events.index(CHOWN)
     # The row's group, which the admin now belongs to.
-    [(_, write)] = modeled.operations("write_if")
-    assert (write["path"], write["group"]) == (f"{ROOT}/notes.md", "ws-ws1")
+    [(_, observe), (_, write)] = modeled.operations("observe", "write_if")
+    assert (observe["group"], write["path"], write["group"]) == ("ws-ws1", f"{ROOT}/notes.md", WORKSPACE_GID)
     assert set(read_files(db, "workspace", "ws1")["workspace"]) == {"notes.md"}
 
 

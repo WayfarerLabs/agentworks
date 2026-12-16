@@ -71,8 +71,8 @@ files:
   content's digest in its database, and a workspace file travels in `workspace copy` archives.
   Declare anything private as a `secret`.
 - Modes are fixed by scope. A VM file is 0644 and a VM secret file 0600, both root's. An admin or
-  agent file is 0600, owned by that account and its own group. A workspace file is 0660, owned by
-  the admin in the workspace's group.
+  agent file is 0600, owned by that account and its primary group. A workspace file is 0660, owned
+  by the admin in the workspace's group.
 - A workspace takes no `secret` entry, since its group shares the file. Use `env`, or declare the
   file on an agent or the admin.
 - A file already at a declared path with the same content is adopted: Agentworks records it as its

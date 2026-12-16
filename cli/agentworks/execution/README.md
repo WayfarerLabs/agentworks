@@ -193,26 +193,28 @@ every request.
 | `ensure_directory(path, mode=, owner=, group=)` | Creates the directory and missing parents with `mode`; with an owner or group, converges an existing one |
 | `prune_empty_parents(path, root=)`              | Removes empty parents up to and including `root`; returns a `Pruned`                                     |
 
-Each takes `elevated`, which an agent's access refuses before dispatch. Paths must be absolute and
-normalized (`guest_path`). Nothing is read or written through a symbolic link: every component is
-opened relative to its parent without following links, and a link or the wrong type anywhere on the
-path is `PathRefused(UNSUITABLE)`, a permission denial `PathRefused(DENIED)`. `write` and `write_if`
-read their whole content and check its size and SHA-256 before creating anything, so a dropped
-connection publishes nothing (`FileContentMismatch`); each writes a sibling temporary file that
-stays private to the writer through every check of the destination and gets its final owner, group
-and mode only after them, before the rename, so it never grants access the published file does not
-and the destination never holds the content without them. Each write creates a fresh temporary name
-exclusively and removes only the file it created, so no write removes or replaces a sibling it did
-not make; one a write killed outright left stays, since nothing proves it is that write's. `write`
-keeps nothing of the file it replaces, and a link or anything but a regular file there is refused.
-With `write_if`, `preserve_metadata=True` gives the temporary file the existing file's owner, group,
-mode and extended attributes instead, and a changed destination is `FileConflict`, with nothing
-written. `update` is how a caller that reads, decides and writes publishes: an unchanged file keeps
-its inode, mode and ACLs, and a file another writer changed since the read is `FileConflict`, never
-retried. `ensure_directory` leaves an existing directory as it is, unless given an `owner` or
-`group`: then it opens the directory, new or existing, without following a link and sets them and
-`mode` on that descriptor, which is how an elevated caller places a directory inside another
-account's home. `read`, `stat` and `observe` keep their streams out of the operation log.
+With no group named, `observe`'s gid is the owner's primary group, and `write` and `write_if` take a
+group as a name or a gid. Each takes `elevated`, which an agent's access refuses before dispatch.
+Paths must be absolute and normalized (`guest_path`). Nothing is read or written through a symbolic
+link: every component is opened relative to its parent without following links, and a link or the
+wrong type anywhere on the path is `PathRefused(UNSUITABLE)`, a permission denial
+`PathRefused(DENIED)`. `write` and `write_if` read their whole content and check its size and
+SHA-256 before creating anything, so a dropped connection publishes nothing (`FileContentMismatch`);
+each writes a sibling temporary file that stays private to the writer through every check of the
+destination and gets its final owner, group and mode only after them, before the rename, so it never
+grants access the published file does not and the destination never holds the content without them.
+Each write creates a fresh temporary name exclusively and removes only the file it created, so no
+write removes or replaces a sibling it did not make; one a write killed outright left stays, since
+nothing proves it is that write's. `write` keeps nothing of the file it replaces, and a link or
+anything but a regular file there is refused. With `write_if`, `preserve_metadata=True` gives the
+temporary file the existing file's owner, group, mode and extended attributes instead, and a changed
+destination is `FileConflict`, with nothing written. `update` is how a caller that reads, decides
+and writes publishes: an unchanged file keeps its inode, mode and ACLs, and a file another writer
+changed since the read is `FileConflict`, never retried. `ensure_directory` leaves an existing
+directory as it is, unless given an `owner` or `group`: then it opens the directory, new or
+existing, without following a link and sets them and `mode` on that descriptor, which is how an
+elevated caller places a directory inside another account's home. `read`, `stat` and `observe` keep
+their streams out of the operation log.
 
 `write` and `write_if` return the published file's `FileIdentity`: its device, inode and change
 time, read on the guest through the descriptor that wrote it, after the rename that changes the
@@ -222,10 +224,11 @@ identity once a clock tick has passed, and is `FileConflict`. `observe` is the b
 request walks every path as the writers do and reports `Absent()`, `Directory()`, `Link()`,
 `OtherType()`, `Denied()`, `Unreadable(error)` for any other error reaching or reading that path, or
 an `ObservedFile` with its digest, mode, owner, group and identity; no one path's error fails the
-batch. It stats each forbidden place on the guest, following a link on the place itself, and names in
-`reaches` each place that is a directory a path's walk entered below `/`, or is what is at the path,
-by device and inode, so a link to a place or a bind mount of one is caught whatever its spelling;
-comparing spellings is the caller's. Its reply is captured up to 64 MiB, about 250,000 states.
+batch. It stats each forbidden place on the guest, following a link on the place itself, and names
+in `reaches` each place that is a directory a path's walk entered below `/`, or is what is at the
+path, by device and inode, so a link to a place or a bind mount of one is caught whatever its
+spelling; comparing spellings is the caller's. Its reply is captured up to 64 MiB, about 250,000
+states.
 
 Every mutating operation holds one VM-wide lock, `/run/lock/agentworks-files.lock`, from its walk to
 its last system call, whichever identity runs it: opened read-only, created world-readable only when

@@ -60,7 +60,7 @@ def _own_group() -> str:
 
 
 def _place(root: Path, *, forbidden: tuple[str, ...] = ()) -> FilesPlace:
-    return FilesPlace("agent", str(root), getpass.getuser(), _own_group(), False, forbidden)
+    return FilesPlace("agent", str(root), getpass.getuser(), None, False, forbidden)
 
 
 def _identity(path: Path) -> FileIdentity:

@@ -166,7 +166,8 @@ def apply_files(
         group=place.group,
         elevated=True,
     )
-    decided = _decide(place, plan, contents, recorded, observation)
+    uid, gid = _fixed_owner(place, observation)
+    decided = _decide(place, plan, contents, recorded, observation, (uid, gid))
     entries = decided.entries
     for warning in decided.warnings:
         output.warn(warning)
@@ -181,7 +182,7 @@ def apply_files(
             expected=write.expected,
             mode=planned.mode,
             parent_mode=place.parent_mode,
-            group=place.group,
+            group=gid,
             elevated=place.elevated,
         )
         entries[write.key] = _recorded(planned, data, identity)
@@ -265,9 +266,10 @@ def _decide(
     contents: Mapping[str, bytes],
     recorded: ComponentFiles,
     observation: FilesObservation,
+    fixed_owner: tuple[int, int],
 ) -> _Decisions:
     """Decide every declared and recorded key by the ownership table; the first refusal raises."""
-    uid, gid = _fixed_owner(place, observation)
+    uid, gid = fixed_owner
     label = FILE_LABELS[place.component]
     decided = _Decisions(dict(recorded), [], [], [], [])
     for key in sorted({*plan.files, *recorded}):
@@ -294,7 +296,7 @@ def _decide(
 
 
 def _fixed_owner(place: FilesPlace, observation: FilesObservation) -> tuple[int, int]:
-    """The uid and gid every file in ``place`` converges to, as the VM resolved its names."""
+    """The uid and gid every file in ``place`` converges to, as the VM resolved them, which its writes give."""
     if observation.uid is None:
         raise StateError(f"the owner of {FILE_LABELS[place.component]}s, '{place.owner}', is not an account on the VM")
     if observation.gid is None:

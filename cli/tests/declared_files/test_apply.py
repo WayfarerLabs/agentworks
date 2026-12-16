@@ -96,7 +96,7 @@ def test_a_vm_file_is_written_as_roots_in_the_root_group_and_recorded_after_its_
 
     [write] = _writes(guest)
     # The group is passed even as root, so a file under a setgid directory still converges to root:root.
-    assert (write["mode"], write["group"], write["parent_mode"], write["expected"]) == (0o644, "root", 0o755, None)
+    assert (write["mode"], write["group"], write["parent_mode"], write["expected"]) == (0o644, 0, 0o755, None)
     assert guest.calls[-1].request.elevated
     assert guest.states["/etc/team.conf"]["gid"] == 0
     assert applied.written == ("/etc/team.conf",)

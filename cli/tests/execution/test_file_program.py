@@ -138,11 +138,13 @@ def _owner_and_group() -> tuple[str, str]:
     return pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
 
 
-def test_write_gives_the_file_its_mode_and_group_before_the_rename(guest: Guest) -> None:
+@pytest.mark.parametrize("by", ["name", "gid"])
+def test_write_gives_the_file_its_mode_and_group_before_the_rename(guest: Guest, by: str) -> None:
     destination = guest.tree / "file"
     destination.write_bytes(b"before")
     record = guest.root / "at-rename.json"
-    _, group = _owner_and_group()
+    _, name = _owner_and_group()
+    group = name if by == "name" else os.getgid()
 
     result = guest.write(
         destination, b"after", mode=0o2750, group=group, patch=_RECORD_RENAME.format(record=str(record))

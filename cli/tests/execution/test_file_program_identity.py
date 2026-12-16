@@ -179,13 +179,17 @@ def test_observe_reports_a_link_on_any_component_and_reads_nothing_through_it(gu
 
 
 def test_observe_resolves_the_owner_and_group_names(guest: Guest) -> None:
-    owner, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
+    account = pwd.getpwuid(os.getuid())
+    owner, group = account.pw_name, grp.getgrgid(os.getgid()).gr_name
 
     named = _observe(guest, [], owner=owner, group=group)
+    primary = _observe(guest, [], owner=owner)
     unknown = _observe(guest, [], owner="agw-no-such-user", group="agw-no-such-group")
     unnamed = _observe(guest, [])
 
     assert (named["uid"], named["gid"]) == (os.getuid(), os.getgid())
+    # With no group named, the owner's primary group as the account database has it.
+    assert (primary["uid"], primary["gid"]) == (os.getuid(), account.pw_gid)
     assert (unknown["uid"], unknown["gid"]) == (None, None)
     assert (unnamed["uid"], unnamed["gid"]) == (None, None)
 

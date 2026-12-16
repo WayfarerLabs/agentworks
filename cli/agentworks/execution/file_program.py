@@ -287,6 +287,15 @@ def _write(params: Params) -> int:
     return _replace(params, uid=uid, expected=None, compare=False, preserve=False)
 
 
+def _group_id(group: str | int | None) -> int:
+    """The gid of ``group``, a name or already a gid; ``-1``, which leaves a file's group alone, for ``None``."""
+    import grp
+
+    if group is None:
+        return -1
+    return group if isinstance(group, int) else grp.getgrnam(group).gr_gid
+
+
 def _write_if(params: Params) -> int:
     """Replace the file only while it still has digest ``expected`` (``None``: still absent)."""
     return _replace(params, uid=-1, expected=params["expected"], compare=True, preserve=params["preserve"])
@@ -308,9 +317,7 @@ def _replace(params: Params, *, uid: int, expected: str | None, compare: bool, p
     changes the file's change time, so the identity is read after it, through
     the descriptor that wrote the file rather than by its name.
     """
-    import grp
-
-    gid = -1 if params["group"] is None else grp.getgrnam(params["group"]).gr_gid
+    gid = _group_id(params["group"])
     # A conditional write creates parents only for an absent destination: a missing one contradicts ``expected``.
     create_mode = params["parent_mode"] if not compare or expected is None else None
     walk = _Walk(params["path"], create_mode=create_mode, gid=gid)
@@ -514,7 +521,8 @@ def _observe(params: Params) -> int:
     """Report what is at each of ``paths``, which of ``forbidden`` each reaches, and who ``owner`` and ``group`` are.
 
     One JSON line: ``uid`` and ``gid``, the names resolved (``null`` for a
-    name not given or unknown), and ``paths``, each path's state in order
+    name not given or unknown; with no ``group`` given, ``gid`` is the
+    ``owner``'s primary group), and ``paths``, each path's state in order
     (:func:`_observe_path`). A forbidden place is known by the device and
     inode it has now, a link on the place itself followed; one that cannot
     be statted (missing, or unreachable) has none, so no path reaches it.
@@ -527,7 +535,10 @@ def _observe(params: Params) -> int:
     uid = gid = None
     if params["owner"] is not None:
         with contextlib.suppress(KeyError):
-            uid = pwd.getpwnam(params["owner"]).pw_uid
+            account = pwd.getpwnam(params["owner"])
+            uid = account.pw_uid
+            if params["group"] is None:
+                gid = account.pw_gid
     if params["group"] is not None:
         with contextlib.suppress(KeyError):
             gid = grp.getgrnam(params["group"]).gr_gid

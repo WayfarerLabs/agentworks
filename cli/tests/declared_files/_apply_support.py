@@ -71,7 +71,9 @@ class ModeledGuest:
 
     A file state is ``{"kind": "file", "data", "mode", "uid", "gid",
     "identity"}``; any other is ``{"kind": <kind>}``. ``reaches`` lists the
-    forbidden places a path's way reaches by identity. ``failures`` maps an
+    forbidden places a path's way reaches by identity. ``primary_groups`` is
+    each account's primary gid, which ``observe`` resolves when no group is
+    named. ``failures`` maps an
     operation and path to the exit status its request ends with, nothing
     changed. ``git`` answers the workspace's ignore check.
     """
@@ -79,9 +81,8 @@ class ModeledGuest:
     states: dict[str, dict[str, Any]] = field(default_factory=dict)
     reaches: dict[str, list[str]] = field(default_factory=dict)
     users: dict[str, int] = field(default_factory=lambda: {"root": ROOT_UID, "admin": ADMIN_UID, "agt-a1": 1001})
-    groups: dict[str, int] = field(
-        default_factory=lambda: {"root": 0, "admin": ADMIN_UID, "agt-a1": 1001, "ws-team": WORKSPACE_GID}
-    )
+    groups: dict[str, int] = field(default_factory=lambda: {"root": 0, "ws-team": WORKSPACE_GID})
+    primary_groups: dict[str, int] = field(default_factory=lambda: {"root": 0, "admin": ADMIN_UID, "agt-a1": 1001})
     failures: dict[tuple[str, str], int] = field(default_factory=dict)
     git: Result | BaseException = field(default_factory=lambda: Result(Completed(1)))
     calls: list[Call] = field(default_factory=list)
@@ -136,7 +137,13 @@ class ModeledGuest:
         forbidden = params["forbidden"]
         reply = {
             "uid": self.users.get(params["owner"]) if params["owner"] is not None else None,
-            "gid": self.groups.get(params["group"]) if params["group"] is not None else None,
+            "gid": (
+                self.groups.get(params["group"])
+                if params["group"] is not None
+                else self.primary_groups.get(params["owner"])
+                if params["owner"] in self.users
+                else None
+            ),
             "paths": [self._state(path, forbidden) for path in params["paths"]],
         }
         return Result(Completed(0), json.dumps(reply).encode() + b"\n")
@@ -156,7 +163,8 @@ class ModeledGuest:
         if observed != params["expected"]:
             return Result(Completed(2))
         uid = ROOT_UID if elevated else (ADMIN_UID if as_admin else 1001)
-        gid = self.groups[params["group"]] if params["group"] is not None else uid
+        group = params["group"]
+        gid = uid if group is None else group if isinstance(group, int) else self.groups[group]
         identity = self.file(path, data, mode=params["mode"], uid=uid, gid=gid)
         return Result(Completed(0), json.dumps(list(identity)).encode() + b"\n")
 

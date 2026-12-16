@@ -554,8 +554,8 @@ spec:
 | Template           | Key                                        | Mode and owner                                  | Applied by                             |
 | ------------------ | ------------------------------------------ | ----------------------------------------------- | -------------------------------------- |
 | vm-template        | absolute path, outside `/home` and `/root` | 0644, or 0600 for a secret; root's              | `vm create`, `vm reinit`               |
-| admin-template     | relative to the admin's home               | 0600; the admin and its own group               | `vm create`, `vm reinit`               |
-| agent-template     | relative to the agent's home               | 0600; the agent and its own group               | `agent create`, `agent reinit`         |
+| admin-template     | relative to the admin's home               | 0600; the admin and its primary group           | `vm create`, `vm reinit`               |
+| agent-template     | relative to the agent's home               | 0600; the agent and its primary group           | `agent create`, `agent reinit`         |
 | workspace-template | relative to the workspace root             | 0660; the admin, in the workspace's Linux group | `workspace create`, `workspace repair` |
 
 - `text` is literal: it takes no `${agw:...}` references. `source` is a workstation file

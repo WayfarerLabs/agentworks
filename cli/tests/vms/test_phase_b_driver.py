@@ -634,7 +634,11 @@ class FilesGuest(Guest):
     def __init__(self, *paths: str) -> None:
         super().__init__()
         self.paths = paths
-        self.modeled = ModeledGuest(users={"root": 0, "agentworks": 1000}, groups={"root": 0, "agentworks": 1000})
+        self.modeled = ModeledGuest(
+            users={"root": 0, "agentworks": 1000},
+            groups={"root": 0},
+            primary_groups={"root": 0, "agentworks": 1000},
+        )
         self.access.answer = self._answer_files_step
 
     def _answer_files_step(self, call: Call) -> Result | BaseException | None:

@@ -33,7 +33,7 @@ from agentworks.declared_files.record import PlaintextContent, RecordedFile, wri
 from agentworks.errors import ConfigError, ConnectivityError, StateError, ValidationError
 from agentworks.execution.requests import Bytes, Command
 from agentworks.execution.results import Completed, Result
-from tests.declared_files._apply_support import DECLARER, ModeledGuest, digest, plan
+from tests.declared_files._apply_support import ADMIN_UID, DECLARER, WORKSPACE_GID, ModeledGuest, digest, plan
 from tests.vm_access_support import Admin, Agent, Call, RecordingVMAccess
 
 if TYPE_CHECKING:
@@ -205,8 +205,9 @@ def test_an_account_key_holding_its_dotfiles_checkout_is_refused() -> None:
         _apply(ModeledGuest(), place, plan("admin", {"src": {"text": "x\n"}}))
 
 
-def test_an_account_writes_as_itself_into_its_home_in_its_own_group_with_private_parents() -> None:
-    guest = ModeledGuest()
+@pytest.mark.parametrize("primary", [1001, 2000], ids=["private-group", "other-primary-group"])
+def test_an_account_writes_as_itself_into_its_home_in_its_primary_group_with_private_parents(primary: int) -> None:
+    guest = ModeledGuest(primary_groups={"root": 0, "admin": ADMIN_UID, "agt-a1": primary})
     place = account_place("agent", "agt-a1", dotfiles_destination=None)
 
     applied = apply_files(
@@ -219,13 +220,15 @@ def test_an_account_writes_as_itself_into_its_home_in_its_own_group_with_private
         buffered_checkpoint,
     )
 
-    [(_, write)] = guest.operations("write_if")
+    [(_, observe), (_, write)] = guest.operations("observe", "write_if")
+    assert (observe["owner"], observe["group"]) == ("agt-a1", None)
     assert (write["path"], write["mode"], write["group"], write["parent_mode"]) == (
         "/home/agt-a1/.config/tool",
         0o600,
-        "agt-a1",
+        primary,
         0o700,
     )
+    assert guest.states["/home/agt-a1/.config/tool"]["gid"] == primary
     assert applied.written == (".config/tool",)
 
 
@@ -400,4 +403,6 @@ def test_workspace_files_git_ignores_are_written_in_the_workspace_group_silently
     assert captured_output.warnings == []
 
     writes = [params for _, params in guest.operations("write_if")]
-    assert {(write["mode"], write["group"], write["parent_mode"]) for write in writes} == {(0o660, "ws-team", 0o2770)}
+    assert {(write["mode"], write["group"], write["parent_mode"]) for write in writes} == {
+        (0o660, WORKSPACE_GID, 0o2770)
+    }

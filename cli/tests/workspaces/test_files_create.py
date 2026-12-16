@@ -113,8 +113,8 @@ def test_the_files_precede_native_setup_which_leaves_them_alone_and_the_row_reco
     assert events.index("files:write_if") < events.index("setup")
     assert setups == [frozenset({f"{ROOT}/notes.md"})]
     # No row exists while the files are written, so the group is the one create gives the workspace.
-    [(_, write)] = modeled.operations("write_if")
-    assert (write["path"], write["group"]) == (f"{ROOT}/notes.md", "ws-project")
+    [(_, observe), (_, write)] = modeled.operations("observe", "write_if")
+    assert (observe["group"], write["path"], write["group"]) == ("ws-project", f"{ROOT}/notes.md", WORKSPACE_GID)
     assert set(read_files(db, "workspace", "project")["workspace"]) == {"notes.md"}
 
 
