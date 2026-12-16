@@ -224,7 +224,9 @@ def warn_unignored(admin: VMAccess, root: str, keys: Sequence[str]) -> None:
     """Warn of each written workspace key the clone at ``root`` does not ignore; best effort, never raising.
 
     One ``git check-ignore`` runs as the admin, who owns the clone, with the
-    keys NUL-separated on its input. Exit 0 or 1 is its answer, and each key
+    keys NUL-separated on its input and ``core.fsmonitor`` off, so a clone
+    config the workspace group can write starts no monitor process as the
+    admin. Exit 0 or 1 is its answer, and each key
     it does not list is named; a tracked file is not listed either, which
     ``git status`` would show too. Anything else (no clone, no Git, a path in
     a submodule, a timeout, a failed request) warns nothing. A key under
@@ -234,7 +236,7 @@ def warn_unignored(admin: VMAccess, root: str, keys: Sequence[str]) -> None:
     if not checked:
         return
     request = Command(
-        ("git", "-C", root, "check-ignore", "--stdin", "-z"),
+        ("git", "-c", "core.fsmonitor=", "-C", root, "check-ignore", "--stdin", "-z"),
         stdin=Bytes(b"".join(key.encode() + b"\0" for key in checked)),
         deadline=GIT_CHECK_DEADLINE,
     )

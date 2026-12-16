@@ -7,12 +7,21 @@ nothing.
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from agentworks.apt import AptSourceEntry
-from agentworks.declared_files.apply import Blocker, DeclaredFileRefused, apply_files, buffered_checkpoint
+from agentworks.declared_files.apply import (
+    Blocker,
+    DeclaredFileRefused,
+    apply_files,
+    buffered_checkpoint,
+    warn_unignored,
+)
 from agentworks.declared_files.places import (
     account_place,
     check_agent_dotfiles_destination,
@@ -25,9 +34,11 @@ from agentworks.errors import ConfigError, ConnectivityError, StateError, Valida
 from agentworks.execution.requests import Bytes, Command
 from agentworks.execution.results import Completed, Result
 from tests.declared_files._apply_support import DECLARER, ModeledGuest, digest, plan
-from tests.vm_access_support import Agent
+from tests.vm_access_support import Admin, Agent, Call, RecordingVMAccess
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from agentworks.db import Database, VMRow
     from agentworks.declared_files.places import FilesPlace
     from agentworks.declared_files.prepare import FilesPlan
@@ -325,13 +336,44 @@ def test_written_workspace_files_git_does_not_list_as_ignored_draw_one_warning_n
     _apply_workspace(guest)
 
     [request] = _git_requests(guest)
-    assert request.argv == ("git", "-C", "/srv/team/workspaces/team", "check-ignore", "--stdin", "-z")
+    assert request.argv[-5:] == ("-C", "/srv/team/workspaces/team", "check-ignore", "--stdin", "-z")
     assert isinstance(request.stdin, Bytes)
     assert request.stdin.data.split(b"\0") == [b"notes.md", b"tmp/log", b""]
     assert not request.elevated
     [warning] = captured_output.warnings
     assert "/srv/team/workspaces/team/notes.md" in warning
     assert ("/srv/team/workspaces/team/tmp/log" in warning) is (status == 1)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or shutil.which("git") is None, reason="runs Git and a shell monitor")
+def test_the_ignore_check_starts_no_monitor_the_clone_configures(
+    tmp_path: Path, captured_output: CapturedOutput
+) -> None:
+    started = tmp_path / "started"
+    monitor = tmp_path / "monitor"
+    monitor.write_text(f"#!/bin/sh\ntouch '{started}'\n")
+    monitor.chmod(0o755)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    subprocess.run(["git", "-C", str(clone), "config", "core.fsmonitor", str(monitor)], check=True)
+    (clone / "tracked").write_text("t\n")
+    subprocess.run(["git", "-C", str(clone), "add", "tracked"], check=True)
+    started.unlink(missing_ok=True)
+    access = RecordingVMAccess([], Admin())
+    access.answer = _run_here
+
+    warn_unignored(access, str(clone), ["notes.md"])
+
+    assert not started.exists()
+    [warning] = captured_output.warnings
+    assert f"{clone}/notes.md" in warning
+
+
+def _run_here(call: Call) -> Result:
+    request = call.request
+    assert isinstance(request, Command) and isinstance(request.stdin, Bytes)
+    ran = subprocess.run(request.argv, input=request.stdin.data, capture_output=True, check=False)
+    return Result(Completed(ran.returncode), ran.stdout)
 
 
 @pytest.mark.parametrize(
