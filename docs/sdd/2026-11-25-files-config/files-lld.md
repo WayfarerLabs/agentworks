@@ -2,8 +2,9 @@
 
 <!-- cspell:ignore lstat kubeconfig unlogged -->
 
-Status: merged with the design in #968. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). Code citations are
-`file:line` under `cli/agentworks/` at `442c17a15` (0.21.0) unless a path says otherwise.
+Status: merged with the design in #968. Builds on the accepted [FRD](./frd.md) and the
+[HLA](./hla.md). Code citations are `file:line` under `cli/agentworks/` at `442c17a15` (0.21.0)
+unless a path says otherwise.
 
 ## 1. Modules
 
