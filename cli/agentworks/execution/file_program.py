@@ -549,8 +549,10 @@ def _observe_path(path: str, places: dict[tuple[int, int], list[int]]) -> Params
 
     ``kind`` is ``absent`` (it, or a parent, is missing), ``directory``,
     ``file``, ``link`` (a link at it or at a parent), ``other`` (another file
-    type at it, or anything but a directory where a parent belongs) or
-    ``denied`` (the observer may not look). A ``file`` also has ``mode``,
+    type at it, or anything but a directory where a parent belongs),
+    ``denied`` (the observer may not look) or ``unreadable`` (any other error
+    walking to it or reading it, its ``errno`` name in ``error``), so one
+    path's refusal never fails the batch. A ``file`` also has ``mode``,
     ``uid``, ``gid`` and ``identity``, read before its ``digest``. ``reaches``
     lists, in order, the index of each place in ``places`` that is a
     directory the walk entered below ``/``, or is what is at the path; it is
@@ -559,7 +561,7 @@ def _observe_path(path: str, places: dict[tuple[int, int], list[int]]) -> Params
     try:
         walk = _Walk(path)
     except OSError as error:
-        return {"kind": _refused_kind(path, error), "reaches": []}
+        return {**_refused_state(path, error), "reaches": []}
     try:
         passed = [os.fstat(descriptor) for descriptor in walk.entered()]
         try:
@@ -567,7 +569,7 @@ def _observe_path(path: str, places: dict[tuple[int, int], list[int]]) -> Params
         except _Exit:  # it became another file type after its type was read
             state, metadata = {"kind": "other"}, None
         except OSError as error:
-            state, metadata = {"kind": _refused_kind(path, error)}, None
+            state, metadata = _refused_state(path, error), None
         if metadata is not None:
             passed.append(metadata)
         reached = {index for seen in passed for index in places.get((seen.st_dev, seen.st_ino), ())}
@@ -606,25 +608,30 @@ def _destination_state(walk: _Walk) -> tuple[Params, os.stat_result | None]:
         os.close(descriptor)
 
 
-def _refused_kind(path: str, error: OSError) -> str:
-    """What refused a walk or an open of ``path``: ``denied``, or its first component that is a ``link`` or ``other``.
+def _refused_state(path: str, error: OSError) -> Params:
+    """What refused a walk or a read of ``path``: ``denied``, its first component that is a ``link`` or ``other``,
+    or ``unreadable`` naming the error.
 
     The kernel reports a link and a non-directory parent alike, so the
-    components are read again, outermost first, to tell them apart. Any
-    other error is re-raised.
+    components are read again, outermost first, to tell them apart; an
+    error doing that makes the path ``unreadable`` too.
     """
     if error.errno in (errno.EACCES, errno.EPERM):
-        return "denied"
-    if error.errno not in (errno.ELOOP, errno.ENOTDIR):
-        raise error
-    components = path.split("/")[1:]
-    for depth in range(1, len(components) + 1):
-        mode = os.lstat("/" + "/".join(components[:depth])).st_mode
-        if stat.S_ISLNK(mode):
-            return "link"
-        if not stat.S_ISDIR(mode):
-            return "other"
-    return "other"
+        return {"kind": "denied"}
+    if error.errno in (errno.ELOOP, errno.ENOTDIR):
+        components = path.split("/")[1:]
+        try:
+            for depth in range(1, len(components) + 1):
+                mode = os.lstat("/" + "/".join(components[:depth])).st_mode
+                if stat.S_ISLNK(mode):
+                    return {"kind": "link"}
+                if not stat.S_ISDIR(mode):
+                    return {"kind": "other"}
+        except OSError as again:
+            error = again
+        else:
+            return {"kind": "other"}
+    return {"kind": "unreadable", "error": errno.errorcode.get(error.errno or 0, f"errno {error.errno}")}
 
 
 _READERS = {"read": _read, "stat": _stat, "observe": _observe}

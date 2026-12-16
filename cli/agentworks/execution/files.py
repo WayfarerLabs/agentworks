@@ -155,7 +155,17 @@ class Denied:
     """The observing identity may not look at the path."""
 
 
-ObservedState = Absent | Directory | ObservedFile | Link | OtherType | Denied
+@dataclass(frozen=True)
+class Unreadable:
+    """Another error kept the observing identity from walking to the path or reading it.
+
+    ``error`` is the guest's name for it, such as ``ENAMETOOLONG`` or ``EIO``.
+    """
+
+    error: str
+
+
+ObservedState = Absent | Directory | ObservedFile | Link | OtherType | Denied | Unreadable
 
 
 @dataclass(frozen=True)
@@ -528,6 +538,9 @@ def _reaches(state: object) -> list[int]:
     return [_natural(index) for index in state["reaches"]]
 
 
+_ERROR_NAME_LIMIT = 64
+"""The longest error name an ``unreadable`` state may carry; the guest sends an ``errno`` name."""
+
 _KINDS: dict[str, ObservedState] = {
     "absent": Absent(),
     "directory": Directory(),
@@ -540,6 +553,11 @@ _KINDS: dict[str, ObservedState] = {
 def _observed_state(state: dict[str, object]) -> ObservedState:
     """One path's state from the guest's report. Boundary: the reply is an external process's output."""
     kind = state["kind"]
+    if kind == "unreadable":
+        error = state["error"]
+        if not isinstance(error, str) or not 0 < len(error) <= _ERROR_NAME_LIMIT or not error.isprintable():
+            raise ValueError
+        return Unreadable(error)
     if kind != "file":
         if not isinstance(kind, str) or kind not in _KINDS:
             raise ValueError

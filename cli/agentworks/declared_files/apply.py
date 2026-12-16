@@ -22,7 +22,7 @@ from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, Te
 from agentworks.declared_files.prepare import FILE_LABELS
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, SecretContent, SourceContent, write_files
 from agentworks.errors import AgentworksError, StateError
-from agentworks.execution.files import Absent, Denied, Directory, Link, ObservedFile, OtherType
+from agentworks.execution.files import Absent, Denied, Directory, Link, ObservedFile, OtherType, Unreadable
 from agentworks.execution.requests import Bytes, Command
 from agentworks.execution.results import Completed
 from agentworks.path_predicates import conflicts, within
@@ -57,6 +57,8 @@ class Blocker(Enum):
     """Another file type at the path, or something other than a directory on its way."""
     DENIED = "denied"
     """A place root may not look into."""
+    UNREADABLE = "unreadable"
+    """A path another error kept root from walking to or reading, such as a name too long or an I/O error."""
     FORBIDDEN = "forbidden"
     """A place another scope or Agentworks itself owns."""
 
@@ -72,6 +74,7 @@ _HINTS = {
         "Remove the named file, the one at the path or on the way to it where a directory is needed, or change the key."
     ),
     Blocker.DENIED: "The path cannot be read as root there: change the key, or make the place readable.",
+    Blocker.UNREADABLE: "Change the key, or repair what keeps root from reading the path there.",
     Blocker.FORBIDDEN: "Change the key or the declaration; no removal makes that path eligible.",
 }
 
@@ -337,6 +340,8 @@ def _decide_declared(
             )
         case Denied():
             raise DeclaredFileRefused(label, path, Blocker.DENIED, "root may not look there")
+        case Unreadable(error=error):
+            raise DeclaredFileRefused(label, path, Blocker.UNREADABLE, f"root could not read it ({error})")
 
 
 def _kept_reason(place: FilesPlace, path: str, entry: RecordedFile, seen: ObservedPath) -> str | None:
@@ -362,6 +367,8 @@ def _kept_reason(place: FilesPlace, path: str, entry: RecordedFile, seen: Observ
             return "something other than a file is there now"
         case Denied():
             return "root may not look there now"
+        case Unreadable(error=error):
+            return f"root could not read it now ({error})"
 
 
 def _forbidden_reason(place: FilesPlace, path: str, seen: ObservedPath, *, declared: bool) -> str | None:

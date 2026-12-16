@@ -72,6 +72,11 @@ def _apply(
     )
 
 
+def _refused(kind: str) -> dict[str, str]:
+    """The state of a path observed as anything but a file; an unreadable one names its error."""
+    return {"kind": kind, "error": "EIO"} if kind == "unreadable" else {"kind": kind}
+
+
 def _text_record(text: bytes, mode: int = 0o644) -> RecordedFile:
     return RecordedFile(mode, DECLARER, PlaintextContent(digest(text)))
 
@@ -205,6 +210,7 @@ def test_a_declared_secret_holding_its_value_records_the_observed_identity_witho
         ("link", Blocker.LINK),
         ("other", Blocker.OTHER),
         ("denied", Blocker.DENIED),
+        ("unreadable", Blocker.UNREADABLE),
     ],
 )
 @pytest.mark.parametrize("recorded", [False, True], ids=["unrecorded", "recorded"])
@@ -212,7 +218,7 @@ def test_a_declared_key_at_anything_but_a_file_is_refused_before_any_write(
     kind: str, blocker: Blocker, recorded: bool
 ) -> None:
     guest = ModeledGuest()
-    guest.states["/etc/b.conf"] = {"kind": kind}
+    guest.states["/etc/b.conf"] = _refused(kind)
     files = plan("vm", {"/etc/a.conf": {"text": "a\n"}, "/etc/b.conf": {"text": "b\n"}})
     checkpoints = Checkpoints()
 
@@ -315,7 +321,7 @@ def test_an_undeclared_secret_edited_in_place_or_recreated_is_dropped_and_left(
     assert any("/etc/kube/config" in warning for warning in captured_output.warnings)
 
 
-@pytest.mark.parametrize("kind", ["file", "link", "directory", "other", "denied"])
+@pytest.mark.parametrize("kind", ["file", "link", "directory", "other", "denied", "unreadable"])
 def test_an_undeclared_recorded_key_no_longer_holding_its_file_is_dropped_with_a_warning(
     kind: str, captured_output: CapturedOutput
 ) -> None:
@@ -323,7 +329,7 @@ def test_an_undeclared_recorded_key_no_longer_holding_its_file_is_dropped_with_a
     if kind == "file":
         guest.file("/etc/old.conf", b"edited\n", mode=0o644)
     else:
-        guest.states["/etc/old.conf"] = {"kind": kind}
+        guest.states["/etc/old.conf"] = _refused(kind)
 
     applied = _apply(guest, plan("vm", {}), {"/etc/old.conf": _text_record(b"old\n")})
 

@@ -34,6 +34,7 @@ from agentworks.execution.files import (
     OtherType,
     Pruned,
     RegularFile,
+    Unreadable,
     guest_path,
 )
 from agentworks.execution.oplog import format_record
@@ -239,8 +240,11 @@ def test_observe_decodes_each_state_and_names_the_places_reached() -> None:
         "reaches": [1],
     }
     kinds = ["absent", "directory", "link", "other", "denied"]
-    files, _ = recording(_observe_reply(file_state, *({"kind": kind, "reaches": []} for kind in kinds), gid=7))
-    paths = ["/a/file", "/a/absent", "/a/dir", "/a/link", "/a/other", "/a/denied"]
+    unreadable = {"kind": "unreadable", "error": "ENAMETOOLONG", "reaches": []}
+    files, _ = recording(
+        _observe_reply(file_state, *({"kind": kind, "reaches": []} for kind in kinds), unreadable, gid=7)
+    )
+    paths = ["/a/file", "/a/absent", "/a/dir", "/a/link", "/a/other", "/a/denied", "/a/unreadable"]
 
     observation = files.observe(paths, forbidden=["/srv/ws", "/etc/grant"], owner="root", group="adm")
 
@@ -252,6 +256,7 @@ def test_observe_decodes_each_state_and_names_the_places_reached() -> None:
         "/a/link": ObservedPath(Link(), ()),
         "/a/other": ObservedPath(OtherType(), ()),
         "/a/denied": ObservedPath(Denied(), ()),
+        "/a/unreadable": ObservedPath(Unreadable("ENAMETOOLONG"), ()),
     }
 
 
@@ -261,6 +266,9 @@ def test_observe_decodes_each_state_and_names_the_places_reached() -> None:
         {"kind": "socket", "reaches": []},
         {"kind": "absent", "reaches": [2]},
         {"kind": "absent"},
+        {"kind": "unreadable", "reaches": []},
+        {"kind": "unreadable", "error": "", "reaches": []},
+        {"kind": "unreadable", "error": "E\nIO", "reaches": []},
         {"kind": "file", "mode": 0o600, "uid": 0, "gid": 0, "identity": [1, 2], "digest": DIGEST, "reaches": []},
         {"kind": "file", "mode": 0o600, "uid": -1, "gid": 0, "identity": [1, 2, 3], "digest": DIGEST, "reaches": []},
         {"kind": "file", "mode": 0o600, "uid": 0, "gid": 0, "identity": [1, 2, 3], "digest": "short", "reaches": []},

@@ -219,3 +219,13 @@ def test_observe_reports_a_path_it_may_not_look_at_as_denied(guest: Guest) -> No
         closed.chmod(stat.S_IRWXU)
 
     assert [state["kind"] for state in observed] == ["denied", "directory"]
+
+
+def test_observe_reports_a_path_it_cannot_read_as_unreadable_and_still_observes_the_rest(guest: Guest) -> None:
+    long = "x" * 256
+    paths = [guest.tree / long / "file", guest.tree / long, guest.tree]
+
+    observed = _observe(guest, paths)["paths"]
+
+    assert [state["kind"] for state in observed] == ["unreadable", "unreadable", "directory"]
+    assert {state["error"] for state in observed[:2]} == {"ENAMETOOLONG"}

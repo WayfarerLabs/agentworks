@@ -220,8 +220,9 @@ change time. `remove_if(identity=)` compares that identity, not content, so a ca
 file whose bytes it does not hold; a file edited in place or recreated at the path since has another
 identity once a clock tick has passed, and is `FileConflict`. `observe` is the batched read: one
 request walks every path as the writers do and reports `Absent()`, `Directory()`, `Link()`,
-`OtherType()`, `Denied()` or an `ObservedFile` with its digest, mode, owner, group and identity. It
-stats each forbidden place on the guest, following a link on the place itself, and names in
+`OtherType()`, `Denied()`, `Unreadable(error)` for any other error reaching or reading that path, or
+an `ObservedFile` with its digest, mode, owner, group and identity; no one path's error fails the
+batch. It stats each forbidden place on the guest, following a link on the place itself, and names in
 `reaches` each place that is a directory a path's walk entered below `/`, or is what is at the path,
 by device and inode, so a link to a place or a bind mount of one is caught whatever its spelling;
 comparing spellings is the caller's. Its reply is captured up to 64 MiB, about 250,000 states.
