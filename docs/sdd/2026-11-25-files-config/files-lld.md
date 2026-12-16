@@ -14,7 +14,8 @@ unless a path says otherwise.
 | `declared_files/paths.py`      | the key rules per scope, at load                                                         |
 | `declared_files/record.py`     | the `files` payload codec: `encode_`, `decode_`, `canonicalize_`, `read_`, `write_files` |
 | `declared_files/prepare.py`    | `FilesPlan` and `capture_files`: preparation before the lock, redactions                 |
-| `declared_files/apply.py`      | `FilesPlace`, `apply_files`: observe, ownership, write, remove, record                   |
+| `declared_files/places.py`     | `FilesPlace` and its builders per scope: owner, group, forbidden places                  |
+| `declared_files/apply.py`      | `apply_files`: observe, ownership, write, remove, record                                 |
 | `declared_files/inspection.py` | the describe comparison and the pending-change warning                                   |
 | `applied_set.py`               | kind-neutral: `SetComparison`, `compare`, `warn_pending`                                 |
 
@@ -305,28 +306,30 @@ exist: `vms/manager/lifecycle.py:472-479`, `vms/manager/reinit.py:375-379`,
 `agents/manager/_reinit_worker.py:104` (a batch worker's log, which already redacts every value).
 Workspace files hold no secret, so workspace create and repair add none.
 
-| Command                                      | Prepared beside                                                   |
-| -------------------------------------------- | ----------------------------------------------------------------- |
-| `vm create`                                  | `prepare_vm_setup`, `vms/manager/lifecycle.py:324-328`            |
-| `vm reinit`                                  | `prepare_vm_setup`, `vms/manager/reinit.py:258-262`               |
-| `agent create`                               | `prepare_agent_setup`, `agents/manager/lifecycle.py:170-177`      |
-| `agent reinit`                               | `prepare_setup`, `agents/manager/_reinit.py:203-226`              |
-| `workspace create`                           | `prepare_workspace_setup`, `workspaces/manager/create.py:277-282` |
-| `session create --new-agent/--new-workspace` | `sessions/manager/_create_build.py:348-364`                       |
-| `workspace repair`                           | after the row reads, `workspaces/manager/repair.py:123-138`       |
+| Command                                      | Prepared beside                                                       |
+| -------------------------------------------- | --------------------------------------------------------------------- |
+| `vm create`                                  | `prepare_vm_setup`, `vms/manager/lifecycle.py:324-328`                |
+| `vm reinit`                                  | `prepare_vm_setup`, `vms/manager/reinit.py:258-262`                   |
+| `agent create`                               | `prepare_agent_setup`, `agents/manager/lifecycle.py:170-177`          |
+| `agent reinit`                               | `prepare_setup`, `agents/manager/_reinit.py:203-226`                  |
+| `workspace create`                           | `prepare_workspace_setup`, `workspaces/manager/create.py:277-282`     |
+| `session create --new-agent/--new-workspace` | `sessions/manager/_create_build.py:348-364`                           |
+| `workspace repair`                           | after the lock probe, before the gate, `workspaces/manager/repair.py` |
 
-Agent reinit prepares in `prepare_setup`, which single and batch reinit share, so the agent's
-`FilesPlan` joins `ReinitSetup` and its secret names join `ReinitSetup.secret_names`
-(`agents/manager/_reinit.py:216`), which both register. Capture stays out of `prepare_setup`: the
-single flow and the batch coordinator capture once, after it. A batch carries the captured bytes to
-its worker in `AgentTarget`, beside the plan, as `snapshot` already carries the setup inputs
-(`agents/manager/_reinit_batch_models.py:27-39`, `:61-74`). The worker prepares again before it
-locks (`agents/manager/_reinit_worker.py:45-47`), which rebuilds the plan and captures nothing, and
-writes the bytes the target carries. It adds no comparison of its own: the plan's keys, modes and
-references come from the resolved template's `files` alone, which the worker's existing comparison
-of `target.template` with its own covers (`:86`), and the declaring layer it records, never
-compared, comes from the layers `:87` compares. A declaration changed since the coordinator captured
-refuses there, and a source whose content changed behind an unchanged reference is not re-read.
+Agent reinit builds the agent's `FilesPlan` with its candidate (`ReinitCandidate.files`, in
+`prepare_candidate`), before single reinit saves an `--update-template` or `--spec`, so a refused
+declaration saves nothing; `prepare_setup`, which single and batch reinit share, adds its secret
+names to `ReinitSetup.secret_names` (`agents/manager/_reinit.py:216`), which both register. Capture
+stays out of `prepare_setup`: the single flow and the batch coordinator capture once, after it. A
+batch carries the captured bytes to its worker in `AgentTarget`, without the plan, as `snapshot`
+already carries the setup inputs (`agents/manager/_reinit_batch_models.py:27-39`, `:61-74`). The
+worker prepares again before it locks (`agents/manager/_reinit_worker.py:45-47`), which rebuilds the
+plan and captures nothing, and writes the bytes the target carries. It adds no comparison of its
+own: the plan's keys, modes and references come from the resolved template's `files` alone, which
+the worker's existing comparison of `target.template` with its own covers (`:86`), and the declaring
+layer it records, never compared, comes from the layers `:87` compares. A declaration changed since
+the coordinator captured refuses there, and a source whose content changed behind an unchanged
+reference is not re-read.
 
 `workspace repair` already resolves its live template under the lock for git identity
 (`workspaces/manager/repair.py:441-444`); it now resolves it with provenance before the gate and
@@ -337,11 +340,13 @@ record exists or the stored overlay declares files. Describe reports the same se
 `unverifiable` ([section 9](#9-pending-changes)). Anything else that fails while preparing repair's
 files is held rather than raised before the gate: the hold catches the `AgentworksError` that
 preparation raises, and since repair's files register no secret, no prompt or abort reaches it. That
-covers, for example, the plan's refusal of merged keys that nest, a `SourceRefError` from
-`capture_files` (`PackageCapture.capture`, `package_sources.py:162-175`, or its one-member refusal),
-and a stored overlay that no longer validates. Repair's files step then fails with it under section
-6, before it observes anything, with the failure's own message, so the access steps still run and
-repair exits non-zero. Every other command still refuses before its lock.
+covers, for example, the plan's refusal of merged keys that nest and a `SourceRefError` from
+`capture_files` (`PackageCapture.capture`, `package_sources.py:162-175`, or its one-member refusal).
+A stored overlay that no longer decodes never reaches it: repair's registry load decodes every
+stored workspace overlay (`bootstrap.py:199`, `resources/live_publish.py`) and refuses before the
+gate, as it did before files, with no step run and the record kept. Repair's files step then fails
+with it under section 6, before it observes anything, with the failure's own message, so the access
+steps still run and repair exits non-zero. Every other command still refuses before its lock.
 
 No scope's `default` is ever gone. With no authored `default`, selecting that name resolves the
 built-in empty template (`vms/templates.py:91-94`, `agents/templates.py:87-90`,
@@ -435,7 +440,8 @@ declaration.
 class FilesPlace:
     component: Literal["vm", "admin", "agent", "workspace"]
     root: str                   # "/", the account home, or the workspace's addressable path
-    group: str | None           # "root" for the VM, the workspace row's linux_group, None for an account
+    owner: str                  # "root", the account's user, or the admin for a workspace
+    group: str                  # "root", the account's own group, or the workspace's linux_group
     elevated: bool              # VM files only
     forbidden: tuple[str, ...]  # section 5's forbidden places, the setup-written list included
 
@@ -537,29 +543,29 @@ change.
 
 A link on any component, the root included, is refused: the file program would refuse that path at
 its first write (`execution/file_program.py:13-15`). A component's forbidden places are checked by
-spelling, and the VM's also by identity; either match refuses a desired key, naming the forbidden
-place. They apply to recorded keys too, the setup-written list among them, so a key a later release
-reserves is handled alike: a recorded key that now lies in a forbidden place takes the ownership
-table's forbidden outcome, so an undeclared one is dropped from the record with a warning and its
-path left untouched. It is never deleted, so a retired key cannot remove another scope's file seen
-through it, and it never refuses, so the operator is never stuck. By spelling, a desired key that
-is, holds or lies inside a forbidden place's path, the key rules' `conflicts` (section 2), and a
-recorded key that is or lies inside one. This covers a place that is missing, which observation
-cannot see. A key at or beneath a missing workspace directory awaiting repair would create its
-place, since `write_if` creates missing parents (`execution/file_program.py:291-292`); a desired key
-holding a missing place, such as `/srv/team` when `vm_workspaces` is `/srv/team/workspaces`, would
-leave a file where setup later needs a directory. An ancestor of a place that exists is a directory,
-which the ownership table already refuses, so `holds` changes the outcome only for a missing place.
-A recorded key holding a place is not forbidden: a regular file there has nothing beneath it to
-reach, so an undeclared one is retired as any other, and Agentworks removes its own file from where
-setup needs a directory. By identity: the request stats each existing forbidden place, following a
-link on the place itself, and reports for each path the places whose device and inode equal a
-directory its walk entered below `/` or the destination itself, so the reply stays one state per
-path rather than one per component; a key whose way passes through a place's identity is refused. A
-place whose `stat` fails has no identity and is checked by spelling alone. A link to a forbidden
-directory, or a bind mount of one, such as the bind-mounted workspace storage the sample config
-describes (`cli/agentworks/sample-config.toml:79`), shares its identity and is caught. A bind mount
-of a directory beneath one, elsewhere, is not.
+spelling and by identity; either match refuses a desired key, naming the forbidden place. They apply
+to recorded keys too, the setup-written list among them, so a key a later release reserves is
+handled alike: a recorded key that now lies in a forbidden place takes the ownership table's
+forbidden outcome, so an undeclared one is dropped from the record with a warning and its path left
+untouched. It is never deleted, so a retired key cannot remove another scope's file seen through it,
+and it never refuses, so the operator is never stuck. By spelling, a desired key that is, holds or
+lies inside a forbidden place's path, the key rules' `conflicts` (section 2), and a recorded key
+that is or lies inside one. This covers a place that is missing, which observation cannot see. A key
+at or beneath a missing workspace directory awaiting repair would create its place, since `write_if`
+creates missing parents (`execution/file_program.py:291-292`); a desired key holding a missing
+place, such as `/srv/team` when `vm_workspaces` is `/srv/team/workspaces`, would leave a file where
+setup later needs a directory. An ancestor of a place that exists is a directory, which the
+ownership table already refuses, so `holds` changes the outcome only for a missing place. A recorded
+key holding a place is not forbidden: a regular file there has nothing beneath it to reach, so an
+undeclared one is retired as any other, and Agentworks removes its own file from where setup needs a
+directory. By identity: the request stats each existing forbidden place, following a link on the
+place itself, and reports for each path the places whose device and inode equal a directory its walk
+entered below `/` or the destination itself, so the reply stays one state per path rather than one
+per component; a key whose way passes through a place's identity is refused. A place whose `stat`
+fails has no identity and is checked by spelling alone. A link to a forbidden directory, or a bind
+mount of one, such as the bind-mounted workspace storage the sample config describes
+(`cli/agentworks/sample-config.toml:79`), shares its identity and is caught. A bind mount of a
+directory beneath one, elsewhere, is not.
 
 ## 8. Ownership and removal
 
