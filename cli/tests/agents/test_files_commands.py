@@ -22,7 +22,7 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
-from tests.vm_access_support import install_access_recorder
+from tests.vm_access_support import answer_destination_identity, install_access_recorder
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database
     from agentworks.declared_files.prepare import PreparedFiles
+    from tests.vm_access_support import AccessRecorder
 
 SECRET = "tool-secret-value"
 REFUSE = TtyInteractionPolicy.REFUSE
@@ -51,8 +52,8 @@ def make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[...
     monkeypatch.setenv("AW_SECRET_PROXMOX_TOKEN", "pve-token")
     monkeypatch.setenv("AW_SECRET_TOOL_TOKEN", SECRET)
 
-    def _make(files: dict[str, Any] | None = None) -> Config:
-        template = ManifestDoc("agent-template", "default", {} if files is None else {"files": files})
+    def _make(files: dict[str, Any] | None = None, **fields: Any) -> Config:
+        template = ManifestDoc("agent-template", "default", fields if files is None else {**fields, "files": files})
         return write_operator_config(tmp_path, PLUGINS_ENABLED, manifests=[proxmox_site(), template])
 
     return _make
@@ -203,3 +204,30 @@ def test_files_leave_the_command_s_lock_request_as_it_is(
         agent_manager.reinit_agent(db, config, name="dev", interaction=REFUSE)
 
     assert expected in requests
+
+
+@pytest.mark.usefixtures("box", "mutations")
+def test_create_and_reinit_reserve_the_agent_s_files_from_its_native_setup(
+    db: Database,
+    make_config: Callable[..., Config],
+    monkeypatch: pytest.MonkeyPatch,
+    vm_access_recorder: AccessRecorder,
+) -> None:
+    from agentworks.artifacts.application import ArtifactApplication
+    from agentworks.capabilities.harness_integration.shell import ShellIntegration
+
+    vm_access_recorder.answer = answer_destination_identity
+    reserved: list[frozenset[str]] = []
+
+    def setup(self: ShellIntegration, invocation: Any) -> ArtifactApplication:
+        reserved.append(invocation.reserved)
+        return ArtifactApplication()
+
+    monkeypatch.setattr(ShellIntegration, "user_init", setup)
+    config = make_config(FILES, harness_integrations={"shell": {}})
+
+    agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=REFUSE)
+    agent_manager.reinit_agent(db, config, name="dev", interaction=REFUSE)
+
+    # What the files step left, as the mutation reports it.
+    assert reserved == [frozenset({"/home/agt-dev/.config/tool/config"})] * 2
