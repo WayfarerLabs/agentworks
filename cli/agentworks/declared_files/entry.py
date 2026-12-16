@@ -1,0 +1,159 @@
+"""``FileEntry``: one declared file's content, as literal text, a secret, or a source; and the scope tables."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Annotated
+
+from pydantic import AfterValidator, ConfigDict, field_validator
+
+from agentworks.declared_files.paths import check_account_key, check_vm_key, check_workspace_key
+from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS, validate_artifact_source
+from agentworks.schema import AgwModel, AgwRootModel, MergeStrategy, NonBlankStr, SecretRef, StructuralUnion
+from agentworks.sources import SourceRefError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from agentworks.resources.reference import SecretReference
+
+
+class TextFileEntry(AgwModel):
+    """A file whose content is the given text, written as UTF-8."""
+
+    model_config = ConfigDict(title="text", hide_input_in_errors=True)
+
+    text: str
+    """The file's content, taken literally: no ${agw:...} reference is expanded."""
+
+    @field_validator("text")
+    @classmethod
+    def _bounded(cls, text: str) -> str:
+        if len(text.encode()) > DEFAULT_CAPTURE_LIMITS.member_bytes:
+            raise ValueError(f"a file's text may hold at most {DEFAULT_CAPTURE_LIMITS.member_bytes} bytes")
+        return text
+
+
+class SecretFileEntry(AgwModel):
+    """A file whose content is a declared secret's value, kept at rest on the VM."""
+
+    model_config = ConfigDict(title="secret", hide_input_in_errors=True)
+
+    secret: Annotated[str, SecretRef(usage="a file's content")]
+    """The name of a declared secret whose value is the file's content."""
+
+
+class SourceFileEntry(AgwModel):
+    """A file copied from a workstation file or a Git file, as artifact sources are."""
+
+    model_config = ConfigDict(title="source", hide_input_in_errors=True)
+
+    source: NonBlankStr
+    """A workstation file (``file::~/path``) or a Git file (``git::<repo>//<path>?ref=<ref>``)."""
+
+    @field_validator("source")
+    @classmethod
+    def _source_reference(cls, source: str) -> str:
+        """Keep credentials out of persisted declarations and rendered errors."""
+        try:
+            validate_artifact_source(source)
+        except SourceRefError as error:
+            raise ValueError(str(error)) from None
+        return source
+
+
+class FileEntry(
+    AgwRootModel[
+        Annotated[
+            TextFileEntry | SecretFileEntry | SourceFileEntry,
+            StructuralUnion(),
+        ]
+    ]
+):
+    """One declared file's content: exactly one of ``text``, ``secret`` or ``source``.
+
+    The containing table key is the file's path. There is no scalar
+    shorthand, since a bare string reads as content or as a path.
+    """
+
+    def referenced_resources(
+        self,
+        key: str,
+        source: tuple[str, str],
+        declared_by: tuple[str, str] | None = None,
+    ) -> list[SecretReference]:
+        """The secret edge a ``secret`` entry carries, attributed to its owner and declaring layer.
+
+        Mirrors :meth:`agentworks.env.entry.EnvEntry.referenced_resources`:
+        ``key`` is the file's path, ``source`` the owning Resource and
+        ``declared_by`` the template that wrote the entry, for an inheriting
+        owner. A ``source`` entry adds no edge, as artifact sources add none.
+        """
+        from agentworks.resources.reference import SecretReference
+        from agentworks.schema import extract_references
+        from agentworks.secrets.kinds import SECRET_KIND_NAME
+
+        return [
+            SecretReference(
+                name=reference.name,
+                kind=SECRET_KIND_NAME,
+                usage=f"the {key} file",
+                source=source,
+                declared_by=declared_by,
+            )
+            for reference in extract_references(type(self), self.model_dump())
+            if reference.kind == SECRET_KIND_NAME
+        ]
+
+
+FilesTable = dict[str, Annotated[FileEntry, MergeStrategy.REPLACE]]
+"""A ``files`` table: each key a path, each entry replaced whole when a later layer declares it."""
+
+
+def _vm_files(table: FilesTable) -> FilesTable:
+    for key, entry in table.items():
+        check_vm_key(key, secret=isinstance(entry.root, SecretFileEntry))
+    return table
+
+
+def _account_files(table: FilesTable) -> FilesTable:
+    for key in table:
+        check_account_key(key)
+    return table
+
+
+def _workspace_files(table: FilesTable) -> FilesTable:
+    for key, entry in table.items():
+        check_workspace_key(key)
+        if isinstance(entry.root, SecretFileEntry):
+            raise ValueError(
+                f"workspace file {key!r} may not hold a secret, which would be shared with the workspace's group; "
+                "use env, or declare the file on an agent or the admin"
+            )
+    return table
+
+
+VMFiles = Annotated[FilesTable, AfterValidator(_vm_files)]
+"""A VM's ``files``: absolute paths outside the homes and what VM setup writes."""
+
+AccountFiles = Annotated[FilesTable, AfterValidator(_account_files)]
+"""The admin's or an agent's ``files``: paths relative to the account's home."""
+
+WorkspaceFiles = Annotated[FilesTable, AfterValidator(_workspace_files)]
+"""A workspace's ``files``: paths relative to its root, with no secret entry."""
+
+
+def file_references(
+    files: Mapping[str, FileEntry],
+    source: tuple[str, str],
+    declarers: Mapping[str, tuple[str, str]] | None = None,
+) -> list[SecretReference]:
+    """Aggregate :meth:`FileEntry.referenced_resources` across a ``files`` table.
+
+    ``declarers`` maps a key to the template that declared it, for an
+    inheriting owner passing its merged table; a missing key means the owner
+    declared it, as for :func:`agentworks.env.entry.env_references`.
+    """
+    out: list[SecretReference] = []
+    for key, entry in files.items():
+        out.extend(entry.referenced_resources(key, source, (declarers or {}).get(key)))
+    return out

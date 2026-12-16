@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import Field
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
+from agentworks.declared_files.entry import WorkspaceFiles, file_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.schema import CapabilityConfig, NonEmptyStr, ResourceRef
@@ -37,12 +38,14 @@ def effective_references(
     from agentworks.capabilities.harness_integration.activations import activation_references
     from agentworks.value_provenance import longest_prefix_value
 
-    def owner(key: str) -> tuple[str, str] | None:
-        sources = longest_prefix_value(provenance, ("env", key)) or ()
+    def owner(path: ProvenancePath) -> tuple[str, str] | None:
+        sources = longest_prefix_value(provenance, path) or ()
         return None if not sources else (sources[-1].resource_kind, sources[-1].name)
 
-    by_env = {key: declared_by for key in effective.env if (declared_by := owner(key)) is not None}
+    by_env = {key: declared_by for key in effective.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
+    by_file = {key: declared_by for key in effective.files if (declared_by := owner(("files", key))) is not None}
+    refs.extend(file_references(effective.files, source, by_file))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     refs.extend(
         activation_references(effective.harness_integrations, facet="workspace", source=source, provenance=provenance)
@@ -96,6 +99,15 @@ class WorkspaceTemplate(DeclaredResource):
     env: EnvTable = Field(default_factory=dict)
     """Environment variables exported in this workspace, as a plaintext
     value or a ``{secret: <name>}`` reference per key."""
+
+    files: WorkspaceFiles = Field(default_factory=dict)
+    """Files written in the workspace, keyed by path relative to its root,
+    each as ``{text: <content>}`` or ``{source: <reference>}``; a secret is
+    refused, since the workspace's group shares the file. Mode 0660 with the
+    workspace group. A path may not be one Agentworks setup writes. Files are
+    not excluded from Git; one the clone does not ignore draws a warning.
+    Merged by path, child over parent; the next workspace repair applies
+    changes and removes files no longer declared."""
 
     def deprecated_fields(self) -> dict[str, str]:
         """An authored ``tmuxinator`` key is a setting with no effect, whatever its
