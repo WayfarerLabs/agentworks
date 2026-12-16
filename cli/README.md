@@ -563,6 +563,9 @@ spec:
   are. `secret` names a declared secret whose value is written and kept at rest on the VM; see
   `agw guide show concept-secrets`. A workspace-template takes no `secret` entry, since the
   workspace's group shares its files.
+- `text` and `source` content is not secret: a VM file is world-readable, Agentworks records the
+  content's digest in its database, and a workspace file travels in `workspace copy` archives.
+  Declare anything private as a `secret`.
 - A key may not be a path Agentworks setup writes, and a VM secret file may not lie under the
   skeleton directories new accounts are copied from. `agw resource explain <kind>` gives each
   scope's path rules.

@@ -67,6 +67,9 @@ files:
 ```
 
 - `text` is literal: it takes no `${agw:...}` references, and nothing in it is expanded.
+- `text` and `source` content is not secret: a VM file is world-readable, Agentworks records the
+  content's digest in its database, and a workspace file travels in `workspace copy` archives.
+  Declare anything private as a `secret`.
 - Modes are fixed by scope. A VM file is 0644 and a VM secret file 0600, both root's. An admin or
   agent file is 0600, owned by that account and its own group. A workspace file is 0660, owned by
   the admin in the workspace's group.
