@@ -213,17 +213,26 @@ def test_write_refuses_a_component_its_owner_does_not_have(db: Database) -> None
 
 
 def test_deleting_an_owner_leaves_no_files_record(db: Database) -> None:
-    """R6: a VM's delete takes its own record and its agents'; an agent's delete takes the agent's."""
+    """R6: a VM's delete takes its record and its agents' and workspaces'; an agent's or workspace's, its own."""
     agent_file = {".config/tool": RecordedFile(0o600, ("agent-template", "default"), PlaintextContent(DIGEST))}
+    workspace_file = {".env.local": RecordedFile(0o660, ("workspace-template", "default"), PlaintextContent(DIGEST))}
     db.insert_vm("box", site="proxmox", hostname="box")
     for agent in ("a1", "a2"):
         db.insert_agent(agent, "box", f"agt-{agent}")
         write_files(db, "agent", agent, "agent", agent_file, operation="agent-create")
+    for workspace in ("w1", "w2"):
+        db.insert_workspace(workspace, f"/srv/workspaces/{workspace}", "box", f"ws-{workspace}")
+        write_files(db, "workspace", workspace, "workspace", workspace_file, operation="workspace-create")
     for component in ("vm", "admin"):
         write_files(db, "vm", "box", component, VM_RECORD[component], operation="vm-create")
 
     db.delete_agent("a1")
-    assert read_files(db, "agent", "a1") == {}
+    db.delete_workspace("w1")
+    assert (read_files(db, "agent", "a1"), read_files(db, "workspace", "w1")) == ({}, {})
     db.delete_vm("box")
 
-    assert (read_files(db, "vm", "box"), read_files(db, "agent", "a2")) == ({}, {})
+    assert (read_files(db, "vm", "box"), read_files(db, "agent", "a2"), read_files(db, "workspace", "w2")) == (
+        {},
+        {},
+        {},
+    )
