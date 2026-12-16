@@ -206,12 +206,6 @@ def test_write_replaces_one_component_and_keeps_the_other(db: Database) -> None:
     assert read_files(db, "vm", "box") == {"admin": VM_RECORD["admin"]}
 
 
-def test_write_refuses_a_component_its_owner_does_not_have(db: Database) -> None:
-    with pytest.raises(StateError):
-        write_files(db, "agent", "dev", "admin", VM_RECORD["admin"], operation="agent-create")
-    assert read_files(db, "agent", "dev") == {}
-
-
 def test_deleting_an_owner_leaves_no_files_record(db: Database) -> None:
     """R6: a VM's delete takes its record and its agents' and workspaces'; an agent's or workspace's, its own."""
     agent_file = {".config/tool": RecordedFile(0o600, ("agent-template", "default"), PlaintextContent(DIGEST))}

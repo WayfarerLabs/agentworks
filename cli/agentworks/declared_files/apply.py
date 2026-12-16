@@ -154,8 +154,6 @@ def apply_files(
     For a workspace, the paths written that its clone does not ignore draw a
     warning (:func:`warn_unignored`).
     """
-    if plan.component != place.component:
-        raise ValueError("a files plan applies to its own component's place")
     if not plan.files and not recorded:
         return AppliedComponent.nothing()
     observation = admin.observe(

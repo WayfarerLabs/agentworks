@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, DesiredOverlayRecord, InstanceKind, InstanceStateInspection
     from agentworks.db.instance_state import JsonObject, JsonValue
+    from agentworks.declared_files.inspection import DeclaredFiles
     from agentworks.resources.access import ResourceIdentity
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -240,8 +241,14 @@ def single_declaration_instance_state[T: BaseModel, R](
     selection: ResourceIdentity,
     inspection: InstanceStateInspection,
     resolve: Callable[[T | None], LayeredResolution[R]] | None,
+    files: Callable[[R], DeclaredFiles] | None = None,
 ) -> InstanceStateDescription:
-    """Collect one non-VM declaration slot from a singular DB inspection."""
+    """Collect one non-VM declaration slot from a singular DB inspection.
+
+    ``files`` reads the declared files table from the resolved declaration,
+    for an agent or a workspace, whose files are compared with their record;
+    a session declares none.
+    """
     from agentworks.declared_files.entry import project_file_texts
     from agentworks.errors import NotFoundError, StateError
     from agentworks.instance_specs import (
@@ -361,34 +368,17 @@ def single_declaration_instance_state[T: BaseModel, R](
     )
 
     state = include_native_setup(state, inspection)
-    if instance_kind == "session":
+    if files is None:
         return state
-    return _include_files(state, inspection, instance_kind, instance_name, None if layered is None else layered.value)
-
-
-def _include_files(
-    state: InstanceStateDescription,
-    inspection: InstanceStateInspection,
-    instance_kind: Literal["workspace", "agent"],
-    instance_name: str,
-    resolved: object | None,
-) -> InstanceStateDescription:
-    """Compare the resolved template's declared files with the record; ``None`` when it did not resolve."""
-    from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.declared_files.inspection import include_declared_files
-    from agentworks.workspaces.templates import ResolvedTemplate
 
-    files = None
-    if resolved is not None:
-        if not isinstance(resolved, ResolvedAgentTemplate | ResolvedTemplate):
-            raise AssertionError("an agent or workspace resolves to its resolved template")
-        files = resolved.files
+    owner_kind = cast("Literal['workspace', 'agent']", instance_kind)
     return include_declared_files(
         state,
         inspection,
-        owner_kind=instance_kind,
+        owner_kind=owner_kind,
         owner_name=instance_name,
-        declared={instance_kind: files},
+        declared={owner_kind: None if layered is None else files(layered.value)},
     )
 
 

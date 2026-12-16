@@ -446,6 +446,7 @@ def _workspace_instance_state(
                 instance_name=workspace.name,
             )
         ),
+        files=lambda resolved: resolved.files,
     )
 
 

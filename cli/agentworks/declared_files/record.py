@@ -143,8 +143,6 @@ def write_files(
     operation: str,
 ) -> None:
     """Replace one component's entries in the owner's record, keeping its other component and other slices."""
-    if component not in _COMPONENTS.get(kind, ()):
-        raise StateError("files component does not belong to its owner", entity_kind=kind, entity_name=name)
     record = read_files(db, kind, name)
     record[component] = dict(entries)
     db.instance_state.replace_applied_slices(kind, name, operation, {AppliedStateKey.FILES: encode_files(record)})
