@@ -10,8 +10,8 @@ import pytest
 from pydantic import ValidationError
 
 from agentworks.execution.requests import Command
-from agentworks.vms.initializer.mise import MISE_SOURCE_FILE
 from agentworks.vms.initializer.packages import _install_system_packages
+from agentworks.vms.system_layout import MISE_SOURCE_FILE
 from agentworks.vms.template import VMTemplate
 from agentworks.vms.templates import resolve_from_dict
 from tests.agents.test_agent_home_permissions import _profile_writes, _run_create_on_vm

@@ -18,6 +18,7 @@ from agentworks.capabilities.vm_platform import bootstrap_script
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.requests import Command, Script, Shell
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
+from agentworks.vms import system_layout
 from agentworks.vms.initializer import _apply_sve_mask, _preserve_ssh_host_keys
 from tests.phase_b_support import StepGuest, requires_file_program
 
@@ -28,8 +29,8 @@ CMDLINE = Command(("grep", "-qw", "arm64.nosve", "/proc/cmdline"), deadline=60)
 
 @pytest.fixture
 def guest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> StepGuest:
-    monkeypatch.setattr(bootstrap_script, "SSH_PRESERVE_KEYS_PATH", str(tmp_path / "cloud.cfg.d" / "99-keys.cfg"))
-    monkeypatch.setattr(bootstrap_script, "SVE_NOSVE_GRUB_PATH", str(tmp_path / "grub.d" / "99-nosve.cfg"))
+    monkeypatch.setattr(system_layout, "SSH_PRESERVE_KEYS_PATH", str(tmp_path / "cloud.cfg.d" / "99-keys.cfg"))
+    monkeypatch.setattr(system_layout, "SVE_NOSVE_GRUB_PATH", str(tmp_path / "grub.d" / "99-nosve.cfg"))
     return StepGuest()
 
 
@@ -41,7 +42,7 @@ def test_preserve_ssh_host_keys_writes_phase_as_dropin_as_root(guest: StepGuest)
     """The drop-in holds exactly the bytes create-time bootstrap writes, 0644 under a 0755 parent."""
     _preserve_ssh_host_keys(guest.files, guest.log)
 
-    dropin = Path(bootstrap_script.SSH_PRESERVE_KEYS_PATH)
+    dropin = Path(system_layout.SSH_PRESERVE_KEYS_PATH)
     assert dropin.read_text() == bootstrap_script.SSH_PRESERVE_KEYS_CONTENT
     assert stat.S_IMODE(dropin.stat().st_mode) == 0o644
     assert stat.S_IMODE(dropin.parent.stat().st_mode) == 0o755
@@ -53,7 +54,7 @@ def test_preserve_ssh_host_keys_writes_phase_as_dropin_as_root(guest: StepGuest)
 
 @requires_file_program
 def test_preserve_ssh_host_keys_replaces_whatever_the_dropin_held(guest: StepGuest) -> None:
-    dropin = Path(bootstrap_script.SSH_PRESERVE_KEYS_PATH)
+    dropin = Path(system_layout.SSH_PRESERVE_KEYS_PATH)
     dropin.parent.mkdir()
     dropin.write_text("ssh_deletekeys: true\n")
 
@@ -96,7 +97,7 @@ def test_apply_sve_mask_installs_phase_as_dropin_as_root_and_warns_restart(
 
     _apply_sve_mask(guest.files, guest.log)
 
-    dropin = Path(bootstrap_script.SVE_NOSVE_GRUB_PATH)
+    dropin = Path(system_layout.SVE_NOSVE_GRUB_PATH)
     assert dropin.read_text() == bootstrap_script.SVE_NOSVE_GRUB_CONTENT
     assert stat.S_IMODE(dropin.stat().st_mode) == 0o644
     assert guest.commands() == [SVE_GATE, UPDATE_GRUB, CMDLINE]

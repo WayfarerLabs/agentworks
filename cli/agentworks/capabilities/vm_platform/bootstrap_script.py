@@ -31,6 +31,7 @@ from agentworks.capabilities.vm_platform.skel import BASHRC, ZSHRC
 from agentworks.capabilities.vm_platform.sudoers import admin_sudoers_script
 from agentworks.errors import ProvisioningError
 from agentworks.execution import root_script
+from agentworks.vms.system_layout import SSH_PRESERVE_KEYS_PATH, SVE_NOSVE_GRUB_PATH
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,8 +44,7 @@ if TYPE_CHECKING:
 # boot events, which makes SSH clients reject the connection with a changed
 # host key. This drop-in is written here during create-time bootstrap and reconciled during
 # Phase B (initializer._preserve_ssh_host_keys), so VMs provisioned before it
-# existed get repaired on `vm reinit`.
-SSH_PRESERVE_KEYS_PATH = "/etc/cloud/cloud.cfg.d/99-preserve-ssh-keys.cfg"
+# existed get repaired on `vm reinit`. Its path is vms.system_layout's.
 SSH_PRESERVE_KEYS_LINES = ("ssh_deletekeys: false", "ssh_genkeytypes: []")
 SSH_PRESERVE_KEYS_CONTENT = "".join(f"{line}\n" for line in SSH_PRESERVE_KEYS_LINES)
 
@@ -62,7 +62,7 @@ REBOOT_SENTINEL_PATH = "/run/agentworks-reboot-required"
 # which repairs VMs provisioned before the mask existed, so the two writers
 # cannot drift. The GRUB_CMDLINE_LINUX line references the shell var by name;
 # both writers keep it literal (quoted heredoc in bash, shlex.quote over SSH).
-SVE_NOSVE_GRUB_PATH = "/etc/default/grub.d/99-agentworks-nosve.cfg"
+# Its path is vms.system_layout's.
 SVE_NOSVE_GRUB_LINES = (
     "# agentworks: Apple Virtualization advertises SVE the guest cannot run.",
     'GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX arm64.nosve"',

@@ -15,7 +15,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from agentworks.capabilities.vm_platform.bootstrap_script import SSH_PRESERVE_KEYS_PATH
 from agentworks.capabilities.vm_platform.cloud_init import INIT_SYSTEM_PACKAGES
 from agentworks.capabilities.vm_platform.sudoers import repair_admin_sudoers_script
 from agentworks.debian import DebianRelease
@@ -37,15 +36,17 @@ from agentworks.execution.results import Completed, NotDelivered, NotDeliveredRe
 from agentworks.install_commands import SystemInstallCommandEntry, UserInstallCommandEntry
 from agentworks.sessions.tmux import AGENT_SOCKET_ROOT, RETIRED_AGENT_SOCKET_GROUP
 from agentworks.vms.admin import AdminConfig
-from agentworks.vms.hardening import HARDENING_FSTAB_NEW_LINE, HARDENING_FSTAB_PATH
+from agentworks.vms.hardening import HARDENING_FSTAB_NEW_LINE
 from agentworks.vms.initializer import driver
 from agentworks.vms.initializer.packages import apt_install, install_run
-from agentworks.vms.initializer.shell_env import (
+from agentworks.vms.system_layout import (
     AGENTWORKS_ZPROFILE_PATH,
+    HARDENING_FSTAB_PATH,
     RETIRED_SSHD_ACCEPT_ENV_PATH,
     RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH,
     SKEL_BASHRC_PATH,
     SKEL_ZSHRC_PATH,
+    SSH_PRESERVE_KEYS_PATH,
 )
 from agentworks.vms.templates import ResolvedVMTemplate
 from agentworks.workspaces.retired_tmuxinator import _LINKS_SCRIPT, _PROJECTS_SCRIPT

@@ -18,8 +18,9 @@ from agentworks import output
 from agentworks.capabilities.vm_platform.cloud_init import INIT_SYSTEM_PACKAGES
 from agentworks.execution.requests import Command, Script, Shell
 from agentworks.interpolation_fields import render_list_field, render_scalar_field
+from agentworks.vms.system_layout import MISE_GPG_KEY_PATH, MISE_SOURCE_FILE
 
-from .mise import MISE_GPG_KEY_PATH, MISE_GPG_KEY_URL, MISE_SOURCE_FILE, MISE_SOURCE_LINE
+from .mise import MISE_GPG_KEY_URL, MISE_SOURCE_LINE
 from .steps import STEP_FAILURES, describe_failure, status, warn, warn_step
 
 if TYPE_CHECKING:
