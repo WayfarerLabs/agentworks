@@ -183,21 +183,10 @@ def _strict_workspace_files(db: Database, registry: Registry, workspace: Workspa
     never falls back to the overlay alone, which would leave the template's
     files undeclared and so show them as removals.
     """
-    from agentworks.instance_specs import get_instance_overlay
-    from agentworks.workspaces.template import WorkspaceTemplate
-    from agentworks.workspaces.templates import resolve_template_with_provenance
+    from agentworks.workspaces.templates import resolve_strict_template_with_provenance
 
     try:
-        overlay = get_instance_overlay(db, "workspace", workspace.name)
-        declaration = None if overlay is None else overlay.declaration
-        if declaration is not None and not isinstance(declaration, WorkspaceTemplate):
-            raise AssertionError("a workspace overlay must decode to a workspace template")
-        return resolve_template_with_provenance(
-            registry,
-            workspace.template,
-            overlay=declaration,
-            instance_name=workspace.name,
-        ).value.files
+        return resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template).value.files
     except AgentworksError:
         return None
 
