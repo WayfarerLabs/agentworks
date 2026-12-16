@@ -35,12 +35,13 @@ type FileContent = TextFileEntry | SecretFileEntry | SourceFileEntry
 type CapturedSources = Mapping[str, bytes]
 """Each captured source's bytes, by its source reference."""
 
-_LABELS: dict[FilesComponent, str] = {
+FILE_LABELS: dict[FilesComponent, str] = {
     "vm": "VM file",
     "admin": "admin file",
     "agent": "agent file",
     "workspace": "workspace file",
 }
+"""How a message names one of a component's files, which also names its scope."""
 
 
 class DeclaresFiles(Protocol):
@@ -138,7 +139,7 @@ def files_plan(component: FilesComponent, resolution: LayeredResolution[Declares
     for index, key in enumerate(keys):
         beneath = next((other for other in keys[index + 1 :] if conflicts(key, (other,))), None)
         if beneath is not None:
-            label = _LABELS[component]
+            label = FILE_LABELS[component]
             raise ConfigError(
                 f"{label} {key!r}, declared by {_layer(files[key])}, and {label} {beneath!r}, declared by "
                 f"{_layer(files[beneath])}, nest: one path cannot be both a file and a directory",
@@ -182,7 +183,7 @@ def capture_files(plan: FilesPlan) -> dict[str, bytes]:
                     for key, planned in plan.files.items()
                     if isinstance(planned.content, SourceFileEntry) and planned.content.source == source
                 )
-                raise SourceRefError(f"{_LABELS[plan.component]} {keys} from {source!r}: {error}") from None
+                raise SourceRefError(f"{FILE_LABELS[plan.component]} {keys} from {source!r}: {error}") from None
             captured[source] = package.members[0].data
     return captured
 
