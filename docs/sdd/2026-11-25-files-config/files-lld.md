@@ -505,13 +505,14 @@ def apply_files(writer: Files, admin: Files, place: FilesPlace, plan: FilesPlan,
    warns.
 
 Before it writes anything, the step warns wherever it assumes permissions, as the operator directed
-on 2026-12-16: at most one warning per situation per scope and run, listing every path, and none for
-a situation that did not occur. The situations are an existing file whose mode or owner it changes
-(adoption or a heal, not a rewrite for content alone), a file from an executable `source` whose
-scope mode has no execute bit, each missing parent directory it creates with the scope's parent mode
-and owner, and each new file written with the scope's mode because no declaration can name one.
-Every warning's remedy comes from `force_permissions_hint`, the one place the operator's way to
-force permissions will be named once it is decided.
+on 2026-12-16: at most one warning per situation per scope and pass (the VM's second pass after
+packages may warn again), listing every path, and none for a situation that did not occur. The
+situations are an existing file whose mode or owner it changes (adoption or a heal, not a rewrite
+for content alone), a file from an executable `source` whose scope mode has no execute bit, each
+missing parent directory it creates with the scope's parent mode and owner, and each new file
+written with the scope's mode because no declaration can name one. Every warning's remedy comes from
+`force_permissions_hint`, the one place the operator's way to force permissions will be named once
+it is decided.
 
 The VM files step runs a second time right after Phase B installs its packages, with the same place,
 plan and checkpoint: `apt-get install --force-confnew` replaces a declared file at a package's
