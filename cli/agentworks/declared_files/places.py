@@ -3,7 +3,8 @@
 Each builder is a pure function of what its caller reads under the lock (the
 VM's rows, the config, a rendered dotfiles destination, the selected apt
 sources), so a command only gathers those and applies the result
-(``declared_files.apply``).
+(``declared_files.apply``). :func:`check_agent_dotfiles_destination` is the
+one guard that runs elsewhere: agent setup calls it before its dotfiles sync.
 """
 
 from __future__ import annotations
@@ -13,8 +14,10 @@ from typing import TYPE_CHECKING
 
 from agentworks.capabilities.vm_platform.sudoers import admin_sudoers_path
 from agentworks.declared_files.paths import VM_OUTSIDE, VM_SETUP_WRITTEN
-from agentworks.errors import ValidationError
+from agentworks.declared_files.record import read_files
+from agentworks.errors import ConfigError, StateError, ValidationError
 from agentworks.linux_users import managed_home
+from agentworks.path_predicates import conflicts
 from agentworks.sources import DestinationError, expand_destination, normalize_destination
 from agentworks.vms import home_layout
 from agentworks.vms.system_layout import APT_SOURCES_DIR
@@ -25,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from agentworks.apt import AptSourceEntry
-    from agentworks.db import AgentRow, VMRow, WorkspaceRow
+    from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
     from agentworks.declared_files.record import FilesComponent
 
 
@@ -134,6 +137,42 @@ def dotfiles_checkout(destination: str, home: str) -> str | None:
         return expand_destination(normalize_destination(destination), home)
     except DestinationError:
         return None
+
+
+def check_agent_dotfiles_destination(db: Database, vm_name: str, *, destination: str, home: str) -> None:
+    """Refuse an agent's dotfiles checkout outside its home that a VM file the VM recorded would share.
+
+    Agent create and reinit call this before the agent's dotfiles sync, with
+    the destination as rendered for the agent. Only a checkout outside the
+    home is checked, against the VM component's ``files`` record: a key that
+    is, holds or lies inside the checkout is a ``ConfigError`` naming both.
+    The record changes only under the VM's exclusive lock, which an agent's
+    lock excludes, so it holds still while the sync runs. A record that does
+    not decode is refused too, naming it, as the VM files step refuses it.
+    """
+    checkout = dotfiles_checkout(destination, home)
+    if checkout is None or checkout.startswith(home + "/"):
+        return
+    try:
+        recorded = read_files(db, "vm", vm_name).get("vm", {})
+    except StateError as error:
+        raise StateError(
+            f"the files record of VM '{vm_name}' does not decode, so the agent's dotfiles destination "
+            f"{checkout} cannot be checked against it: {error}",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint=error.hint,
+        ) from None
+    for key in sorted(recorded):
+        if conflicts(checkout, (key,)):
+            raise ConfigError(
+                f"the agent's dotfiles destination {checkout} would share VM file {key}, "
+                f"which VM '{vm_name}' declares or last applied",
+                hint=(
+                    "Change the agent's dotfiles_destination, or remove the file from the VM's files and run "
+                    f"'agw vm reinit {vm_name}' first."
+                ),
+            )
 
 
 def _workspace_root(workspace: WorkspaceRow) -> str:

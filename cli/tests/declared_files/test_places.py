@@ -1,4 +1,4 @@
-"""R3 and R6 at each scope's place: what a key may not reach, and the Git warning.
+"""R3 and R6 at each scope's place: what a key may not reach, the agent's dotfiles guard, and the Git warning.
 
 Each place is built from rows, config and rendered values as a command reads
 them, then applied on :class:`ModeledGuest`, so a refusal is shown to write
@@ -15,11 +15,12 @@ from agentworks.apt import AptSourceEntry
 from agentworks.declared_files.apply import Blocker, DeclaredFileRefused, apply_files, buffered_checkpoint
 from agentworks.declared_files.places import (
     account_place,
+    check_agent_dotfiles_destination,
     vm_place,
     workspace_place,
 )
-from agentworks.declared_files.record import PlaintextContent, RecordedFile
-from agentworks.errors import ConnectivityError, ValidationError
+from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
+from agentworks.errors import ConfigError, ConnectivityError, StateError, ValidationError
 from agentworks.execution.requests import Bytes, Command
 from agentworks.execution.results import Completed, Result
 from tests.declared_files._apply_support import DECLARER, ModeledGuest, digest, plan
@@ -231,6 +232,46 @@ def test_a_recorded_account_key_setup_now_writes_is_dropped_and_left(captured_ou
 def test_an_account_place_is_only_the_admins_or_an_agents() -> None:
     with pytest.raises(ValueError):
         account_place("workspace", "admin", dotfiles_destination=None)
+
+
+# -- The agent's dotfiles guard (R6) --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "recorded_key", ["/srv/agent-dots", "/srv/agent-dots/vimrc", "/srv"], ids=["is", "inside", "missing-parent"]
+)
+def test_an_agent_checkout_outside_its_home_sharing_a_recorded_vm_key_is_refused(
+    db: Database, vm: VMRow, recorded_key: str
+) -> None:
+    write_files(db, "vm", "box", "vm", {recorded_key: _record(b"x\n")}, operation="vm-reinit")
+
+    with pytest.raises(ConfigError):
+        check_agent_dotfiles_destination(db, "box", destination="/srv/agent-dots", home="/home/agt-a1")
+
+
+@pytest.mark.parametrize("destination", ["/srv/other-dots", "~/dots"], ids=["elsewhere", "in-home"])
+def test_an_agent_checkout_clear_of_every_recorded_vm_key_passes(db: Database, vm: VMRow, destination: str) -> None:
+    write_files(db, "vm", "box", "vm", {"/srv/agent-dots": _record(b"x\n")}, operation="vm-reinit")
+    write_files(db, "vm", "box", "admin", {"dots/x": _record(b"x\n", 0o600)}, operation="vm-reinit")
+
+    check_agent_dotfiles_destination(db, "box", destination=destination, home="/home/agt-a1")
+
+
+def test_an_agent_checkout_outside_its_home_is_refused_when_the_vm_record_does_not_decode(
+    db: Database, vm: VMRow
+) -> None:
+    from agentworks.db import AppliedStateKey, VersionedPayload
+
+    db.instance_state.replace_applied_slices(
+        "vm", "box", "vm-reinit", {AppliedStateKey.FILES: VersionedPayload(1, {"components": []})}
+    )
+
+    with pytest.raises(StateError) as refused:
+        check_agent_dotfiles_destination(db, "box", destination="/srv/agent-dots", home="/home/agt-a1")
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", "box")
+
+    # A checkout in the home never reads the record.
+    check_agent_dotfiles_destination(db, "box", destination="~/dots", home="/home/agt-a1")
 
 
 # -- The workspace's Git warning (R3) -------------------------------------------------------
