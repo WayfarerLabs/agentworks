@@ -115,6 +115,8 @@ def _damaged(change: Any) -> dict[str, Any]:
         lambda _payload, entry: entry.update(key="/etc/team/"),
         lambda _payload, entry: entry.update(key="/etc\\team"),
         lambda _payload, entry: entry.update(key="/etc/te\nam"),
+        lambda _payload, entry: entry.update(key="/etc/" + "x" * 256),
+        lambda _payload, entry: entry.update(key="/etc" + "/x" * 2046),
         lambda payload, _entry: payload["components"]["admin"]["entries"][0].update(key="/root/.kube/config"),
         lambda payload, entry: payload["components"]["vm"]["entries"].append(copy.deepcopy(entry)),
         # Content kinds and their references.
@@ -143,6 +145,8 @@ def _damaged(change: Any) -> dict[str, Any]:
         "trailing-slash-key",
         "backslash-key",
         "unprintable-key",
+        "long-component-key",
+        "long-key",
         "absolute-admin-key",
         "duplicate-key",
         "unknown-content-kind",

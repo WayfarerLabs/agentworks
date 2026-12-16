@@ -133,6 +133,28 @@ def test_workspace_keys(key: str, accepted: bool) -> None:
     assert _accepts(WorkspaceTemplate, key) is accepted
 
 
+@pytest.mark.parametrize(
+    ("model", "prefix"),
+    [(VMTemplate, "/etc/"), (AgentTemplate, ""), (WorkspaceTemplate, "")],
+    ids=["vm-template", "agent-template", "workspace-template"],
+)
+def test_keys_are_held_to_linuxs_component_and_path_lengths_in_utf8_bytes(
+    model: type[DeclaredResource], prefix: str
+) -> None:
+    assert _accepts(model, prefix + "x" * 255)
+    assert not _accepts(model, prefix + "x" * 256)
+    assert _accepts(model, prefix + "\u00e9" * 127)
+    assert not _accepts(model, prefix + "\u00e9" * 128)
+    assert _accepts(model, _sized(prefix, 4095))
+    assert not _accepts(model, _sized(prefix, 4096))
+
+
+def _sized(prefix: str, size: int) -> str:
+    """A key of ``size`` bytes beginning ``prefix``, in components of 99 bytes and a last shorter one."""
+    body = size - len(prefix)
+    return prefix + ("a" * 99 + "/") * (body // 100) + "b" * (body % 100)
+
+
 @pytest.mark.parametrize("source", ["/etc/skel", "/usr/etc/skel"])
 def test_a_vm_secret_at_or_beneath_a_skeleton_source_is_refused(source: str) -> None:
     assert not _accepts(VMTemplate, source, SECRET)

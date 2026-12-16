@@ -23,15 +23,29 @@ VM_SETUP_WRITTEN = (*system_layout.SETUP_WRITTEN, LOCK_PATH)
 """What a VM key may not be, hold, or lie inside: setup's list and the file program's lock, which
 every file writer opens and which that standard-library program cannot import from a layout module."""
 
-_FORM = "printable, with no backslash, no empty, '.' or '..' component and no trailing '/'"
+MAX_KEY_BYTES = 4095
+"""The longest key, in UTF-8 bytes: Linux's ``PATH_MAX`` less its terminating NUL."""
+
+MAX_COMPONENT_BYTES = 255
+"""The longest component of a key, in UTF-8 bytes: Linux's ``NAME_MAX``."""
+
+_FORM = (
+    f"printable, at most {MAX_KEY_BYTES} bytes with each component at most {MAX_COMPONENT_BYTES}, "
+    "with no backslash, no empty, '.' or '..' component and no trailing '/'"
+)
 
 
 def has_key_form(key: str, *, absolute: bool) -> bool:
     """Whether ``key`` is printable, holds no backslash, and is absolute or relative as asked,
-    with no empty, ``.`` or ``..`` component and no trailing ``/``."""
+    with no empty, ``.`` or ``..`` component and no trailing ``/``, within Linux's length limits."""
     if not key.isprintable() or "\\" in key or key.startswith("/") != absolute:
         return False
-    return plain_relative(key[1:] if absolute else key)
+    relative = key[1:] if absolute else key
+    return (
+        plain_relative(relative)
+        and len(key.encode()) <= MAX_KEY_BYTES
+        and all(len(part.encode()) <= MAX_COMPONENT_BYTES for part in relative.split("/"))
+    )
 
 
 def check_vm_key(key: str, *, secret: bool) -> None:
