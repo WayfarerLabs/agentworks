@@ -23,8 +23,8 @@ if TYPE_CHECKING:
     from agentworks.resources.reference import SecretReference
 
 
-_MODE_DIGITS = re.compile(r"[0-7]{3,4}")
-_SPECIAL_BITS = 0o7000
+_PERMISSION_BITS = re.compile(r"0?[4-7][0-7]{2}")
+"""Three octal digits, optionally after a ``0``: no setuid, setgid or sticky bit, and the owner may read."""
 _GROUP_AND_OTHER_BITS = 0o077
 
 
@@ -36,15 +36,16 @@ def _a_quoted_mode(value: object) -> object:
 
 
 def _permission_bits(mode: str) -> str:
-    if _MODE_DIGITS.fullmatch(mode) is None:
-        raise ValueFreeError('a file\'s mode is three or four octal digits, such as "0755" or "644"')
-    if int(mode, 8) & _SPECIAL_BITS:
-        raise ValueFreeError("a file's mode sets permission bits only, never setuid, setgid or sticky")
+    if _PERMISSION_BITS.fullmatch(mode) is None:
+        raise ValueFreeError(
+            "a file's mode is three octal digits, optionally after a 0, that let its owner read and set no "
+            'setuid, setgid or sticky bit, such as "0644" or "755"'
+        )
     return mode
 
 
 FileMode = Annotated[str, BeforeValidator(_a_quoted_mode), AfterValidator(_permission_bits)]
-"""A declared file's permission bits as an octal string: ``"0755"`` or ``"755"``.
+"""A declared file's permission bits as an octal string its owner can read: ``"0755"`` or ``"755"``.
 
 Boundary: operator-authored templates and instance specs.
 """

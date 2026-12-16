@@ -50,17 +50,22 @@ def _refusal(kind: str, key: str, entry: dict[str, Any]) -> str:
 # -- Load -------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("mode", "bits"), [("0755", 0o755), ("755", 0o755), ("0600", 0o600), ("0000", 0)])
-def test_a_mode_is_three_or_four_octal_digits(mode: str, bits: int) -> None:
+@pytest.mark.parametrize(("mode", "bits"), [("0755", 0o755), ("755", 0o755), ("0600", 0o600), ("0400", 0o400)])
+def test_a_mode_is_three_octal_digits_its_owner_can_read(mode: str, bits: int) -> None:
     assert FileEntry.model_validate({"text": "t", "mode": mode}).root.permission_bits() == bits
 
 
 @pytest.mark.parametrize(
     "mode",
-    ["4755", "2755", "1777", "7777", "rwxr-xr-x", "0o755", "0855", "75", "07555", "", 755, 0o755, True],
+    [
+        *("4755", "2755", "1777", "7777"),
+        *("0000", "0200", "0100", "0377"),
+        *("rwxr-xr-x", "0o755", "0855", "75", "07555", ""),
+        *(755, 0o755, True),
+    ],
     ids=lambda mode: repr(mode),
 )
-def test_a_special_bit_or_malformed_mode_is_refused_naming_the_key_and_echoing_no_content(mode: object) -> None:
+def test_a_special_bit_owner_unreadable_or_malformed_mode_is_refused_naming_the_key(mode: object) -> None:
     message = _refusal("agent", ".config/tool", {"text": CONTENT, "mode": mode})
 
     assert ".config/tool" in message
@@ -83,8 +88,8 @@ def test_a_workspace_file_may_declare_a_mode_its_acl_keeps(mode: str) -> None:
     assert parse_instance_spec("workspace", json.dumps({"files": {"bin/tool": {"text": "t", "mode": mode}}}))
 
 
-@pytest.mark.parametrize("mode", ["0644", "0600", "0750", "0640", "0661"])
-def test_a_workspace_file_mode_its_acl_would_change_is_refused_naming_the_key(mode: str) -> None:
+@pytest.mark.parametrize("mode", ["0644", "0600", "0750", "0640", "0661", "0060", "0270"])
+def test_a_workspace_file_mode_its_acl_would_change_or_its_owner_cannot_read_is_refused(mode: str) -> None:
     message = _refusal("workspace", "bin/tool", {"text": CONTENT, "mode": mode})
 
     assert "bin/tool" in message
