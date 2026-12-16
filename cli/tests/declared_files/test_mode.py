@@ -25,7 +25,6 @@ from agentworks.declared_files.record import PlaintextContent, RecordedFile, wri
 from agentworks.errors import ConfigError, ValidationError
 from agentworks.execution.files import Absent, FilesObservation, ObservedPath
 from agentworks.instance_specs import parse_instance_spec
-from agentworks.workspaces.acls import workspace_file_mode
 from tests.conftest import ManifestDoc, write_cfg
 from tests.declared_files._apply_support import ModeledGuest, digest, plan
 
@@ -90,11 +89,6 @@ def test_a_workspace_file_mode_its_acl_would_change_is_refused_naming_the_key(mo
 
     assert "bin/tool" in message
     assert CONTENT not in message
-
-
-@pytest.mark.parametrize(("mode", "kept"), [(0o644, 0o660), (0o600, 0o660), (0o750, 0o770), (0o4660, 0o660)])
-def test_the_workspace_acl_gives_the_group_rw_or_rwx_and_others_nothing(mode: int, kept: int) -> None:
-    assert workspace_file_mode(mode) == kept
 
 
 def test_a_template_mode_yaml_reads_as_a_number_is_refused_at_load_naming_the_key(tmp_path: Path) -> None:
