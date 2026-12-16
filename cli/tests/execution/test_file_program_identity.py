@@ -155,6 +155,16 @@ def test_observe_reports_each_path_s_state_in_order(guest: Guest) -> None:
     assert [state["kind"] for state in observed[1:]] == ["directory", "absent", "absent", "other", "other"]
 
 
+def test_observe_counts_the_missing_parents_of_an_absent_path(guest: Guest) -> None:
+    tree = guest.tree
+    (tree / "here").mkdir()
+    paths = [tree / "here" / "file", tree / "here" / "gone" / "file", tree / "gone" / "deeper" / "file"]
+
+    observed = _observe(guest, paths)["paths"]
+
+    assert [state["missing_parents"] for state in observed] == [0, 1, 2]
+
+
 @pytest.mark.parametrize("where", ["destination", "parent", "root"])
 def test_observe_reports_a_link_on_any_component_and_reads_nothing_through_it(guest: Guest, where: str) -> None:
     real = guest.root / "real"

@@ -71,7 +71,9 @@ class ModeledGuest:
 
     A file state is ``{"kind": "file", "data", "mode", "uid", "gid",
     "identity"}``; any other is ``{"kind": <kind>}``. ``reaches`` lists the
-    forbidden places a path's way reaches by identity. ``primary_groups`` is
+    forbidden places a path's way reaches by identity, and ``missing_parents``
+    how many parent directories of an absent path do not exist (none unless
+    named). ``primary_groups`` is
     each account's primary gid, which ``observe`` resolves when no group is
     named. ``failures`` maps an
     operation and path to the exit status its request ends with, nothing
@@ -80,6 +82,7 @@ class ModeledGuest:
 
     states: dict[str, dict[str, Any]] = field(default_factory=dict)
     reaches: dict[str, list[str]] = field(default_factory=dict)
+    missing_parents: dict[str, int] = field(default_factory=dict)
     users: dict[str, int] = field(default_factory=lambda: {"root": ROOT_UID, "admin": ADMIN_UID, "agt-a1": 1001})
     groups: dict[str, int] = field(default_factory=lambda: {"root": 0, "ws-team": WORKSPACE_GID})
     primary_groups: dict[str, int] = field(default_factory=lambda: {"root": 0, "admin": ADMIN_UID, "agt-a1": 1001})
@@ -153,6 +156,8 @@ class ModeledGuest:
         if state["kind"] == "file":
             state["digest"] = digest(state.pop("data"))
             state["identity"] = list(state["identity"])
+        elif state["kind"] == "absent":
+            state["missing_parents"] = self.missing_parents.get(path, 0)
         state["reaches"] = [forbidden.index(place) for place in self.reaches.get(path, ()) if place in forbidden]
         return state
 

@@ -170,16 +170,20 @@ ObservedState = Absent | Directory | ObservedFile | Link | OtherType | Denied | 
 
 @dataclass(frozen=True)
 class ObservedPath:
-    """One path's state, and the forbidden places its way reaches by identity.
+    """One path's state, the forbidden places its way reaches by identity, and the directories missing on it.
 
     ``reaches`` holds each forbidden place, as the caller spelled it, that
     is a directory the walk entered below ``/`` or is what is at the path,
     compared by device and inode, so a link to the place or a bind mount of
-    it is caught whatever its spelling.
+    it is caught whatever its spelling. ``missing_parents`` holds, for an
+    absent path, each parent directory that does not exist, outermost
+    first, which a write creating its parents would create; it is empty for
+    any other state.
     """
 
     state: ObservedState
     reaches: tuple[str, ...]
+    missing_parents: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -260,7 +264,8 @@ class Files:
         ``forbidden`` place is known by the device and inode it has on the VM
         (a link on the place itself followed; a missing place has none), so
         a path whose way reaches one names it in ``reaches``. Comparing
-        spellings is the caller's. The paths and places travel on stdin, so
+        spellings is the caller's. An absent path names each parent
+        directory missing on its way in ``missing_parents``. The paths and places travel on stdin, so
         a batch has no size of its own and stays out of the operation log,
         as does the reply, which holds digests. A reply over 64 MiB is
         ``ExecutionIncomplete``.
@@ -278,7 +283,11 @@ class Files:
             if not isinstance(states, list) or len(states) != len(paths):
                 raise ValueError
             observed = {
-                path: ObservedPath(_observed_state(state), tuple(forbidden[index] for index in _reaches(state)))
+                path: ObservedPath(
+                    _observed_state(state),
+                    tuple(forbidden[index] for index in _reaches(state)),
+                    _missing_parents(path, state),
+                )
                 for path, state in zip(paths, states, strict=True)
             }
             return FilesObservation(observed, _optional_id(reply["uid"]), _optional_id(reply["gid"]))
@@ -540,6 +549,19 @@ def _reaches(state: object) -> list[int]:
     if not isinstance(state, dict) or not isinstance(state["reaches"], list):
         raise ValueError
     return [_natural(index) for index in state["reaches"]]
+
+
+def _missing_parents(path: str, state: dict[str, object]) -> tuple[str, ...]:
+    """The parent directories of ``path`` an ``absent`` state reports missing, outermost first."""
+    if state["kind"] != "absent":
+        return ()
+    missing = _natural(state["missing_parents"])
+    components = path.split("/")[1:-1]
+    if missing > len(components):
+        raise ValueError
+    return tuple(
+        "/" + "/".join(components[:depth]) for depth in range(len(components) - missing + 1, len(components) + 1)
+    )
 
 
 _ERROR_NAME_LIMIT = 64

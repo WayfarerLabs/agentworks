@@ -216,7 +216,7 @@ def _observe_reply(*states: dict, uid: int | None = 0, gid: int | None = None) -
 
 
 def test_observe_sends_its_batch_on_stdin_and_keeps_its_reply_out_of_the_log() -> None:
-    files, access = recording(_observe_reply({"kind": "absent", "reaches": []}))
+    files, access = recording(_observe_reply({"kind": "absent", "missing_parents": 0, "reaches": []}))
 
     files.observe(["/srv/ws/file", "/srv/ws/file"], forbidden=["/srv/ws"], owner="root", group="root", elevated=True)
 
@@ -239,10 +239,11 @@ def test_observe_decodes_each_state_and_names_the_places_reached() -> None:
         "digest": DIGEST,
         "reaches": [1],
     }
-    kinds = ["absent", "directory", "link", "other", "denied"]
+    absent = {"kind": "absent", "missing_parents": 0, "reaches": []}
+    kinds = ["directory", "link", "other", "denied"]
     unreadable = {"kind": "unreadable", "error": "ENAMETOOLONG", "reaches": []}
     files, _ = recording(
-        _observe_reply(file_state, *({"kind": kind, "reaches": []} for kind in kinds), unreadable, gid=7)
+        _observe_reply(file_state, absent, *({"kind": kind, "reaches": []} for kind in kinds), unreadable, gid=7)
     )
     paths = ["/a/file", "/a/absent", "/a/dir", "/a/link", "/a/other", "/a/denied", "/a/unreadable"]
 
@@ -260,12 +261,26 @@ def test_observe_decodes_each_state_and_names_the_places_reached() -> None:
     }
 
 
+@pytest.mark.parametrize(("missing", "parents"), [(0, ()), (1, ("/a/b",)), (2, ("/a", "/a/b"))])
+def test_observe_names_each_missing_parent_of_an_absent_path_outermost_first(
+    missing: int, parents: tuple[str, ...]
+) -> None:
+    files, _ = recording(_observe_reply({"kind": "absent", "missing_parents": missing, "reaches": []}))
+
+    observation = files.observe(["/a/b/file"])
+
+    assert observation.paths["/a/b/file"] == ObservedPath(Absent(), (), parents)
+
+
 @pytest.mark.parametrize(
     "state",
     [
         {"kind": "socket", "reaches": []},
-        {"kind": "absent", "reaches": [2]},
-        {"kind": "absent"},
+        {"kind": "absent", "missing_parents": 0, "reaches": [2]},
+        {"kind": "absent", "missing_parents": 0},
+        {"kind": "absent", "reaches": []},
+        {"kind": "absent", "missing_parents": 2, "reaches": []},
+        {"kind": "absent", "missing_parents": -1, "reaches": []},
         {"kind": "unreadable", "reaches": []},
         {"kind": "unreadable", "error": "", "reaches": []},
         {"kind": "unreadable", "error": "E\nIO", "reaches": []},
