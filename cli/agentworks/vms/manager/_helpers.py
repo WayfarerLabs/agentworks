@@ -50,21 +50,21 @@ def _resolve_vm_admin_env_scopes(
     *,
     ws: WorkspaceRow | None = None,
 ) -> _VmAdminEnvScopes:
-    """Resolve per-scope env dicts for vm-level commands.
+    """Resolve per-scope env dicts for vm-level commands (shell / exec).
 
-    When ``vm`` is provided (reinit / shell / exec), the vm-scope env
-    comes from the VM's actual template (the ``vm.template`` DB row),
-    NOT the config-time default, which may not match.
-
-    When ``vm`` is None, the default template resolved from the registry
-    is used.
+    The vm-scope env comes from the VM's actual template (the
+    ``vm.template`` DB row), NOT the config-time default, which may not
+    match.
 
     When ``ws`` is supplied (``vm shell --workspace`` / ``vm exec
     --workspace``), the workspace template's env enters the chain.
+
+    As a composition root it also warns once per request for each
+    composed scope whose declared files differ from its record.
     """
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
 
-    vm_env = _resolve_vm_template(db, registry, vm.name, vm.template).env
+    vm_template = _resolve_vm_template(db, registry, vm.name, vm.template)
 
     ws_env: dict[str, EnvEntry] | None = None
     if ws is not None:
@@ -94,8 +94,8 @@ def _resolve_vm_admin_env_scopes(
 
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
 
-    admin_env = resolve_admin_template(db, registry, vm.name, vm.admin_template).env
-    scopes = _VmAdminEnvScopes(vm=vm_env, workspace=ws_env, admin=admin_env)
+    admin_template = resolve_admin_template(db, registry, vm.name, vm.admin_template)
+    scopes = _VmAdminEnvScopes(vm=vm_template.env, workspace=ws_env, admin=admin_template.env)
     from agentworks.interpolation import context_values
 
     _vm_secret_target(scopes, label=f"vm={vm.name}").validate_context(
@@ -107,6 +107,11 @@ def _resolve_vm_admin_env_scopes(
             workspace_dir=ws.workspace_path if ws else None,
         ),
     )
+    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
+
+    warn_if_pending(db, "vm", vm.name, {"vm": vm_template.files, "admin": admin_template.files})
+    if ws is not None:
+        warn_if_workspace_pending(db, registry, ws)
     return scopes
 
 
