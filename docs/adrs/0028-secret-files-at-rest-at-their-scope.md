@@ -1,0 +1,107 @@
+# 28. Secret Files at Rest at Their Scope
+
+Date: 2026-12-16
+
+## Status
+
+Accepted. Amends [ADR 0013](0013-cli-side-secret-injection.md): its decision, CLI-side injection
+with no VM-side secret storage, holds for `env`, and a declared secret file is the explicit
+exception recorded here.
+
+## Context
+
+Under ADR 0013, a secret reaches a VM only through `env`: the workstation resolves it at each
+shell-open and the value lives only in the processes that receive it
+([ADR 0026](0026-environment-travels-inside-the-request.md) says how it travels). Many tools read a
+credential from a path instead: a kubeconfig, a cloud service-account key, a certificate. Such
+values are often multiline or larger than an environment variable comfortably carries, and the tool
+looks nowhere else. Operators wrote those files by hand, through install commands or dotfiles, which
+put the secret at rest anyway while bypassing secret resolution, log redaction, inspection and
+cleanup.
+
+`files` is a peer of `env` on the VM, admin, agent and workspace declarations, keyed by destination
+path, and an entry's content can be a declared secret (`{ secret: <name> }`). Unlike `env`, which a
+session composes from the scopes around it, a file is shared filesystem state applied during its own
+scope's setup (create, reinit, and a workspace's repair), so that a tool the setup installs or runs
+finds it. A secret file therefore rests on the VM between applications.
+
+## Decision
+
+Declaring a secret file is the operator's explicit choice to hold that secret at rest on the VM for
+the life of its scope. `env` remains the way to deliver a secret that never rests on the VM. A
+secret file is bounded as follows.
+
+- **Only at the VM, admin and agent scopes.** A workspace's files hold literal text or a source,
+  never a secret: a `secret` entry there is refused when the declaration loads, pointing to `env` or
+  an admin or agent file instead.
+- **No archive reaches one.** `vm backup` and `workspace copy` archive only workspaces. A VM file is
+  kept out of every workspace by the containment check where it lands, which recognizes each
+  workspace by path and by device and inode. An account file is kept out by spelling: homes lie
+  under `/home`, and the workspaces root may not (`paths.vm_workspaces`). The claim holds within
+  that check's bounds: a workspace that `workspace rehome` places inside a home (issue #1022) and a
+  directory bind-mounted elsewhere from beneath another scope's place are not detected.
+- **Never beneath a skeleton source.** A VM secret file in `/etc/skel` or `/usr/etc/skel`, which
+  every new account copies, is refused when the declaration loads.
+- **No value outside the file.** The value is resolved on the workstation with the scope's other
+  setup secrets, before the command takes its lock and before setup changes anything on the guest.
+  It travels on the guest file program's stdin and is redacted from the operation log. Records,
+  inspection output, logs and command lines carry the secret's name, never its value and never a
+  digest of it, since a digest of a low-entropy secret is a fingerprint. The applied record holds
+  the written file's device, inode and change time instead.
+- **Rotation at re-application.** A secret file takes a changed value when its scope is re-applied,
+  not at each shell-open. A value that changed in its source under the same name is not a pending
+  declaration change.
+- **Removal only of the file Agentworks holds.** When its declaration goes, a secret file is removed
+  only while its device, inode and change time still match the record. A file edited or replaced
+  since, or seen through an alias, is left in place with a warning naming it.
+
+Adoption applies to every content kind, secrets included. A file Agentworks did not write that
+already holds exactly the declared content (for a secret, compared in memory with the resolved
+value) is adopted, and is Agentworks' from then on: removing its declaration removes the file. Any
+other existing file at a declared path is refused, and nothing is changed.
+
+## Positives
+
+- Tools that read a credential from a path get it through the same declarations, secret sources,
+  redaction and cleanup as `env`, rather than through a hand-written file nothing tracks.
+- The exception is explicit and visible: a secret rests on the VM only where a declaration names a
+  secret file, and inspection shows it by path and secret name, never by value.
+- Backups and workspace copies stay free of secret material, as they were under ADR 0013.
+
+## Negatives
+
+- ADR 0013's first positive does not hold for a secret file. Anyone who later reaches the VM, its
+  disk or a platform snapshot of it finds the value for as long as the scope lives.
+- There is no per-session isolation: every process running as the file's owner can read it, the cost
+  ADR 0013's Alternative A named.
+- A rotated value reaches the file only when its scope is re-applied; until then the file holds the
+  previous one.
+- A secret file whose identity changed (edited or replaced outside Agentworks, or its device number
+  changed after a reboot on some filesystems) stays at rest after its declaration is removed, until
+  the operator removes it.
+- Aliases the containment check does not detect can place a secret file inside a workspace, and an
+  archive of that workspace then carries it.
+
+## Alternatives considered
+
+- **Per-launch delivery to a tmpfs under `/run/agentworks`**, written at each shell-open, which
+  keeps ADR 0013's non-persistence. Not chosen: a file applies at the scope that declares it, with
+  no deferral, so a tool that setup installs or runs finds it; per-launch delivery belongs to
+  session-scope files, which this decision leaves out.
+- **Secret files at workspace scope.** Rejected: a workspace is what `vm backup` and
+  `workspace copy` archive and `workspace rehome` moves, and its tree is usually a Git clone.
+  Keeping a secret out of all of those needs exclusion machinery that would be fragile, while `env`
+  already serves a workspace's secrets.
+- **Letting archives carry secret files**, and saying so here. Rejected: an archive leaves the VM
+  and outlives the scope, which widens the exception beyond the scope it was declared for.
+- **Recording a digest of the secret** to decide removal, as plaintext files do. Rejected: the
+  digest would fingerprint the value in the state database. The file's identity says nothing about
+  the value and fails safe, leaving the file in place, when it no longer matches.
+
+## Consequences
+
+- ADR 0013's decision is qualified as holding for `env`, by an amendment there.
+- The sample configuration's statement that secrets are not persisted on disk holds for `env` and
+  points to secret files.
+- The `files` applied record stores a secret file's name and file identity, never its value or a
+  digest of it.
