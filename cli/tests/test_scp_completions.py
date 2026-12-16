@@ -32,7 +32,7 @@ def test_copy_spec_has_two_required_operands_and_workspace(kind, completer):
 
 @requires_posix_shell
 @pytest.mark.parametrize("kind", ["vm", "agent"])
-def test_bash_combines_local_files_and_endpoint_prefixes_and_workspace(tmp_path, kind):
+def test_bash_combines_local_files_and_endpoint_prefixes_and_workspace(tmp_path, kind, bash_with_compopt):
     (tmp_path / "local space").write_text("fixture")
     script = generate("bash")
 
@@ -52,7 +52,9 @@ COMP_CWORD={len(words) - 1}
 _agentworks
 printf '%s\\n' "${{COMPREPLY[@]}}"
 """
-        result = subprocess.run(["bash"], input=source, text=True, capture_output=True, check=True, cwd=tmp_path)
+        result = subprocess.run(
+            [bash_with_compopt], input=source, text=True, capture_output=True, check=True, cwd=tmp_path
+        )
         return result.stdout.splitlines()
 
     endpoint = "box:" if kind == "vm" else "worker:"

@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -77,6 +79,24 @@ requires_posix_shell = pytest.mark.skipif(
     not Path("/bin/sh").exists(),
     reason="requires a POSIX shell (skipped on the Windows controller)",
 )
+
+
+@pytest.fixture
+def bash_with_compopt(tmp_path: Path) -> str:
+    """Resolve and check the Bash used by supported generated-completion controls."""
+    shell = shutil.which("bash")
+    if shell is None:
+        pytest.skip("requires Bash")
+    capability = subprocess.run(
+        [shell, "--noprofile", "--norc", "-c", "type compopt"],
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    if capability.returncode:
+        pytest.skip("requires compopt-capable Bash")
+    return shell
 
 
 def current_user_name() -> str:

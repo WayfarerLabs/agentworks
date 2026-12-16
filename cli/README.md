@@ -760,6 +760,14 @@ The installer writes a script for the target shell; it does not check the versio
 interactive shell. Loading the Bash script without `compopt` prints guidance and returns a failure
 status, leaving existing completions intact.
 
+With `errexit` (`set -e`), use conditional `eval` for optional loading; conditional `source` can
+still terminate older Bash. The condition handles the script's failure without changing the caller's
+shell options:
+
+```bash
+if eval "$(agw completion show --shell bash)"; then :; fi
+```
+
 To print the script without installing, use `agw completion show` (handy for piping into your own
 config-management flow). To remove completions installed here, use
 `agw completion uninstall --shell {bash|zsh|powershell}`. For PowerShell, uninstall also strips the

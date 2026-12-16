@@ -44,14 +44,15 @@ def generate_bash(spec: CommandSpec, version: str) -> str:
     lines.append(f"# agentworks-completion-version: {version}")
     lines.append("#")
     lines.append("# Recommended install:  agw completion install --shell bash")
-    lines.append('# (or pipe directly:    eval "$(agw completion show --shell bash)")')
+    lines.append("# Handle an unsupported-shell failure conditionally when using set -e:")
+    lines.append('# if eval "$(agw completion show --shell bash)"; then :; fi')
     lines.append("")
     lines.append("if ! type compopt &>/dev/null; then")
     lines.append(
         "    printf '%s\\n' 'Agentworks Bash completions need compopt (Bash 4.0+). "
         "Open a newer Bash or use Zsh; agw still works without completions.' >&2"
     )
-    # Refuse both source and eval without returning from or exiting the caller.
+    # Refuse without an explicit return or exit; the caller owns its error policy.
     lines.append("    false")
     lines.append("else")
 
