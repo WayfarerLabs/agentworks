@@ -36,7 +36,7 @@ from agentworks.errors import SourceRefFormError as SourceRefFormError
 from agentworks.execution.errors import CommandFailed, PathRefusal, PathRefused
 from agentworks.execution.files import guest_path
 from agentworks.execution.requests import Bytes, Command, Script, Shell
-from agentworks.path_predicates import conflicts, plain_relative
+from agentworks.path_predicates import conflicts, plain_relative, within
 from agentworks.path_rendering import format_host_path
 from agentworks.remote_presence import TEST_FALSE_STATUS, probe_presence
 from agentworks.vms.home_layout import MANAGED
@@ -227,7 +227,7 @@ def normalize_destination(value: str) -> str:
 
 def _refuse_managed(relative: str) -> None:
     """Refuse the path ``relative`` to a home when it is, holds, or lies inside a path in ``MANAGED``."""
-    if conflicts(relative, MANAGED):
+    if any(conflicts(relative, path) for path in MANAGED):
         raise DestinationError(
             "dotfiles_destination may not be, hold, or lie inside a path Agentworks manages in the home: "
             + ", ".join(f"~/{path}" for path in MANAGED)
@@ -244,9 +244,9 @@ def expand_destination(value: str, home: str) -> str:
     names no part of ``value`` or ``home``.
     """
     path = home + value[1:] if value.startswith("~/") else value
-    if path == home or home.startswith(path.rstrip("/") + "/"):
+    if path == home or within(home, path):
         raise DestinationError("dotfiles_destination may not be the home or one of its parents")
-    if path.startswith(home + "/"):
+    if within(path, home):
         _refuse_managed(path[len(home) + 1 :])
     return path
 

@@ -159,7 +159,7 @@ def files_plan(component: FilesComponent, resolution: LayeredResolution[Declares
     }
     keys = sorted(files)
     for index, key in enumerate(keys):
-        beneath = next((other for other in keys[index + 1 :] if conflicts(key, (other,))), None)
+        beneath = next((other for other in keys[index + 1 :] if conflicts(key, other)), None)
         if beneath is not None:
             label = FILE_LABELS[component]
             raise ConfigError(

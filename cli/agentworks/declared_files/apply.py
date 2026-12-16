@@ -25,7 +25,7 @@ from agentworks.errors import AgentworksError, StateError
 from agentworks.execution.files import Absent, Denied, Directory, Link, ObservedFile, OtherType
 from agentworks.execution.requests import Bytes, Command
 from agentworks.execution.results import Completed
-from agentworks.path_predicates import conflicts
+from agentworks.path_predicates import conflicts, within
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -391,7 +391,7 @@ def _forbidden_reason(place: FilesPlace, path: str, seen: ObservedPath, *, decla
     to reach and is retired as any other.
     """
     for forbidden in place.forbidden:
-        if conflicts(path, (forbidden,)) if declared else path == forbidden or path.startswith(forbidden + "/"):
+        if conflicts(path, forbidden) if declared else path == forbidden or within(path, forbidden):
             return f"it is, holds or lies inside {forbidden}, which Agentworks or another scope owns"
     if seen.reaches:
         return f"its way reaches {seen.reaches[0]}, which Agentworks or another scope owns, through a link or mount"

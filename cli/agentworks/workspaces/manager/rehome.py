@@ -16,6 +16,7 @@ from agentworks.errors import (
 )
 from agentworks.execution.files import guest_path
 from agentworks.execution.requests import Command
+from agentworks.path_predicates import conflicts
 from agentworks.path_rendering import format_host_path
 from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
 from agentworks.remote_presence import TEST_FALSE_STATUS, probe_presence
@@ -382,17 +383,12 @@ def _rehome_vm(
 
 def _refuse_overlap(old_path: str, new_path: str, *, ws_name: str) -> None:
     """Refuse a target that is the source, inside it, or contains it; ``/`` contains every path."""
-    if _within(new_path, old_path) or _within(old_path, new_path):
+    if conflicts(new_path, old_path):
         raise ValidationError(
             "source and target paths overlap",
             entity_kind="workspace",
             entity_name=ws_name,
         )
-
-
-def _within(path: str, directory: str) -> bool:
-    """Whether absolute ``path`` is ``directory`` or below it, ``/`` included as a directory."""
-    return path == directory or path.startswith(directory.rstrip("/") + "/")
 
 
 def _resolved_paths(access: VMAccess, old_path: str, new_path: str) -> tuple[str, str]:

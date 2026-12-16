@@ -12,7 +12,7 @@ from __future__ import annotations
 from agentworks.artifacts.session_paths import is_session_package_name
 from agentworks.errors import ValueFreeError
 from agentworks.execution.file_program import LOCK_PATH
-from agentworks.path_predicates import conflicts, plain_relative
+from agentworks.path_predicates import conflicts, plain_relative, within
 from agentworks.vms import home_layout, system_layout
 from agentworks.workspaces import layout as workspace_layout
 
@@ -38,12 +38,12 @@ def check_vm_key(key: str, *, secret: bool) -> None:
     """Refuse a VM key outside the VM scope's place, with a ``ValueFreeError`` naming it."""
     if not has_key_form(key, absolute=True):
         raise ValueFreeError(f"VM file {key!r} must be an absolute path, {_FORM}")
-    if conflicts(key, VM_OUTSIDE):
+    if any(conflicts(key, place) for place in VM_OUTSIDE):
         raise ValueFreeError(f"VM file {key!r} may not lie in /home or /root; declare it on the admin or an agent")
     _refuse_setup_written(f"VM file {key!r}", key, VM_SETUP_WRITTEN)
     if secret:
         for source in system_layout.SKELETON_SOURCES:
-            if key == source or key.startswith(source + "/"):
+            if key == source or within(key, source):
                 raise ValueFreeError(
                     f"VM secret file {key!r} may not lie in {source}, which new accounts are copied from; "
                     "declare the secret file on each agent instead"
@@ -71,7 +71,7 @@ def check_workspace_key(key: str) -> None:
 
 def _refuse_setup_written(label: str, key: str, places: tuple[str, ...], *, shown_under: str = "") -> None:
     for place in places:
-        if conflicts(key, (place,)):
+        if conflicts(key, place):
             raise ValueFreeError(
                 f"{label} may not be, hold, or lie inside {shown_under}{place}, which Agentworks setup writes"
             )

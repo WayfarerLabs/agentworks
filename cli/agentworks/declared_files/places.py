@@ -17,7 +17,7 @@ from agentworks.declared_files.paths import VM_OUTSIDE, VM_SETUP_WRITTEN
 from agentworks.declared_files.record import read_files
 from agentworks.errors import ConfigError, StateError, ValidationError
 from agentworks.linux_users import managed_home
-from agentworks.path_predicates import conflicts
+from agentworks.path_predicates import conflicts, within
 from agentworks.sources import DestinationError, expand_destination, normalize_destination
 from agentworks.vms import home_layout
 from agentworks.vms.system_layout import APT_SOURCES_DIR
@@ -95,7 +95,7 @@ def vm_place(
     ]
     if admin_dotfiles_destination is not None:
         checkout = dotfiles_checkout(admin_dotfiles_destination, homes[0])
-        if checkout is not None and not checkout.startswith(homes[0] + "/"):
+        if checkout is not None and not within(checkout, homes[0]):
             forbidden.append(checkout)
     return FilesPlace("vm", "/", "root", "root", True, tuple(dict.fromkeys(forbidden)))
 
@@ -169,7 +169,7 @@ def check_agent_dotfiles_destination(db: Database, vm_name: str, *, destination:
     not decode is refused too, naming it, as the VM files step refuses it.
     """
     checkout = dotfiles_checkout(destination, home)
-    if checkout is None or checkout.startswith(home + "/"):
+    if checkout is None or within(checkout, home):
         return
     try:
         recorded = read_files(db, "vm", vm_name).get("vm", {})
@@ -182,7 +182,7 @@ def check_agent_dotfiles_destination(db: Database, vm_name: str, *, destination:
             hint=error.hint,
         ) from None
     for key in sorted(recorded):
-        if conflicts(checkout, (key,)):
+        if conflicts(checkout, key):
             raise ConfigError(
                 f"the agent's dotfiles destination {checkout} would share VM file {key}, "
                 f"which VM '{vm_name}' declares or last applied",
