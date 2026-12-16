@@ -46,6 +46,14 @@ def generate_bash(spec: CommandSpec, version: str) -> str:
     lines.append("# Recommended install:  agw completion install --shell bash")
     lines.append('# (or pipe directly:    eval "$(agw completion show --shell bash)")')
     lines.append("")
+    lines.append("if ! type compopt &>/dev/null; then")
+    lines.append(
+        "    printf '%s\\n' 'Agentworks Bash completions need compopt (Bash 4.0+). "
+        "Open a newer Bash or use Zsh; agw still works without completions.' >&2"
+    )
+    # Refuse both source and eval without returning from or exiting the caller.
+    lines.append("    false")
+    lines.append("else")
 
     lines.append("_agentworks() {")
     lines.append(
@@ -66,8 +74,8 @@ def generate_bash(spec: CommandSpec, version: str) -> str:
 
     lines.append("}")
     lines.append("")
-    lines.append("complete -F _agentworks agentworks")
-    lines.append("complete -F _agentworks agw")
+    lines.append("complete -F _agentworks agentworks agw")
+    lines.append("fi")
     lines.append("")
 
     return "\n".join(lines)
@@ -168,10 +176,6 @@ def _emit_file_completion(lines: list[str], indent: str) -> None:
     """Emit native file completion that keeps names with spaces intact."""
     lines.append(f"{indent}COMPREPLY=()")
     lines.append(f"{indent}while IFS= read -r candidate; do")
-    # Bash 3.2 has no compopt to ask Readline to quote filenames.
-    lines.append(f"{indent}    if ! type compopt &>/dev/null; then")
-    lines.append(f'{indent}        printf -v candidate "%q" "$candidate"')
-    lines.append(f"{indent}    fi")
     lines.append(f'{indent}    COMPREPLY+=("$candidate")')
     lines.append(f'{indent}done < <(compgen -f -- "$cur")')
     lines.append(f"{indent}compopt -o filenames 2>/dev/null || true")

@@ -31,6 +31,10 @@ from tests.conftest import ManifestDoc, requires_symlinks, seed_vm_trust, stub_v
 
 @pytest.fixture(autouse=True)
 def local_source(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "agentworks.execution.ssh_process.spawn",
+        lambda *a, **kw: pytest.fail("service control reached a real transport"),
+    )
     source = tmp_path / "local"
     source.write_bytes(b"owned upload source")
     monkeypatch.chdir(tmp_path)
@@ -148,10 +152,6 @@ def test_download_parent_preflight_preserves_valid_destination_placement(
     config = make_config()
     stub_vm_ssh_identity(monkeypatch)
     seed(db)
-    monkeypatch.setattr(
-        "agentworks.execution.ssh_process.spawn",
-        lambda *a, **kw: pytest.fail("service control reached a real transport"),
-    )
     parent = tmp_path / "parent"
     parent.mkdir()
     target = parent / "new"

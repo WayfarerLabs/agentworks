@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shlex
@@ -15,7 +16,7 @@ import pytest
 from agentworks.cli import app
 from agentworks.completions import generate
 from agentworks.completions.spec import build_spec
-from tests.conftest import requires_posix_shell
+from tests.conftest import requires_posix_shell, requires_symlinks
 
 
 @pytest.mark.parametrize("kind,completer", [("vm", "scp_vms"), ("agent", "scp_agents")])
@@ -63,27 +64,47 @@ printf '%s\\n' "${{COMPREPLY[@]}}"
     assert complete(["local"]) == ["local space"]
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Bash Tab completion requires a POSIX pseudo-terminal")
-@pytest.mark.parametrize("kind", ["vm", "agent"])
-@pytest.mark.parametrize("upload", [True, False])
-@pytest.mark.parametrize("compopt", [True, False], ids=["native-compopt", "without-compopt"])
-@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory-continuation"])
-def test_bash_tab_keeps_space_and_unicode_filename_in_one_argv_operand(tmp_path, kind, upload, compopt, directory):
+def _bash_tab_argv(tmp_path: Path, line: str, *, initialize: bool = False) -> list[bytes]:
+    """Run a real Readline completion and capture the command's parsed operands."""
     import pty
     import select
 
-    filename = "Client café.txt" if kind == "vm" else "Input binary.bin"
-    if directory:
-        (tmp_path / filename).mkdir()
-        (tmp_path / filename / "child").write_bytes(b"owned fixture")
-    else:
-        (tmp_path / filename).write_bytes(b"owned fixture")
+    environment = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "xterm"}
+    for name, leaf in (
+        ("HOME", "home"),
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_CACHE_HOME", "cache"),
+        ("TMPDIR", "tmp"),
+    ):
+        path = tmp_path / leaf
+        path.mkdir(mode=0o700)
+        environment[name] = str(path)
+    shell = shutil.which("bash")
+    assert shell is not None
+    capability = subprocess.run(
+        [shell, "-c", 'type compopt >/dev/null || exit 1; printf "%s.%s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'],
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if capability.returncode:
+        pytest.skip("requires compopt-capable Bash")
+    version = capability.stdout
+    initialization = Path("/usr/share/bash-completion/bash_completion")
+    if initialize and (not initialization.is_file() or tuple(map(int, version.split("."))) < (4, 2)):
+        pytest.skip("installed bash-completion initialization requires Bash 4.2 or newer")
     capture = tmp_path / "argv"
     startup = tmp_path / "bashrc"
+    setup = ""
+    if initialize:
+        setup += f"source {shlex.quote(str(initialization))}\n"
     startup.write_text(
-        generate("bash")
+        setup
+        + generate("bash")
         + f"""
-{"enable -n compopt" if not compopt else ""}
 PS1='__AGW_PROMPT__ '
 agw() {{
     case "$*" in
@@ -93,51 +114,136 @@ agw() {{
         *) printf '%s\\0' "$@" > {shlex.quote(str(capture))}; printf '__AGW_CAPTURED__\\n' ;;
     esac
 }}
+agentworks() {{ agw "$@"; }}
 """,
         encoding="utf-8",
     )
-    endpoint = "box:copy" if kind == "vm" else "worker:copy"
-    prefix = [kind, "scp", "--workspace", "project"]
-    first_word = filename.partition(" ")[0]
-    before_tab = shlex.join(["agw", *prefix]) + " "
-    if not upload:
-        before_tab += f"'{endpoint}' "
-    before_tab += first_word
-    after_tab = ("child" if directory else "") + (f" {endpoint}\n" if upload else "\n")
-    filename += "/child" if directory else ""
-    expected = [*prefix, filename, endpoint] if upload else [*prefix, endpoint, filename]
     master, slave = pty.openpty()
     process = subprocess.Popen(
-        ["bash", "--noprofile", "--rcfile", str(startup), "-i"],
+        [shell, "--noprofile", "--rcfile", str(startup), "-i"],
         stdin=slave,
         stdout=slave,
         stderr=slave,
         cwd=tmp_path,
+        env=environment,
         close_fds=True,
     )
     os.close(slave)
     output = bytearray()
+    actual = []
     try:
         deadline = time.monotonic() + 10
         while b"__AGW_PROMPT__" not in output and time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
                 output.extend(os.read(master, 65536))
         assert b"__AGW_PROMPT__" in output, output.decode(errors="replace")
-        os.write(master, (before_tab + "\t" + after_tab).encode())
+        os.write(master, line.encode())
         deadline = time.monotonic() + 10
         while b"__AGW_CAPTURED__" not in output and time.monotonic() < deadline:
             if select.select([master], [], [], 0.1)[0]:
                 output.extend(os.read(master, 65536))
         assert b"__AGW_CAPTURED__" in output, output.decode(errors="replace")
-        assert capture.read_bytes().split(b"\0") == [arg.encode() for arg in expected] + [b""]
+        actual = capture.read_bytes().split(b"\0")[:-1]
+        return actual
     finally:
-        os.write(master, b"exit\n")
+        with contextlib.suppress(OSError):
+            os.write(master, b"exit\n")
         try:
             process.wait(timeout=2)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=2)
         os.close(master)
+        (tmp_path / "pty-evidence.json").write_text(
+            json.dumps(
+                {
+                    "shell": shell,
+                    "version": version,
+                    "initialized": initialize,
+                    "line": line,
+                    "actual_argv": [arg.decode() for arg in actual],
+                    "child_exit": process.returncode,
+                    "transcript": output.decode(errors="replace"),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+        )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Bash Tab completion requires a POSIX pseudo-terminal")
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("upload", [True, False])
+@pytest.mark.parametrize("alias", ["agw", "agentworks"])
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory-continuation"])
+def test_bash_tab_keeps_space_and_unicode_filename_in_one_argv_operand(tmp_path, kind, upload, alias, directory):
+    filename = "Client café.txt" if kind == "vm" else "Input binary.bin"
+    if directory:
+        (tmp_path / filename).mkdir()
+        (tmp_path / filename / "child").write_bytes(b"owned fixture")
+    else:
+        (tmp_path / filename).write_bytes(b"owned fixture")
+    endpoint = "box:copy" if kind == "vm" else "worker:copy"
+    prefix = [kind, "scp", "--workspace", "project"]
+    before_tab = shlex.join([alias, *prefix]) + " "
+    if not upload:
+        before_tab += f"'{endpoint}' "
+    before_tab += filename.partition(" ")[0]
+    after_tab = ("child" if directory else "") + (f" {endpoint}\n" if upload else "\n")
+    filename += "/child" if directory else ""
+    expected = [*prefix, filename, endpoint] if upload else [*prefix, endpoint, filename]
+    assert _bash_tab_argv(tmp_path, before_tab + "\t" + after_tab) == [arg.encode() for arg in expected]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Bash Tab completion requires a POSIX pseudo-terminal")
+@pytest.mark.parametrize("alias", ["agw", "agentworks"])
+@pytest.mark.parametrize("initialize", [False, True], ids=["plain", "initialized"])
+@pytest.mark.parametrize(
+    "case,line,expected",
+    [
+        (
+            "workspace",
+            "vm scp --workspace pro\t ./file box:copy\n",
+            ["vm", "scp", "--workspace", "project", "./file", "box:copy"],
+        ),
+        ("entity", "vm start bo\t\n", ["vm", "start", "box"]),
+        ("subcommand", "vm sc\t ./file box:copy\n", ["vm", "scp", "./file", "box:copy"]),
+        ("restore", "database restore Client\t\n", ["database", "restore", "Client café.txt"]),
+        (
+            "known-hosts",
+            "vm import-host-keys --known-hosts Client\t\n",
+            ["vm", "import-host-keys", "--known-hosts", "Client café.txt"],
+        ),
+        ("ambiguous", "vm scp Sha\t\tone\t box:copy\n", ["vm", "scp", "Shared one.txt", "box:copy"]),
+        ("single-quote", "vm scp 'Client\t box:copy\n", ["vm", "scp", "Client café.txt", "box:copy"]),
+        ("double-quote", 'vm scp "Client\t box:copy\n', ["vm", "scp", "Client café.txt", "box:copy"]),
+        ("trailing-separator", "vm scp Plain/ki\t box:copy\n", ["vm", "scp", "Plain/kid.txt", "box:copy"]),
+    ],
+)
+def test_bash_tab_preserves_other_completion_consumers(tmp_path, alias, initialize, case, line, expected):
+    for name in ("project", "box", "scp", "Plain"):
+        (tmp_path / name).mkdir()
+    for name in ("Client café.txt", "Shared one.txt", "Shared two.txt", "Plain/kid.txt"):
+        (tmp_path / name).write_bytes(b"owned fixture")
+    assert _bash_tab_argv(tmp_path, alias + " " + line, initialize=initialize) == [arg.encode() for arg in expected]
+
+
+@requires_posix_shell
+@requires_symlinks
+@pytest.mark.parametrize("alias", ["agw", "agentworks"])
+def test_bash_tab_continues_directory_symlinks(tmp_path, alias):
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "child").write_bytes(b"owned fixture")
+    (tmp_path / "Alias dir").symlink_to(target, target_is_directory=True)
+    # Default Readline leaves directory symlinks without a slash; the user supplies it.
+    assert _bash_tab_argv(tmp_path, alias + " vm scp Alias\t/child box:copy\n") == [
+        b"vm",
+        b"scp",
+        b"Alias dir/child",
+        b"box:copy",
+    ]
 
 
 @pytest.mark.skipif(os.name != "posix" or shutil.which("zsh") is None, reason="requires Zsh")

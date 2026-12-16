@@ -51,6 +51,12 @@ hashes it, and hands both to one of the three shell backends.
 
 ## The three backends
 
+Bash scripts require the `compopt` builtin (Bash 4.0 or newer). A load-time guard checks the
+executing shell before defining or registering completions. Unsupported loads print guidance and
+fail for both sourced files and `eval`, preserving the caller's shell and existing completions. The
+CLI can still run from older Bash. File candidates stay raw so Bash and Readline own quoting and
+directory handling.
+
 Each backend is a module-level function with the same `(spec, version) -> str` signature, which is
 what lets `generate` treat them interchangeably. The shared shape is a convention, not a declared
 protocol.

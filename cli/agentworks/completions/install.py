@@ -51,6 +51,10 @@ def install_completions(shell: str, script: str) -> None:
 
 def _install_bash(script: str) -> None:
     """Install bash completions to the standard user directory."""
+    typer.echo(
+        "Note: Bash completions need compopt (Bash 4.0+). Open a newer Bash or use Zsh; "
+        "agw still works without completions."
+    )
     target_dir = Path.home() / ".local" / "share" / "bash-completion" / "completions"
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / "agentworks"

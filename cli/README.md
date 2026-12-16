@@ -741,6 +741,10 @@ per-leaf Value sources; JSON describe and template `resource show` retain full p
 
 ## Shell Completion
 
+Bash completions require the `compopt` builtin (Bash 4.0 or newer). The CLI itself still works from
+older Bash, including macOS's bundled Bash 3.2. For completions, open a newer Bash or use Zsh, then
+install for that shell:
+
 ```bash
 agw completion install
 ```
@@ -751,6 +755,10 @@ standard location for that shell. For PowerShell it also appends a dot-source li
 `$PROFILE`. For bash and zsh, if your rc file is missing the loader (`bash-completion` for bash,
 `fpath=(~/.zfunc $fpath)` for plain zsh without a plugin manager), the installer prints a one-line
 note telling you what to add.
+
+The installer writes a script for the target shell; it does not check the version of your current
+interactive shell. Loading the Bash script without `compopt` prints guidance and returns a failure
+status, leaving existing completions intact.
 
 To print the script without installing, use `agw completion show` (handy for piping into your own
 config-management flow). To remove completions installed here, use

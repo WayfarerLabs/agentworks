@@ -551,6 +551,11 @@ compatibility period.
 | `agw completion install`   | Install the completion script in-place   |
 | `agw completion uninstall` | Remove installed completions for a shell |
 
+Bash completion scripts require `compopt` (Bash 4.0 or newer); the CLI remains usable from older
+Bash. Open a newer Bash or use Zsh for completions. Both `completion show` and `completion install`
+produce a script for the selected `--shell`; the Bash script checks the shell executing it and
+refuses unsupported loads with guidance and a failure status. Existing completions remain intact.
+
 ### Database
 
 | Command                                                 | Description                                       |
