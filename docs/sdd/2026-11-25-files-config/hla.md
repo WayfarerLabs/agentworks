@@ -81,12 +81,12 @@ loads, and the message points to `env` or an agent or admin file instead (R1).
 **Paths are checked when the declaration loads** (R3), with the rules of
 `sources.normalize_destination`: no empty, `.` or `..` component and no `~user`.
 
-| Scope     | Path form                      | Also refused                                                                                                       |
-| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup writes, `/etc/fstab` included |
-| Admin     | relative to the account home   | a leading `~`, a home file Agentworks' setup rewrites or removes, or a session's skill package name (`agw-s-...`)  |
-| Agent     | relative to the account home   | as admin                                                                                                           |
-| Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                                       |
+| Scope     | Path form                      | Also refused                                                                                                                    |
+| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| VM        | absolute                       | beneath `/home` or `/root`, inside Agentworks' own trees, or a system file its setup rewrites or removes, `/etc/fstab` included |
+| Admin     | relative to the account home   | a leading `~`, a home file Agentworks' setup rewrites or removes, or a session's skill package name (`agw-s-...`)               |
+| Agent     | relative to the account home   | as admin                                                                                                                        |
+| Workspace | relative to the workspace root | a clone file Agentworks' setup rewrites (`.git/config`, `.git/info/exclude`)                                                    |
 
 The setup-written lists guard the major collisions, not every path some Agentworks code touches; the
 LLD names them. Paths are checked twice: at load, and where they land on the VM. The workspaces root
