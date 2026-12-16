@@ -3,7 +3,7 @@
 :func:`apply_files` observes every declared and recorded key in one request,
 decides each, and refuses before it writes anything when any declared key
 cannot be applied. It then writes each declared file that differs from its
-content or its scope's fixed mode and owner, conditional on what it observed,
+content, its planned mode or its scope's owner, conditional on what it observed,
 and removes each recorded file no longer declared while it still holds what
 was recorded, handing the component's record to its checkpoint after each
 change. A recorded file it may not or need not remove is dropped from the
@@ -302,8 +302,8 @@ def _decide(
         seen = observation.paths[path]
         planned = plan.files.get(key)
         if planned is not None:
-            fixed = Ownership(planned.mode, uid, gid)
-            declared = _decide_declared(place, key, planned, contents[key], key in recorded, seen, fixed)
+            target = Ownership(planned.mode, uid, gid)
+            declared = _decide_declared(place, key, planned, contents[key], key in recorded, seen, target)
             if isinstance(declared, _Write):
                 decided.writes.append(declared)
             else:
@@ -354,9 +354,13 @@ def _decide_declared(
     data: bytes,
     recorded: bool,
     seen: ObservedPath,
-    fixed: Ownership,
+    target: Ownership,
 ) -> _Write | RecordedFile:
-    """What a declared key needs: a write, or only its record; a refusal raises."""
+    """What a declared key needs: a write, or only its record; a refusal raises.
+
+    ``target`` is the file's planned mode and its place's owner, which an
+    existing file must have, with its content, to need no write.
+    """
     path = place.path(key)
     label = FILE_LABELS[place.component]
     forbidden = _forbidden_reason(place, path, seen, declared=True)
@@ -371,7 +375,7 @@ def _decide_declared(
                 raise DeclaredFileRefused(
                     label, path, Blocker.FILE, "a file with other content is there, which Agentworks did not record"
                 )
-            if observed.digest == digest and Ownership.of(observed) == fixed:
+            if observed.digest == digest and Ownership.of(observed) == target:
                 return _recorded(planned, data, observed.identity)
             return _Write(key, observed.digest)
         case Directory():

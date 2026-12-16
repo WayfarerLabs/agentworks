@@ -72,7 +72,7 @@ class FileReference(NamedTuple):
 
 
 def declared_references(component: FilesComponent, files: DeclaredFiles) -> dict[str, FileReference]:
-    """Each declared key's reference, with the mode its scope and content kind fix."""
+    """Each declared key's reference, with the mode it declares or its scope gives it."""
     return {key: _declared_reference(component, entry) for key, entry in files.items()}
 
 

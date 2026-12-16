@@ -63,13 +63,12 @@ class DeclaresFiles(Protocol):
 
 @dataclass(frozen=True)
 class PlannedFile:
-    """One declared file as its component writes it: its fixed mode, its declaring layer and its content.
+    """One declared file as its component writes it: its mode, its declaring layer and its content.
 
-    ``content`` is the declaration itself, so a ``text`` entry carries its
-    literal text and a ``secret`` or ``source`` entry only its reference.
-    ``executable`` says, for a ``source`` entry once its source is captured
-    (:class:`PreparedFiles`), whether the captured file was executable. It
-    is carried as data only: ``mode`` is the scope's either way.
+    ``mode`` is the entry's declared mode or else its scope's
+    (:func:`declared_mode`). ``content`` is the declaration itself, so a
+    ``text`` entry carries its literal text and a ``secret`` or ``source``
+    entry only its reference, and its ``mode`` says whether one was declared.
     """
 
     mode: int
@@ -118,8 +117,8 @@ class PreparedFiles:
 
     A command prepares it before its lock and hands it to the step, which
     takes each key's bytes from :meth:`contents` once the operation's one
-    resolve pass has run. ``captured`` holds each of the plan's sources;
-    each ``source`` entry of ``plan`` takes its capture's executable bit.
+    resolve pass has run. ``captured`` holds each of the plan's sources,
+    whose executable bit sets no mode.
     """
 
     plan: FilesPlan

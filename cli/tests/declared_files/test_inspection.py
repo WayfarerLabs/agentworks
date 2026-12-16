@@ -251,7 +251,7 @@ def test_describe_never_prints_a_text_value(
     config = make_config(manifests=[_agent_files({".config/template": {"text": f"{TEXT_SENTINEL}-template"}})])
     _seed(db)
     overlay = parse_instance_spec(
-        "agent", json.dumps({"files": {".config/instance": {"text": f"{TEXT_SENTINEL}-spec"}}})
+        "agent", json.dumps({"files": {".config/instance": {"text": f"{TEXT_SENTINEL}-spec", "mode": "0640"}}})
     )
     db.instance_state.put_desired_overlay("agent", "dev", overlay.payload)
 
@@ -263,7 +263,8 @@ def test_describe_never_prints_a_text_value(
     current = state.declarations[0].current
     assert current.status == "resolved"
     assert current.spec["files"][".config/instance"] == {  # type: ignore[index,call-overload]
-        "text": {"kind": "plaintext", "sha256": _sha256(f"{TEXT_SENTINEL}-spec")}
+        "text": {"kind": "plaintext", "sha256": _sha256(f"{TEXT_SENTINEL}-spec")},
+        "mode": "0640",
     }
 
 
@@ -305,7 +306,10 @@ def test_resource_show_and_its_raw_declaration_never_print_a_text_value(
     from tests.conftest import write_cfg
 
     config = load_config(
-        write_cfg(tmp_path, ManifestDoc("vm-template", "team", {"files": {"/etc/team.conf": {"text": TEXT_SENTINEL}}})),
+        write_cfg(
+            tmp_path,
+            ManifestDoc("vm-template", "team", {"files": {"/etc/team.conf": {"text": TEXT_SENTINEL, "mode": "0640"}}}),
+        ),
         warn_issues=False,
     )
     registry = build_registry(config, probe_host_readiness=False)
@@ -318,6 +322,6 @@ def test_resource_show_and_its_raw_declaration_never_print_a_text_value(
     assert shown.declaration is not None and shown.resolution is not None
     assert TEXT_SENTINEL not in json.dumps(resource_show_data(shown))
     assert TEXT_SENTINEL not in _shown(captured_output)
-    projected = {"text": {"kind": "plaintext", "sha256": _sha256(TEXT_SENTINEL)}}
+    projected = {"text": {"kind": "plaintext", "sha256": _sha256(TEXT_SENTINEL)}, "mode": "0640"}
     assert shown.declaration["spec"]["files"]["/etc/team.conf"] == projected  # type: ignore[index,call-overload]
     assert shown.resolution.spec["files"]["/etc/team.conf"] == projected  # type: ignore[index,call-overload]

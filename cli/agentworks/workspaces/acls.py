@@ -39,6 +39,17 @@ def workspace_acl_commands(path: str) -> tuple[Command, ...]:
     return tuple(Command((*prune, *rest), elevated=True, deadline=ACL_DEADLINE) for rest in passes)
 
 
+def workspace_file_mode(mode: int) -> int:
+    """The permission bits a regular file with ``mode`` has once :func:`workspace_acl_commands` have run.
+
+    The passes leave the owner's bits, give the group read and write, with
+    execute when any execute bit is set, and others nothing. A declared
+    workspace file must already have this mode, or each repair would undo it.
+    """
+    group = 0o070 if mode & 0o111 else 0o060
+    return mode & 0o700 | group
+
+
 def apply_workspace_acls(files: Files, path: str) -> None:
     """Share the tree with its owning group without inventing executable files.
 

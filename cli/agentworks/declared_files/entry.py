@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import TYPE_CHECKING, Annotated
 
-from pydantic import AfterValidator, ConfigDict, field_validator
+from pydantic import AfterValidator, BeforeValidator, ConfigDict, field_validator
 
 from agentworks.declared_files.paths import check_account_key, check_vm_key, check_workspace_key
 from agentworks.errors import ValueFreeError
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS, validate_artifact_source
 from agentworks.schema import AgwModel, AgwRootModel, MergeStrategy, NonBlankStr, SecretRef, StructuralUnion
 from agentworks.sources import SourceRefError
+from agentworks.workspaces.acls import workspace_file_mode
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -21,7 +23,46 @@ if TYPE_CHECKING:
     from agentworks.resources.reference import SecretReference
 
 
-class TextFileEntry(AgwModel):
+_MODE_DIGITS = re.compile(r"[0-7]{3,4}")
+_SPECIAL_BITS = 0o7000
+_GROUP_AND_OTHER_BITS = 0o077
+
+
+def _a_quoted_mode(value: object) -> object:
+    """Refuse a number with the quoting it needs: YAML reads an unquoted ``0755`` as 493, and ``755`` as decimal."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        raise ValueFreeError('a file\'s mode is a quoted octal string, such as "0755", not a number')
+    return value
+
+
+def _permission_bits(mode: str) -> str:
+    if _MODE_DIGITS.fullmatch(mode) is None:
+        raise ValueFreeError('a file\'s mode is three or four octal digits, such as "0755" or "644"')
+    if int(mode, 8) & _SPECIAL_BITS:
+        raise ValueFreeError("a file's mode sets permission bits only, never setuid, setgid or sticky")
+    return mode
+
+
+FileMode = Annotated[str, BeforeValidator(_a_quoted_mode), AfterValidator(_permission_bits)]
+"""A declared file's permission bits as an octal string: ``"0755"`` or ``"755"``.
+
+Boundary: operator-authored templates and instance specs.
+"""
+
+
+class _DeclaredFile(AgwModel):
+    """What every content form shares: the mode the file is written with."""
+
+    mode: FileMode | None = None
+    """The file's permission bits in octal, quoted, such as "0755". Omitted,
+    the file takes its scope's mode. Owner and group are always the scope's."""
+
+    def permission_bits(self) -> int | None:
+        """The declared mode as a number, or ``None`` when the entry declares none."""
+        return None if self.mode is None else int(self.mode, 8)
+
+
+class TextFileEntry(_DeclaredFile):
     """A file whose content is the given text, written as UTF-8."""
 
     model_config = ConfigDict(title="text", hide_input_in_errors=True)
@@ -41,7 +82,7 @@ class TextFileEntry(AgwModel):
         return _text_sha256(self.text)
 
 
-class SecretFileEntry(AgwModel):
+class SecretFileEntry(_DeclaredFile):
     """A file whose content is a declared secret's value, kept at rest on the VM."""
 
     model_config = ConfigDict(title="secret", hide_input_in_errors=True)
@@ -49,8 +90,16 @@ class SecretFileEntry(AgwModel):
     secret: Annotated[str, SecretRef(usage="a file's content")]
     """The name of a declared secret whose value is the file's content."""
 
+    @field_validator("mode")
+    @classmethod
+    def _owner_only(cls, mode: str | None) -> str | None:
+        """A secret stays its owner's alone, so its file grants its group and others nothing."""
+        if mode is not None and int(mode, 8) & _GROUP_AND_OTHER_BITS:
+            raise ValueFreeError('a secret file\'s mode grants no group or other permission, such as "0600"')
+        return mode
 
-class SourceFileEntry(AgwModel):
+
+class SourceFileEntry(_DeclaredFile):
     """A file copied from a workstation file or a Git file, as artifact sources are."""
 
     model_config = ConfigDict(title="source", hide_input_in_errors=True)
@@ -77,7 +126,7 @@ class FileEntry(
         ]
     ]
 ):
-    """One declared file's content: exactly one of ``text``, ``secret`` or ``source``.
+    """One declared file: exactly one of ``text``, ``secret`` or ``source``, and optionally its ``mode``.
 
     The containing table key is the file's path. There is no scalar
     shorthand, since a bare string reads as content or as a path.
@@ -137,6 +186,12 @@ def _workspace_files(table: FilesTable) -> FilesTable:
                 f"workspace file {key!r} may not hold a secret, which would be shared with the workspace's group; "
                 "use env, or declare the file on an agent or the admin"
             )
+        mode = entry.root.permission_bits()
+        if mode is not None and mode != workspace_file_mode(mode):
+            raise ValueFreeError(
+                f"workspace file {key!r} declares a mode the workspace's ACL would change: it gives the group "
+                'read and write, with execute when any execute bit is set, and others nothing, as "0660" or "0770"'
+            )
     return table
 
 
@@ -168,12 +223,15 @@ def file_references(
 
 
 def declared_mode(component: FilesComponent, entry: FileEntry) -> int:
-    """The mode a declared file is written with, fixed by its scope and content kind.
+    """The mode a declared file is written with: the entry's own ``mode``, or else its scope's.
 
-    A VM file is world-readable unless it holds a secret; an account's files
-    are its own; a workspace's are shared with the workspace's group, as its
-    canonical ACL keeps them.
+    By scope, a VM file is world-readable unless it holds a secret; an
+    account's files are its own; a workspace's are shared with the
+    workspace's group, as its canonical ACL keeps them.
     """
+    declared = entry.root.permission_bits()
+    if declared is not None:
+        return declared
     match component:
         case "vm":
             return 0o600 if isinstance(entry.root, SecretFileEntry) else 0o644
@@ -190,16 +248,17 @@ def project_file_texts(declaration: JsonObject) -> JsonObject:
     top-level ``files`` field, where it has one, is a declared files table.
     Describe and show print declarations through this, so no ``text`` value
     reaches their output; secret and source entries hold only references.
+    An entry's other fields, its ``mode``, are kept as declared.
     """
     files = declaration.get("files")
     if not isinstance(files, dict) or not files:
         return declaration
     projected: JsonObject = {}
     for key, entry in files.items():
-        text = entry.get("text") if isinstance(entry, dict) else None
-        projected[key] = (
-            {"text": {"kind": "plaintext", "sha256": _text_sha256(text)}} if isinstance(text, str) else entry
-        )
+        if isinstance(entry, dict) and isinstance(text := entry.get("text"), str):
+            projected[key] = {**entry, "text": {"kind": "plaintext", "sha256": _text_sha256(text)}}
+        else:
+            projected[key] = entry
     return {**declaration, "files": projected}
 
 

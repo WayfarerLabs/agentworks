@@ -66,7 +66,7 @@ type RecordedContent = PlaintextContent | SecretContent | SourceContent
 
 @dataclass(frozen=True)
 class RecordedFile:
-    """One recorded entry: the fixed mode it was written with, its declaring layer and its content reference."""
+    """One recorded entry: the mode it was written with, its declaring layer and its content reference."""
 
     mode: int
     declared_by: tuple[str, str]
