@@ -176,9 +176,10 @@ arrived; then stdout is read to its end and the guest's status stands. With no s
 of the guest file program (`file_program.py`, sent as a `PythonProgram` like agw-launch's source,
 with no import-time effect): the operation and one JSON object of parameters are its arguments, and
 content travels as `Bytes` on stdin, never as an argument. So do the digests `write`, `write_if` and
-`remove_if` compare and verify, and `observe`'s paths and places, which have no size of their own
-while each argument is capped, so the operation log, which records arguments, holds no content, no
-digest of it and no batch. The deadline bounds every request.
+`remove_if` compare and verify, the length `write` and `write_if` check, and `observe`'s paths and
+places, which have no size of their own while each argument is capped, so the operation log, which
+records arguments, holds no content, no digest or length of it and no batch. The deadline bounds
+every request.
 
 | Method                                          | Does                                                                                                     |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |

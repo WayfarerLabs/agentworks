@@ -148,7 +148,7 @@ def test_an_incomplete_outcome_raises_its_transport_error() -> None:
         files.write_if("/home/a/file", b"x", expected=None, mode=0o600, parent_mode=0o700)
 
 
-def test_the_operation_log_holds_no_content_and_no_digest_of_it() -> None:
+def test_the_operation_log_holds_no_content_and_no_digest_or_length_of_it() -> None:
     files, access = recording(WRITTEN, WRITTEN, Result(Completed(0)))
 
     files.write_if("/home/a/file", b"secret content", expected=DIGEST, mode=0o640, parent_mode=0o750, group="ws")
@@ -159,6 +159,9 @@ def test_the_operation_log_holds_no_content_and_no_digest_of_it() -> None:
     assert "/home/a/file" in records
     for secret in ("secret content", DIGEST, hashlib.sha256(b"secret content").hexdigest()):
         assert secret not in records
+    for request in access.requests():
+        assert isinstance(request, PythonProgram)
+        assert "size" not in json.loads(request.args[1])
 
 
 # -- Identities ----------------------------------------------------------------------------------

@@ -98,7 +98,7 @@ def test_a_vm_file_is_written_as_roots_in_the_root_group_and_recorded_after_its_
     assert checkpoints == [{"/etc/team.conf": _text_record(b"team\n")}]
 
 
-def test_a_vm_secret_is_root_only_and_its_value_reaches_neither_the_record_nor_any_request_argument() -> None:
+def test_a_vm_secret_is_root_only_and_neither_its_value_nor_its_digest_reaches_the_record_or_any_argument() -> None:
     guest = ModeledGuest()
 
     applied = _apply(guest, plan("vm", {"/etc/kube/config": {"secret": "kube"}}))
@@ -107,8 +107,9 @@ def test_a_vm_secret_is_root_only_and_its_value_reaches_neither_the_record_nor_a
     assert (write["mode"], guest.states["/etc/kube/config"]["uid"]) == (0o600, ROOT_UID)
     identity = FileIdentity(*guest.states["/etc/kube/config"]["identity"])
     assert applied.entries == {"/etc/kube/config": RecordedFile(0o600, DECLARER, SecretContent("kube", identity))}
-    assert SECRET_VALUE not in json.dumps(encode_files({"vm": applied.entries}).value)
-    assert all(SECRET_VALUE not in argument for call in guest.calls for argument in call.request.args)
+    hidden = (SECRET_VALUE, digest(SECRET_VALUE.encode()))
+    assert all(value not in json.dumps(encode_files({"vm": applied.entries}).value) for value in hidden)
+    assert all(value not in argument for call in guest.calls for argument in call.request.args for value in hidden)
 
 
 @pytest.mark.parametrize("entry", [{"text": "kube-secret-value"}, {"secret": "kube"}], ids=["text", "secret"])

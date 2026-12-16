@@ -3,7 +3,7 @@
 ``files.Files`` sends this file's source as a ``PythonProgram`` whose arguments
 are the operation's name and one JSON object of parameters. Content travels on
 stdin, never as an argument, and so does every parameter an argument cannot
-carry (``SEALED``): a content digest, or a batch too large for one argument.
+carry (``SEALED``): a content digest and length, or a batch too large for one argument.
 stdin starts with one JSON line of them, then the content. The operation log
 records arguments, so none of them ever reaches it. ``write`` replaces a file
 whatever it holds; every other mutation is conditional on what its caller
@@ -72,16 +72,17 @@ _TEMPORARY_PREFIX = ".agentworks-tmp-"
 
 
 SEALED = {
-    "write_if": ("expected", "sha256"),
-    "write": ("sha256",),
+    "write_if": ("expected", "size", "sha256"),
+    "write": ("size", "sha256"),
     "remove_if": ("expected",),
     "observe": ("paths", "forbidden"),
 }
 """The parameters each operation takes from stdin's first line rather than its arguments.
 
-They are those an argument cannot carry: content digests, which the operation
-log must not hold, and ``observe``'s batches, which have no size of their own
-while each argument has a cap.
+They are those an argument cannot carry: content digests and lengths, which the
+operation log must not hold, since a secret's digest identifies it and its length
+narrows it, and ``observe``'s batches, which have no size of their own while
+each argument has a cap.
 """
 
 Params = dict[str, Any]
