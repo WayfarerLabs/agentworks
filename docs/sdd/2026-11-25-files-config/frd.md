@@ -365,3 +365,18 @@ refuses a file whose content differs from the declaration.", the operator chose:
 [The lead's reading, sent to the operator: the warning covers the files the workspace step writes in
 a run, checked against the workspace's clone, and names each path; it is best-effort, so a missing
 clone or a failed Git query means no warning, never a refusal.]
+
+### 2026-12-16
+
+[At the lead's terminal, after the design merged, the operator wrote:]
+
+<!-- cspell:ignore mssing -->
+
+> Also, on the files stuff, any time we're mssing info/assuming about permissions, there should be a
+> clear warning. And the cli should take args to force permissions, which would be the suggested
+> path in those warnings.
+
+[The lead's reading, sent to the operator: the step warns in each situation where it assumes a
+file's or a directory's permissions, naming the paths, and each warning's suggested remedy names the
+way to force permissions; that way, and whether it is a per-entry field, a command flag or a
+confirmation flag, awaits the operator's answer.]
