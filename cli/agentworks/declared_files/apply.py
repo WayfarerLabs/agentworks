@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry
+from agentworks.declared_files.permissions import Ownership, assumed_permissions
 from agentworks.declared_files.prepare import FILE_LABELS
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, SecretContent, SourceContent, write_files
 from agentworks.errors import AgentworksError, StateError
@@ -89,15 +90,6 @@ class DeclaredFileRefused(StateError):
         super().__init__(f"{label} {path} cannot be applied: {reason}", hint=_HINTS[blocker])
         self.path = path
         self.blocker = blocker
-
-
-@dataclass(frozen=True)
-class Ownership:
-    """A file's permission bits and its owner and group as numbers."""
-
-    mode: int
-    uid: int
-    gid: int
 
 
 @dataclass(frozen=True)
@@ -173,7 +165,8 @@ def apply_files(
     package installation, each declared secret file's :data:`DPKG_OLD`
     sibling is observed in the same request, and a file there, the copy dpkg
     kept when it replaced the secret file with a package's, draws a warning
-    naming it; the step never removes it.
+    naming it; the step never removes it. Before it writes, it warns of
+    each permission it assumes (:func:`assumed_permissions`).
     """
     if not plan.files and not recorded:
         return AppliedComponent.nothing()
@@ -188,7 +181,9 @@ def apply_files(
     uid, gid = _fixed_owner(place, observation)
     decided = _decide(place, plan, contents, recorded, observation, (uid, gid))
     entries = decided.entries
-    for warning in decided.warnings:
+    written = tuple(write.key for write in decided.writes)
+    assumed = assumed_permissions(place, plan, observation, (uid, gid), written=written, adopted=decided.adopted)
+    for warning in [*decided.warnings, *assumed.warnings()]:
         output.warn(warning)
     for leftover in leftovers:
         if isinstance(observation.paths[leftover].state, ObservedFile):
@@ -213,7 +208,6 @@ def apply_files(
         )
         entries[write.key] = _recorded(planned, data, identity)
         checkpoint(dict(entries))
-    written = tuple(write.key for write in decided.writes)
     _report(place, "Wrote", written)
     for key in decided.removals:
         _remove(writer, place, key, recorded[key].content)
@@ -374,8 +368,7 @@ def _decide_declared(
                 raise DeclaredFileRefused(
                     label, path, Blocker.FILE, "a file with other content is there, which Agentworks did not record"
                 )
-            ownership = Ownership(observed.mode, observed.uid, observed.gid)
-            if observed.digest == digest and ownership == fixed:
+            if observed.digest == digest and Ownership.of(observed) == fixed:
                 return _recorded(planned, data, observed.identity)
             return _Write(key, observed.digest)
         case Directory():

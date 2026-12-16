@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from agentworks.declared_files.apply import AppliedComponent
 from agentworks.declared_files.entry import FileEntry, declared_mode
+from agentworks.declared_files.permissions import force_permissions_hint
 from agentworks.declared_files.prepare import FilesPlan, PlannedFile, PreparedFiles
 from agentworks.execution import file_program
 from agentworks.execution import files as file_client
@@ -59,6 +60,13 @@ def applying_no_files(step: Callable[..., object]) -> Callable[..., AppliedCompo
 def no_files(component: FilesComponent) -> PreparedFiles:
     """A component's prepared files with nothing declared."""
     return PreparedFiles(FilesPlan(component, {}), {})
+
+
+def split_warnings(warnings: list[str], component: FilesComponent, owner: str) -> tuple[list[str], list[str]]:
+    """``warnings`` parted into those ending with the permission remedy for the component's files and the rest."""
+    hint = force_permissions_hint(component, owner)
+    hinted = [warning for warning in warnings if warning.endswith(hint)]
+    return hinted, [warning for warning in warnings if not warning.endswith(hint)]
 
 
 def digest(data: bytes) -> str:

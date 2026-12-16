@@ -27,7 +27,7 @@ from agentworks.declared_files.places import FilesPlace
 from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, SecretContent
 from agentworks.execution.files import FileIdentity
-from tests.declared_files._apply_support import DECLARER, digest, plan
+from tests.declared_files._apply_support import DECLARER, digest, plan, split_warnings
 from tests.vm_access_support import RecordingVMAccess, local_files
 
 if TYPE_CHECKING:
@@ -113,6 +113,22 @@ def test_an_unrecorded_matching_file_with_another_mode_is_rewritten_to_the_scope
 
     assert existing.stat().st_mode & 0o7777 == 0o600
     assert applied.written == ("notes",)
+
+
+def test_the_parents_a_write_creates_draw_one_warning_and_existing_ones_none(
+    home: Path, captured_output: CapturedOutput
+) -> None:
+    files = local_files()
+    _apply(files, _place(home), plan("agent", {"a/b/one": {"text": "1\n"}, "a/b/two": {"text": "2\n"}}))
+    creating = split_warnings(captured_output.warnings, "agent", getpass.getuser())[0]
+    captured_output.warnings.clear()
+
+    _apply(files, _place(home), plan("agent", {"a/b/three": {"text": "3\n"}}))
+    existing = split_warnings(captured_output.warnings, "agent", getpass.getuser())[0]
+
+    # Creating the parents and writing new files is two warnings; writing a new file beside them is one.
+    assert (len(creating), len(existing)) == (2, 1)
+    assert {(home / "a").stat().st_mode & 0o7777, (home / "a" / "b").stat().st_mode & 0o7777} == {0o700}
 
 
 def test_an_unrecorded_file_with_other_content_is_refused_and_left_as_it_is(home: Path) -> None:
@@ -212,4 +228,4 @@ def test_an_undeclared_secret_changed_since_its_write_is_dropped_not_removed(
 
     assert (applied.dropped, applied.removed) == (("token",), ())
     assert token.exists()
-    assert len(captured_output.warnings) == 1
+    assert len(split_warnings(captured_output.warnings, "agent", getpass.getuser())[1]) == 1

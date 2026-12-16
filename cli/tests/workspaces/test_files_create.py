@@ -25,9 +25,9 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from agentworks.workspaces import manager as workspace_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
-from tests.declared_files._apply_support import ADMIN_UID, WORKSPACE_GID, ModeledGuest
+from tests.declared_files._apply_support import ADMIN_UID, WORKSPACE_GID, ModeledGuest, split_warnings
 from tests.vm_access_support import answer_destination_identity
-from tests.workspaces._files_support import routed, workspace_guest
+from tests.workspaces._files_support import ADMIN, routed, workspace_guest
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -229,4 +229,5 @@ def test_a_written_file_git_does_not_ignore_warns_and_any_other_answer_is_silent
     _create(db, _config(make_config, FILES))
 
     assert events.count("files:check-ignore") == 1
-    assert [f"{ROOT}/notes.md" in warning for warning in captured_output.warnings] == ([True] if warns else [])
+    _, unhinted = split_warnings(captured_output.warnings, "workspace", ADMIN)
+    assert [f"{ROOT}/notes.md" in warning for warning in unhinted] == ([True] if warns else [])

@@ -33,7 +33,15 @@ from agentworks.declared_files.record import PlaintextContent, RecordedFile, wri
 from agentworks.errors import ConfigError, ConnectivityError, StateError, ValidationError
 from agentworks.execution.requests import Bytes, Command
 from agentworks.execution.results import Completed, Result
-from tests.declared_files._apply_support import ADMIN_UID, DECLARER, WORKSPACE_GID, ModeledGuest, digest, plan
+from tests.declared_files._apply_support import (
+    ADMIN_UID,
+    DECLARER,
+    WORKSPACE_GID,
+    ModeledGuest,
+    digest,
+    plan,
+    split_warnings,
+)
 from tests.vm_access_support import Admin, Agent, Call, RecordingVMAccess
 
 if TYPE_CHECKING:
@@ -320,14 +328,22 @@ def _git_requests(guest: ModeledGuest) -> list[Command]:
     return [call.request for call in guest.calls if isinstance(call.request, Command) and call.request.argv[0] == "git"]
 
 
+WORKSPACE_PLACE = workspace_place("/srv/team/workspaces/team", group="ws-team", admin_username="admin")
+
+
 def _apply_workspace(guest: ModeledGuest) -> None:
-    place = workspace_place("/srv/team/workspaces/team", group="ws-team", admin_username="admin")
+    place = WORKSPACE_PLACE
     files = plan(
         "workspace", {"notes.md": {"text": "n\n"}, "tmp/log": {"text": "l\n"}, ".git/hooks/x": {"text": "h\n"}}
     )
     apply_files(
         guest.files(), guest.files(), place, files, PreparedFiles(files, {}).contents({}), {}, buffered_checkpoint
     )
+
+
+def _unhinted(captured_output: CapturedOutput) -> list[str]:
+    """The warnings other than those about the workspace files' permissions, which every first write draws."""
+    return split_warnings(captured_output.warnings, "workspace", "admin")[1]
 
 
 @pytest.mark.parametrize("status", [0, 1])
@@ -343,7 +359,7 @@ def test_written_workspace_files_git_does_not_list_as_ignored_draw_one_warning_n
     assert isinstance(request.stdin, Bytes)
     assert request.stdin.data.split(b"\0") == [b"notes.md", b"tmp/log", b""]
     assert not request.elevated
-    [warning] = captured_output.warnings
+    [warning] = _unhinted(captured_output)
     assert "/srv/team/workspaces/team/notes.md" in warning
     assert ("/srv/team/workspaces/team/tmp/log" in warning) is (status == 1)
 
@@ -390,7 +406,7 @@ def test_any_other_git_outcome_warns_nothing(outcome: Result | Exception, captur
     _apply_workspace(guest)
 
     assert len(_git_requests(guest)) == 1
-    assert captured_output.warnings == []
+    assert _unhinted(captured_output) == []
 
 
 def test_workspace_files_git_ignores_are_written_in_the_workspace_group_silently(
@@ -400,7 +416,7 @@ def test_workspace_files_git_ignores_are_written_in_the_workspace_group_silently
 
     _apply_workspace(guest)
 
-    assert captured_output.warnings == []
+    assert _unhinted(captured_output) == []
 
     writes = [params for _, params in guest.operations("write_if")]
     assert {(write["mode"], write["group"], write["parent_mode"]) for write in writes} == {
