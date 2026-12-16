@@ -102,6 +102,38 @@ agw session delete s1                      # Reports that my-console still refer
 agw console delete my-console              # Extra shells are lost but sessions are preserved
 ```
 
+## Copy files
+
+Use one local operand and one managed `NAME:path` operand. VM copies use the admin account; agent
+copies use the agent account directly.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+agw agent scp -r --workspace my-workspace my-agent:. ./workspace-copy
+```
+
+Both operands are required. Relative remote paths use the account home or the selected workspace;
+absolute paths remain absolute. Source links are followed. Existing files are overwritten with their
+destination permissions retained. New entries honor destination creation policy (remote umask `022`
+and default ACLs, local workstation policy). POSIX creation modes honor ordinary source mode bits;
+new Windows directories inherit native parent ACLs. Uploads reject invalid local source roots before
+activation or secret preparation, with entries checked again during packing. Transfers use private
+local archive staging proportional to the copy size; failures can leave partial destination changes.
+See [Copying files](command-reference.md#copying-files) for placement, path and cleanup details.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
+
+Selecting a workspace coordinates the bounded transfer with repair, rehome and delete of that named
+workspace using the same local state database. Its stored-tree hold also excludes overlapping
+path-holding copies, rehome and delete. Repair of a differently named overlapping workspace is not
+covered. It does not stop guest file writers or lock arbitrary operand paths outside the workspace's
+stored tree.
+
 ## Prerequisites
 
 - Python 3.12+ (uv will install one for you if needed)

@@ -9,6 +9,8 @@ if TYPE_CHECKING:
 
 # Shell snippets that provide dynamic completions.
 DYNAMIC_SNIPPETS: dict[str, str] = {
+    "scp_vms": "$(agw --completion-probe vm list --names-only 2>/dev/null)",
+    "scp_agents": "$(agw --completion-probe agent list --names-only 2>/dev/null)",
     "files": '$(compgen -f -- "$cur")',
     "vms": ("$(agw --completion-probe vm list --names-only 2>/dev/null)"),
     "sites": ("$(agw resource list --kind vm-site --names-only 2>/dev/null | awk -F/ '{print $2}')"),
@@ -51,7 +53,7 @@ def generate_bash(spec: CommandSpec, version: str) -> str:
         " group_command command_index"
     )
     lines.append("    if type _init_completion &>/dev/null; then")
-    lines.append("        _init_completion || return")
+    lines.append("        _init_completion -n : || return")
     lines.append("    else")
     lines.append('        cur="${COMP_WORDS[COMP_CWORD]}"')
     lines.append('        prev="${COMP_WORDS[COMP_CWORD-1]}"')
@@ -246,7 +248,14 @@ def _emit_leaf_completions(lines: list[str], spec: CommandSpec, token_offset: in
             words = DYNAMIC_SNIPPETS[param.dynamic_completer]
         if words:
             lines.append(f'{indent}if [[ $positional_count {cmp_op} {i} && "$cur" != -* ]]; then')
-            if param.dynamic_completer == "files":
+            if param.dynamic_completer in ("scp_vms", "scp_agents"):
+                _emit_file_completion(lines, f"{indent}    ")
+                lines.append(f"{indent}    while IFS= read -r candidate; do")
+                lines.append(f'{indent}        candidate="$candidate:"')
+                lines.append(f'{indent}        [[ "$candidate" == "$cur"* ]] && COMPREPLY+=("$candidate")')
+                lines.append(f'{indent}    done < <(printf "%s\\n" "{words}")')
+                lines.append(f"{indent}    compopt -o nospace 2>/dev/null || true")
+            elif param.dynamic_completer == "files":
                 _emit_file_completion(lines, f"{indent}    ")
             else:
                 lines.append(f'{indent}    COMPREPLY=($(compgen -W "{words}" -- "$cur"))')

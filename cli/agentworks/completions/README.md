@@ -104,3 +104,7 @@ the `list` and `show` subcommands. Guide-global `--agent/--human` may precede ei
 options are accepted on each subcommand; only the single topic on `show` attaches the dynamic topic
 completer. The list service validates the complete shell catalog first, so an unrelated malformed or
 duplicate shell suppresses topic completion rather than producing a partial candidate stream.
+
+The `vm scp` and `agent scp` operands combine native local file completion with managed `NAME:`
+prefixes from the same read-only inventory probes. `--workspace` completes workspace names. No
+callback connects to a VM or lists a remote directory.

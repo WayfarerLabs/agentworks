@@ -67,6 +67,18 @@ DYNAMIC_SNIPPETS: dict[str, str] = {
     "resource_kinds": ('(agw resource kinds --names-only 2>$null | Where-Object { $_ -like "$wordToComplete*" })'),
     "resource_refs": ('(agw resource list --names-only 2>$null | Where-Object { $_ -like "$wordToComplete*" })'),
     "guide_topics": ('(agw guide list 2>$null | Where-Object { $_ -like "$wordToComplete*" })'),
+    "scp_vms": (
+        "@(& { [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete); "
+        "agw --completion-probe vm list --names-only 2>$null "
+        "| ForEach-Object { $_ + ':' } "
+        "| Where-Object { $_.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase) } })"
+    ),
+    "scp_agents": (
+        "@(& { [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete); "
+        "agw --completion-probe agent list --names-only 2>$null "
+        "| ForEach-Object { $_ + ':' } "
+        "| Where-Object { $_.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase) } })"
+    ),
 }
 
 
