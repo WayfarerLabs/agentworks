@@ -51,6 +51,9 @@ HARDENING_FSTAB_PATH = "/etc/fstab"
 """The mount table: core edits ``/proc``'s ``hidepid`` in place (``vms.hardening``) and the
 bootstrap script appends a swap line, so it is shared and never a declared file's."""
 
+APT_SOURCES_DIR = "/etc/apt/sources.list.d"
+"""Where each selected apt source's list is published (``vms.initializer.packages``)."""
+
 MISE_GPG_KEY_PATH = "/etc/apt/keyrings/mise-archive-keyring.asc"
 """mise's apt signing key (``vms.initializer.packages``)."""
 

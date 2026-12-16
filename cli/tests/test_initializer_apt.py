@@ -23,6 +23,7 @@ from agentworks.execution.requests import Command, Script, Shell
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
 from agentworks.install_commands import SystemInstallCommandEntry, UserInstallCommandEntry
 from agentworks.interpolation import context_values
+from agentworks.vms import system_layout
 from agentworks.vms.initializer import (
     MISE_GPG_KEY_PATH,
     MISE_GPG_KEY_URL,
@@ -54,7 +55,7 @@ def _failed() -> CommandFailed:
 
 @pytest.fixture
 def guest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> StepGuest:
-    monkeypatch.setattr(packages, "APT_SOURCES_DIR", str(tmp_path / "sources.list.d"))
+    monkeypatch.setattr(system_layout, "APT_SOURCES_DIR", str(tmp_path / "sources.list.d"))
     guest = StepGuest()
     guest.respond(ARCH, Result(Completed(0), b"arm64\n"))
     return guest
@@ -73,7 +74,7 @@ def _configure(guest: StepGuest, *, apt_packages: list[str]) -> None:
 
 
 def _source_list(name: str = "test.list") -> Path:
-    return Path(packages.APT_SOURCES_DIR) / name
+    return Path(system_layout.APT_SOURCES_DIR) / name
 
 
 # -- Apt sources ------------------------------------------------------------------

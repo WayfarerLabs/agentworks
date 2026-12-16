@@ -18,6 +18,7 @@ from agentworks import output
 from agentworks.capabilities.vm_platform.cloud_init import INIT_SYSTEM_PACKAGES
 from agentworks.execution.requests import Command, Script, Shell
 from agentworks.interpolation_fields import render_list_field, render_scalar_field
+from agentworks.vms import system_layout
 from agentworks.vms.system_layout import MISE_GPG_KEY_PATH, MISE_SOURCE_FILE
 
 from .mise import MISE_GPG_KEY_URL, MISE_SOURCE_LINE
@@ -33,9 +34,6 @@ if TYPE_CHECKING:
     from agentworks.vms.templates import ResolvedVMTemplate
 
     from .steps import InitLog
-
-APT_SOURCES_DIR = "/etc/apt/sources.list.d"
-"""Where each apt source's list is published."""
 
 APT_UPDATE_DEADLINE = 120
 """Seconds an ``apt-get update`` may take."""
@@ -112,7 +110,7 @@ def _apply_apt_sources(files: Files, resolved_sources: Mapping[str, tuple[AptSou
 
         # Always ensure the source list file has the correct content,
         # even when the key already existed (the source URL may have changed).
-        source_path = f"{APT_SOURCES_DIR}/{src.source_file}"
+        source_path = f"{system_layout.APT_SOURCES_DIR}/{src.source_file}"
         desired = (source_line.replace("{arch}", arch) + "\n").encode()
         try:
             current = files.read(source_path, elevated=True)
