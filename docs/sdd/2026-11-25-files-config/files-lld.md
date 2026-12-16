@@ -556,7 +556,7 @@ setup needs a directory. By identity: the request stats each existing forbidden 
 link on the place itself, and reports for each path the places whose device and inode equal a
 directory its walk entered below `/` or the destination itself, so the reply stays one state per
 path rather than one per component; a key whose way passes through a place's identity is refused. A
-place that cannot be statted has no identity and is checked by spelling alone. A link to a forbidden
+place whose `stat` fails has no identity and is checked by spelling alone. A link to a forbidden
 directory, or a bind mount of one, such as the bind-mounted workspace storage the sample config
 describes (`cli/agentworks/sample-config.toml:79`), shares its identity and is caught. A bind mount
 of a directory beneath one, elsewhere, is not.
