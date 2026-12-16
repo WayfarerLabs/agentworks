@@ -53,8 +53,15 @@ def home(tmp_path: Path) -> Path:
     return path
 
 
+def _own_group() -> str:
+    """This process's primary group, which the local writer may give its files."""
+    import grp  # POSIX only, as this module's tests are
+
+    return grp.getgrgid(os.getgid()).gr_name
+
+
 def _place(root: Path, *, forbidden: tuple[str, ...] = ()) -> FilesPlace:
-    return FilesPlace("agent", str(root), getpass.getuser(), None, False, forbidden)
+    return FilesPlace("agent", str(root), getpass.getuser(), _own_group(), False, forbidden)
 
 
 def _identity(path: Path) -> FileIdentity:
@@ -108,7 +115,7 @@ def test_an_unrecorded_matching_file_with_another_mode_is_rewritten_to_the_scope
     assert existing.stat().st_mode & 0o7777 == 0o600
     uid, gid = os.getuid(), os.getgid()
     assert applied.permission_changes == (
-        PermissionChange("notes", Ownership(0o755, uid, gid), Ownership(0o600, uid, None)),
+        PermissionChange("notes", Ownership(0o755, uid, gid), Ownership(0o600, uid, gid)),
     )
 
 
@@ -149,7 +156,7 @@ def test_a_vm_key_reaching_a_forbidden_place_through_a_link_to_it_is_refused_by_
     real.mkdir()
     alias = tmp_path.resolve() / "configured-workspaces"
     alias.symlink_to(real)
-    place = FilesPlace("vm", "/", getpass.getuser(), None, False, (str(alias),))
+    place = FilesPlace("vm", "/", getpass.getuser(), _own_group(), False, (str(alias),))
     files = local_files()
     key = str(real / "team" / "notes")
 

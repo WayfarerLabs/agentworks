@@ -87,15 +87,11 @@ class DeclaredFileRefused(StateError):
 
 @dataclass(frozen=True)
 class Ownership:
-    """A file's permission bits and its owner and group as numbers; ``gid`` is ``None`` where it is not fixed."""
+    """A file's permission bits and its owner and group as numbers."""
 
     mode: int
     uid: int
-    gid: int | None
-
-    def meets(self, fixed: Ownership) -> bool:
-        """Whether a file with this ownership already has the ``fixed`` one, its group compared only where fixed."""
-        return self.mode == fixed.mode and self.uid == fixed.uid and fixed.gid in (None, self.gid)
+    gid: int
 
 
 @dataclass(frozen=True)
@@ -303,13 +299,13 @@ def _decide(
     return decided
 
 
-def _fixed_owner(place: FilesPlace, observation: FilesObservation) -> tuple[int, int | None]:
+def _fixed_owner(place: FilesPlace, observation: FilesObservation) -> tuple[int, int]:
     """The uid and gid every file in ``place`` converges to, as the VM resolved its names."""
     if observation.uid is None:
         raise StateError(f"the owner of {FILE_LABELS[place.component]}s, '{place.owner}', is not an account on the VM")
-    if place.group is not None and observation.gid is None:
+    if observation.gid is None:
         raise StateError(f"the group of {FILE_LABELS[place.component]}s, '{place.group}', is not a group on the VM")
-    return observation.uid, observation.gid if place.group is not None else None
+    return observation.uid, observation.gid
 
 
 def _decide_declared(
@@ -337,9 +333,9 @@ def _decide_declared(
                     label, path, Blocker.FILE, "a file with other content is there, which Agentworks did not record"
                 )
             ownership = Ownership(observed.mode, observed.uid, observed.gid)
-            if observed.digest == digest and ownership.meets(fixed):
+            if observed.digest == digest and ownership == fixed:
                 return _recorded(planned, data, observed.identity)
-            change = None if ownership.meets(fixed) else PermissionChange(key, ownership, fixed)
+            change = None if ownership == fixed else PermissionChange(key, ownership, fixed)
             return _Write(key, observed.digest, change)
         case Directory():
             raise DeclaredFileRefused(label, path, Blocker.DIRECTORY, "a directory is there")

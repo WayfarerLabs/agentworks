@@ -60,7 +60,9 @@ class ModeledGuest:
     states: dict[str, dict[str, Any]] = field(default_factory=dict)
     reaches: dict[str, list[str]] = field(default_factory=dict)
     users: dict[str, int] = field(default_factory=lambda: {"root": ROOT_UID, "admin": ADMIN_UID, "agt-a1": 1001})
-    groups: dict[str, int] = field(default_factory=lambda: {"root": 0, "ws-team": WORKSPACE_GID})
+    groups: dict[str, int] = field(
+        default_factory=lambda: {"root": 0, "admin": ADMIN_UID, "agt-a1": 1001, "ws-team": WORKSPACE_GID}
+    )
     failures: dict[tuple[str, str], int] = field(default_factory=dict)
     git: Result | BaseException = field(default_factory=lambda: Result(Completed(1)))
     calls: list[Call] = field(default_factory=list)

@@ -39,9 +39,7 @@ class FilesPlace:
     ``root`` is ``/`` for the VM, the account's home, or the workspace's
     addressable path; a key is absolute for the VM and relative to ``root``
     otherwise. ``owner`` and ``group`` name the owner and group every file
-    there converges to: ``group`` is ``None`` for an account, whose files
-    keep their writer's own group, which is not compared. ``elevated``
-    writes as root, for VM files only. ``forbidden`` holds absolute paths
+    there converges to. ``elevated`` writes as root, for VM files only. ``forbidden`` holds absolute paths
     a key may not be, hold, or lie inside, compared by spelling, and for
     those that exist also by identity.
     """
@@ -49,7 +47,7 @@ class FilesPlace:
     component: FilesComponent
     root: str
     owner: str
-    group: str | None
+    group: str
     elevated: bool
     forbidden: tuple[str, ...]
 
@@ -105,6 +103,9 @@ def vm_place(
 def account_place(component: FilesComponent, username: str, *, dotfiles_destination: str | None) -> FilesPlace:
     """The admin's or an agent's place: its home, kept off what setup writes there and its dotfiles checkout.
 
+    Its files are the account's, in the account's own group: an agent's
+    private group (``useradd -U``) or the admin's (``useradd -g``).
+
     ``dotfiles_destination`` is the account's destination as rendered for
     it, or ``None`` when it has no dotfiles source. A later sync replaces or
     brings that checkout to its ref, whichever source kind it has, so a file
@@ -118,7 +119,7 @@ def account_place(component: FilesComponent, username: str, *, dotfiles_destinat
         checkout = dotfiles_checkout(dotfiles_destination, home)
         if checkout is not None:
             forbidden.append(checkout)
-    return FilesPlace(component, home, username, None, False, tuple(forbidden))
+    return FilesPlace(component, home, username, username, False, tuple(forbidden))
 
 
 def workspace_place(root: str, *, group: str, admin_username: str) -> FilesPlace:

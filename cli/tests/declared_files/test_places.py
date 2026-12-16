@@ -187,7 +187,7 @@ def test_an_account_key_holding_its_dotfiles_checkout_is_refused() -> None:
         _apply(ModeledGuest(), place, plan("admin", {"src": {"text": "x\n"}}))
 
 
-def test_an_account_writes_as_itself_into_its_home_with_no_group_and_private_parents() -> None:
+def test_an_account_writes_as_itself_into_its_home_in_its_own_group_with_private_parents() -> None:
     guest = ModeledGuest()
     place = account_place("agent", "agt-a1", dotfiles_destination=None)
 
@@ -205,10 +205,30 @@ def test_an_account_writes_as_itself_into_its_home_with_no_group_and_private_par
     assert (write["path"], write["mode"], write["group"], write["parent_mode"]) == (
         "/home/agt-a1/.config/tool",
         0o600,
-        None,
+        "agt-a1",
         0o700,
     )
     assert applied.written == (".config/tool",)
+
+
+def test_an_account_file_in_another_group_is_rewritten_into_the_accounts_own() -> None:
+    guest = ModeledGuest()
+    guest.file("/home/agt-a1/notes", b"x\n", mode=0o600, uid=1001, gid=0)
+
+    applied = apply_files(
+        guest.files(Agent("a1", "agt-a1")),
+        guest.files(),
+        account_place("agent", "agt-a1", dotfiles_destination=None),
+        plan("agent", {"notes": {"text": "x\n"}}),
+        {"notes": b"x\n"},
+        {"notes": _record(b"x\n", 0o600)},
+        buffered_checkpoint,
+    )
+
+    assert applied.written == ("notes",)
+    assert guest.states["/home/agt-a1/notes"]["gid"] == 1001
+    [change] = applied.permission_changes
+    assert (change.observed.gid, change.applied.gid) == (0, 1001)
 
 
 def test_a_recorded_account_key_setup_now_writes_is_dropped_and_left(captured_output: CapturedOutput) -> None:
