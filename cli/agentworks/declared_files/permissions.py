@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from agentworks.declared_files.places import FilesPlace
-    from agentworks.declared_files.prepare import FilesPlan
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.declared_files.record import FilesComponent
     from agentworks.execution.files import FilesObservation
 
@@ -84,8 +84,8 @@ class AssumedPermissions:
         if self.unexecutable:
             sources = ", ".join(f"{path} (from {source!r})" for path, source in self.unexecutable.items())
             warnings.append(
-                f"Writing {output.count(len(self.unexecutable), label)} from an executable source without an "
-                f"execute bit, as their scope's mode has none: {sources}. {hint}"
+                f"No execute bit on {output.count(len(self.unexecutable), label)} from an executable source, "
+                f"as their scope's mode has none: {sources}. {hint}"
             )
         if self.created:
             directories = output.count(len(self.created), "directory", "directories")
@@ -109,7 +109,7 @@ def force_permissions_hint(component: FilesComponent, owner: str) -> str:
 
 def assumed_permissions(
     place: FilesPlace,
-    plan: FilesPlan,
+    prepared: PreparedFiles,
     observation: FilesObservation,
     owner: tuple[int, int],
     *,
@@ -125,6 +125,7 @@ def assumed_permissions(
     owner only when they differ from its scope's; one written where nothing
     was is new, and each parent directory missing on its way is created.
     """
+    plan = prepared.plan
     uid, gid = owner
     changed: dict[str, tuple[Ownership, Ownership]] = {}
     new: dict[str, int] = {}
@@ -143,7 +144,7 @@ def assumed_permissions(
         place.path(key): planned.content.source
         for key in sorted({*written, *adopted})
         if isinstance((planned := plan.files[key]).content, SourceFileEntry)
-        and planned.executable
+        and prepared.captured[planned.content.source].executable
         and not planned.mode & 0o111
     }
     return AssumedPermissions(place, owner, changed, unexecutable, tuple(sorted(created)), new)

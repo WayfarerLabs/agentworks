@@ -539,8 +539,8 @@ def _apply_agent_files(
         agent_files,
         admin_files,
         account_place("agent", linux_user, dotfiles_destination=dotfiles_destination),
-        declared.plan,
-        declared.contents(values),
+        declared,
+        values,
         recorded,
         checkpoint,
     )

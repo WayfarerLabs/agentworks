@@ -23,7 +23,6 @@ from agentworks.execution.files import Absent, FileIdentity, FilesObservation, O
 from tests.declared_files._apply_support import DECLARER, ModeledGuest, digest, plan, split_warnings
 
 if TYPE_CHECKING:
-    from agentworks.declared_files.prepare import FilesPlan
     from agentworks.declared_files.record import ComponentFiles
     from agentworks.execution.files import ObservedState
     from tests.conftest import CapturedOutput
@@ -48,8 +47,8 @@ def _observation(states: dict[str, ObservedState | tuple[str, ...]]) -> FilesObs
     return FilesObservation(paths, 0, 0)
 
 
-def _prepared(entries: dict[str, dict[str, str]]) -> FilesPlan:
-    return PreparedFiles(plan("vm", entries), CAPTURED).plan
+def _prepared(entries: dict[str, dict[str, str]]) -> PreparedFiles:
+    return PreparedFiles(plan("vm", entries), CAPTURED)
 
 
 # -- Which situation each path is in ------------------------------------------------------------
@@ -156,9 +155,10 @@ def test_a_situation_that_did_not_occur_draws_no_warning() -> None:
 # -- The step ----------------------------------------------------------------------------------
 
 
-def _apply(guest: ModeledGuest, files: FilesPlan, recorded: ComponentFiles | None = None) -> ComponentFiles:
-    contents = PreparedFiles(files, CAPTURED).contents({"s": "secret-value"})
-    applied = apply_files(guest.files(), guest.files(), VM_PLACE, files, contents, recorded or {}, lambda _: None)
+def _apply(guest: ModeledGuest, files: PreparedFiles, recorded: ComponentFiles | None = None) -> ComponentFiles:
+    applied = apply_files(
+        guest.files(), guest.files(), VM_PLACE, files, {"s": "secret-value"}, recorded or {}, lambda _: None
+    )
     return dict(applied.entries)
 
 

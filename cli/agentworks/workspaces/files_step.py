@@ -73,7 +73,7 @@ def apply_workspace_files(
         return AppliedComponent.nothing()
     output.info("Applying the workspace's declared files...")
     place = workspace_place(workspace_root(name, root), group=group, admin_username=admin_username)
-    return apply_files(files, files, place, prepared.plan, prepared.contents({}), recorded, checkpoint)
+    return apply_files(files, files, place, prepared, {}, recorded, checkpoint)
 
 
 def prepare_repair_files(db: Database, registry: Registry, workspace: WorkspaceRow) -> RepairFiles:

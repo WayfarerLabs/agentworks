@@ -133,8 +133,9 @@ def test_a_workers_plan_carries_its_sources_executable_bit_and_keeps_the_scopes_
     planned: dict[str, tuple[bool, int]] = {}
 
     def apply(*args: Any, **kwargs: Any) -> None:
-        file = kwargs["declared_files"].plan.files[KEY]
-        planned[kwargs["agent_name"]] = (file.executable, file.mode)
+        prepared = kwargs["declared_files"]
+        file = prepared.plan.files[KEY]
+        planned[kwargs["agent_name"]] = (prepared.captured[file.content.source].executable, file.mode)
 
     monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
 

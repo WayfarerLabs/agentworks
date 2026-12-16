@@ -157,8 +157,7 @@ def test_a_source_entry_carries_its_captures_executable_bit_and_keeps_the_scopes
 
     prepared = prepare_files(plan)
 
-    assert prepared.plan.files["bin/tool"].executable is (mode == 0o755)
-    assert prepared.plan.files["notes"].executable is False
+    assert prepared.captured[f"file::{source.as_posix()}"].executable is (mode == 0o755)
     assert {planned.mode for planned in prepared.plan.files.values()} == {0o600}
 
 

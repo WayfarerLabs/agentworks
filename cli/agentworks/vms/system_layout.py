@@ -5,6 +5,8 @@ inside (``declared_files.paths``). A writer of one file imports its path from
 here, so the set cannot drift from what that writer writes. The trees in
 :data:`AGENTWORKS_TREES` are listed whole instead: the modules writing beneath
 them spell their own paths, a guest program among them that imports nothing.
+:data:`ACCOUNT_DATABASES` are written by the shadow tools (``useradd``,
+``groupadd``, ``usermod``), which import nothing; they are listed by hand.
 :data:`SKELETON_SOURCES` is not written by setup; the VM key rules read it.
 This module imports nothing, so any writer can use it, the bootstrap script
 renderer included.

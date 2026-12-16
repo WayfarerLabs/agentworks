@@ -90,8 +90,8 @@ def _apply(
         guest.files(),
         guest.files(),
         place,
-        files,
-        PreparedFiles(files, {}).contents({}),
+        PreparedFiles(files, {}),
+        {},
         recorded or {},
         buffered_checkpoint,
     )
@@ -151,7 +151,7 @@ def test_an_undeclared_recorded_key_holding_the_missing_workspaces_root_is_remov
         guest.files(),
         guest.files(),
         _vm_place(db, vm),
-        plan("vm", {}),
+        PreparedFiles(plan("vm", {}), {}),
         {},
         {"/srv/team": _record(b"left\n")},
         buffered_checkpoint,
@@ -222,8 +222,8 @@ def test_an_account_writes_as_itself_into_its_home_in_its_primary_group_with_pri
         guest.files(Agent("a1", "agt-a1")),
         guest.files(),
         place,
-        plan("agent", {".config/tool": {"text": "x\n"}}),
-        {".config/tool": b"x\n"},
+        PreparedFiles(plan("agent", {".config/tool": {"text": "x\n"}}), {}),
+        {},
         {},
         buffered_checkpoint,
     )
@@ -248,8 +248,8 @@ def test_an_account_file_in_another_group_is_rewritten_into_the_accounts_own() -
         guest.files(Agent("a1", "agt-a1")),
         guest.files(),
         account_place("agent", "agt-a1", dotfiles_destination=None),
-        plan("agent", {"notes": {"text": "x\n"}}),
-        {"notes": b"x\n"},
+        PreparedFiles(plan("agent", {"notes": {"text": "x\n"}}), {}),
+        {},
         {"notes": _record(b"x\n", 0o600)},
         buffered_checkpoint,
     )
@@ -266,7 +266,7 @@ def test_a_recorded_account_key_setup_now_writes_is_dropped_and_left(captured_ou
         guest.files(),
         guest.files(),
         account_place("agent", "agt-a1", dotfiles_destination=None),
-        plan("agent", {}),
+        PreparedFiles(plan("agent", {}), {}),
         {},
         {".gitconfig": _record(b"[user]\n", 0o600)},
         buffered_checkpoint,
@@ -336,9 +336,7 @@ def _apply_workspace(guest: ModeledGuest) -> None:
     files = plan(
         "workspace", {"notes.md": {"text": "n\n"}, "tmp/log": {"text": "l\n"}, ".git/hooks/x": {"text": "h\n"}}
     )
-    apply_files(
-        guest.files(), guest.files(), place, files, PreparedFiles(files, {}).contents({}), {}, buffered_checkpoint
-    )
+    apply_files(guest.files(), guest.files(), place, PreparedFiles(files, {}), {}, {}, buffered_checkpoint)
 
 
 def _unhinted(captured_output: CapturedOutput) -> list[str]:

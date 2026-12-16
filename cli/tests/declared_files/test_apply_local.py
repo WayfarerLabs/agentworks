@@ -76,8 +76,9 @@ def _writes(files: Files) -> int:
 def _apply(
     files: Files, place: FilesPlace, declared: FilesPlan, recorded: ComponentFiles | None = None
 ) -> AppliedComponent:
-    contents = PreparedFiles(declared, {}).contents({"kube": SECRET_VALUE})
-    return apply_files(files, files, place, declared, contents, recorded or {}, buffered_checkpoint)
+    return apply_files(
+        files, files, place, PreparedFiles(declared, {}), {"kube": SECRET_VALUE}, recorded or {}, buffered_checkpoint
+    )
 
 
 def test_a_declared_secret_is_written_private_and_recorded_by_the_identity_it_has(home: Path) -> None:

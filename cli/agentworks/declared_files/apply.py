@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind
     from agentworks.declared_files.places import FilesPlace
-    from agentworks.declared_files.prepare import FilesPlan, PlannedFile
+    from agentworks.declared_files.prepare import FilesPlan, PlannedFile, PreparedFiles
     from agentworks.declared_files.record import ComponentFiles, FilesComponent, RecordedContent
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import FileIdentity, Files, FilesObservation, ObservedPath
@@ -145,14 +145,14 @@ def apply_files(
     writer: Files,
     admin: Files,
     place: FilesPlace,
-    plan: FilesPlan,
-    contents: Mapping[str, bytes],
+    prepared: PreparedFiles,
+    values: Mapping[str, str],
     recorded: ComponentFiles,
     checkpoint: Checkpoint,
     *,
     dpkg_leftovers: bool = False,
 ) -> AppliedComponent:
-    """Apply ``plan`` in ``place`` against what the component ``recorded``, checkpointing after each change.
+    """Apply ``prepared`` in ``place`` against what the component ``recorded``, checkpointing after each change.
 
     ``contents`` holds each planned key's bytes (``PreparedFiles.contents``).
     ``admin`` observes, as root; ``writer`` writes and removes, as
@@ -168,9 +168,11 @@ def apply_files(
     naming it; the step never removes it. Before it writes, it warns of
     each permission it assumes (:func:`assumed_permissions`).
     """
+    plan = prepared.plan
     if not plan.files and not recorded:
         return AppliedComponent.nothing()
-    leftovers = _secret_paths(place, plan, DPKG_OLD) if dpkg_leftovers else []
+    contents = prepared.contents(values)
+    leftovers = _dpkg_leftovers(place, plan) if dpkg_leftovers else []
     observation = admin.observe(
         [*(place.path(key) for key in sorted({*plan.files, *recorded})), *leftovers],
         forbidden=place.forbidden,
@@ -182,14 +184,15 @@ def apply_files(
     decided = _decide(place, plan, contents, recorded, observation, (uid, gid))
     entries = decided.entries
     written = tuple(write.key for write in decided.writes)
-    assumed = assumed_permissions(place, plan, observation, (uid, gid), written=written, adopted=decided.adopted)
+    assumed = assumed_permissions(place, prepared, observation, (uid, gid), written=written, adopted=decided.adopted)
     for warning in [*decided.warnings, *assumed.warnings()]:
         output.warn(warning)
     for leftover in leftovers:
         if isinstance(observation.paths[leftover].state, ObservedFile):
             output.warn(
                 f"{leftover} is the copy a package installation kept of {FILE_LABELS[place.component]} "
-                f"{leftover.removesuffix(DPKG_OLD)}, so it may hold the secret; Agentworks does not remove it."
+                f"{leftover.removesuffix(DPKG_OLD)}, so it may hold the secret; Agentworks does not remove it. "
+                "Remove it once its previous value is no longer needed."
             )
     if entries != recorded:
         checkpoint(dict(entries))
@@ -319,10 +322,10 @@ def _decide(
     return decided
 
 
-def _secret_paths(place: FilesPlace, plan: FilesPlan, suffix: str) -> list[str]:
-    """The guest path of each declared secret file in ``plan``, with ``suffix``."""
+def _dpkg_leftovers(place: FilesPlace, plan: FilesPlan) -> list[str]:
+    """Where dpkg would keep its copy of each declared secret file in ``plan`` that a package replaced."""
     return [
-        place.path(key) + suffix
+        place.path(key) + DPKG_OLD
         for key, planned in sorted(plan.files.items())
         if isinstance(planned.content, SecretFileEntry)
     ]

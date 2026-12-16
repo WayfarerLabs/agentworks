@@ -11,7 +11,7 @@ log redacts. Nothing here connects to a VM.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
@@ -75,7 +75,6 @@ class PlannedFile:
     mode: int
     declared_by: tuple[str, str]
     content: FileContent
-    executable: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,15 +124,6 @@ class PreparedFiles:
 
     plan: FilesPlan
     captured: CapturedSources
-
-    def __post_init__(self) -> None:
-        files = {
-            key: replace(planned, executable=self.captured[planned.content.source].executable)
-            if isinstance(planned.content, SourceFileEntry)
-            else planned
-            for key, planned in self.plan.files.items()
-        }
-        object.__setattr__(self, "plan", FilesPlan(self.plan.component, files))
 
     def contents(self, values: Mapping[str, str]) -> dict[str, bytes]:
         """Each key's bytes: a ``text`` entry's own text and a secret's value as UTF-8, and a source's bytes verbatim.

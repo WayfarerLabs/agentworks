@@ -65,8 +65,8 @@ def _apply(
         writer,
         guest.files(),
         place,
-        files,
-        PreparedFiles(files, {}).contents(secrets or {"kube": SECRET_VALUE}),
+        PreparedFiles(files, {}),
+        secrets or {"kube": SECRET_VALUE},
         recorded or {},
         checkpoints if checkpoints is not None else Checkpoints(),
     )
@@ -452,8 +452,8 @@ def test_a_direct_checkpoint_replaces_its_component_in_the_owners_record_and_kee
             guest.files(),
             guest.files(),
             VM_PLACE,
-            files,
-            PreparedFiles(files, {}).contents({}),
+            PreparedFiles(files, {}),
+            {},
             {},
             direct_checkpoint(db, "vm", "box", "vm", operation="vm-reinit"),
         )
