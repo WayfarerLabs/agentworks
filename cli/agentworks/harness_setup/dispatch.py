@@ -323,6 +323,7 @@ def run_setup(
                     report_incomplete=report_incomplete,
                     redactor=call.redactor,
                     shared_paths=application.shared_paths,
+                    reserved=call.reserved,
                 )
         except _SetupInfrastructureFailure as error:
             raise error.original from None

@@ -128,6 +128,7 @@ def reconcile_workspace_excludes(
     redactor: Redactor,
     prior_workspace: str | None = None,
     shared_paths: Sequence[str] = (),
+    reserved: frozenset[str] = frozenset(),
 ) -> None:
     """Own only our exact marker/pattern pairs, preserving all unrelated lines.
 
@@ -138,7 +139,10 @@ def reconcile_workspace_excludes(
     Rehome alone supplies its verified old row path as prior_workspace; saved
     claims never select another source or authorize a migration by themselves.
     With no files, shared paths or prior claims it returns before checking
-    ``workspace``: nothing addresses a file under it.
+    ``workspace``: nothing addresses a file under it. ``reserved`` holds the
+    workspace's declared files, which Git's exclude destination may not be:
+    a ``.git`` gitfile can place that destination anywhere, so the publish
+    refuses it there rather than overwrite the file.
     """
     prior = tuple(claim for claim in claims if claim.role == GIT_EXCLUDE_ROLE)
     paths = tuple(file.path for file in files if not file.generated_section) + tuple(shared_paths)
@@ -261,8 +265,7 @@ def reconcile_workspace_excludes(
                 observed=current,
                 group=group,
                 operation="artifact exclusion",
-                # A declared workspace file may not be .git/info/exclude (workspaces/layout.SETUP_WRITTEN).
-                reserved=frozenset(),
+                reserved=reserved,
                 preserve_metadata=current is not None,
             )
             current = replacement
