@@ -10,10 +10,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.errors import NotFoundError
+from agentworks.errors import AgentworksError, NotFoundError, UserAbort
 from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, CaptureOutput, Command
 from agentworks.execution.results import Completed
-from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
+from agentworks.recheck import (
+    layer_inputs,
+    require_layers_unchanged,
+    require_unchanged,
+    require_vm_unchanged,
+    workspace_fields,
+)
 from agentworks.vms.initializer.steps import describe_failure, status
 from agentworks.vms.manager import gated_vm_boundary
 from agentworks.workspaces.acls import ACL_DEADLINE, apply_workspace_acls
@@ -85,6 +91,14 @@ def repair_workspace(
       create` uses, so a freshly created workspace is already converged
       and its first repair reports `OK: ACLs`.
 
+    The workspace's declared files converge here too, right after the
+    admin joins the group they are written in. They are prepared before the
+    gate from the stored template binding and overlay, by strict selection,
+    and their record is written after each change. A binding that does not
+    resolve leaves every file and its record as they are, with a warning. Any
+    other files failure, in preparing or applying them, is reported, the
+    later steps still run, and repair then raises it.
+
     Git identity (the template's `git_user_name` / `git_user_email`)
     converges here too, detection-based: an identity added or changed on
     the template after create is stamped into the checkout's repo-local
@@ -138,10 +152,14 @@ def repair_workspace(
     ws_path = stored_workspace_path(ws.workspace_path)
 
     from agentworks.native_locks import probe_locks
+    from agentworks.workspaces.files_step import prepare_repair_files, repair_workspace_files
     from agentworks.workspaces.locks import workspace_repair_request
 
     request = workspace_repair_request(ws)
     probe_locks(db.path, request)
+    # The layers the files are prepared from, compared again under the lock.
+    layers = layer_inputs(db, vm, ws)
+    declared_files = prepare_repair_files(db, registry, ws)
     with (
         gated_vm_boundary(
             db,
@@ -158,6 +176,7 @@ def repair_workspace(
         vm = vm_node.row
         require_vm_unchanged(db, vm)
         require_unchanged("workspace", name, workspace_fields(ws), workspace_fields(db.get_workspace(name)))
+        require_layers_unchanged(db, "workspace", name, layers, vm_name=vm.name, workspace_name=name)
         admin = admin_access(vm, config, log)
         ws_group = ws.linux_group
         fixes = 0
@@ -210,6 +229,29 @@ def repair_workspace(
                 output.detail(f"OK: admin in {ws_group}")
         except REQUEST_FAILURES as e:
             output.warn(f"admin group check failed: {describe_failure(e, log.sanitize)}")
+
+        # 2b. Apply the declared files, now that the admin can write in the
+        # group they are written in. A failure is raised once every later step has run.
+        files_failure: AgentworksError | None = None
+        try:
+            applied = repair_workspace_files(
+                db,
+                admin.files(),
+                ws,
+                admin_username=vm.admin_username,
+                prepared=declared_files,
+                operation="workspace-repair",
+            )
+            if applied.written or applied.removed or applied.dropped:
+                output.detail("Fixed: declared files")
+                fixes += 1
+            elif applied.entries:
+                output.detail("OK: declared files")
+        except UserAbort:
+            raise
+        except AgentworksError as e:
+            output.warn("declared files failed; the failure is raised once the remaining steps have run")
+            files_failure = e
 
         # 3. Fix directory ownership, permissions, and SGID (recursive chgrp
         # so ACLs apply correctly). The -c (changes) flag makes chown/chmod
@@ -359,8 +401,10 @@ def repair_workspace(
         qualifier = f" ({indeterminate} step(s) could not be verified)" if indeterminate else ""
         if fixes > 0:
             output.result(f"\nRepaired {fixes} issue(s){qualifier}")
-        else:
+        elif files_failure is None:
             output.result(f"\nNo issues found{qualifier}")
+        if files_failure is not None:
+            raise files_failure
 
 
 def _acl_snapshot(access: VMAccess, path: str) -> str | None:
