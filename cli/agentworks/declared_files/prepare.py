@@ -99,28 +99,6 @@ class FilesPlan:
         for name in self.secret_names:
             resolver.register_name(name)
 
-    def contents(self, captured: CapturedSources, values: Mapping[str, str]) -> dict[str, bytes]:
-        """Each key's bytes: a ``text`` entry's own text and a secret's value as UTF-8, and a source's bytes verbatim.
-
-        ``captured`` is :func:`capture_files`' result for this plan and
-        ``values`` the operation's resolved secrets, which hold every name the
-        plan registered.
-        """
-        result: dict[str, bytes] = {}
-        for key, planned in self.files.items():
-            match planned.content:
-                case TextFileEntry(text=text):
-                    result[key] = text.encode()
-                case SecretFileEntry(secret=name):
-                    result[key] = values[name].encode()
-                case SourceFileEntry(source=source):
-                    result[key] = captured[source]
-        return result
-
-    def redactions(self, values: Mapping[str, str]) -> tuple[str, ...]:
-        """The values of the plan's secrets, which every operation log the files step writes into redacts."""
-        return tuple(dict.fromkeys(values[name] for name in self.secret_names))
-
 
 @dataclass(frozen=True)
 class PreparedFiles:
@@ -135,12 +113,25 @@ class PreparedFiles:
     captured: CapturedSources
 
     def contents(self, values: Mapping[str, str]) -> dict[str, bytes]:
-        """Each key's bytes, given the operation's resolved secrets (:meth:`FilesPlan.contents`)."""
-        return self.plan.contents(self.captured, values)
+        """Each key's bytes: a ``text`` entry's own text and a secret's value as UTF-8, and a source's bytes verbatim.
+
+        ``values`` are the operation's resolved secrets, which hold every name
+        the plan registered.
+        """
+        result: dict[str, bytes] = {}
+        for key, planned in self.plan.files.items():
+            match planned.content:
+                case TextFileEntry(text=text):
+                    result[key] = text.encode()
+                case SecretFileEntry(secret=name):
+                    result[key] = values[name].encode()
+                case SourceFileEntry(source=source):
+                    result[key] = self.captured[source]
+        return result
 
     def redactions(self, values: Mapping[str, str]) -> tuple[str, ...]:
-        """The values of the plan's secrets (:meth:`FilesPlan.redactions`)."""
-        return self.plan.redactions(values)
+        """The values of the plan's secrets, which every operation log the files step writes into redacts."""
+        return tuple(dict.fromkeys(values[name] for name in self.plan.secret_names))
 
 
 def files_plan(component: FilesComponent, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:

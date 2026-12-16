@@ -20,6 +20,7 @@ from agentworks.declared_files.apply import (
     direct_checkpoint,
 )
 from agentworks.declared_files.places import FilesPlace
+from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.declared_files.record import (
     PlaintextContent,
     RecordedFile,
@@ -65,7 +66,7 @@ def _apply(
         guest.files(),
         place,
         files,
-        files.contents({}, secrets or {"kube": SECRET_VALUE}),
+        PreparedFiles(files, {}).contents(secrets or {"kube": SECRET_VALUE}),
         recorded or {},
         checkpoints if checkpoints is not None else Checkpoints(),
     )
@@ -413,7 +414,7 @@ def test_a_direct_checkpoint_replaces_its_component_in_the_owners_record_and_kee
             guest.files(),
             VM_PLACE,
             files,
-            files.contents({}, {}),
+            PreparedFiles(files, {}).contents({}),
             {},
             direct_checkpoint(db, "vm", "box", "vm", operation="vm-reinit"),
         )

@@ -24,6 +24,7 @@ from agentworks.declared_files.apply import (
     buffered_checkpoint,
 )
 from agentworks.declared_files.places import FilesPlace
+from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, SecretContent
 from agentworks.execution.files import FileIdentity
 from tests.declared_files._apply_support import DECLARER, digest, plan
@@ -75,7 +76,7 @@ def _writes(files: Files) -> int:
 def _apply(
     files: Files, place: FilesPlace, declared: FilesPlan, recorded: ComponentFiles | None = None
 ) -> AppliedComponent:
-    contents = declared.contents({}, {"kube": SECRET_VALUE})
+    contents = PreparedFiles(declared, {}).contents({"kube": SECRET_VALUE})
     return apply_files(files, files, place, declared, contents, recorded or {}, buffered_checkpoint)
 
 

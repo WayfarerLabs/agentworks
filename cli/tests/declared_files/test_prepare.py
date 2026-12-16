@@ -12,7 +12,14 @@ import pytest
 
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict_with_provenance
-from agentworks.declared_files.prepare import FilesPlan, capture_files, files_plan, workspace_files_plan
+from agentworks.declared_files.prepare import (
+    FilesPlan,
+    PreparedFiles,
+    capture_files,
+    files_plan,
+    prepare_files,
+    workspace_files_plan,
+)
 from agentworks.errors import ConfigError, NotFoundError
 from agentworks.instance_specs import parse_instance_spec
 from agentworks.package_sources import PackageCapture
@@ -70,7 +77,9 @@ def test_contents_take_text_from_the_plan_secrets_as_utf8_and_sources_verbatim()
         }
     )
 
-    contents = plan.contents({"file::~/team/a": b"\x00raw\r\n"}, {"kubeconfig": "k\u00e9y", "unrelated": "x"})
+    contents = PreparedFiles(plan, {"file::~/team/a": b"\x00raw\r\n"}).contents(
+        {"kubeconfig": "k\u00e9y", "unrelated": "x"}
+    )
 
     assert contents == {
         "notes.md": b"literal ${agw:vm_name}\n",
@@ -92,7 +101,9 @@ def test_secrets_register_by_name_once_and_redactions_hold_their_values_alone() 
     plan.register_secrets(cast("Resolver", _Resolver()))
 
     assert registered == ["kubeconfig", "tok"]
-    assert set(plan.redactions({"kubeconfig": "kube-value", "tok": "tok-value", "env-only": "other"})) == {
+    assert set(
+        PreparedFiles(plan, {}).redactions({"kubeconfig": "kube-value", "tok": "tok-value", "env-only": "other"})
+    ) == {
         "kube-value",
         "tok-value",
     }
@@ -124,7 +135,12 @@ def test_each_source_is_captured_once_however_many_keys_declare_it(
     bytes_by_source = capture_files(plan)
 
     assert sorted(captured) == sorted({f"file::{shared.as_posix()}", f"file::{single.as_posix()}"})
-    assert plan.contents(bytes_by_source, {}) == {"a": b"shared\n", "b": b"shared\n", "c": b"single\n", "d": b"t\n"}
+    assert PreparedFiles(plan, bytes_by_source).contents({}) == {
+        "a": b"shared\n",
+        "b": b"shared\n",
+        "c": b"single\n",
+        "d": b"t\n",
+    }
 
 
 def test_a_plan_without_sources_captures_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,7 +170,7 @@ def test_a_workstation_source_captures_through_the_host_path_keeping_every_byte(
     source.write_bytes(b'{\r\n  "a": 1\r\n}\r\n')
     plan = _agent_plan({".config/tool/settings.json": {"source": f"file::{source.as_posix()}"}})
 
-    assert plan.contents(capture_files(plan), {}) == {".config/tool/settings.json": b'{\r\n  "a": 1\r\n}\r\n'}
+    assert prepare_files(plan).contents({}) == {".config/tool/settings.json": b'{\r\n  "a": 1\r\n}\r\n'}
 
 
 def _seed_workspace(db: Database, template: str) -> None:

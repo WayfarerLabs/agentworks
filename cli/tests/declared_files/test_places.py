@@ -19,6 +19,7 @@ from agentworks.declared_files.places import (
     vm_place,
     workspace_place,
 )
+from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
 from agentworks.errors import ConfigError, ConnectivityError, StateError, ValidationError
 from agentworks.execution.requests import Bytes, Command
@@ -67,7 +68,13 @@ def _apply(
     guest: ModeledGuest, place: FilesPlace, files: FilesPlan, recorded: ComponentFiles | None = None
 ) -> list[str]:
     applied = apply_files(
-        guest.files(), guest.files(), place, files, files.contents({}, {}), recorded or {}, buffered_checkpoint
+        guest.files(),
+        guest.files(),
+        place,
+        files,
+        PreparedFiles(files, {}).contents({}),
+        recorded or {},
+        buffered_checkpoint,
     )
     return list(applied.written)
 
@@ -304,7 +311,9 @@ def _apply_workspace(guest: ModeledGuest) -> None:
     files = plan(
         "workspace", {"notes.md": {"text": "n\n"}, "tmp/log": {"text": "l\n"}, ".git/hooks/x": {"text": "h\n"}}
     )
-    apply_files(guest.files(), guest.files(), place, files, files.contents({}, {}), {}, buffered_checkpoint)
+    apply_files(
+        guest.files(), guest.files(), place, files, PreparedFiles(files, {}).contents({}), {}, buffered_checkpoint
+    )
 
 
 @pytest.mark.parametrize("status", [0, 1])
