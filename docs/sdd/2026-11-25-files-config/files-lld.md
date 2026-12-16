@@ -15,7 +15,7 @@ accepted [FRD](./frd.md) and the [HLA](./hla.md). Code citations are `file:line`
 | `declared_files/record.py`      | the `files` payload codec: `encode_`, `decode_`, `canonicalize_`, `read_`, `write_files` |
 | `declared_files/prepare.py`     | `FilesPlan` and `capture_files`: preparation before the lock, redactions                 |
 | `declared_files/places.py`      | `FilesPlace` and its builders per scope: owner, group, forbidden places                  |
-| `declared_files/permissions.py` | `Ownership`, `AssumedPermissions` and `force_permissions_hint`: the permission warnings  |
+| `declared_files/permissions.py` | `Ownership`, `PermissionChanges` and `force_permissions_hint`: the permission warnings   |
 | `declared_files/apply.py`       | `apply_files`: observe, ownership, write, remove, record                                 |
 | `declared_files/inspection.py`  | the describe comparison and the pending-change warning                                   |
 | `applied_set.py`                | kind-neutral: `SetComparison`, `compare`, `warn_pending`                                 |
@@ -30,13 +30,16 @@ imports nothing from it, so `env` can supply its own projection later (R10).
 `declared_files/entry.py`, built as `env/entry.py:38-136` is:
 
 ```python
-class TextFileEntry(AgwModel):      # title "text"
+class _DeclaredFile(AgwModel):
+    mode: FileMode | None = None    # quoted octal, "0755" or "755"; permission bits only
+
+class TextFileEntry(_DeclaredFile): # title "text"
     text: str                       # literal: no interpolation
 
-class SecretFileEntry(AgwModel):    # title "secret"
+class SecretFileEntry(_DeclaredFile): # title "secret"; mode grants no group or other bit
     secret: Annotated[str, SecretRef(usage="a file's content")]
 
-class SourceFileEntry(AgwModel):    # title "source"
+class SourceFileEntry(_DeclaredFile): # title "source"
     source: NonBlankStr             # validate_artifact_source, as artifacts/declarations.py:28-37
 
 class FileEntry(AgwRootModel[Annotated[TextFileEntry | SecretFileEntry | SourceFileEntry, StructuralUnion()]]):
@@ -57,11 +60,17 @@ is no scalar shorthand, since a bare string under `files` reads as content or as
 `env` or an agent or admin file (R1). Every secret file therefore lies at the VM, admin or agent
 scope.
 
-Modes are fixed by scope, with no per-entry field: VM `0644`, VM secret `0600`, admin and agent
-`0600`, workspace `0660` with the workspace group, which is also what the canonical ACL keeps
-(`workspaces/acls.py:33-37`). Owners are fixed too: `root:root` on the VM, the account and its
-primary group, read from the VM, for an admin or agent file, and the admin with the workspace group
-in a workspace.
+An entry's optional `mode` is a quoted string of three or four octal digits, since YAML reads an
+unquoted `0755` as a number and JSON has no octal; a number, setuid, setgid or the sticky bit is
+refused at load, naming the key. A `secret` entry's mode may grant no group or other bit, so a
+secret stays its owner's alone (ADR 0028), and a workspace entry's must be one the workspace ACL
+keeps (`workspace_file_mode`, `workspaces/acls.py`), since every repair reapplies that ACL and would
+otherwise rewrite the file each run. `declared_mode(component, entry)` gives the entry's mode, or by
+default its scope's: VM `0644`, VM secret `0600`, admin and agent `0600`, workspace `0660` with the
+workspace group, which is also what the canonical ACL keeps (`workspaces/acls.py:33-37`). An
+instance spec's entry replaces the template's whole, so it restates the content beside the mode.
+Owners are fixed by scope: `root:root` on the VM, the account and its primary group, read from the
+VM, for an admin or agent file, and the admin with the workspace group in a workspace.
 
 ### Where it attaches, merge and edges
 
@@ -236,7 +245,7 @@ Harness setup and artifact publication choose their paths during setup, so they 
 - `components`: `vm` and `admin` for a VM (each step replaces its own), `agent`, or `workspace`.
 - `key`: absolute for `vm`, relative to the scope's root otherwise, so a rehomed workspace keeps its
   record.
-- `mode`: the fixed mode the entry was written with, derived from its scope and content kind.
+- `mode`: the mode the entry was written with, its declared `mode` or its scope's.
 - `content`: `{"kind": "plaintext", "sha256"}`, `{"kind": "secret", "name", "identity"}`, or
   `{"kind": "source", "source", "sha256"}`. A plaintext or source entry's `sha256` is the digest of
   the bytes written; a secret's `identity` is the device, inode and change time of the file the step
@@ -279,8 +288,8 @@ is not compared. An absent component is the empty mapping.
 ## 4. Preparation, before the lock
 
 `FilesPlan` is built per component from the resolved template and its provenance
-(`vms/templates.py:264`, `agents/templates.py:137`, `vms/admin_templates.py:21`): each key, its
-fixed mode and its content reference, and for a `text` entry its literal text, taken from the
+(`vms/templates.py:264`, `agents/templates.py:137`, `vms/admin_templates.py:21`): each key, its mode
+(`declared_mode`) and its content reference, and for a `text` entry its literal text, taken from the
 immutable declaration already in memory. Sources and secrets carry only their references, and the
 record persists only references, a `text` entry's as its digest ([section 3](#3-the-applied-set)). A
 workspace's comes from strict selection, its binding with its stored overlay through
@@ -468,7 +477,7 @@ def apply_files(writer: Files, admin: Files, place: FilesPlace, plan: FilesPlan,
 2. **Decide** each key ([section 8](#8-ownership-and-removal)). Any refusal raises before anything
    is written.
 3. **Write** each entry whose observed digest, mode or owner differs from its content and the
-   scope's fixed mode and owner with
+   entry's mode and the scope's owner with
    `writer.write_if(path, data, expected=<observed digest or None>, mode, parent_mode, gid, elevated)`,
    passing the gid observe resolved, so a file under a setgid parent still converges
    (`execution/files.py:166-200`), with a checkpoint after each. For a secret the checkpoint records
@@ -504,15 +513,15 @@ def apply_files(writer: Files, admin: Files, place: FilesPlace, plan: FilesPlan,
    publication reports its changes (`artifacts/publication.py:236-237`); a dropped key already
    warns.
 
-Before it writes anything, the step warns wherever it assumes permissions, as the operator directed
-on 2026-12-16: at most one warning per situation per scope and pass (the VM's second pass after
-packages may warn again), listing every path, and none for a situation that did not occur. The
-situations are an existing file whose mode or owner it changes (adoption or a heal, not a rewrite
-for content alone), a file from an executable `source` whose scope mode has no execute bit, each
-missing parent directory it creates with the scope's parent mode and owner, and each new file
-written with the scope's mode because no declaration can name one. Every warning's remedy comes from
-`force_permissions_hint`, the one place the operator's way to force permissions will be named once
-it is decided.
+Before it writes anything, the step warns where it changes permissions, per the operator's
+2026-12-16 rulings: at most one warning per situation per scope and pass (the VM's second pass after
+packages may warn again), listing every path, and none for a situation that did not occur. There are
+two situations: an existing file whose mode or owner it changes (adoption or a heal, not a rewrite
+for content alone), and a file from an executable `source` whose entry declares no `mode` and whose
+scope's mode has no execute bit. Each warning's remedy, from `force_permissions_hint`, is to set the
+entry's `mode`, in its template or through the instance spec option of the commands that take one
+for that component; owners stay fixed by scope. A new file and a missing parent directory draw no
+warning: they take the documented modes.
 
 The VM files step runs a second time right after Phase B installs its packages, with the same place,
 plan and checkpoint: `apt-get install --force-confnew` replaces a declared file at a package's
@@ -558,15 +567,13 @@ any component is reported as `link` and a file where a directory belongs as `oth
 may not enter (`EACCES`, `EPERM`, as on some network or FUSE mounts) is reported as `denied`, and
 one it cannot read for any other reason (an over-long name, an I/O error, a component vanishing
 mid-walk) as `unreadable` with the error's name, each naming that path rather than failing the
-batch. For an `absent` path it also reports how many of its innermost parents are missing, so the
-step can name the directories it would create. It reports the destination's state through `_stat`'s
-logic (`:214-241`): `absent`, `directory`, `other` or `file` with digest, mode, uid, gid, device,
-inode and change time, which the same `fstat` already reads (`:226-231`), taken before the digest is
-read, as `_stat` reads its mode before its digest (`:231-232`); an adopted or healed secret records
-that observed identity. The same request resolves the scope's owner and group names to the uid and
-gid the step compares against. `Files.observe(paths, *, forbidden, owner, group, elevated)`
-(`execution/files.py:139-164` is its sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`),
-since its output carries digests.
+batch. It reports the destination's state through `_stat`'s logic (`:214-241`): `absent`,
+`directory`, `other` or `file` with digest, mode, uid, gid, device, inode and change time, which the
+same `fstat` already reads (`:226-231`), taken before the digest is read, as `_stat` reads its mode
+before its digest (`:231-232`); an adopted or healed secret records that observed identity. The same
+request resolves the scope's owner and group names to the uid and gid the step compares against.
+`Files.observe(paths, *, forbidden, owner, group, elevated)` (`execution/files.py:139-164` is its
+sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`), since its output carries digests.
 
 The batch stays one request with no size of its own, so it travels on stdin: each argument is capped
 at 131,071 bytes (`execution/envelope.py:46-50`, `:174-178`) and stdin is not. `observe` joins
@@ -689,7 +696,7 @@ identity. If another scope holds it, that scope's next application writes it bac
 A file holds the declared content when its observed digest equals the digest of the bytes the step
 would write; for a secret that is the resolved value, hashed in memory and never recorded. An
 adopted file is Agentworks' from then on: removing its declaration removes it, and it takes the
-scope's fixed mode and owner, so an executable bit is not kept.
+entry's mode and the scope's owner, so an executable bit is kept only when the entry's mode has one.
 
 The step checkpoints after each confirmed write or removal, so a failure part way leaves at most the
 one file being written in a state the record does not show, plus the temporary sibling a killed
@@ -811,7 +818,7 @@ Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support
 | R4          | an unrecorded file holding the declared content, a secret's included, is recorded, and rewritten only when its mode or owner differ; an unrecorded differing file refuses with no write; a recorded file edited or re-owned on the guest is rewritten; a VM file under a setgid directory converges to `root:root`; a declared settings or MCP document fails that integration's setup on the first create; publication never adopts or publishes a reserved path, and drops one from its previous record without touching the file, so agent reinit's harness setup leaves a file the files step took from an artifact in place; an undeclared recorded link is dropped untouched; `vm reinit` keeps a workspace `.tmuxinator.yml` with the old generated header that the workspace's `files` record holds, and still removes one it does not, and leaves out, with a warning, a workspace whose record does not decode                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | R5          | a VM secret file is written `0600` as root's; the record, operation log, describe output and request arguments hold no secret value; an unresolvable secret refuses before the scope changes anything on the VM                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | R6          | an undeclared entry is removed and its parent directories kept; owner delete leaves no `files` record; a failure after each write or removal leaves each case section 8 names behaving as it says; a file the writer cannot open fails as a denial naming the path, with the earlier changes recorded; `workspace repair` of a workspace whose base template is gone, with a stored overlay, removes no file, keeps its record and warns; `workspace repair` with a source it cannot capture changes no file, keeps its record, runs its access steps, reports the files step's failure once naming the key and its source, and exits non-zero, and so does repair whose template and overlay declare a key beneath another, naming both keys and their layers, while repair whose stored overlay no longer decodes refuses before its gate with no step run, and repair whose base template is gone still warns, when a record exists, and exits zero; removing an authored `default` retires the files it declared at the next application, shown pending in describe first; a component with no desired and no recorded entries sends no request, and a VM with files refuses a stored tilde workspace path and a stored path with a `..` component, naming the workspace; an undeclared recorded key that now lies in a forbidden place, or whose file no longer holds the recorded digest, or for a secret the recorded identity, is dropped from the record with a warning, its file untouched; a recorded key a later release reserves still decodes; agent setup refuses before its dotfiles sync when its destination outside the home is, holds or lies inside a recorded VM key, a recorded key at a missing destination's parent included, or the VM record does not decode; a secret edited in place or recreated at its path after the record was written is dropped with a warning, not removed, and a declared secret whose file holds its value records the observed identity |
-| Permissions | each of the four situations in section 6 warns once per scope listing every affected path and ends with `force_permissions_hint`'s remedy; a situation that did not occur, and a second unchanged run, stay silent; a rewrite for content alone draws no permission warning; `observe` reports an absent path's missing parents                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Permissions | a declared `mode` is accepted in its quoted forms and refused as a number, with special bits, with group or other bits on a secret, or where the workspace ACL would change it, each naming the key; it is written, recorded and compared, a change shows as drift and is applied by the next run, and an instance spec entry overrides the template's; an existing file whose mode or owner changes, and an executable source's file with no declared mode losing its execute bit, each warn once per scope listing every path with `force_permissions_hint`'s remedy; a new file, a created parent directory, a rewrite for content alone and a second unchanged run draw no permission warning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | R7, R9      | describe and `agw resource show`, its raw declaration included, never print a `text` value; describe shows the record with modes, `match` or `drift` with each added, changed and removed path and the remedy, and connects to nothing; a rotated secret or changed source content is not drift; two compositions of one scope warn once; a batch `session start` of targets that share a scope with pending changes warns once for it, and its workers issue no pending-change warning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | R8          | codec round trip and canonical form; a `text` entry is written from the plan's text; decode refuses a bad key, content kind or component; editing a template and running `agent shell` issues no file request and leaves the record unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | R10         | `compare` and `warn_pending` driven by plain dicts                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -845,11 +852,11 @@ its bytes, CRLF included, kept. `observe`'s local tests skip on Windows, as the 
   removes undeclared ones.
 - `cli/README.md:330`: a `files` subsection beside its environment variables and secrets section.
 - `cli/agentworks/guide/guide-content/templating.md`, where `env` is taught: `files`, noting that
-  `text` is literal and takes no `${agw:...}` references, that modes are fixed by scope, that a
-  workspace takes no `secret` entry, and that a matching file already at a declared path is adopted
-  and removed with its declaration; and one line that workspace files are not excluded from Git,
-  unlike workspace artifacts (`artifacts/README.md:624`), and that a written file the clone does not
-  ignore draws a warning naming it.
+  `text` is literal and takes no `${agw:...}` references, that an entry may declare its `mode` and
+  otherwise takes its scope's, that a workspace takes no `secret` entry, and that a matching file
+  already at a declared path is adopted and removed with its declaration; and one line that
+  workspace files are not excluded from Git, unlike workspace artifacts (`artifacts/README.md:624`),
+  and that a written file the clone does not ignore draws a warning naming it.
 - `cli/agentworks/secrets/guide-content/secrets.md`: secret files at rest, and that a VM secret file
   is root's alone, so a secret every agent needs is declared on each agent.
 - `db/README.md`: the `files` key and its owners.

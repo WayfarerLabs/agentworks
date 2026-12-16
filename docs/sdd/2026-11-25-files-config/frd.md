@@ -380,3 +380,16 @@ clone or a failed Git query means no warning, never a refusal.]
 file's or a directory's permissions, naming the paths, and each warning's suggested remedy names the
 way to force permissions; that way, and whether it is a per-entry field, a command flag or a
 confirmation flag, awaits the operator's answer.]
+
+[Asked how permissions should be forced and which situations should warn, the operator wrote in the
+inbox:]
+
+> So I think I may have overcomplicated things here. If you feel that we were already good with
+> perms, I'm good.
+
+[The lead's reading, sent to the operator: fixed modes alone could not declare an executable script,
+and adopting an existing executable silently dropped its execute bit, so each entry may declare an
+optional `mode`, set in its template or through an instance spec; owners stay fixed by scope, and a
+secret's mode grants no group or other access. The step warns only when it changes an existing
+file's mode or owner, or drops an executable source's execute bit where no `mode` is declared, and
+each warning points at `mode`.]

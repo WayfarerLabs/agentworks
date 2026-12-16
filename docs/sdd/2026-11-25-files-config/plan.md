@@ -46,12 +46,9 @@ LLD's test plan pass, and the repository's gates are green.
       describe and show, the warning at the composition roots, the remedies (LLD section 9).
 - [ ] Collateral: the ADR, sample config, idempotency guide, README, templating and secrets guide
       topics, `db/README.md` and field docstrings (LLD section 11).
-- [ ] Permission warnings and the way to force permissions, per the operator's 2026-12-16 ruling:
-      the step warns wherever it assumes a file's or directory's permissions (LLD section 6), and
-      each warning's remedy names the operator's chosen way to force them. Blocked on the operator
-      choosing that way (a per-entry field, a command flag kept in the record, or a confirmation
-      flag); the warnings are built with a placeholder remedy until then, and the PR does not go
-      ready before this box is done.
+- [ ] Permissions, per the operator's 2026-12-16 rulings: an optional per-entry `mode` (LLD section
+      2), and a warning wherever the step changes an existing file's mode or owner or drops an
+      executable source's execute bit, each naming `mode` as the remedy (LLD section 6).
 - [ ] The implementation PR passes the private review loop and integration testing, its published
       feedback is addressed, and it merges.
 
