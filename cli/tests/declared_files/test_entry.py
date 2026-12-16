@@ -9,6 +9,7 @@ entry is an edge attributed to the layer that declared it.
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -119,6 +120,17 @@ def test_a_workspace_instance_spec_refuses_a_secret() -> None:
     with pytest.raises(ValidationError):
         parse_instance_spec("workspace", json.dumps({"files": {".env.local": SECRET}}))
     assert parse_instance_spec("workspace", json.dumps({"files": {".env.local": TEXT}}))
+
+
+@pytest.mark.parametrize(
+    "kind,key",
+    [("vm", "/home/admin/.profile"), ("agent", "/etc/motd"), ("agent", ".gitconfig"), ("workspace", ".git/config")],
+)
+def test_an_instance_spec_names_the_key_its_rules_refuse_and_echoes_no_content(kind: str, key: str) -> None:
+    with pytest.raises(ValidationError, match=re.escape(repr(key))) as refused:
+        parse_instance_spec(kind, json.dumps({"files": {key: {"text": "never-echoed"}}}))
+
+    assert "never-echoed" not in str(refused.value)
 
 
 def test_a_session_template_takes_no_files() -> None:

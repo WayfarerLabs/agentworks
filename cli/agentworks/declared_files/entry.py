@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import AfterValidator, ConfigDict, field_validator
 
 from agentworks.declared_files.paths import check_account_key, check_vm_key, check_workspace_key
+from agentworks.errors import ValueFreeError
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS, validate_artifact_source
 from agentworks.schema import AgwModel, AgwRootModel, MergeStrategy, NonBlankStr, SecretRef, StructuralUnion
 from agentworks.sources import SourceRefError
@@ -29,7 +30,7 @@ class TextFileEntry(AgwModel):
     @classmethod
     def _bounded(cls, text: str) -> str:
         if len(text.encode()) > DEFAULT_CAPTURE_LIMITS.member_bytes:
-            raise ValueError(f"a file's text may hold at most {DEFAULT_CAPTURE_LIMITS.member_bytes} bytes")
+            raise ValueFreeError(f"a file's text may hold at most {DEFAULT_CAPTURE_LIMITS.member_bytes} bytes")
         return text
 
 
@@ -125,7 +126,7 @@ def _workspace_files(table: FilesTable) -> FilesTable:
     for key, entry in table.items():
         check_workspace_key(key)
         if isinstance(entry.root, SecretFileEntry):
-            raise ValueError(
+            raise ValueFreeError(
                 f"workspace file {key!r} may not hold a secret, which would be shared with the workspace's group; "
                 "use env, or declare the file on an agent or the admin"
             )
