@@ -330,6 +330,10 @@ lifecycle evidence and never re-clones the repo. The only workspace contents it 
 whose `files` entries were removed, and only those Agentworks recorded that still hold their
 recorded content. Repair does revoke stale agent group memberships when database grants are removed.
 
+Repair refuses a stored path that resolves to the VM's filesystem root. It checks the directory
+before each ownership, mode, SGID, or ACL operation. If the permissions or ACL step fails or its
+outcome cannot be verified, the final summary counts that step as unverified.
+
 ### Fully idempotent
 
 | Step                         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
