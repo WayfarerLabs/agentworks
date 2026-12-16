@@ -90,10 +90,11 @@ adds it beside its `env` line, attributing the declaring layer by provenance at 
 At load, through the table's validator: every key is printable, holds no backslash (as
 `preserve_bytes` patterns, `artifacts/declarations.py:52`), no empty, `.` or `..` component and no
 trailing `/`. That component rule is `normalize_destination`'s (`sources.py:214-226`), moved into a
-shared predicate both use. `_refuse_managed` (`sources.py:232-238`), which checks `MANAGED`, becomes
-a predicate `conflicts(path, paths)` over a given set, all relative or all absolute (is, holds or
-lies inside one of `paths`): the dotfiles destination passes `MANAGED`, files pass their scope's
-`SETUP_WRITTEN`, and each caller keeps its message.
+shared predicate both use, in `path_predicates.py` beside `conflicts`. `_refuse_managed`
+(`sources.py:232-238`), which checks `MANAGED`, becomes a predicate `conflicts(path, paths)` over a
+given set, all relative or all absolute (is, holds or lies inside one of `paths`): the dotfiles
+destination passes `MANAGED`, files pass their scope's `SETUP_WRITTEN`, and each caller keeps its
+message.
 
 | Scope     | Key form                 | Refused at load                                                                                        |
 | --------- | ------------------------ | ------------------------------------------------------------------------------------------------------ |
@@ -144,8 +145,11 @@ keeps there. A removal that checks the record first, as the retired tmuxinator c
   which setup removes each run (`:557-573`, called at `vms/initializer/driver.py:467`); the retired
   sshd fragment and its pending name, `RETIRED_SSHD_ACCEPT_ENV_PATH` and
   `RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH` (`vms/initializer/shell_env.py:361-362`), which
-  setup removes each run (`:510-554`, called at `vms/initializer/driver.py:466`); and the GRUB SVE
-  mask `SVE_NOSVE_GRUB_PATH` (`capabilities/vm_platform/bootstrap_script.py:65`), which
+  setup removes each run (`:510-554`, called at `vms/initializer/driver.py:466`); the reboot
+  sentinel `REBOOT_SENTINEL_PATH`, `/run/agentworks-reboot-required`, which the bootstrap script
+  touches and the Lima platform probes after create
+  (`capabilities/vm_platform/bootstrap_script.py:57`, `capabilities/vm_platform/lima.py:513`); and
+  the GRUB SVE mask `SVE_NOSVE_GRUB_PATH` (`capabilities/vm_platform/bootstrap_script.py:65`), which
   `_apply_sve_mask` rewrites during reinit on an Apple-vz guest
   (`vms/initializer/ssh_keys.py:145-186`, called at `vms/initializer/driver.py:430`, after the VM
   files step). `vms/system_layout`, like `home_layout`, imports nothing: each constant moves into
@@ -506,14 +510,18 @@ exits non-zero by raising it.
 
 `execution/file_program.py` gains one read-only batched operation, `observe`, beside `read` and
 `stat` (`_READERS`, `execution/file_program.py:468`). For each path it walks with `_Walk`
-(`:98-140`), so a link on any component is reported as `link` (`ELOOP`, `:89-95`) and a file where a
-directory belongs as `other`. It reports the destination's state through `_stat`'s logic
+(`:98-140`); a walk that fails re-reads the path's components with `lstat`, since a link on a parent
+component and a file there both fail its `O_DIRECTORY|O_NOFOLLOW` open with `ENOTDIR`, so a link on
+any component is reported as `link` and a file where a directory belongs as `other`. A path the walk
+may not enter (`EACCES`, `EPERM`, as on some network or FUSE mounts) is reported as `denied`, naming
+that path rather than failing the batch. It reports the destination's state through `_stat`'s logic
 (`:214-241`): `absent`, `directory`, `other` or `file` with digest, mode, uid, gid, device, inode
 and change time, which the same `fstat` already reads (`:226-231`), taken before the digest is read,
 as `_stat` reads its mode before its digest (`:231-232`); an adopted or healed secret records that
 observed identity. The same request resolves the scope's owner and group names to the uid and gid
-the step compares against. `Files.observe(paths, forbidden, elevated)` (`execution/files.py:139-164`
-is its sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`), since its output carries digests.
+the step compares against. `Files.observe(paths, *, forbidden, owner, group, elevated)`
+(`execution/files.py:139-164` is its sibling) adds `observe` to `_UNLOGGED_STREAMS` (`:47-48`),
+since its output carries digests.
 
 The batch stays one request with no size of its own, so it travels on stdin: each argument is capped
 at 131,071 bytes (`execution/envelope.py:46-50`, `:174-178`) and stdin is not. `observe` joins
@@ -545,8 +553,10 @@ which the ownership table already refuses, so `holds` changes the outcome only f
 A recorded key holding a place is not forbidden: a regular file there has nothing beneath it to
 reach, so an undeclared one is retired as any other, and Agentworks removes its own file from where
 setup needs a directory. By identity: the request stats each existing forbidden place, following a
-link on the place itself, and the walk records the device and inode of each directory it passes
-below `/`; a key whose way passes through a place's identity is refused. A link to a forbidden
+link on the place itself, and reports for each path the places whose device and inode equal a
+directory its walk entered below `/` or the destination itself, so the reply stays one state per
+path rather than one per component; a key whose way passes through a place's identity is refused. A
+place that cannot be statted has no identity and is checked by spelling alone. A link to a forbidden
 directory, or a bind mount of one, such as the bind-mounted workspace storage the sample config
 describes (`cli/agentworks/sample-config.toml:79`), shares its identity and is caught. A bind mount
 of a directory beneath one, elsewhere, is not.
@@ -592,14 +602,14 @@ step meets an existing unrecorded file and refuses it unless it already holds th
 (R4). Plugin and marketplace contents are placed by the native CLI inside the tool home, at paths
 Agentworks does not choose; a declared file there is not guarded.
 
-| Recorded | Observed                                   | Declared: outcome                                                                                                             | Undeclared: outcome                                                                                                                        |
-| -------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| no       | `absent`                                   | write                                                                                                                         | (not applicable)                                                                                                                           |
-| no       | `file` holding the declared content        | adopt: record, rewrite if mode or owner differ                                                                                | (not applicable)                                                                                                                           |
-| no       | anything else                              | refuse: no record of it (R4)                                                                                                  | (not applicable)                                                                                                                           |
-| yes      | `file`                                     | rewrite when digest, mode or owner differ; otherwise no rewrite, the observed digest or a secret's observed identity recorded | remove when it holds the recorded digest, or a secret the recorded identity; otherwise drop from the record with a warning, path untouched |
-| yes      | `absent`                                   | write                                                                                                                         | drop from the record                                                                                                                       |
-| yes      | `link`, `directory`, `other`, or forbidden | refuse (R4)                                                                                                                   | drop from the record with a warning, path untouched                                                                                        |
+| Recorded | Observed                                            | Declared: outcome                                                                                                             | Undeclared: outcome                                                                                                                        |
+| -------- | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| no       | `absent`                                            | write                                                                                                                         | (not applicable)                                                                                                                           |
+| no       | `file` holding the declared content                 | adopt: record, rewrite if mode or owner differ                                                                                | (not applicable)                                                                                                                           |
+| no       | anything else                                       | refuse: no record of it (R4)                                                                                                  | (not applicable)                                                                                                                           |
+| yes      | `file`                                              | rewrite when digest, mode or owner differ; otherwise no rewrite, the observed digest or a secret's observed identity recorded | remove when it holds the recorded digest, or a secret the recorded identity; otherwise drop from the record with a warning, path untouched |
+| yes      | `absent`                                            | write                                                                                                                         | drop from the record                                                                                                                       |
+| yes      | `link`, `directory`, `other`, `denied` or forbidden | refuse (R4)                                                                                                                   | drop from the record with a warning, path untouched                                                                                        |
 
 A refusal names the path, the scope and what blocks it, with a hint for each observed state:
 
@@ -609,6 +619,7 @@ A refusal names the path, the scope and what blocks it, with a hint for each obs
 - `link`: Agentworks never writes through a link, so remove the link, replace a linked directory
   with a real one, or change the key.
 - forbidden: change the key or the declaration, since no removal makes that path eligible.
+- `denied`: the path cannot be read as root there, so change the key or make the place readable.
 
 Retiring a recorded key removes the file only while it still holds the recorded digest, or for a
 secret the recorded identity, so a file seen through an alias the step does not detect, or edited or
