@@ -724,7 +724,8 @@ warns through `applied_set.warn_pending`:
 | `_resolve_vm_admin_env_scopes` (`vms/manager/_helpers.py:46`)                                               | vm, admin, workspace          | `vm shell`, `vm exec`                                                             |
 | `_resolve_agent_direct_env_scopes` (`agents/manager/_common.py:134`)                                        | vm, agent, workspace          | `agent shell`, `agent exec`                                                       |
 | `_resolve_session_env_scopes`, `_session_secret_target_pre_create` (`sessions/manager/_env.py:132`, `:223`) | vm, workspace, agent or admin | `session create`, `start`, `restart`                                              |
-| `_resolve_pane_env`, `_resolve_admin_env` (`sessions/multi_console/secrets_env.py:256`, `:345`)             | vm, workspace, agent or admin | `console create`, `start`, `restart`, `attach`, `add-sessions`, `restore-session` |
+| `_resolve_pane_env` (`sessions/multi_console/secrets_env.py:256`)                                           | vm, workspace, agent or admin | `console create`, `start`, `restart`, `attach`, `add-sessions`, `restore-session` |
+| `_resolve_admin_env` (`sessions/multi_console/secrets_env.py:345`)                                          | vm, admin                     | the same console commands, for the admin's pane                                   |
 
 `output.py`'s per-request dedupe (`output.py:920-953`) generalizes: `_warned_deprecations` becomes
 `_warned_keys`, `reset_deprecation_warning_scope` becomes `reset_warning_scope` (called at
