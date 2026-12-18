@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.capabilities.base import OperationScope
     from agentworks.db import AgentRow, VMRow, WorkspaceRow
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.orchestration.node import Node
     from agentworks.resources.registry import Registry
@@ -104,6 +105,10 @@ class SessionGraph:
     agent_tmpl_node: AgentTemplateNode | None
     workspace_tmpl: ResolvedWorkspaceTemplate | None
     agent_tmpl: ResolvedAgentTemplate | None
+    workspace_files: PreparedFiles | None
+    """A new workspace's prepared files, its sources captured."""
+    agent_files: PreparedFiles | None
+    """A new agent's prepared files, its sources captured and its secrets registered."""
     resolver: Resolver
     registry: Registry
     scope: OperationScope

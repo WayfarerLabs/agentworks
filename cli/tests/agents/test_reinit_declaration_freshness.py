@@ -21,6 +21,7 @@ from tests.agents.test_reinit_batch import config as config
 from tests.agents.test_reinit_batch import fleet as fleet
 from tests.agents.test_reinit_batch import outcomes as outcomes
 from tests.conftest import ManifestDoc, write_manifests
+from tests.declared_files._apply_support import applying_no_files
 from tests.orchestrated_fixtures import proxmox_site
 
 pytestmark = pytest.mark.windows
@@ -88,7 +89,7 @@ def test_selected_declaration_drift_refuses_before_worker_provider_or_guest_io(
 
     monkeypatch.setattr(vms, "prepare_vm_runtime", provider)
     monkeypatch.setattr(ProxmoxPlatform, "_build_api", api)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(True))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: effects.append(True)))
     _after_common(monkeypatch, change)
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
@@ -132,7 +133,7 @@ def test_fresh_held_comparison_refuses_edit_during_actual_native_acquisition(
     editor.start()
     monkeypatch.setattr(_sets, "_open_entity_lock", open_lock)
     monkeypatch.setattr(vms, "prepare_vm_runtime", provider)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(True))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: effects.append(True)))
     try:
         with pytest.raises(StateError):
             manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
@@ -153,7 +154,7 @@ def test_terminal_declaration_drift_preserves_completed_effect_but_never_reports
         effects.append(kwargs["agent_name"])
         _edit(config, declarations, "admin-template", "default", git_force_safe_directory=True)
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     with pytest.raises(StateError):
         if ordinary:
             manager.reinit_agent(db, config, name="first", spec='{"shell":"bash"}', interaction=REFUSE)
@@ -185,7 +186,7 @@ def test_composition_and_dependency_edits_refuse_while_unrelated_resource_is_not
         else:
             _edit(config, declarations, "agent-template", "default", git_credentials=[])
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(True))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: effects.append(True)))
     _after_common(monkeypatch, change)
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
@@ -208,7 +209,9 @@ def test_unrelated_valid_or_presentation_edits_do_not_refuse_target(
             )
 
     _after_common(monkeypatch, change)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(kw["agent_name"]))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: effects.append(kw["agent_name"]))
+    )
     manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
     assert effects == ["first"] and outcomes[0].status == "success"
 
@@ -226,7 +229,7 @@ def test_ordinary_held_guard_refuses_drift_after_resolution_and_retains_accepted
         _edit(config, declarations, "admin-template", "default", git_force_safe_directory=True)
 
     monkeypatch.setattr(Resolver, "resolve", boundary)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: effects.append(True))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: effects.append(True)))
     with pytest.raises(StateError):
         manager.reinit_agent(db, config, name="first", spec='{"shell":"bash"}', interaction=REFUSE)
     assert not effects and db.instance_state.get_desired_overlay("agent", "first") is not None
@@ -261,7 +264,9 @@ def test_candidate_registry_inputs_are_coherent_and_only_structural_capture_omit
     monkeypatch.setattr(Resolver, "resolve_gate", lambda *a: pytest.fail("candidate resolved provider values"))
     monkeypatch.setattr(vms, "prepare_vm_runtime", lambda *a, **kw: pytest.fail("candidate prepared provider"))
     monkeypatch.setattr(vms, "activate_vm_runtime", lambda *a: pytest.fail("candidate activated VM"))
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("candidate used guest"))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: pytest.fail("candidate used guest"))
+    )
     monkeypatch.setattr("agentworks.output.confirm", lambda *a: pytest.fail("candidate prompted"))
     before = db._conn.total_changes
     candidate = prepare_candidate(db, config, name="first")
@@ -296,7 +301,7 @@ def test_batch_resolver_and_candidates_share_one_manifest_set_but_workers_load_f
 
     monkeypatch.setattr("agentworks.bootstrap.load_request_registry", build)
     monkeypatch.setattr(_EnvVarClient, "resolve", read)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: both.wait(timeout=10))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: both.wait(timeout=10)))
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     common = [manifests for thread, manifests in builds if thread == caller]
     assert len(common) == 7 and common[0] is not None and all(manifests is common[0] for manifests in common)

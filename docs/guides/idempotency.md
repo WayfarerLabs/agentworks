@@ -73,24 +73,26 @@ links as before. The same holds for agent reinit.
 
 ### Fully idempotent
 
-| Step                      | Notes                                                                                                                                                                                                                                                                                                                                          |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Apt sources               | Key downloaded if missing; source list rewritten, and apt refreshed, only on a change                                                                                                                                                                                                                                                          |
-| SSH host key preserve     | cloud-init drop-in written so host keys survive stop/start                                                                                                                                                                                                                                                                                     |
-| Shell                     | Overwritten from config                                                                                                                                                                                                                                                                                                                        |
-| Shell source lines        | Appended to an rc file only when it does not already source the fragment; a linked rc file is never written through                                                                                                                                                                                                                            |
-| SSH authorized keys       | Overwritten from config                                                                                                                                                                                                                                                                                                                        |
-| Git credentials           | Complete desired list rebuilt; empty removes Agentworks-owned credential/routing state                                                                                                                                                                                                                                                         |
-| Dotfiles (git source)     | Cloned if absent; then the `ref` (the remote's default branch without one) is fetched and checked out, so a changed or dropped `ref` takes effect. A failed sync skips the install                                                                                                                                                             |
-| Mise packages             | Installed if missing, pruned if removed (when `mise_prune_on_reinit = true`)                                                                                                                                                                                                                                                                   |
-| Mise activation           | Overwritten from config (disabled comment written when off)                                                                                                                                                                                                                                                                                    |
-| PATH additions            | Overwritten from config                                                                                                                                                                                                                                                                                                                        |
-| VM hardening              | Sysctl baseline rewritten, and loaded, only when content differs; a failed load puts the prior baseline back. The `/proc` line in `/etc/fstab` is edited only when it has no `hidepid`, or `hidepid=0` (`off`); any other value is left as it is                                                                                               |
-| Tailscale DNS             | Startup-ordering drop-in rewritten, and systemd reloaded, only when content differs; a failed reload puts the prior drop-in back                                                                                                                                                                                                               |
-| sshd AcceptEnv            | Removed: `/etc/ssh/sshd_config.d/50-agentworks-accept-env.conf`, when present, is moved to `/etc/ssh/agentworks-accept-env.reload-pending`, which sshd does not read, and sshd is reloaded. While that file exists every reinit retries the reload, and it is removed once a reload succeeds; a no-op, with no reload, when neither is present |
-| Retired sudoers fragments | Removed: one `rm -f` of the retired `env_keep` and console `setenv` sudoers fragments, a no-op when they are absent                                                                                                                                                                                                                            |
-| Admin sudo grant          | Existing grant validated with `visudo -cf`, then mode repaired to 0440 in place                                                                                                                                                                                                                                                                |
-| Agent tmux sockets        | The socket root reset to `root:root` `0711` and each agent's directory to the agent's own `0700` when either differs; stale sockets removed; the retired `tmux-agent-access` group deleted once every directory is reset                                                                                                                       |
+| Step                          | Notes                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Apt sources                   | Key downloaded if missing; source list rewritten, and apt refreshed, only on a change                                                                                                                                                                                                                                                          |
+| Declared files                | VM files, then admin files, before the rest of setup; see [Declared files](#declared-files)                                                                                                                                                                                                                                                    |
+| Declared files after packages | VM files checked again once apt has installed packages, rewriting a declared file a package replaced; a `.dpkg-old` copy beside a declared secret file draws a warning and is left in place                                                                                                                                                    |
+| SSH host key preserve         | cloud-init drop-in written so host keys survive stop/start                                                                                                                                                                                                                                                                                     |
+| Shell                         | Overwritten from config                                                                                                                                                                                                                                                                                                                        |
+| Shell source lines            | Appended to an rc file only when it does not already source the fragment; a linked rc file is never written through                                                                                                                                                                                                                            |
+| SSH authorized keys           | Overwritten from config                                                                                                                                                                                                                                                                                                                        |
+| Git credentials               | Complete desired list rebuilt; empty removes Agentworks-owned credential/routing state                                                                                                                                                                                                                                                         |
+| Dotfiles (git source)         | Cloned if absent; then the `ref` (the remote's default branch without one) is fetched and checked out, so a changed or dropped `ref` takes effect. A failed sync skips the install                                                                                                                                                             |
+| Mise packages                 | Installed if missing, pruned if removed (when `mise_prune_on_reinit = true`)                                                                                                                                                                                                                                                                   |
+| Mise activation               | Overwritten from config (disabled comment written when off)                                                                                                                                                                                                                                                                                    |
+| PATH additions                | Overwritten from config                                                                                                                                                                                                                                                                                                                        |
+| VM hardening                  | Sysctl baseline rewritten, and loaded, only when content differs; a failed load puts the prior baseline back. The `/proc` line in `/etc/fstab` is edited only when it has no `hidepid`, or `hidepid=0` (`off`); any other value is left as it is                                                                                               |
+| Tailscale DNS                 | Startup-ordering drop-in rewritten, and systemd reloaded, only when content differs; a failed reload puts the prior drop-in back                                                                                                                                                                                                               |
+| sshd AcceptEnv                | Removed: `/etc/ssh/sshd_config.d/50-agentworks-accept-env.conf`, when present, is moved to `/etc/ssh/agentworks-accept-env.reload-pending`, which sshd does not read, and sshd is reloaded. While that file exists every reinit retries the reload, and it is removed once a reload succeeds; a no-op, with no reload, when neither is present |
+| Retired sudoers fragments     | Removed: one `rm -f` of the retired `env_keep` and console `setenv` sudoers fragments, a no-op when they are absent                                                                                                                                                                                                                            |
+| Admin sudo grant              | Existing grant validated with `visudo -cf`, then mode repaired to 0440 in place                                                                                                                                                                                                                                                                |
+| Agent tmux sockets            | The socket root reset to `root:root` `0711` and each agent's directory to the agent's own `0700` when either differs; stale sockets removed; the retired `tmux-agent-access` group deleted once every directory is reset                                                                                                                       |
 
 If the admin grant is missing, is not a regular file, or fails validation, reinit warns and leaves
 it unchanged. Its contents and any symlink to a regular grant are preserved.
@@ -113,7 +115,7 @@ These add things on reinit but do not remove them when removed from config:
 | Step                        | Notes                                                                                                                                                                                                                                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Dotfiles (local source)     | Replaced whole through a temporary sibling, not merged; the previous tree comes back if the upload fails. Side effects from previous installs may linger. A destination at a tool's own directory, such as `~/.claude` or `~/.codex`, is replaced whole on every reinit, runtime state included. |
-| Retired tmuxinator projects | Removed for every workspace on the VM; see [Retired workspace tmuxinator projects](#retired-workspace-tmuxinator-projects).                                                                                                                                                                      |
+| Retired tmuxinator projects | Removed for every workspace on the VM whose declared files do not hold one; see [Retired workspace tmuxinator projects](#retired-workspace-tmuxinator-projects).                                                                                                                                 |
 
 ## Agent reinit
 
@@ -178,6 +180,7 @@ access was restored.
 | User creation              | Detection-based: created if absent, shell corrected if diverged, else no-op                                                                                                        |
 | Workspace group            | Skipped if exists                                                                                                                                                                  |
 | Workspace grant membership | Reconciled from the agent's recorded grants: idempotent group add per granted workspace, no-op if already a member. Repairs a recreated user whose memberships were lost           |
+| Declared files             | The agent's files, once its home exists and before the rest of its own setup; see [Declared files](#declared-files)                                                                |
 | Shell rc (prompt)          | Overwritten from template                                                                                                                                                          |
 | Git credentials            | Complete desired list rebuilt; empty removes Agentworks-owned credential/routing state                                                                                             |
 | Dotfiles (git source)      | Cloned if absent; then the `ref` (the remote's default branch without one) is fetched and checked out, so a changed or dropped `ref` takes effect. A failed sync skips the install |
@@ -200,17 +203,59 @@ access was restored.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Dotfiles (local source) | Replaced whole through a temporary sibling, not merged; the previous tree comes back if the upload fails. Side effects from previous installs may linger. A destination at a tool's own directory, such as `~/.claude` or `~/.codex`, is replaced whole on every reinit, runtime state included. |
 
+## Declared files
+
+A scope's `files` are applied during that scope's own setup, before the rest of it: the VM's and the
+admin's by `vm create` and `vm reinit`, an agent's by `agent create` and `agent reinit`, and a
+workspace's by `workspace create` and `workspace repair`. Applying them makes the VM match the
+declarations:
+
+- A declared file that is missing is written, and a recorded one that differs from its declaration
+  is rewritten. A secret file takes the value its source holds now, so re-applying its scope is how
+  a rotated secret reaches the file.
+- A file at a declared path that Agentworks has no record of is adopted when it already holds
+  exactly the declared content, and is Agentworks' from then on. Anything else there is refused.
+- A recorded file whose entry is no longer declared is removed only while it still holds its
+  recorded content (for a secret file, while it is still the file Agentworks wrote or adopted).
+  Otherwise it leaves the record with a warning naming it and stays in place. Parent directories are
+  never removed.
+- Nothing is written or removed through a symbolic link.
+- Every file takes the `mode` its entry declares, or its scope's mode without one, and its scope's
+  owner, and a parent directory a write creates its scope's directory mode. A changed `mode` is a
+  pending change that the scope's next application writes without a warning. The step warns, naming
+  the paths, when it changes the mode or owner of an existing file that was not as last applied, or
+  writes a file from an executable source that declares no `mode`, and each warning says how to
+  declare one. A run that does neither warns of neither.
+- The VM's files are checked again once initialization has installed packages, since apt replaces a
+  configuration file a package ships with the package's version. A declared file a package replaced
+  is rewritten, and dpkg's copy of the previous file, `<path>.dpkg-old`, is left in place; beside a
+  declared secret file that copy may hold the secret, so the step warns, naming it.
+
+A refusal names the path and what blocks it, and writes none of that scope's files. It stops create
+and reinit, since later setup may rely on the files. `workspace repair` reports a files failure,
+including a refusal, a failed request or a failure preparing the template's files, still runs its
+remaining steps, and exits non-zero. When a workspace's bound template no longer exists, repair
+changes none of its files and keeps their record, warning and naming the template if the workspace
+has recorded files. After writing a workspace's files, the step warns, naming each written path the
+workspace's clone does not ignore.
+
+Each confirmed change is recorded as it happens, so an interrupted run leaves at most one file the
+record does not show; the next run adopts it while it still holds its declared content. Re-applying
+unchanged declarations changes nothing. A declaration edit reaches the VM only when its scope is
+applied again; until then `vm describe`, `agent describe` or `workspace describe` lists the pending
+paths.
+
 ## Interrupted writes
 
-Every file Agentworks writes on a VM after provisioning it (initialization's files, artifact
-publication and the tmux config among them), a local dotfiles upload and a fresh git dotfiles clone
-are staged beside the destination and renamed into place, so none of these destinations is left half
-written. Provisioning writes in place, including the admin account's bootstrap (its shell rc files
-and `authorized_keys`) and WSL2's `/etc/wsl.conf` and fstab; the admin's sudo grant is the
-exception, staged, validated with `visudo -cf` and renamed into place. A git file source, such as a
-`mise.lock`, is fetched into a staging directory under `/var/tmp` and removed afterwards. A
-controller, or a provisioning script on the VM, killed without a chance to clean up can leave any of
-these behind, and nothing collects them:
+Every file Agentworks writes on a VM after provisioning it (initialization's files, declared files,
+artifact publication and the tmux config among them), a local dotfiles upload and a fresh git
+dotfiles clone are staged beside the destination and renamed into place, so none of these
+destinations is left half written. Provisioning writes in place, including the admin account's
+bootstrap (its shell rc files and `authorized_keys`) and WSL2's `/etc/wsl.conf` and fstab; the
+admin's sudo grant is the exception, staged, validated with `visudo -cf` and renamed into place. A
+git file source, such as a `mise.lock`, is fetched into a staging directory under `/var/tmp` and
+removed afterwards. A controller, or a provisioning script on the VM, killed without a chance to
+clean up can leave any of these behind, and nothing collects them:
 
 | Leftover                                 | Where                                  | What it is                                                                                                         |
 | ---------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -262,7 +307,9 @@ recursively delete the final workspace path based on the naming pattern or a fai
 Releases up to 0.19 generated a tmuxinator project in each workspace (`.tmuxinator.yml`) and linked
 it from the VM admin's `~/.config/tmuxinator/ws-<name>-console.yml`. `vm reinit` removes those admin
 links, without following them, and each workspace's `.tmuxinator.yml` that is a regular file still
-starting with the generated header. Anything else is left alone. A link, project or workspace
+starting with the generated header. Anything else is left alone, including the `.tmuxinator.yml` of
+a workspace whose declared files hold it, since that file is a declared file now, and of a workspace
+whose declared files record cannot be read, which reinit warns about. A link, project or workspace
 directory that cannot be read or searched also stays, as does whatever a directory the admin cannot
 search hides: the links behind an unsearchable `~/.config`, or a project inside an unsearchable
 directory above its workspace. So does a workspace or `~/.config/tmuxinator` that is a symbolic link
@@ -275,10 +322,13 @@ rather than a directory, has nothing to remove and is passed over quietly.
 
 ## Workspace repair
 
-`workspace repair` reconciles the on-VM workspace's access mechanics with its database grants and
-its repo-local git identity with the current template. It is not full template convergence, does not
-establish complete lifecycle evidence, and never re-clones the repo or deletes workspace contents.
-Repair does revoke stale agent group memberships when database grants are removed.
+`workspace repair` reconciles the on-VM workspace's access mechanics with its database grants, and
+its repo-local git identity and [declared files](#declared-files) with the current template. Beyond
+those it is not template convergence: it runs no harness setup (see
+[Harness setup reconciliation](#harness-setup-reconciliation)). It does not establish complete
+lifecycle evidence and never re-clones the repo. The only workspace contents it deletes are files
+whose `files` entries were removed, and only those Agentworks recorded that still hold their
+recorded content. Repair does revoke stale agent group memberships when database grants are removed.
 
 Repair refuses a stored path that resolves to the VM's filesystem root. It checks the directory
 before each ownership, mode, SGID, or ACL operation. If the permissions or ACL step fails or its
@@ -289,6 +339,7 @@ outcome cannot be verified, the final summary counts that step as unverified.
 | Step                         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Workspace group + membership | Group created if missing; admin and granted agents reconciled against the grants. Reports `Fixed:` per change, `OK:` when already correct.                                                                                                                                                                                                                                                                                                                                                            |
+| Declared files               | The workspace's files, once the admin is in the workspace group and before the ownership step; see [Declared files](#declared-files)                                                                                                                                                                                                                                                                                                                                                                  |
 | Ownership, permissions, SGID | Canonical chown/chmod re-run every time (no-ops on already-correct state), but carry `-c` so the step observes whether anything changed and reports `Fixed:` vs `OK:` accordingly.                                                                                                                                                                                                                                                                                                                    |
 | ACLs                         | Canonical setfacl (the same recursive spec `workspace create`, `copy`, `rehome`, and VM init apply, via one shared helper) re-run every time; the step snapshots the tree's ACLs with `getfacl` before and after and compares, reporting `Fixed:` only on a real change and `OK:` otherwise. Because all workspace ACL paths share the spec, a first repair of a freshly created, copied, or rehomed workspace is a no-op. A snapshot that fails or passes 64 MiB leaves the comparison not verified. |
 | Parent traversal             | `chmod a+x` re-applied up each ancestor, seeded from the workspace's PARENT so the walk never touches the workspace dir's own canonical `2770` (which carries no world bits by design). Carries `-c`, so the step reports `Fixed:` when it opened a missing traversal bit and `OK:` when every ancestor was already traversable. A freshly created workspace whose ancestors are already traversable reports `OK:` here, so a first repair after create is a true no-op.                              |

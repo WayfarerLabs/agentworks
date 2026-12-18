@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, TypeAdapter
 
+from agentworks.declared_files.entry import project_file_texts
 from agentworks.declared_resource import DeclaredResource
 from agentworks.machine_output import project_json_value
 from agentworks.resources.inheritance import LayerSource, LayerSourceKind
@@ -85,14 +86,18 @@ def project_resolved_spec[T](
     layered: LayeredResolution[T],
     selection: ResourceIdentity,
 ) -> ResolvedSpec:
-    """Project one typed layered resolution through the closed JSON boundary."""
+    """Project one typed layered resolution through the closed JSON boundary.
+
+    A declared file's ``text`` projects to its content kind and digest, so
+    no inspection surface prints it.
+    """
     dumped = _JSON_ADAPTER.dump_python(layered.value, mode="json")
     json_dumped = project_json_value(dumped)
     if not isinstance(json_dumped, dict):
         raise AssertionError("a resolved spec must project to a JSON object")
 
     field_names = _resolved_field_names(type(layered.value))
-    spec: JsonObject = {name: json_dumped[name] for name in field_names}
+    spec: JsonObject = project_file_texts({name: json_dumped[name] for name in field_names})
     provenance = tuple(
         ResolvedPathProvenance(
             path=path,

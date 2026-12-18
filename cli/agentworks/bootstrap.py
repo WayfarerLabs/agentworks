@@ -55,7 +55,7 @@ def begin_request_warning_scope() -> None:
     from agentworks import output
 
     _warned_request_configs.set(frozenset())
-    output.reset_deprecation_warning_scope()
+    output.reset_warning_scope()
 
 
 def build_registry(

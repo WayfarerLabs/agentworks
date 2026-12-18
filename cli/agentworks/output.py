@@ -917,12 +917,37 @@ def non_interactive() -> bool:
 
 
 _suppress_deprecations: bool = False
-_warned_deprecations: ContextVar[frozenset[str]] = ContextVar("warned_deprecations", default=frozenset())
+_warned_keys: ContextVar[frozenset[str]] = ContextVar("warned_keys", default=frozenset())
+_worker: ContextVar[bool] = ContextVar("_output_worker", default=False)
 
 
-def reset_deprecation_warning_scope() -> None:
-    """Begin a fresh request's keyed deprecation-warning aggregation."""
-    _warned_deprecations.set(frozenset())
+def reset_warning_scope() -> None:
+    """Begin a fresh request's keyed warning aggregation."""
+    _warned_keys.set(frozenset())
+
+
+def warn_once(message: str, *, key: str) -> None:
+    """Emit a warning once per request for ``key``; later calls with the same key are silent."""
+    warned = _warned_keys.get()
+    if key in warned:
+        return
+    _warned_keys.set(warned | {key})
+    warn(message)
+
+
+@contextmanager
+def worker() -> Iterator[None]:
+    """Mark the enclosed flow as a batch worker, whose coordinator owns the batch's request-wide warnings."""
+    token = _worker.set(True)
+    try:
+        yield
+    finally:
+        _worker.reset(token)
+
+
+def in_worker() -> bool:
+    """True inside :func:`worker`."""
+    return _worker.get()
 
 
 def set_suppress_deprecations(value: bool) -> None:
@@ -945,9 +970,7 @@ def deprecation(message: str, *, key: str | None = None) -> None:
     """Emit a suppressible compatibility warning, once per request if keyed."""
     if deprecations_suppressed():
         return
-    if key is not None:
-        warned = _warned_deprecations.get()
-        if key in warned:
-            return
-        _warned_deprecations.set(warned | {key})
-    warn(message)
+    if key is None:
+        warn(message)
+    else:
+        warn_once(message, key=key)

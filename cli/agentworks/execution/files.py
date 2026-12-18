@@ -6,7 +6,8 @@ connection, the parameters as one JSON argument, and content and its digests
 on stdin, so the operation log, which records arguments, holds neither.
 Nothing is read or written through a symbolic link, and every mutation holds
 the VM-wide file lock. :meth:`Files.write` replaces a file whatever it holds;
-every other mutation is conditional on what the caller observed.
+every other mutation is conditional on what the caller observed, which
+:meth:`Files.stat` or, for a batch, :meth:`Files.observe` reports.
 ``elevated=True`` runs the operation as root, which an agent's access refuses
 before dispatch.
 
@@ -22,7 +23,7 @@ from dataclasses import dataclass
 from enum import Enum
 from importlib import resources
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution import file_program
@@ -37,15 +38,17 @@ from agentworks.execution.errors import (
 from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, Bytes, CaptureOutput, NoInput, PythonProgram
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from agentworks.execution.access import VMAccess
     from agentworks.execution.results import Result
 
 _NO_INPUT = NoInput()
 _CAPTURE = CaptureOutput()
-_UNLOGGED_STREAMS = frozenset({"read", "stat"})
+_UNLOGGED_STREAMS = frozenset({"read", "stat", "observe"})
 """Operations whose output is file content or its digest, so their streams stay out of the log."""
+_OBSERVE_OUTPUT = CaptureOutput(64 * CAPTURE_LIMIT_BYTES)
+"""What :meth:`Files.observe` keeps of its reply: about 250,000 states, past any batch a caller sends."""
 
 
 def _encode(params: Mapping[str, object]) -> bytes:
@@ -107,6 +110,91 @@ class RegularFile:
 PathState = Absent | Directory | RegularFile
 
 
+@dataclass(frozen=True)
+class FileIdentity:
+    """Which file is at a path, and its change time, as the guest read them.
+
+    A change to the file (content, owner, mode, links), or a new file at the
+    path even on a reused inode, gives it another identity once the change
+    time's clock tick has passed, so an unchanged identity says the file is
+    the one a write left there, without reading its content.
+    """
+
+    device: int
+    inode: int
+    change_time_ns: int
+
+    def as_list(self) -> list[int]:
+        """The ``[dev, ino, ctime_ns]`` form the file program prints and the ``files`` record keeps."""
+        return [self.device, self.inode, self.change_time_ns]
+
+
+@dataclass(frozen=True)
+class ObservedFile:
+    """A regular file at an observed path: its metadata, read before its SHA-256."""
+
+    digest: str
+    mode: int
+    uid: int
+    gid: int
+    identity: FileIdentity
+
+
+@dataclass(frozen=True)
+class Link:
+    """A symbolic link is at the path or at one of its parents."""
+
+
+@dataclass(frozen=True)
+class OtherType:
+    """Another file type is at the path, or something other than a directory where a parent belongs."""
+
+
+@dataclass(frozen=True)
+class Denied:
+    """The observing identity may not look at the path."""
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """Another error kept the observing identity from walking to the path or reading it.
+
+    ``error`` is the guest's name for it, such as ``ENAMETOOLONG`` or ``EIO``.
+    """
+
+    error: str
+
+
+ObservedState = Absent | Directory | ObservedFile | Link | OtherType | Denied | Unreadable
+
+
+@dataclass(frozen=True)
+class ObservedPath:
+    """One path's state, and the forbidden places its way reaches by identity.
+
+    ``reaches`` holds each forbidden place, as the caller spelled it, that
+    is a directory the walk entered below ``/`` or is what is at the path,
+    compared by device and inode, so a link to the place or a bind mount of
+    it is caught whatever its spelling.
+    """
+
+    state: ObservedState
+    reaches: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class FilesObservation:
+    """What :meth:`Files.observe` saw: each path's state, and the owner and group named, resolved.
+
+    ``uid`` and ``gid`` are ``None`` for a name not given or unknown on the VM;
+    with no group named, ``gid`` is the owner's primary group.
+    """
+
+    paths: Mapping[str, ObservedPath]
+    uid: int | None
+    gid: int | None
+
+
 class Pruned(Enum):
     """What :meth:`Files.prune_empty_parents` did."""
 
@@ -148,20 +236,54 @@ class Files:
                 return Absent()
             if kind == "directory":
                 return Directory()
-            if (
-                kind != "file"
-                or type(mode) is not int
-                or not 0 <= mode <= 0o7777
-                or not isinstance(digest, str)
-                or len(digest) != 64
-                or digest.strip("0123456789abcdef")
-            ):
+            if kind != "file":
                 raise ValueError
-            return RegularFile(digest, mode)
+            return RegularFile(_digest(digest), _mode(mode))
         except (ValueError, KeyError, TypeError):
-            raise ExternalError(
-                f"the file program's stat of '{path}' on VM '{self.access.vm_name}' was unreadable"
-            ) from None
+            raise self._unreadable("stat", f"'{path}'") from None
+
+    def observe(
+        self,
+        paths: Sequence[str],
+        *,
+        forbidden: Sequence[str] = (),
+        owner: str | None = None,
+        group: str | None = None,
+        elevated: bool = False,
+    ) -> FilesObservation:
+        """What is at each of ``paths``, in one request, and the uid and gid of ``owner`` and ``group``.
+
+        With no ``group`` named, the gid is ``owner``'s primary group, as the
+        VM's account database has it.
+
+        Each path is walked from ``/`` without following a link, and each
+        ``forbidden`` place is known by the device and inode it has on the VM
+        (a link on the place itself followed; a missing place has none), so
+        a path whose way reaches one names it in ``reaches``. Comparing
+        spellings is the caller's. The paths and places travel on stdin, so
+        a batch has no size of its own and stays out of the operation log,
+        as does the reply, which holds digests. A reply over 64 MiB is
+        ``ExecutionIncomplete``.
+        """
+        paths = list(dict.fromkeys(guest_path(path) for path in paths))
+        forbidden = [guest_path(place) for place in forbidden]
+        params = {"paths": paths, "forbidden": forbidden, "owner": owner, "group": group}
+        status, result = self._run("observe", params, elevated=elevated, stdout=_OBSERVE_OUTPUT)
+        if status != 0:
+            # Each path's refusal is its state, so any status is the program's own failure.
+            raise CommandFailed(self.access.vm_name, status, result, streams_logged=False)
+        try:
+            reply = json.loads(result.stdout)
+            states = reply["paths"]
+            if not isinstance(states, list) or len(states) != len(paths):
+                raise ValueError
+            observed = {
+                path: ObservedPath(_observed_state(state), tuple(forbidden[index] for index in _reaches(state)))
+                for path, state in zip(paths, states, strict=True)
+            }
+            return FilesObservation(observed, _optional_id(reply["uid"]), _optional_id(reply["gid"]))
+        except (ValueError, KeyError, TypeError, IndexError):
+            raise self._unreadable("observe", f"{len(paths)} paths") from None
 
     def write_if(
         self,
@@ -171,19 +293,20 @@ class Files:
         expected: str | None,
         mode: int,
         parent_mode: int,
-        group: str | None = None,
+        group: str | int | None = None,
         preserve_metadata: bool = False,
         elevated: bool = False,
-    ) -> None:
+    ) -> FileIdentity:
         """Replace ``path`` with ``data`` only while it still has digest ``expected`` (``None``: still absent).
 
         The file is written beside the destination, private to the writer until
-        the destination is checked, then given ``mode`` (and ``group``, set
-        first) and renamed over it. With ``expected=None`` missing parents
+        the destination is checked, then given ``mode`` (and ``group``, a name
+        or a gid, set first) and renamed over it. With ``expected=None`` missing parents
         are created with ``parent_mode``; otherwise a missing parent is a
         conflict. ``preserve_metadata`` gives the new file the existing
         one's owner, group, mode and extended attributes instead. A changed
-        destination is ``FileConflict``, and nothing is written.
+        destination is ``FileConflict``, and nothing is written. Returns the
+        identity of the file written, read on the guest after the rename.
         """
         path = guest_path(path)
         params = {
@@ -198,6 +321,7 @@ class Files:
         }
         status, result = self._run("write_if", params, data=data, elevated=elevated)
         self._require_done("write_if", path, status, result)
+        return self._written("write_if", path, result)
 
     def write(
         self,
@@ -209,7 +333,7 @@ class Files:
         owner: str | None = None,
         group: str | None = None,
         elevated: bool = False,
-    ) -> None:
+    ) -> FileIdentity:
         """Replace ``path`` with ``data`` whatever it holds, creating missing parents with ``parent_mode``.
 
         The file is written beside the destination, private to the writer until
@@ -219,6 +343,8 @@ class Files:
         them. The existing file's metadata is not kept, and a
         link or anything but a regular file at the destination is
         ``PathRefused``. A created parent belongs to the writing identity.
+        Returns the identity of the file written, read on the guest after the
+        rename.
         """
         path = guest_path(path)
         params = {
@@ -232,6 +358,7 @@ class Files:
         }
         status, result = self._run("write", params, data=data, elevated=elevated)
         self._require_done("write", path, status, result)
+        return self._written("write", path, result)
 
     def update(
         self,
@@ -288,10 +415,29 @@ class Files:
         status, result = self._run("ensure_directory", params, elevated=elevated)
         self._require_done("ensure_directory", path, status, result)
 
-    def remove_if(self, path: str, *, expected: str, elevated: bool = False) -> None:
-        """Remove the regular file at ``path`` only while it has digest ``expected``; absent is a conflict."""
+    @overload
+    def remove_if(self, path: str, *, expected: str, elevated: bool = False) -> None: ...
+    @overload
+    def remove_if(self, path: str, *, identity: FileIdentity, elevated: bool = False) -> None: ...
+    def remove_if(
+        self, path: str, *, expected: str | None = None, identity: FileIdentity | None = None, elevated: bool = False
+    ) -> None:
+        """Remove the regular file at ``path`` only while it has digest ``expected``, or else ``identity``.
+
+        Exactly one is given. An identity is compared from the file's
+        metadata, its content unread, and a file edited in place or recreated
+        at the path no longer has it. A file without it, or an absent one, is
+        ``FileConflict``, and nothing is removed.
+        """
+        if (expected is None) == (identity is None):
+            raise TypeError("remove_if takes exactly one of expected and identity")
         path = guest_path(path)
-        status, result = self._run("remove_if", {"path": path, "expected": expected}, elevated=elevated)
+        params = {
+            "path": path,
+            "expected": expected,
+            "identity": None if identity is None else identity.as_list(),
+        }
+        status, result = self._run("remove_if", params, elevated=elevated)
         self._require_done("remove_if", path, status, result)
 
     def prune_empty_parents(self, path: str, *, root: str, elevated: bool = False) -> Pruned:
@@ -333,6 +479,17 @@ class Files:
         result = self.access.run(request, stdout=stdout)
         return result.require_completed(self.access.vm_name), result
 
+    def _written(self, operation: str, path: str, result: Result) -> FileIdentity:
+        """The identity a write printed, or ``ExternalError`` when its reply is not one."""
+        try:
+            return _file_identity(json.loads(result.stdout))
+        except (ValueError, TypeError):
+            raise self._unreadable(operation, f"'{path}'") from None
+
+    def _unreadable(self, operation: str, subject: str) -> ExternalError:
+        vm_name = self.access.vm_name
+        return ExternalError(f"the file program's {operation} of {subject} on VM '{vm_name}' was unreadable")
+
     def _require_done(self, operation: str, path: str, status: int, result: Result) -> None:
         """Raise the error for any status but 0."""
         vm_name = self.access.vm_name
@@ -348,3 +505,71 @@ class Files:
         if status == file_program.EXIT_CORRUPT_INPUT:
             raise FileContentMismatch(vm_name, path)
         raise CommandFailed(vm_name, status, result, streams_logged=operation not in _UNLOGGED_STREAMS)
+
+
+def _natural(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError
+    return value
+
+
+def _mode(value: object) -> int:
+    mode = _natural(value)
+    if mode > 0o7777:
+        raise ValueError
+    return mode
+
+
+def _optional_id(value: object) -> int | None:
+    return None if value is None else _natural(value)
+
+
+def _file_identity(value: object) -> FileIdentity:
+    if not isinstance(value, list) or len(value) != 3:
+        raise ValueError
+    return FileIdentity(*(_natural(part) for part in value))
+
+
+def _digest(value: object) -> str:
+    if not isinstance(value, str) or len(value) != 64 or value.strip("0123456789abcdef"):
+        raise ValueError
+    return value
+
+
+def _reaches(state: object) -> list[int]:
+    if not isinstance(state, dict) or not isinstance(state["reaches"], list):
+        raise ValueError
+    return [_natural(index) for index in state["reaches"]]
+
+
+_ERROR_NAME_LIMIT = 64
+"""The longest error name an ``unreadable`` state may carry; the guest sends an ``errno`` name."""
+
+_KINDS: dict[str, ObservedState] = {
+    "absent": Absent(),
+    "directory": Directory(),
+    "link": Link(),
+    "other": OtherType(),
+    "denied": Denied(),
+}
+
+
+def _observed_state(state: dict[str, object]) -> ObservedState:
+    """One path's state from the guest's report. Boundary: the reply is an external process's output."""
+    kind = state["kind"]
+    if kind == "unreadable":
+        error = state["error"]
+        if not isinstance(error, str) or not 0 < len(error) <= _ERROR_NAME_LIMIT or not error.isprintable():
+            raise ValueError
+        return Unreadable(error)
+    if kind != "file":
+        if not isinstance(kind, str) or kind not in _KINDS:
+            raise ValueError
+        return _KINDS[kind]
+    return ObservedFile(
+        _digest(state["digest"]),
+        _mode(state["mode"]),
+        _natural(state["uid"]),
+        _natural(state["gid"]),
+        _file_identity(state["identity"]),
+    )

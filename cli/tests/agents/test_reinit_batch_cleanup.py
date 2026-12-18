@@ -20,6 +20,7 @@ from tests.agents.test_reinit_batch import REFUSE
 from tests.agents.test_reinit_batch import config as config
 from tests.agents.test_reinit_batch import fleet as fleet
 from tests.agents.test_reinit_batch import outcomes as outcomes
+from tests.declared_files._apply_support import applying_no_files
 
 pytestmark = pytest.mark.windows
 
@@ -77,7 +78,7 @@ def test_after_real_release_and_close_failures_preserve_primary_metadata_and_att
     monkeypatch.setattr(_reinit_worker, "_execute_locked", execute_locked)
     monkeypatch.setattr(LiveVMNode, "locked", release)
     monkeypatch.setattr(Database, "close", close_database)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first", "second"], jobs=1, yes=True, interaction=REFUSE)
     assert attempted == released == closed == ["first", "second"]

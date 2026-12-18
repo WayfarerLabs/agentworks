@@ -35,6 +35,8 @@ These are directory boundaries, never file targets: an elevated file and a
 removable package root must lie strictly beneath one of them.
 """
 
+_RESERVED_REASON = "a declared file holds this path; move the artifact or remove that key from the files declaration"
+
 
 def root_path(path: str) -> str:
     """``path`` if an elevated publication may use it; recorded paths are checked as well as plugin output."""
@@ -136,6 +138,7 @@ def publish_artifacts(
     group: str = "",
     root: bool = False,
     retain_origins: frozenset[str] = frozenset(),
+    reserved: frozenset[str] = frozenset(),
 ) -> ArtifactPublication:
     """Preflight all destinations, then checkpoint each confirmed file change.
 
@@ -144,9 +147,23 @@ def publish_artifacts(
     independent entries. Generated sections preserve all surrounding content.
     Unresolved inherited origins hold their prior placement and related package
     against retirement or replacement. Independent local origins still converge.
+
+    ``reserved`` holds the owner's declared files, which the files step owns:
+    an artifact there is skipped, never adopted or published, and a reserved
+    path is dropped from ``previous`` before planning, so it is neither
+    observed nor retired and the result no longer records it.
     """
+    previous = tuple(item for item in previous if item.path not in reserved)
+    held_back = tuple(
+        ArtifactSkip(path=item.path, origins=item.origins, reason=_RESERVED_REASON)
+        for item in desired
+        if item.path in reserved
+    )
+    for skip in held_back:
+        output.warn(f"Skipping artifact destination '{skip.path}': {skip.reason}.")
+    desired = tuple(item for item in desired if item.path not in reserved)
     if not desired and not previous:
-        return ArtifactPublication()
+        return ArtifactPublication(skipped=held_back)
     wanted = publication_placements(desired, roots=roots, group=group, root=root)
     owned = publication_placements(previous, roots=roots, group=group, root=root)
     current = {item.path: item for item in previous}
@@ -271,7 +288,7 @@ def publish_artifacts(
     _report_file_changes("Updated", updated)
     _report_file_changes("Updated", updated_sections, noun="managed artifact section")
     _report_file_changes("Adopting", adopted, noun="matching artifact file")
-    return ArtifactPublication(tuple(current.values()), skipped)
+    return ArtifactPublication(tuple(current.values()), (*held_back, *skipped))
 
 
 def _report_file_changes(action: str, paths: Sequence[str], *, noun: str = "artifact file") -> None:
