@@ -572,8 +572,9 @@ spec:
 - An [instance spec](command-reference.md#instance-specs) declares files too, and its entry for a
   key replaces the template's whole entry, so it restates the content beside the mode it chooses. A
   supplied spec on `agent reinit` (or `--admin-spec` on `vm reinit`) replaces the stored one whole,
-  so it restates the rest of that spec too; a VM's own spec and a workspace's are set only at
-  create, so change their files' modes in the template:
+  so it restates the rest of that spec too, from the spec as authored, since describe shows each
+  `text` entry by its digest rather than its content; a VM's own spec and a workspace's are set only
+  at create, so change their files' modes in the template:
 
   ```bash
   agw agent reinit dev --spec '{"files": {"bin/team-tool": {"source": "file::~/bin/team-tool", "mode": "0700"}}}'

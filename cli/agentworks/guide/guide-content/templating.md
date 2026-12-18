@@ -83,9 +83,10 @@ files:
   applying a changed `mode` draws no warning. Each warning says to declare a `mode`: in the
   template, or in an instance spec given to a create command, `agw agent reinit --spec` or
   `agw vm reinit --admin-spec`, whose entry for a key replaces the template's whole entry. A spec
-  given to a reinit replaces the whole stored spec, so restate the rest of it, which
-  `agw agent describe NAME --output json` (or `agw vm describe NAME --output json` for the admin)
-  shows.
+  given to a reinit replaces the whole stored spec, so build it from the spec you authored and
+  restate the rest of it. `agw agent describe NAME --output json` (or
+  `agw vm describe NAME --output json` for the admin) shows the stored spec as a reference, not as a
+  spec to pass back: it shows each `text` entry's digest in place of its content.
 - A workspace takes no `secret` entry, since its group shares the file. Use `env`, or declare the
   file on an agent or the admin.
 - A file already at a declared path with the same content is adopted: Agentworks records it as its
