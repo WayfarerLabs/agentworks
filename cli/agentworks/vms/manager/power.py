@@ -418,6 +418,8 @@ def rekey_vm(
     wait_for_share: bool = False,
     secret: str | None = None,
     prompt: bool = False,
+    accept_routes: bool = True,
+    hostname_prefix: str = "",
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Assign a new Tailscale auth key to a VM (logout + rejoin).
@@ -453,6 +455,9 @@ def rekey_vm(
     from agentworks.vms import recovery
 
     require_exact_tty_interaction_policy(interaction)
+    from agentworks.vms.tailscale_settings import configure_tailscale, node_name
+
+    tailscale_hostname = node_name(name, hostname_prefix)
     if secret is not None and prompt:
         raise ValidationError("--secret and --prompt are mutually exclusive")
     if secret is not None:
@@ -517,7 +522,9 @@ def rekey_vm(
             output.info("Logging out and joining the tailnet with the new key (about a minute)...")
             logger.step("Rekey")
             try:
-                result = recovery.rekey(platform, vm, ops_ctx, auth_key=auth_key, log=logger.record)
+                result = recovery.rekey(
+                    platform, vm, ops_ctx, auth_key=auth_key, hostname=tailscale_hostname, log=logger.record
+                )
             except ChannelUnreachable as error:
                 # The script never ran, so the node is as it was: once the channel's own hint gets the VM
                 # answering, the rekey itself is what is left to do.
@@ -552,4 +559,5 @@ def rekey_vm(
             # The new address is recorded either way: the old one died with the logout.
             if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
                 raise VMNotAnswering(name, new_ip)
+            configure_tailscale(access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger)
             output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")

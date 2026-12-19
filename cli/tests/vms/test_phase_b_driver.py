@@ -130,6 +130,8 @@ class Guest(StepGuest):
                 return error
         if _file_operation(call.request) == ("read", HARDENING_FSTAB_PATH):
             return Result(Completed(0), f"{HARDENING_FSTAB_NEW_LINE}\n".encode())
+        if call.request == Command(("tailscale", "status", "--json"), deadline=60):
+            return Result(Completed(0), b'{"Peer": {}}')
         if call.request == ADMIN_GROUP:
             return Result(Completed(0), b"agentworks\n")
         if _file_operation(call.request) in (
@@ -176,6 +178,7 @@ def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
         declared_vm_files: PreparedFiles | None = None,
         declared_admin_files: PreparedFiles | None = None,
         values: Mapping[str, str] | None = None,
+        accept_routes: bool = True,
     ) -> frozenset[str]:
         log: Any = guest.log
         return driver._phase_b_setup(
@@ -200,6 +203,7 @@ def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
             declared_vm_files=declared_vm_files or no_files("vm"),
             declared_admin_files=declared_admin_files or no_files("admin"),
             values=values or {},
+            accept_routes=accept_routes,
         )
 
     return run
@@ -772,3 +776,25 @@ def test_a_vm_without_files_sends_no_files_request_and_does_not_check_workspace_
 def _observed_paths(request: RunRequest) -> list[str]:
     assert isinstance(request, PythonProgram)
     return list(request_parameters(request)[0]["paths"])
+
+
+@pytest.mark.parametrize("operation", list(driver.VMInitializationOperation))
+@pytest.mark.parametrize("accept_routes", [True, False])
+def test_create_and_reinit_apply_explicit_route_preference_without_rejoining(run_section, operation, accept_routes):
+    guest = Guest()
+
+    run_section(guest, operation=operation, accept_routes=accept_routes)
+
+    settings = [
+        request
+        for request in guest.commands()
+        if isinstance(request, Command) and request.argv[:2] == ("tailscale", "set")
+    ]
+    assert settings == [
+        Command(("tailscale", "set", f"--accept-routes={str(accept_routes).lower()}"), elevated=True, deadline=60)
+    ]
+    assert all(
+        not isinstance(request, Command) or request.argv[:2] not in [("tailscale", "up"), ("tailscale", "logout")]
+        for request in guest.commands()
+    )
+    assert guest.log.warned == []

@@ -1055,12 +1055,14 @@ def _contract_passes(vm_access_recorder: AccessRecorder) -> AccessRecorder:
     return vm_access_recorder
 
 
+@pytest.mark.parametrize("accept_routes", [True, False])
 def test_reinit_runs_initialization_through_the_gate(
     make_config,
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,
     _contract_passes: AccessRecorder,
+    accept_routes: bool,
 ) -> None:
     """Reinit end to end on a reachable VM: one boundary pass covering
     the union (git token; the lima site has no config secrets), scoped
@@ -1117,12 +1119,14 @@ def test_reinit_runs_initialization_through_the_gate(
         captured["providers"] = args[7]
         captured["held"] = list(holds)
         captured["debian_release"] = kwargs["debian_release"]
+        captured["accept_routes"] = kwargs["accept_routes"]
         steps.append("init")
 
     monkeypatch.setattr(vm_manager, "run_initialization", _fake_init)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: steps.append("sync"))
 
-    vm_manager.reinit_vm(db, config, "rvm", interaction=TtyInteractionPolicy.REFUSE)
+    vm_manager.reinit_vm(db, config, "rvm", accept_routes=accept_routes, interaction=TtyInteractionPolicy.REFUSE)
+    assert captured["accept_routes"] is accept_routes
 
     assert captured["debian_release"] is DebianRelease.BOOKWORM
     # The aliases name the configured key, which the initialization installs: a changed key reaches them.
@@ -1520,3 +1524,40 @@ def test_reinit_refuses_a_binding_saved_before_its_gate_refreshed_the_row(
 
     assert ran == []
     assert _contract_passes.requests("run") == []
+
+
+@pytest.mark.parametrize("prefix", ["", "work"])
+@pytest.mark.parametrize("accept_routes", [True, False])
+def test_create_passes_tailscale_name_to_provision_and_route_preference_to_init(
+    make_config, db, monkeypatch, prefix, accept_routes
+):
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+
+    requests = []
+    initialization = []
+
+    def create(self, request, ctx):
+        requests.append(request)
+        return ProvisionResult(tailnet_address="100.64.0.7")
+
+    monkeypatch.setattr(LimaPlatform, "create", create)
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", _completed_phase_a)
+    monkeypatch.setattr(vm_manager, "run_initialization", lambda *args, **kwargs: initialization.append(kwargs))
+    db.set_setting("system_slug", "lab")
+
+    vm_manager.create_vm(
+        db,
+        make_config(),
+        name="box",
+        hostname_prefix=prefix,
+        accept_routes=accept_routes,
+        interaction=TtyInteractionPolicy.REFUSE,
+    )
+
+    assert len(requests) == len(initialization) == 1
+    expected = f"{prefix}-box" if prefix else "box"
+    assert requests[0].hostname == "lab-box"
+    assert requests[0].tailscale_hostname == expected
+    assert initialization[0]["requested_hostname"] == expected
+    assert initialization[0]["accept_routes"] is accept_routes
+    assert db.get_vm("box").hostname == "lab-box"

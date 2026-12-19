@@ -288,3 +288,19 @@ def test_a_failed_join_or_address_rolls_back_without_a_second_join(
         assert "lab-vm1" in str(caught.value)
     assert_key_free(caught.value)
     assert_key_only_in_the_join(create, req, tmp_path, captured_output)
+
+
+@pytest.mark.parametrize("name", PLATFORMS)
+def test_each_platform_honors_a_separate_tailscale_name_without_route_policy(name, monkeypatch):
+    create = BUILDERS[name](monkeypatch, FakeGuest())
+    req = request()
+    req.tailscale_hostname = "work-vm1"
+
+    result = create.run(req)
+
+    assert result.tailnet_address == "100.64.0.9"
+    joins = [payload for payload in create.guest.payloads if JOIN_FRAGMENT in payload]
+    assert len(joins) == 1
+    assert shlex.split(joins[0])[-1] == "--hostname=work-vm1"
+    assert "--accept-routes" not in joins[0]
+    assert req.hostname == "lab-vm1"

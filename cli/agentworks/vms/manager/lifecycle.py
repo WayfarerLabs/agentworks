@@ -136,6 +136,8 @@ def create_vm(
     admin_template: str | None = None,
     admin_spec: str | None = None,
     site: str | None = None,
+    accept_routes: bool = True,
+    hostname_prefix: str = "",
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Create a new VM: provision + initialize.
@@ -173,6 +175,9 @@ def create_vm(
             entity_name=vm_name,
         )
     validate_vm_name(vm_name)
+    from agentworks.vms.tailscale_settings import node_name
+
+    tailscale_hostname = node_name(vm_name, hostname_prefix)
 
     from agentworks.instance_specs import parse_vm_instance_specs
 
@@ -538,6 +543,7 @@ def create_vm(
                     ssh_private_key=config.operator.ssh_private_key,
                     provisioning_trust=provisioning_files.enter_context(trust.provisioning_binding(vm_name)),
                     tailscale_auth_key=tailscale_auth_key,
+                    tailscale_hostname=tailscale_hostname,
                     progress=logger,
                     cpus=resolved_cpus,
                     memory_gib=resolved_memory,
@@ -697,6 +703,8 @@ def create_vm(
                 logger,
                 debian_release=observed_release,
                 operation=_mgr.VMInitializationOperation.VM_CREATE,
+                accept_routes=accept_routes,
+                requested_hostname=tailscale_hostname,
                 setup_failures=setup_failures,
                 setup_inputs=setup_inputs,
                 declared_vm_files=declared_vm_files,

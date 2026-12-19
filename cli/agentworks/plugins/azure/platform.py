@@ -637,7 +637,11 @@ class AzureVMPlatform(PublicAddressPlatform):
                 target = PublicSSH(public_ip, admin_username, request.ssh_private_key, request.provisioning_trust)
                 request.progress.step("Wait for cloud-init and join Tailscale")
                 tailnet_address = complete_cloud_bootstrap(
-                    target, tailscale_auth_key, node=request.hostname, log=request.progress.record
+                    target,
+                    tailscale_auth_key,
+                    node=request.hostname,
+                    log=request.progress.record,
+                    hostname=request.tailscale_hostname,
                 )
             except Exception as exc:
                 output.detail("Cleaning up resources...")

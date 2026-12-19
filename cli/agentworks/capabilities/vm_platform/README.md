@@ -629,15 +629,18 @@ and the operator-facing command banners that the rest of the codebase calls "pha
   mutation and sets it only after the payload succeeds: a later boot changes nothing in the guest.
   GCE's wrapper is rejected when its exact UTF-8 value exceeds 256 KiB. After the payload installs
   Tailscale, `create()` joins through its own `run_as_root` with `tailscale_join.join_tailscale`
-  (the clouds through `complete_cloud_bootstrap`, which first waits for the provider's bootstrap),
-  the only script that carries the key. The key travels inside that script on the channel's stdin
-  and reaches Tailscale through `--auth-key=file:/dev/stdin`, so it is in no argv on the workstation
-  or the guest and absent from provider-retained configuration. `create()` then reads the address
-  with `settle_tailnet_address`, which retries a failed read and, when the reads are exhausted, logs
-  the node out over the same channel and raises: core never enrolled its host key, so nothing could
-  log it out later. `create()` returns only after bootstrap succeeds, Tailscale joins and the
-  address is read, or it raises after rolling back partial backend resources. **This stage runs
-  once, at create.**
+  (the clouds through `complete_cloud_bootstrap`, which first waits for the provider's bootstrap).
+  That join is the only script that carries the key. Pass `hostname=request.tailscale_hostname` for
+  the Tailscale-only node name; `request.hostname` remains the OS/backend hostname. The join does
+  not apply route policy: core configures subnet-route acceptance during create/reinit
+  initialization and after rekey. The key travels inside the join script on the channel's stdin and
+  reaches Tailscale through `--auth-key=file:/dev/stdin`, so it is in no argv on the workstation or
+  the guest and absent from provider-retained configuration. `create()` then reads the address with
+  `settle_tailnet_address`, which retries a failed read and, when the reads are exhausted, logs the
+  node out over the same channel and raises: core never enrolled its host key, so nothing could log
+  it out later. `create()` returns only after bootstrap succeeds, Tailscale joins and the address is
+  read, or it raises after rolling back partial backend resources. **This stage runs once, at
+  create.**
 - **Phase A** (`agentworks.vms.initializer.phase_a`) receives the returned `tailnet_address`. It
   validates and records the address, makes the first contact over SSH there in Enroll mode (the only
   connections that may record the VM's host key), and runs the VM contract's base checks, release

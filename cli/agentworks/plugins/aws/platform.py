@@ -577,7 +577,11 @@ class EC2Platform(PublicAddressPlatform):
             target = PublicSSH(public_ip, request.admin_username, request.ssh_private_key, request.provisioning_trust)
             request.progress.step("Wait for cloud-init and join Tailscale")
             tailnet_address = complete_cloud_bootstrap(
-                target, request.tailscale_auth_key, node=request.hostname, log=request.progress.record
+                target,
+                request.tailscale_auth_key,
+                node=request.hostname,
+                log=request.progress.record,
+                hostname=request.tailscale_hostname,
             )
         except KeyboardInterrupt:
             output.warn(

@@ -717,6 +717,26 @@ work.
 
 ## VM Initialization
 
+### Tailscale routes and node names
+
+`agw vm create`, `agw vm reinit`, and `agw vm rekey` enable Tailscale subnet-route acceptance by
+default. The command warns and lists the subnet routes currently reported to the VM. Later approved
+routes are also accepted automatically; the list is an observation, not a reachability check. No
+local-network overlap check is performed. Pass `--no-accept-routes` to any of these commands to
+disable acceptance, including when it was previously enabled. This preference is applied by
+initialization after the provisioning join, or after rekey; reinit changes it without logging out or
+joining again.
+
+`vm create` and `vm rekey` also accept `--hostname-prefix PREFIX`: the Tailscale node name becomes
+`PREFIX-NAME`, or the bare VM name when the prefix is blank. The OS and platform hostname retain
+their existing system-slug naming. A warning reports an assigned Tailscale name that differs from
+the requested one, such as a collision suffix when an old device still holds the name.
+
+**Existing VMs:** a rekey now requests the bare VM name by default. Update clients that address an
+older system-slug MagicDNS name, or provide a prefix matching the name you want. Reinit changes
+route acceptance but leaves the node name alone. These options apply to the current operation, not a
+stored profile; repeat the opt-out or prefix on later invocations when needed.
+
 VM creation follows a two-phase lifecycle tracked by separate status columns:
 
 1. **Provisioning** (`provisioning_status`): one-time and platform-specific: create user, install
@@ -732,7 +752,7 @@ VM creation follows a two-phase lifecycle tracked by separate status columns:
    credentials, sync dotfiles, fetch mise lockfile, run mise install when enabled, install npm
    packages, run user install commands for the admin user
 
-Initialization is fully declarative. `vm create` accepts a name, `--template`, `--spec`,
+Initialization converges template settings. `vm create` accepts a name, `--template`, `--spec`,
 `--admin-template`, `--admin-spec`, and `--site`. Immutable hardware starts with the VM template and
 may be refined by `--spec`; the admin user starts with the selected admin template and may be
 refined by `--admin-spec`. `vm reinit` re-runs initialization using the current config and both

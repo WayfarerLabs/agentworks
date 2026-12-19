@@ -475,7 +475,11 @@ class LimaPlatform(VMPlatform):
                 _wait_for_tailscaled(run_as_root, instance_name, log=request.progress.record)
                 output.detail("Joining Tailscale...")
                 join_tailscale(
-                    run_as_root, request.tailscale_auth_key, node=request.hostname, log=request.progress.record
+                    run_as_root,
+                    request.tailscale_auth_key,
+                    node=request.hostname,
+                    log=request.progress.record,
+                    hostname=request.tailscale_hostname,
                 )
                 output.detail("Retrieving Tailscale IP...")
                 tailnet_address = settle_tailnet_address(
