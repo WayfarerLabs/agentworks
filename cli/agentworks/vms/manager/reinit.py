@@ -183,6 +183,11 @@ def reinit_vm(
         instance_name=vm.name,
     )
     admin = layered_admin.value
+    from agentworks.declared_files.prepare import files_plan
+
+    # Declared files that cannot all be applied refuse before anything prompts or resolves.
+    vm_files_plan = files_plan("vm", layered_reinit_vm_tmpl)
+    admin_files_plan = files_plan("admin", layered_admin)
 
     # Publish this VM's candidate before the database's live resources, so the
     # stored layer a supplied admin spec supersedes is never read for it.
@@ -260,6 +265,12 @@ def reinit_vm(
     setup_inputs = prepare_vm_setup(db, registry, name=name, template=reinit_vm_tmpl, admin=admin)
     for setup_input in setup_inputs:
         setup_input.register(resolver, registry)
+    from agentworks.declared_files.prepare import prepare_files
+
+    declared_vm_files = prepare_files(vm_files_plan)
+    declared_admin_files = prepare_files(admin_files_plan)
+    for declared in (declared_vm_files, declared_admin_files):
+        declared.plan.register_secrets(resolver)
 
     scope = OperationScope(
         level=ScopeLevel.VM,
@@ -375,7 +386,16 @@ def reinit_vm(
             logger = OperationLogFile(
                 name,
                 "vm-reinit",
-                redactions=tuple(dict.fromkeys((*git_redactions, *(resolver.values.values() if setup_inputs else ())))),
+                redactions=tuple(
+                    dict.fromkeys(
+                        (
+                            *git_redactions,
+                            *(resolver.values.values() if setup_inputs else ()),
+                            *declared_vm_files.redactions(resolver.values),
+                            *declared_admin_files.redactions(resolver.values),
+                        )
+                    )
+                ),
             )
             home = managed_home(vm.admin_username)
 
@@ -412,6 +432,8 @@ def reinit_vm(
                         setup_failures=setup_failures,
                         legacy_conversion=legacy_conversion,
                         setup_inputs=setup_inputs,
+                        declared_vm_files=declared_vm_files,
+                        declared_admin_files=declared_admin_files,
                         setup_values=resolver.values,
                         held=vm_lock,
                     )

@@ -36,6 +36,16 @@ fail-fast mode, so app authentication may request approval and wait for the sour
 `env-var` or provider authentication known to be unattended, such as supported 1Password service
 account or Connect credentials, for unattended work.
 
+A `files` entry `{secret: NAME}` on a VM, admin or agent template writes the secret's value to a
+file and keeps it there at rest for the life of that scope, while an `env` secret's value is never
+persisted to disk. A workspace takes no secret file, since its group shares its files. The `files`
+record holds the secret's name and the identity of the file written, never the value or a digest of
+it, so a rotated secret is not shown as a pending change. `agw vm reinit` writes the current value
+of the VM's and the admin's secret files, and `agw agent reinit` an agent's. A VM secret file is
+0600 by default and root's alone, and a declared mode stays owner-only, so a secret every agent
+needs is declared on each agent, for example on an agent template they share.
+`agw guide show concept-templating` covers declaring files.
+
 Never display, log, or retain a resolved secret. Pass it only to the authorized sink. Secret values
 may contain structured multiline text; source verification proves resolvability, not suitability for
 every sink. Each sink enforces its own shape.

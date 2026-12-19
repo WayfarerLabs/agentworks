@@ -73,7 +73,10 @@ class ValueFreeError(ValueError):
 
     A value-safe report of a model's validation failures
     (``instance_overlay_codec.value_safe_model_validation_error``) shows its
-    message where it shows a generic one for any other ``ValueError``.
+    message where it shows a generic one for any other ``ValueError``. A
+    table's key is a name, not a value: the report's location names a key
+    whose own type refuses it, so a table-wide validator's message may name
+    one too, but never what an entry holds.
     """
 
 

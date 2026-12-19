@@ -99,7 +99,9 @@ layers may not declare a path and another beneath it, since one path cannot be b
 directory; that is refused before anything is written, naming both paths and their layers (repair
 holds it, as below).
 
-**Modes** are fixed by scope:
+**Modes** default by scope, and an entry may declare its own `mode`, which its owner must be able to
+read; a secret's stays owner-only, and a workspace file's must be one the workspace ACL keeps.
+Owners are fixed by scope. The defaults:
 
 | Scope     | Owner and group                    | Mode                  |
 | --------- | ---------------------------------- | --------------------- |
@@ -162,7 +164,9 @@ The step:
    removes the place, and its files with it.
 
 An adopted file is Agentworks' from then on: removing its declaration removes the file, and it takes
-the scope's fixed mode and owner, so an executable bit is not kept.
+the entry's mode and the scope's owner, so an executable bit is kept only when that mode has one.
+The step warns when it changes the mode or owner of a file that was not as it last applied it, and
+when it drops an executable source's execute bit where no `mode` is declared.
 
 A refusal stops create and reinit, since what follows may rely on the files. In `workspace repair`
 any files-step failure, a refusal or a failed request, is reported, repair still runs its remaining
@@ -225,9 +229,9 @@ explicit, declared exception, with the reasons and the boundaries above. The sam
 
 A new applied-state key, `files`, valid for VM, agent and workspace owners. The VM's slice carries
 the `vm` and `admin` components, as its other slices do. Its payload lists, per entry: the
-destination, the fixed mode it was written with, the declaring layer (template or instance spec) and
-the content reference from the declaration table. Like every applied slice it is evidence: absent
-means never applied, and owner deletion removes it with the owner.
+destination, the mode it was written with, the declaring layer (template or instance spec) and the
+content reference from the declaration table. Like every applied slice it is evidence: absent means
+never applied, and owner deletion removes it with the owner.
 
 The comparison is kind-neutral: two mappings from key to a hashable reference, giving added, changed
 and removed keys. `files` supplies both from the resolved template and from the slice; `env` would

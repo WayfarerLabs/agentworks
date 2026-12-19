@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from agentworks.db import Database
+    from agentworks.declared_files.entry import FileEntry
     from agentworks.env.entry import EnvEntry
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -46,6 +47,7 @@ class ResolvedVMTemplate:
     harness_integrations: dict[str, CapabilityConfig] = field(default_factory=dict)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     env: dict[str, EnvEntry] = field(default_factory=dict)
+    files: dict[str, FileEntry] = field(default_factory=dict)
     # Secret name for the Tailscale auth key (default ``"tailscale-auth-key"``).
     # Inheritance applies like other scalar fields: child overrides parent.
     tailscale_auth_key: str = "tailscale-auth-key"

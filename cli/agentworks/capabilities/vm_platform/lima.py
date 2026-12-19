@@ -27,7 +27,6 @@ from agentworks.capabilities.vm_platform.base import (
     VMPlatform,
 )
 from agentworks.capabilities.vm_platform.bootstrap_script import (
-    REBOOT_SENTINEL_PATH,
     generate_bootstrap_script,
     parse_bootstrap_steps,
     run_once_script,
@@ -50,6 +49,7 @@ from agentworks.execution.errors import ClientUnsupported
 from agentworks.naming import NAME_RE
 from agentworks.schema import AgwModel, NonEmptyStr
 from agentworks.topics import TopicProse
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 
 if TYPE_CHECKING:
     from collections.abc import Callable

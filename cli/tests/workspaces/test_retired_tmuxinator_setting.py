@@ -62,7 +62,7 @@ def test_an_explicit_instance_spec_setting_warns_and_a_stored_one_still_decodes(
 
     db.instance_state.put_desired_overlay("workspace", "old", overlay.payload)
     captured_output.warnings.clear()
-    output.reset_deprecation_warning_scope()
+    output.reset_warning_scope()
     stored = get_instance_overlay(db, "workspace", "old")
 
     assert stored is not None and stored.payload == overlay.payload
