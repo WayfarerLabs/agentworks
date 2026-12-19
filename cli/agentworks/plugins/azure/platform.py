@@ -639,7 +639,7 @@ class AzureVMPlatform(PublicAddressPlatform):
                 tailnet_address = complete_cloud_bootstrap(
                     target,
                     tailscale_auth_key,
-                    node=request.hostname,
+                    node=request.tailscale_hostname or request.hostname,
                     log=request.progress.record,
                     hostname=request.tailscale_hostname,
                 )

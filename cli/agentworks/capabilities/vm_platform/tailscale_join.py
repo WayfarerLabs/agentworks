@@ -99,7 +99,7 @@ def join_tailscale(
     log: Callable[[RunRequest, Result], None] | None,
     hostname: str | None = None,
 ) -> None:
-    """Join the VM to the tailnet as ``node`` with ``auth_key``, exactly once.
+    """Join once, naming the requested node in diagnostics, not an observed assignment.
 
     ``log`` records the join in the caller's operation log: its outcome and
     ``tailscale up``'s streams, with the key redacted, never the script. A
@@ -130,8 +130,16 @@ def join_tailscale(
 
 def _join_unknown(node: str) -> ProvisioningError:
     return ProvisioningError(
-        f"the outcome of joining node '{node}' to the tailnet is unknown",
-        hint=f"If '{node}' is listed in the Tailscale admin console, remove it there.",
+        f"the outcome of joining with node name '{node}' is unknown",
+        hint=_node_removal_hint(node),
+    )
+
+
+def _node_removal_hint(node: str) -> str:
+    """A requested name is context for identifying an attempt's device, never removal authority."""
+    return (
+        f"If this join attempt created a device for '{node}', identify it in the Tailscale admin console; "
+        "its assigned name may differ. Confirm it is this VM before removing it."
     )
 
 
@@ -220,7 +228,7 @@ def settle_tailnet_address(
         raise ConnectivityError(f"{failure}, and the logout did not run to an outcome", hint=rerun_hint) from failure
     raise ConnectivityError(
         f"{failure}, and its logout exited with status {status}",
-        hint=f"Remove '{node}' in the Tailscale admin console. {rerun_hint}",
+        hint=f"{_node_removal_hint(node)} {rerun_hint}",
     ) from failure
 
 

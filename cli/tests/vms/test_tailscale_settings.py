@@ -22,12 +22,14 @@ def guest() -> StepGuest:
     return StepGuest(local_files=False)
 
 
-@pytest.mark.parametrize("prefix,expected", [("", "box"), ("work", "work-box"), ("a1", "a1-box")])
+@pytest.mark.parametrize(
+    "prefix,expected", [("", "box"), ("work", "work-box"), ("a1", "a1-box"), ("work-", "work--box")]
+)
 def test_tailscale_name_is_independent_of_system_slug(prefix: str, expected: str) -> None:
     assert node_name("box", prefix) == expected
 
 
-@pytest.mark.parametrize("prefix", ["-bad", "bad-", "bad_name", "Bad", "bad name", "bad\nname", "a" * 60])
+@pytest.mark.parametrize("prefix", ["-bad", "bad_name", "Bad", "bad name", "bad\nname", "a" * 60])
 def test_invalid_composed_name_is_refused(prefix: str) -> None:
     with pytest.raises(ValidationError):
         node_name("box", prefix)
@@ -198,3 +200,13 @@ def test_route_and_hostname_options_reach_completion_tree():
         options = {option for parameter in vm.subcommands[command].params for option in parameter.opts}
         assert {"--accept-routes", "--no-accept-routes"} <= options
         assert ("--hostname-prefix" in options) is (command != "reinit")
+
+
+@pytest.mark.parametrize("own", [None, {}, {"DNSName": ""}, {"DNSName": 7}, {"DNSName": "bad\nlabel.tailnet.ts.net."}])
+def test_unreadable_assigned_name_is_not_silently_accepted(guest, own):
+    guest.respond(STATUS, Result(Completed(0), json.dumps({"Self": own}).encode()))
+
+    with pytest.raises(ExternalError):
+        configure_tailscale(guest.access, accept_routes=False, requested_hostname="box", log=guest.log)
+
+    assert guest.commands() == [DISABLE, STATUS]

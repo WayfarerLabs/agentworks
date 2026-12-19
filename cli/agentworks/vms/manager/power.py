@@ -389,9 +389,12 @@ def _finish_delete_hint(vm: VMRow, *, fix: str, logged_out: bool) -> str:
 
 def _warn_not_logged_out(vm: VMRow, reason: str) -> None:
     """The warning for a deleted VM whose Tailscale node was not logged out, so may still be listed."""
+    context = f"VM '{vm.name}'"
+    if vm.tailscale_host:
+        context += f" at recorded tailnet address '{vm.tailscale_host}'"
     output.warn(
-        f"Tailscale node {vm.hostname} was not logged out: {reason}; "
-        f"remove '{vm.hostname}' in the Tailscale admin console if it is listed there."
+        f"Tailscale logout for {context} was not confirmed: {reason}. Its assigned node name is not recorded; "
+        "identify and confirm this VM's device in the Tailscale admin console before removing it."
     )
 
 
@@ -538,10 +541,16 @@ def rekey_vm(
                 result,
                 script="rekey",
                 vm_name=name,
-                hint=f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}'.",
+                hint=(
+                    f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ. "
+                    f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}'."
+                ),
             )
             new_ip = settle_tailnet_address(
-                partial(platform.run_as_root, vm, ops_ctx), node=vm.hostname, rerun_hint=recover_hint, log=logger.record
+                partial(platform.run_as_root, vm, ops_ctx),
+                node=tailscale_hostname,
+                rerun_hint=recover_hint,
+                log=logger.record,
             )
 
             # Update DB and SSH config with the new IP (correct regardless of

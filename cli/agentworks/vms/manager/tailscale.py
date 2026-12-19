@@ -147,7 +147,7 @@ def _tailscale_logout(vm: VMRow, platform: VMPlatform, ctx: RunContext) -> str |
     except Exception as error:
         return f"its logout could not be confirmed ({error})"
     if result.status == 0:
-        output.info(f"Tailscale node {vm.hostname} logged out")
+        output.info(f"VM '{vm.name}' logged out of Tailscale")
         return None
     if result.status is None:
         return "its logout could not be confirmed"

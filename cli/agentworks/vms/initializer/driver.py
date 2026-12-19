@@ -514,7 +514,6 @@ def _phase_b_setup(
                 accept_routes=accept_routes,
                 requested_hostname=requested_hostname,
                 log=logger,
-                deadline=STEP_DEADLINE,
             )
         except STEP_FAILURES as error:
             warn_step(logger, "Tailscale preference or status update failed", error)

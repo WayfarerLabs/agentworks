@@ -437,7 +437,7 @@ class GCEPlatform(PublicAddressPlatform):
             tailnet_address = complete_cloud_bootstrap(
                 target,
                 request.tailscale_auth_key,
-                node=request.hostname,
+                node=request.tailscale_hostname or request.hostname,
                 readiness_command=GCE_READINESS_COMMAND,
                 readiness_label=GCE_READINESS_LABEL,
                 hostname=request.tailscale_hostname,

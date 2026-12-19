@@ -17,14 +17,11 @@ if TYPE_CHECKING:
     from agentworks.vms.initializer.phase_a import OperationLog
 
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\Z")
+_REQUEST_DEADLINE = 60
 
 
 def node_name(vm_name: str, hostname_prefix: str) -> str:
-    """Validate the operator's hostname prefix and composed Tailscale DNS label."""
-    if hostname_prefix and _DNS_LABEL.fullmatch(hostname_prefix) is None:
-        raise ValidationError(
-            "hostname prefix must contain lowercase letters, digits or hyphens and start/end alphanumeric"
-        )
+    """Validate the operator-selected, composed Tailscale DNS label."""
     name = f"{hostname_prefix}-{vm_name}" if hostname_prefix else vm_name
     if len(name) > DNS_LABEL_MAX_LENGTH or _DNS_LABEL.fullmatch(name) is None:
         raise ValidationError(f"Tailscale hostname must be a DNS label of at most {DNS_LABEL_MAX_LENGTH} characters")
@@ -37,7 +34,6 @@ def configure_tailscale(
     accept_routes: bool,
     requested_hostname: str | None = None,
     log: OperationLog,
-    deadline: float = 60,
 ) -> None:
     """Set route acceptance without rejoining, then report the VM's current view.
 
@@ -49,13 +45,13 @@ def configure_tailscale(
     """
     log.step("Tailscale preferences")
     flag = "--accept-routes=true" if accept_routes else "--accept-routes=false"
-    access.run(Command(("tailscale", "set", flag), elevated=True, deadline=deadline), check=True)
+    access.run(Command(("tailscale", "set", flag), elevated=True, deadline=_REQUEST_DEADLINE), check=True)
     if accept_routes:
         _warn(log, "Accepting Tailscale subnet routes, including future approved routes.")
     if not accept_routes and requested_hostname is None:
         return
 
-    result = access.run(Command(("tailscale", "status", "--json"), deadline=deadline), check=True)
+    result = access.run(Command(("tailscale", "status", "--json"), deadline=_REQUEST_DEADLINE), check=True)
     try:
         status = json.loads(result.stdout)
         if not isinstance(status, dict):
