@@ -299,6 +299,7 @@ def test_rekey_selects_node_name_and_applies_routes_after_join(db, make_config, 
     import agentworks.execution as execution
     from agentworks.execution.access import Admin
     from agentworks.execution.requests import Command
+    from tests.vm_access_support import RecordingVMAccess
 
     config = make_config()
     _seed_vm(db)
@@ -306,6 +307,7 @@ def test_rekey_selects_node_name_and_applies_routes_after_join(db, make_config, 
     _fake_status(monkeypatch, VMStatus.RUNNING)
     guest = _fake_rekey_channel(monkeypatch)
     access = execution.vm_access(db.get_vm("box"), config, Admin())
+    assert isinstance(access, RecordingVMAccess)
 
     manager.rekey_vm(
         db, config, "box", hostname_prefix="work", accept_routes=accept_routes, interaction=TtyInteractionPolicy.REFUSE
@@ -335,6 +337,7 @@ def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monke
         read=Answer(status=1),
     )
     respond = guest.respond
+    assert respond is not None
     guest.respond = lambda payload, seen: Answer(status=1) if payload == LOGOUT_SCRIPT else respond(payload, seen)
 
     with pytest.raises(AgentworksError) as caught:

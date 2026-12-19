@@ -327,6 +327,7 @@ def test_failed_enrollment_identifies_requested_node_instead_of_backend(name, fa
         create.run(req)
 
     context = str(caught.value) if failure == "join-failed" else caught.value.hint
+    assert context is not None
     assert req.tailscale_hostname in context
     assert req.hostname not in context
     assert sum(JOIN_FRAGMENT in payload for payload in create.guest.payloads) == 1

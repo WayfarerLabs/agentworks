@@ -148,7 +148,7 @@ def test_failed_setting_never_claims_acceptance(guest, captured_output) -> None:
 def test_cli_forwards_route_preference(monkeypatch, command, opt_out) -> None:
     from tests.test_vm_cli_surface import _invoke
 
-    captured = {}
+    captured: dict[str, object] = {}
     argv = ["vm", command, "box"] + (["--no-accept-routes"] if opt_out else [])
     result = _invoke(monkeypatch, argv, f"agentworks.vms.manager.{command}_vm", captured)
 
@@ -160,7 +160,7 @@ def test_cli_forwards_route_preference(monkeypatch, command, opt_out) -> None:
 def test_cli_forwards_tailscale_hostname_prefix(monkeypatch, command) -> None:
     from tests.test_vm_cli_surface import _invoke
 
-    captured = {}
+    captured: dict[str, object] = {}
     result = _invoke(
         monkeypatch,
         ["vm", command, "box", "--hostname-prefix", "work"],
