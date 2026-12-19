@@ -842,12 +842,13 @@ it never travels inside a shared template.
 
 During provisioning, the platform joins the VM to the tailnet once, through its own channel, and
 then reads the VM's Tailscale address. If the address cannot be read, create logs the node out of
-the tailnet and fails, removing the partial VM; the error says whether the logout worked, and names
-the node for removal in the Tailscale admin console when it did not. The join has spent the auth key
-by then, so before running create again, replace a single-use key with a fresh one; a reusable key
-works as is. When create cannot remove the partial VM it made (on AWS, Proxmox, Lima or WSL2), it
-names what may remain and keeps the VM in a failed state, so `agw vm delete <name>` can retry the
-removal.
+the tailnet and fails, removing the partial VM. The error says whether the logout worked and gives
+the requested node name as context when it did not. The assigned name may differ: identify and
+confirm the device created by that attempt before removing it in the Tailscale admin console. The
+join has spent the auth key by then, so before running create again, replace a single-use key with a
+fresh one; a reusable key works as is. When create cannot remove the partial VM it made (on AWS,
+Proxmox, Lima or WSL2), it names what may remain and keeps the VM in a failed state, so
+`agw vm delete <name>` can retry the removal.
 
 Agentworks then reaches the VM over SSH at that address. Its first connection records the VM's host
 key, and the VM contract's base checks follow on verified connections: the Debian release first,
@@ -977,12 +978,14 @@ operator abort keeps the row either way.
 Once the site binds, delete logs the VM's node out of the tailnet through the platform's own
 channel, then deletes the backend VM; it does not stop individual workloads first, since deleting
 the VM ends them. The logout is best effort: when it does not run or fails, delete goes on and, once
-the row is gone, names the node to remove in the Tailscale admin console. A VM that is stopped or
-deallocated is not logged out, since nothing reaches it (a stopped WSL2 distro is usually booted by
-the hold delete keeps on it, and is then logged out, unless the VM's intent is stopped, which admits
-no hold), and neither is a cloud VM whose host key was never recorded, since nothing could verify
-the VM that answered. When the node was logged out before a backend delete failed, the error says
-so, and `agw vm rekey <name>` puts the VM back on Tailscale if you would rather keep it.
+the row is gone, reports the VM and its recorded tailnet address. The assigned node name is not
+recorded; identify and confirm that VM's device in the Tailscale admin console before removing it. A
+VM that is stopped or deallocated is not logged out, since nothing reaches it (a stopped WSL2 distro
+is usually booted by the hold delete keeps on it, and is then logged out, unless the VM's intent is
+stopped, which admits no hold), and neither is a cloud VM whose host key was never recorded, since
+nothing could verify the VM that answered. When the node was logged out before a backend delete
+failed, the error says so, and `agw vm rekey <name>` puts the VM back on Tailscale if you would
+rather keep it.
 
 `vm backup` exports the VM row and exact owner tree of agents, workspaces, sessions, events, grants,
 desired instance specs, and workspace files. It does not create or copy a provider VM snapshot,

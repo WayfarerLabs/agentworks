@@ -221,11 +221,12 @@ name, so a create that lost its ID to another create leaves that VM alone.
 
 Delete logs the VM's node out of Tailscale through the guest agent before it deletes the VM, best
 effort, and does not tear down guest sessions first. When the logout does not run or fails, delete
-names the node to remove from the Tailscale admin console. A VM whose site cannot be bound, such as
-one whose API token secret is unset, is not deleted either: delete refuses, naming its VM ID and
-node. `--force` also deletes dependent workspaces, agents and sessions, and removes the row whenever
-the VM could not be deleted, naming its VM ID and node; it does not skip the confirmation prompt, so
-pass `--yes` for that.
+reports the VM and its recorded tailnet address, not a verified Tailscale device name. Identify and
+confirm the VM's device in the Tailscale admin console before removing it. A VM whose site cannot be
+bound, such as one whose API token secret is unset, is not deleted either: delete refuses, naming
+its VM ID and node. `--force` also deletes dependent workspaces, agents and sessions, and removes
+the row whenever the VM could not be deleted, naming its VM ID and node; it does not skip the
+confirmation prompt, so pass `--yes` for that.
 
 ### Native recovery and interactive access
 
