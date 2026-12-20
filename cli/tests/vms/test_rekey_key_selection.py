@@ -348,12 +348,15 @@ def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monke
     assert sum(b"fresh-key" in script for script in guest.scripts) == 1
 
 
-@pytest.mark.parametrize("secret", [None, "replacement-key"], ids=["template-key", "secret-key"])
+@pytest.mark.parametrize(
+    ("key", "key_option"),
+    [("template", None), ("secret", "--secret replacement-key"), ("prompt", "--prompt")],
+)
 @pytest.mark.parametrize("failure", ["script-result", "address-read"])
 def test_guidance_before_the_record_follows_the_key_the_rekey_used(
-    db, make_config, monkeypatch, captured_output, secret, failure
+    db, make_config, monkeypatch, captured_output, key, key_option, failure
 ) -> None:
-    """Recovery rejoins with the template's key, so it is the way back only when the rekey used that key."""
+    """Recovery rejoins with the template's key, so the hint says so whenever the rekey chose its own key."""
     from tests._root_channel_fakes import Answer
 
     config = make_config(
@@ -362,6 +365,8 @@ def test_guidance_before_the_record_follows_the_key_the_rekey_used(
     )
     monkeypatch.setenv("AW_SECRET_REPLACEMENT_KEY", "replacement-value")
     monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "template-value")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(output, "prompt_secret", lambda label, **kwargs: "typed-value")
     monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
     _seed_vm(db)
     _reachable(monkeypatch, True)
@@ -373,11 +378,18 @@ def test_guidance_before_the_record_follows_the_key_the_rekey_used(
     )
 
     with pytest.raises(AgentworksError) as caught:
-        manager.rekey_vm(db, config, "box", secret=secret, interaction=TtyInteractionPolicy.REFUSE)
+        manager.rekey_vm(
+            db,
+            config,
+            "box",
+            secret="replacement-key" if key == "secret" else None,
+            prompt=key == "prompt",
+            interaction=TtyInteractionPolicy.ALLOW if key == "prompt" else TtyInteractionPolicy.REFUSE,
+        )
 
-    used, other = (None, "--secret replacement-key") if secret is None else ("--secret replacement-key", None)
     hint = caught.value.hint or ""
-    # The hint embeds the guidance for the key that was used, and not the other.
-    assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=used) in hint
-    assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=other) not in hint
+    # The hint embeds the guidance for the key that was used, and not the template key's when it chose its own.
+    assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=key_option) in hint
+    if key_option is not None:
+        assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=None) not in hint
     assert caught.value.rerun_safe is False

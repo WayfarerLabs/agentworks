@@ -453,7 +453,7 @@ def rekey_vm(
     from agentworks.capabilities.vm_platform.tailscale_join import settle_tailnet_address
     from agentworks.execution import reachability
     from agentworks.execution.access import Admin
-    from agentworks.execution.errors import CommandFailed, ExecutionIncomplete, RequestRefused
+    from agentworks.execution.errors import ExecutionIncomplete
     from agentworks.execution.root_script import ChannelUnreachable
     from agentworks.orchestration.activation import activation_gate
     from agentworks.ssh_config import sync_ssh_config_or_warn
@@ -590,13 +590,13 @@ def rekey_vm(
                 )
             except AgentworksError as error:
                 error.rerun_safe = False
-                # A request's own hint is about that one request. Once the new address is recorded, a
-                # hint that invites running the request again gives way to the rekey's; any other (a
-                # refused key's repair, say) stays, followed by the rekey's. Before that, the script's
-                # result and the address read raise with the rekey's own hints.
-                if recorded_ip is not None and isinstance(error, ExecutionIncomplete | RequestRefused | CommandFailed):
+                # Once the new address is recorded, every error gets the rekey's way forward: in place of
+                # a request's retry guidance, which is about that one request, and after any other hint
+                # (a refused key's repair, say). The wait's own VMNotAnswering already carries it. Before
+                # the record, the script's result and the address read raise with the rekey's own hints.
+                if recorded_ip is not None and not isinstance(error, VMNotAnswering):
                     rekey_hint = rekeyed_recorded_hint(name, recorded_ip, accept_routes=accept_routes)
-                    if isinstance(error, ExecutionIncomplete | RequestRefused) and error.invites_rerun:
+                    if isinstance(error, ExecutionIncomplete) and error.hint_is_retry_guidance:
                         error.hint = rekey_hint
                     else:
                         error.add_hint(rekey_hint)

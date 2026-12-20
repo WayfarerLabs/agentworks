@@ -957,29 +957,29 @@ serial console) or recreation.
 
 `vm rekey` restarts `tailscaled`, logs the node out, joins with the new key and restarts it again,
 in one script through the platform's own channel, then reads and records the new address and waits
-for the VM to answer there. If the new address cannot be read, the node is logged out and the error
-names `agw vm recover`, which rejoins it. When the platform's channel cannot reach the VM at all
-(after its own wait of about two minutes), rekey stops at that first call and does not try a logout;
-the error says what gets the VM answering again (on a cloud, a restart with `agw vm stop` and
-`agw vm start`, or the provider's serial console) and to run the rekey again after that. A rekeyed
-VM that does not answer at its new address keeps that address recorded, and its hint says not to
-rekey again, which would spend another auth key. Check the address with `tailscale ping`; if it does
-not answer, share the VM back to your tailnet when it joined another one, or run
-`agw vm recover <name>`. Then finish with `agw vm reinit <name>`, adding `--no-accept-routes` if the
-rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on a slow link), which re-runs the VM's
-initialization without an auth key and applies the route setting that recover does not. The error's
-hint names the exact command, and the CLI does not suggest a debug rerun of the rekey.
+for the VM to answer there. If the new address cannot be read, the node is logged out. When the
+platform's channel cannot reach the VM at all (after its own wait of about two minutes), rekey stops
+at that first call and does not try a logout; the error says what gets the VM answering again (on a
+cloud, a restart with `agw vm stop` and `agw vm start`, or the provider's serial console) and to run
+the rekey again after that. A rekeyed VM that does not answer at its new address keeps that address
+recorded, and its hint says not to rekey again, which would spend another auth key. Check the
+address with `tailscale ping`; if it does not answer, share the VM back to your tailnet when it
+joined another one, or run `agw vm recover <name>`. Then finish with `agw vm reinit <name>`, adding
+`--no-accept-routes` if the rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on a slow
+link), which re-runs the VM's initialization without an auth key and applies the route setting that
+recover does not. The error's hint names the exact command, and the CLI does not suggest a debug
+rerun of the rekey.
 
 A failed script, or a new address that cannot be read, gets a hint that follows the key the rekey
 used (a failed script also names `agw vm logs <name>`). After the template's key, it says not to
 rekey again, which would spend another key: run `agw vm recover <name>`, which rejoins with the
-template's key, then the same `agw vm reinit`. After `--secret` or `--prompt`, recover would rejoin
-with the template's key, possibly on another tailnet, so the hint says to run the rekey again with a
-key for the intended tailnet (the same one only if it is reusable) and to check the VM's tailnet
-with `tailscale status` once it completes. A request that fails after the new address is recorded
-gets the same guidance as a VM that does not answer there: in place of its own hint when that hint
-invites running the request again, and after it otherwise (a refused SSH key keeps its repair, which
-the reinit needs too).
+template's key, then the same `agw vm reinit`. After `--secret` or `--prompt`, it says recover
+rejoins with the template's key, not the one the rekey used: if that key is for another tailnet, run
+the rekey again with a key for the intended tailnet (the same one only if it is reusable) and check
+`tailscale status` on the VM; if it is for the template's tailnet, recover, then reinit. Any error
+after the new address is recorded gets the same guidance as a VM that does not answer there: in
+place of a request's retry guidance, and after any other hint (a refused SSH key keeps its repair,
+which the reinit needs too).
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.

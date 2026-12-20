@@ -150,14 +150,10 @@ class RequestRefused(StateError):
     detached launch).
     """
 
-    invites_rerun: bool
-    """Whether the hint calls running the request again safe (a handover that never started a shell)."""
-
     def __init__(self, vm_name: str, code: str, result: Result) -> None:
         self.vm_name = vm_name
         self.code = code
         self.result = result
-        self.invites_rerun = code == "handover"
         hint = (
             "No shell started, so running the shell command again is safe."
             if code == "handover"
@@ -200,9 +196,13 @@ class ExecutionIncomplete(ConnectivityError):
     instead of that the command may have run.
     """
 
-    invites_rerun: bool
-    """Whether the hint invites running the request again: every case but a refused key (``AUTH_FAILED``),
-    whose hint is the key's repair instead."""
+    hint_is_retry_guidance: bool
+    """Whether the hint is about trying this request again (that doing so is safe, or what to check first).
+
+    False only for a refused key (``AUTH_FAILED``), whose hint is the key's
+    repair. A caller whose own retry is unsafe replaces retry guidance with
+    its way forward and keeps any other hint.
+    """
 
     def __init__(self, vm_name: str, result: Result, *, attaching: bool = False) -> None:
         from agentworks.execution.results import NotDelivered, UnknownReason
@@ -210,8 +210,8 @@ class ExecutionIncomplete(ConnectivityError):
         self.vm_name = vm_name
         self.result = result
         completion = result.completion
-        self.invites_rerun = True
         if attaching:
+            retry_guidance = True
             reason = getattr(completion, "reason", None)
             why = getattr(reason, "value", reason)
             summary = f"no shell started on VM '{vm_name}': the connection did not become ready ({why})"
@@ -223,10 +223,11 @@ class ExecutionIncomplete(ConnectivityError):
                     f" On a slow link, {network_latency.VARIABLE} gives the connection more time."
                 )
         elif isinstance(completion, NotDelivered):
+            retry_guidance = True
             summary = f"the command did not start on VM '{vm_name}' ({completion.reason.value})"
             hint = "The command did not start, so running it again is safe."
         elif getattr(completion, "reason", None) is UnknownReason.AUTH_FAILED:
-            self.invites_rerun = False
+            retry_guidance = False
             summary = f"VM '{vm_name}' did not accept the configured SSH key, so nothing ran"
             hint = (
                 "Check that operator.ssh_private_key is the key authorized for this account on the VM. "
@@ -235,6 +236,7 @@ class ExecutionIncomplete(ConnectivityError):
                 "provider's console there."
             )
         else:
+            retry_guidance = True
             reason = getattr(completion, "reason", None)
             summary = f"the outcome of the command on VM '{vm_name}' is unknown ({getattr(reason, 'value', reason)})"
             hint = "The command may have run; check its effects before running it again."
@@ -248,6 +250,7 @@ class ExecutionIncomplete(ConnectivityError):
                 )
             elif reason is UnknownReason.DEADLINE:
                 hint += f" On a slow link, {network_latency.VARIABLE} extends remote deadlines."
+        self.hint_is_retry_guidance = retry_guidance
         super().__init__(
             _with_tail(summary, result.client_log_tail),
             entity_kind="vm",

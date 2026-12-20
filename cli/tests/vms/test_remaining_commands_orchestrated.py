@@ -650,6 +650,33 @@ def test_a_refused_key_after_the_record_keeps_its_repair_and_adds_the_rekeys_gui
     assert caught.value.rerun_safe is False
 
 
+def test_any_other_error_after_the_record_keeps_its_hint_and_adds_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """A VM without python3 at the wait keeps recover's repair, then the rekey's way forward."""
+    from agentworks.execution.errors import VMNotReady
+    from agentworks.execution.results import NotDeliveredReason
+
+    def lacking() -> VMNotReady:
+        return VMNotReady("box", NotDeliveredReason.PYTHON_MISSING)
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch, wait_raises=lacking())
+
+    with pytest.raises(VMNotReady) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value.hint == f"{lacking().hint} {rekeyed_recorded_hint('box', NEW_ADDRESS, accept_routes=True)}"
+    assert caught.value.rerun_safe is False
+
+
 def test_rekey_gate_serves_the_boundary_cache(
     db: Database,
     make_config,  # noqa: ANN001
