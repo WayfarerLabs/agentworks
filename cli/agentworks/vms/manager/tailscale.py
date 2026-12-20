@@ -128,18 +128,31 @@ def rekeyed_recorded_hint(vm_name: str, address: str, *, accept_routes: bool) ->
     )
 
 
-def rekeyed_unrecorded_hint(vm_name: str, *, accept_routes: bool) -> str:
+def rekeyed_unrecorded_hint(vm_name: str, *, accept_routes: bool, key_option: str | None) -> str:
     """The way forward from a rekey whose script ran but whose new address was not recorded.
 
-    The node may be logged out: ``vm recover`` rejoins it, and ``vm reinit``
-    then applies the route setting that ``vm recover`` does not. Running the
-    rekey again would spend another auth key.
+    The node may be logged out, and running the rekey with the same key again
+    would spend another auth key. ``key_option`` is the rekey's own key
+    choice (``--secret NAME`` or ``--prompt``), or ``None`` for the
+    template's key. ``vm recover`` rejoins with the template's key, so it
+    leads back to the intended tailnet only when the rekey used that key;
+    ``vm reinit`` then applies the route setting, which recover does not.
+    After another key, the way to that key's tailnet is a rekey with a key
+    for it, which applies the route setting itself when it completes.
     """
-    reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
+    if key_option is None:
+        reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
+        return (
+            "Do not run the rekey again, which would spend another auth key: run "
+            f"'agw vm recover {vm_name}', which rejoins the node with the template's auth key through the "
+            f"platform's own channel, then finish with '{reinit}', which applies the route setting."
+        )
     return (
-        "Do not run the rekey again, which would spend another auth key: run "
-        f"'agw vm recover {vm_name}', which rejoins the node through the platform's own channel, then finish "
-        f"with '{reinit}', which applies the route setting."
+        f"This rekey joined with a key other than the template's ({key_option}), and 'agw vm recover {vm_name}' "
+        "rejoins with the template's key, which may put the VM on another tailnet. To reach the intended one, run "
+        f"'agw vm rekey {vm_name}' again with a key for it and every other option you gave ({key_option} with "
+        "the same key only if that key is reusable: a single-use key is spent). Once it completes, the VM is on "
+        "that tailnet with the route setting applied; check with 'tailscale status' on the VM."
     )
 
 

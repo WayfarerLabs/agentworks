@@ -608,11 +608,45 @@ def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_gu
 
     # Before the record the read raises with the rekey's own hint; after it, the request's hint is replaced.
     expected = (
-        rekeyed_unrecorded_hint("box", accept_routes=False)
+        rekeyed_unrecorded_hint("box", accept_routes=False, key_option=None)
         if step == "address-read"
         else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
     )
     assert caught.value.hint == expected
+    assert caught.value.rerun_safe is False
+
+
+@pytest.mark.parametrize("step", ["wait", "route-setting"])
+def test_a_refused_key_after_the_record_keeps_its_repair_and_adds_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    step: str,
+) -> None:
+    """A refused key's hint is the key's repair, which the reinit that finishes the rekey needs too."""
+    from agentworks.errors import AgentworksError
+    from agentworks.execution.errors import ExecutionIncomplete
+    from agentworks.execution.results import Result, Unknown, UnknownReason
+
+    def refused() -> ExecutionIncomplete:
+        return ExecutionIncomplete("box", Result(Unknown(UnknownReason.AUTH_FAILED)))
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(
+        monkeypatch,
+        wait_raises=refused() if step == "wait" else None,
+        route_setting_raises=refused() if step == "route-setting" else None,
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
+
+    assert caught.value.hint == f"{refused().hint} {rekeyed_recorded_hint('box', NEW_ADDRESS, accept_routes=False)}"
     assert caught.value.rerun_safe is False
 
 

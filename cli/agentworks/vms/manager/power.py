@@ -546,7 +546,9 @@ def rekey_vm(
                 raise
             # The script has run, so the auth key is spent: every agentworks error from here is marked
             # unsafe to rerun; an untyped crash takes the CLI's generic path.
-            reinit = f"agw vm reinit {name}" + ("" if accept_routes else " --no-accept-routes")
+            # Recovery rejoins with the template's key, so the way forward depends on which key this was.
+            key_option = f"--secret {secret}" if secret is not None else "--prompt" if prompt else None
+            unrecorded_hint = rekeyed_unrecorded_hint(name, accept_routes=accept_routes, key_option=key_option)
             recorded_ip: str | None = None
             try:
                 recovery.require_success(
@@ -555,14 +557,13 @@ def rekey_vm(
                     vm_name=name,
                     hint=(
                         f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ. "
-                        f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}', "
-                        f"then '{reinit}', which applies the route setting."
+                        f"Run 'agw vm logs {name}' for its output. {unrecorded_hint}"
                     ),
                 )
                 new_ip = settle_tailnet_address(
                     partial(platform.run_as_root, vm, ops_ctx),
                     node=tailscale_hostname,
-                    rerun_hint=rekeyed_unrecorded_hint(name, accept_routes=accept_routes),
+                    rerun_hint=unrecorded_hint,
                     log=logger.record,
                 )
 
@@ -589,10 +590,15 @@ def rekey_vm(
                 )
             except AgentworksError as error:
                 error.rerun_safe = False
-                # A request's own hint is about that one request, and can call running it again safe;
-                # once the new address is recorded, the rekey's way forward replaces it. Before that,
-                # the script's result and the address read raise with the rekey's own hints.
+                # A request's own hint is about that one request. Once the new address is recorded, a
+                # hint that invites running the request again gives way to the rekey's; any other (a
+                # refused key's repair, say) stays, followed by the rekey's. Before that, the script's
+                # result and the address read raise with the rekey's own hints.
                 if recorded_ip is not None and isinstance(error, ExecutionIncomplete | RequestRefused | CommandFailed):
-                    error.hint = rekeyed_recorded_hint(name, recorded_ip, accept_routes=accept_routes)
+                    rekey_hint = rekeyed_recorded_hint(name, recorded_ip, accept_routes=accept_routes)
+                    if isinstance(error, ExecutionIncomplete | RequestRefused) and error.invites_rerun:
+                        error.hint = rekey_hint
+                    else:
+                        error.add_hint(rekey_hint)
                 raise
             output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")

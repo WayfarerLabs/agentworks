@@ -970,10 +970,16 @@ rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on a slow link), wh
 initialization without an auth key and applies the route setting that recover does not. The error's
 hint names the exact command, and the CLI does not suggest a debug rerun of the rekey.
 
-A failed script names `agw vm logs <name>`, then `agw vm recover <name>`, then the same
-`agw vm reinit`. A new address that cannot be read gets a hint not to rekey again: run
-`agw vm recover <name>`, then the same `agw vm reinit`. A request that fails after the new address
-is recorded gets the same guidance as a VM that does not answer there.
+A failed script, or a new address that cannot be read, gets a hint that follows the key the rekey
+used (a failed script also names `agw vm logs <name>`). After the template's key, it says not to
+rekey again, which would spend another key: run `agw vm recover <name>`, which rejoins with the
+template's key, then the same `agw vm reinit`. After `--secret` or `--prompt`, recover would rejoin
+with the template's key, possibly on another tailnet, so the hint says to run the rekey again with a
+key for the intended tailnet (the same one only if it is reusable) and to check the VM's tailnet
+with `tailscale status` once it completes. A request that fails after the new address is recorded
+gets the same guidance as a VM that does not answer there: in place of its own hint when that hint
+invites running the request again, and after it otherwise (a refused SSH key keeps its repair, which
+the reinit needs too).
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.

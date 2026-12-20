@@ -9,9 +9,10 @@ import pytest
 
 from agentworks import output
 from agentworks.db import VMStatus
-from agentworks.errors import ConfigError, ExternalError, NotFoundError, ValidationError
+from agentworks.errors import AgentworksError, ConfigError, ExternalError, NotFoundError, ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager
+from agentworks.vms.manager.tailscale import rekeyed_unrecorded_hint
 from tests.conftest import ManifestDoc
 from tests.vms.test_remaining_commands_orchestrated import (
     _fake_rekey_channel,
@@ -345,3 +346,38 @@ def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monke
 
     assert f"{prefix}-box" in str(caught.value) + (caught.value.hint or "")
     assert sum(b"fresh-key" in script for script in guest.scripts) == 1
+
+
+@pytest.mark.parametrize("secret", [None, "replacement-key"], ids=["template-key", "secret-key"])
+@pytest.mark.parametrize("failure", ["script-result", "address-read"])
+def test_guidance_before_the_record_follows_the_key_the_rekey_used(
+    db, make_config, monkeypatch, captured_output, secret, failure
+) -> None:
+    """Recovery rejoins with the template's key, so it is the way back only when the rekey used that key."""
+    from tests._root_channel_fakes import Answer
+
+    config = make_config(
+        '[secret_config]\nsources = ["env-var"]\n',
+        manifests=[ManifestDoc("secret", "replacement-key", description="replacement")],
+    )
+    monkeypatch.setenv("AW_SECRET_REPLACEMENT_KEY", "replacement-value")
+    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "template-value")
+    monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(
+        monkeypatch,
+        rekey_status=1 if failure == "script-result" else 0,
+        read=Answer(status=1) if failure == "address-read" else None,
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        manager.rekey_vm(db, config, "box", secret=secret, interaction=TtyInteractionPolicy.REFUSE)
+
+    used, other = (None, "--secret replacement-key") if secret is None else ("--secret replacement-key", None)
+    hint = caught.value.hint or ""
+    # The hint embeds the guidance for the key that was used, and not the other.
+    assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=used) in hint
+    assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=other) not in hint
+    assert caught.value.rerun_safe is False
