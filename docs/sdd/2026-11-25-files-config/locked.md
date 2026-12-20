@@ -65,7 +65,8 @@ listed these gaps. No issue tracks them yet.
 ## Not done
 
 Moving `env` onto the declarative model, which the FRD leaves out of scope, is the follow-up the
-operator set on 2026-11-26: it waits for files to demonstrate the model. No issue tracks it yet.
+operator set on 2026-11-26, once files had demonstrated the model.
+[#1054](https://github.com/WayfarerLabs/agentworks/issues/1054) tracks it.
 
 ## Follow-ups filed
 
