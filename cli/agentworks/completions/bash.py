@@ -47,10 +47,11 @@ def generate_bash(spec: CommandSpec, version: str) -> str:
     lines.append("# Handle an unsupported-shell failure conditionally when using set -e:")
     lines.append('# if eval "$(agw completion show --shell bash)"; then :; fi')
     lines.append("")
-    lines.append("if ! type compopt &>/dev/null; then")
+    lines.append("if ! type compopt &>/dev/null || ! declare -F _init_completion >/dev/null; then")
     lines.append(
-        "    printf '%s\\n' 'Agentworks Bash completions need compopt (Bash 4.0+). "
-        "Open a newer Bash or use Zsh; agw still works without completions.' >&2"
+        "    printf '%s\\n' 'Agentworks Bash completions need compopt and bash-completion. "
+        "Open a newer Bash and load bash-completion before reloading these completions, "
+        "or use Zsh; agw still works without completions.' >&2"
     )
     # Refuse without an explicit return or exit; the caller owns its error policy.
     lines.append("    false")
@@ -61,14 +62,7 @@ def generate_bash(spec: CommandSpec, version: str) -> str:
         "    local cur prev words cword candidate positional_count word_index skip_next positional_only"
         " group_command command_index"
     )
-    lines.append("    if type _init_completion &>/dev/null; then")
-    lines.append("        _init_completion -n : || return")
-    lines.append("    else")
-    lines.append('        cur="${COMP_WORDS[COMP_CWORD]}"')
-    lines.append('        prev="${COMP_WORDS[COMP_CWORD-1]}"')
-    lines.append('        words=("${COMP_WORDS[@]}")')
-    lines.append("        cword=$COMP_CWORD")
-    lines.append("    fi")
+    lines.append("    _init_completion -n : || return")
     lines.append("")
 
     _emit_dispatch(lines, spec)

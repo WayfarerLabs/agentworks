@@ -816,9 +816,12 @@ per-leaf Value sources; JSON describe and template `resource show` retain full p
 
 ## Shell Completion
 
-Bash completions require the `compopt` builtin (Bash 4.0 or newer). The CLI itself still works from
-older Bash, including macOS's bundled Bash 3.2. For completions, open a newer Bash or use Zsh, then
-install for that shell:
+Bash completions require `compopt` (Bash 4.0 or newer) and the standard bash-completion library
+loaded in that shell, providing `_init_completion`. Install bash-completion with your system's
+package manager and enable its loader in `.bashrc` before loading Agentworks completions. Common
+loader paths are `/usr/share/bash-completion/bash_completion` and `/etc/bash_completion`. The CLI
+itself still works from older Bash, including macOS's bundled Bash 3.2. For completions, open a
+newer Bash with bash-completion loaded, or use Zsh, then install for that shell:
 
 ```bash
 agw completion install
@@ -832,8 +835,8 @@ standard location for that shell. For PowerShell it also appends a dot-source li
 note telling you what to add.
 
 The installer writes a script for the target shell; it does not check the version of your current
-interactive shell. Loading the Bash script without `compopt` prints guidance and returns a failure
-status, leaving existing completions intact.
+interactive shell. Loading the Bash script without `compopt` or `_init_completion` prints guidance
+and returns a failure status, leaving existing completions intact.
 
 With `errexit` (`set -e`), use conditional `eval` for optional loading; conditional `source` can
 still terminate older Bash. The condition handles the script's failure without changing the caller's

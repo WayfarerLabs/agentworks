@@ -32,9 +32,10 @@ def test_copy_spec_has_two_required_operands_and_workspace(kind, completer):
 
 @requires_posix_shell
 @pytest.mark.parametrize("kind", ["vm", "agent"])
-def test_bash_combines_local_files_and_endpoint_prefixes_and_workspace(tmp_path, kind, bash_with_compopt):
+def test_bash_combines_local_files_and_endpoint_prefixes_and_workspace(tmp_path, kind, bash_completion):
     (tmp_path / "local space").write_text("fixture")
-    script = generate("bash")
+    shell, loader = bash_completion
+    script = f"source {shlex.quote(str(loader))}\n" + generate("bash")
 
     def complete(arguments: list[str]) -> list[str]:
         words = ["agw", kind, "scp", *arguments]
@@ -49,12 +50,12 @@ agw() {{
 }}
 COMP_WORDS=({shlex.join(words)})
 COMP_CWORD={len(words) - 1}
+COMP_LINE={shlex.quote(" ".join(words))}
+COMP_POINT=${{#COMP_LINE}}
 _agentworks
 printf '%s\\n' "${{COMPREPLY[@]}}"
 """
-        result = subprocess.run(
-            [bash_with_compopt], input=source, text=True, capture_output=True, check=True, cwd=tmp_path
-        )
+        result = subprocess.run([shell], input=source, text=True, capture_output=True, check=True, cwd=tmp_path)
         return result.stdout.splitlines()
 
     endpoint = "box:" if kind == "vm" else "worker:"
@@ -66,7 +67,7 @@ printf '%s\\n' "${{COMPREPLY[@]}}"
     assert complete(["local"]) == ["local space"]
 
 
-def _bash_tab_argv(tmp_path: Path, line: str, *, initialize: bool = False) -> list[bytes]:
+def _bash_tab_argv(tmp_path: Path, line: str, completion: tuple[str, Path]) -> list[bytes]:
     """Run a real Readline completion and capture the command's parsed operands."""
     import pty
     import select
@@ -83,28 +84,11 @@ def _bash_tab_argv(tmp_path: Path, line: str, *, initialize: bool = False) -> li
         path = tmp_path / leaf
         path.mkdir(mode=0o700)
         environment[name] = str(path)
-    shell = shutil.which("bash")
-    assert shell is not None
-    capability = subprocess.run(
-        [shell, "-c", 'type compopt >/dev/null || exit 1; printf "%s.%s" "${BASH_VERSINFO[0]}" "${BASH_VERSINFO[1]}"'],
-        env=environment,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if capability.returncode:
-        pytest.skip("requires compopt-capable Bash")
-    version = capability.stdout
-    initialization = Path("/usr/share/bash-completion/bash_completion")
-    if initialize and (not initialization.is_file() or tuple(map(int, version.split("."))) < (4, 2)):
-        pytest.skip("installed bash-completion initialization requires Bash 4.2 or newer")
+    shell, loader = completion
     capture = tmp_path / "argv"
     startup = tmp_path / "bashrc"
-    setup = ""
-    if initialize:
-        setup += f"source {shlex.quote(str(initialization))}\n"
     startup.write_text(
-        setup
+        f"source {shlex.quote(str(loader))}\n"
         + generate("bash")
         + f"""
 PS1='__AGW_PROMPT__ '
@@ -160,8 +144,7 @@ agentworks() {{ agw "$@"; }}
             json.dumps(
                 {
                     "shell": shell,
-                    "version": version,
-                    "initialized": initialize,
+                    "loader": str(loader),
                     "line": line,
                     "actual_argv": [arg.decode() for arg in actual],
                     "child_exit": process.returncode,
@@ -179,7 +162,9 @@ agentworks() {{ agw "$@"; }}
 @pytest.mark.parametrize("upload", [True, False])
 @pytest.mark.parametrize("alias", ["agw", "agentworks"])
 @pytest.mark.parametrize("directory", [False, True], ids=["file", "directory-continuation"])
-def test_bash_tab_keeps_space_and_unicode_filename_in_one_argv_operand(tmp_path, kind, upload, alias, directory):
+def test_bash_tab_keeps_space_and_unicode_filename_in_one_argv_operand(
+    tmp_path, kind, upload, alias, directory, bash_completion
+):
     filename = "Client café.txt" if kind == "vm" else "Input binary.bin"
     if directory:
         (tmp_path / filename).mkdir()
@@ -190,17 +175,44 @@ def test_bash_tab_keeps_space_and_unicode_filename_in_one_argv_operand(tmp_path,
     prefix = [kind, "scp", "--workspace", "project"]
     before_tab = shlex.join([alias, *prefix]) + " "
     if not upload:
-        before_tab += f"'{endpoint}' "
+        before_tab += f"{endpoint} "
     before_tab += filename.partition(" ")[0]
     after_tab = ("child" if directory else "") + (f" {endpoint}\n" if upload else "\n")
     filename += "/child" if directory else ""
     expected = [*prefix, filename, endpoint] if upload else [*prefix, endpoint, filename]
-    assert _bash_tab_argv(tmp_path, before_tab + "\t" + after_tab) == [arg.encode() for arg in expected]
+    assert _bash_tab_argv(tmp_path, before_tab + "\t" + after_tab, bash_completion) == [
+        arg.encode() for arg in expected
+    ]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Bash Tab completion requires a POSIX pseudo-terminal")
 @pytest.mark.parametrize("alias", ["agw", "agentworks"])
-@pytest.mark.parametrize("initialize", [False, True], ids=["plain", "initialized"])
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("directory", [False, True], ids=["file", "directory-continuation"])
+@pytest.mark.parametrize("remote_path", ["remote", ""], ids=["remote-path", "empty-remote-path"])
+def test_bash_tab_completes_local_download_after_unquoted_remote_path(
+    tmp_path, alias, kind, directory, remote_path, bash_completion
+):
+    filename = "Client café.txt"
+    if directory:
+        (tmp_path / filename).mkdir()
+        (tmp_path / filename / "child").write_bytes(b"fixture")
+        filename += "/child"
+    else:
+        (tmp_path / filename).write_bytes(b"fixture")
+    remote = ("box:" if kind == "vm" else "worker:") + remote_path
+    line = f"{alias} {kind} scp {remote} Client\t" + ("child" if directory else "") + "\n"
+    expected = [kind, "scp", remote, filename]
+    assert _bash_tab_argv(tmp_path, line, bash_completion) == [arg.encode() for arg in expected]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Bash Tab completion requires a POSIX pseudo-terminal")
+@pytest.mark.parametrize("alias", ["agw", "agentworks"])
+@pytest.mark.parametrize(
+    "loader",
+    [Path("/usr/share/bash-completion/bash_completion"), Path("/etc/bash_completion")],
+    ids=["shared-loader", "system-loader"],
+)
 @pytest.mark.parametrize(
     "case,line,expected",
     [
@@ -223,24 +235,28 @@ def test_bash_tab_keeps_space_and_unicode_filename_in_one_argv_operand(tmp_path,
         ("trailing-separator", "vm scp Plain/ki\t box:copy\n", ["vm", "scp", "Plain/kid.txt", "box:copy"]),
     ],
 )
-def test_bash_tab_preserves_other_completion_consumers(tmp_path, alias, initialize, case, line, expected):
+def test_bash_tab_preserves_other_completion_consumers(tmp_path, alias, loader, case, line, expected, bash_completion):
+    if not loader.is_file():
+        pytest.skip("standard loader entry point is not installed")
     for name in ("project", "box", "scp", "Plain"):
         (tmp_path / name).mkdir()
     for name in ("Client café.txt", "Shared one.txt", "Shared two.txt", "Plain/kid.txt"):
         (tmp_path / name).write_bytes(b"owned fixture")
-    assert _bash_tab_argv(tmp_path, alias + " " + line, initialize=initialize) == [arg.encode() for arg in expected]
+    assert _bash_tab_argv(tmp_path, alias + " " + line, (bash_completion[0], loader)) == [
+        arg.encode() for arg in expected
+    ]
 
 
 @requires_posix_shell
 @requires_symlinks
 @pytest.mark.parametrize("alias", ["agw", "agentworks"])
-def test_bash_tab_continues_directory_symlinks(tmp_path, alias):
+def test_bash_tab_continues_directory_symlinks(tmp_path, alias, bash_completion):
     target = tmp_path / "target"
     target.mkdir()
     (target / "child").write_bytes(b"owned fixture")
     (tmp_path / "Alias dir").symlink_to(target, target_is_directory=True)
     # Default Readline leaves directory symlinks without a slash; the user supplies it.
-    assert _bash_tab_argv(tmp_path, alias + " vm scp Alias\t/child box:copy\n") == [
+    assert _bash_tab_argv(tmp_path, alias + " vm scp Alias\t/child box:copy\n", bash_completion) == [
         b"vm",
         b"scp",
         b"Alias dir/child",

@@ -551,10 +551,12 @@ compatibility period.
 | `agw completion install`   | Install the completion script in-place   |
 | `agw completion uninstall` | Remove installed completions for a shell |
 
-Bash completion scripts require `compopt` (Bash 4.0 or newer); the CLI remains usable from older
-Bash. Open a newer Bash or use Zsh for completions. Both `completion show` and `completion install`
-produce a script for the selected `--shell`; the Bash script checks the shell executing it and
-refuses unsupported loads with guidance and a failure status. Existing completions remain intact.
+Bash completion scripts require `compopt` (Bash 4.0 or newer) and the loaded standard
+bash-completion library (`_init_completion`); the CLI remains usable from older Bash. Enable the
+system's bash-completion loader in `.bashrc` before loading Agentworks completions, or use Zsh. Both
+`completion show` and `completion install` produce a script for the selected `--shell`; the Bash
+script checks the shell executing it and refuses unsupported loads with guidance and a failure
+status. Existing completions remain intact.
 
 ### Database
 

@@ -82,21 +82,39 @@ requires_posix_shell = pytest.mark.skipif(
 
 
 @pytest.fixture
-def bash_with_compopt(tmp_path: Path) -> str:
-    """Resolve and check the Bash used by supported generated-completion controls."""
+def bash_completion(tmp_path: Path) -> tuple[str, Path]:
+    """Check the actual Bash and standard loader used by supported completion controls."""
     shell = shutil.which("bash")
     if shell is None:
         pytest.skip("requires Bash")
+    loader = next(
+        (
+            path
+            for path in (Path("/usr/share/bash-completion/bash_completion"), Path("/etc/bash_completion"))
+            if path.is_file()
+        ),
+        None,
+    )
+    if loader is None:
+        pytest.skip("requires the standard bash-completion loader")
     capability = subprocess.run(
-        [shell, "--noprofile", "--norc", "-c", "type compopt"],
+        [
+            shell,
+            "--noprofile",
+            "--norc",
+            "-c",
+            'type compopt >/dev/null && source "$1" && declare -F _init_completion',
+            "bash",
+            str(loader),
+        ],
         env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
         capture_output=True,
         check=False,
         timeout=10,
     )
     if capability.returncode:
-        pytest.skip("requires compopt-capable Bash")
-    return shell
+        pytest.skip("requires compopt and the standard bash-completion loader")
+    return shell, loader
 
 
 def current_user_name() -> str:

@@ -51,10 +51,12 @@ hashes it, and hands both to one of the three shell backends.
 
 ## The three backends
 
-Bash scripts require the `compopt` builtin (Bash 4.0 or newer). A load-time guard checks the
-executing shell before defining or registering completions. Unsupported loads print guidance and
-fail for both sourced files and `eval` without replacing existing completions or explicitly exiting
-the caller. An unhandled failure can terminate a caller using `errexit` (`set -e`); use conditional
+Bash scripts require `compopt` (Bash 4.0 or newer) and the standard bash-completion library loaded
+in the executing shell, providing `_init_completion`. The initializer normalizes words with
+`_init_completion -n :`, including managed `NAME:path` operands. A load-time guard checks both
+prerequisites before defining or registering completions. Unsupported loads print guidance and fail
+for both sourced files and `eval` without replacing existing completions or explicitly exiting the
+caller. An unhandled failure can terminate a caller using `errexit` (`set -e`); use conditional
 `eval` for optional loads as shown in the [installation guidance](../../README.md#shell-completion).
 The CLI can still run from older Bash. File candidates stay raw so Bash and Readline own quoting and
 directory handling.

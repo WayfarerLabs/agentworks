@@ -111,10 +111,11 @@ wants the workload to run as the VM administrator.
 ## Check the installation
 
 Shell completion is optional. `agw completion install --shell bash` writes a script that requires
-`compopt` (Bash 4.0 or newer) when loaded. Older Bash can still run the CLI, but loading that script
-prints guidance and refuses activation. Open a newer Bash for Bash completions, or use
-`agw completion install --shell zsh` from Zsh. The installer targets the selected shell without
-detecting its active version.
+`compopt` (Bash 4.0 or newer) and the standard bash-completion library when loaded. Enable your
+system's bash-completion loader in `.bashrc` first; it provides `_init_completion`. Missing
+prerequisites cause a refusal with guidance. Older Bash can still run the CLI. Use a newer Bash with
+its loader enabled for Bash completions, or use `agw completion install --shell zsh` from Zsh. The
+installer targets the selected shell without detecting its active capabilities.
 
 Run `agw doctor` after configuration and resource choices are in place. It checks the workstation,
 configuration, dependencies, and state database. Resolve a reported failure through its owning
