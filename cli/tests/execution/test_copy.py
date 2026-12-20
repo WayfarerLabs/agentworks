@@ -188,12 +188,14 @@ def test_operator_symlink_dotdot_follows_native_filesystem(tmp_path):
     actual = tmp_path / "actual"
     (actual / "nested").mkdir(parents=True)
     (tmp_path / "link").symlink_to(actual / "nested", target_is_directory=True)
+    native = tmp_path / "link" / ".." / "native-control"
+    native.write_text("control")
     destination = tmp_path / "link" / ".." / "result"
     check_local_copy(CopyOperands("box", "file", str(destination), False), recursive=False)
     receive(archive(source), str(destination))
     assert destination.read_text() == "new"
-    assert (actual / "result").read_text() == "new"
-    assert not (tmp_path / "result").exists()
+    for parent in (actual, tmp_path):
+        assert (parent / "result").exists() == (parent / "native-control").exists()
 
 
 def test_truncated_gzip_fails_even_after_tar_end(tmp_path):
