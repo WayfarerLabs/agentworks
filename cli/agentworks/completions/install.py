@@ -70,14 +70,6 @@ def _install_bash(script: str) -> None:
     _link_alias(alias_link, "agentworks")
     typer.echo(f"Linked    {format_host_path(alias_link)} -> agentworks")
 
-    # Check if bash-completion is likely available
-    bashrc = Path.home() / ".bashrc"
-    if bashrc.exists():
-        content = bashrc.read_text()
-        if "bash-completion" in content or "bash_completion" in content:
-            return
-    typer.echo("Note: ensure bash-completion is installed and loaded in your .bashrc")
-
 
 def _install_zsh(script: str) -> None:
     """Install zsh completions to Oh My Zsh custom dir or ~/.zfunc."""
