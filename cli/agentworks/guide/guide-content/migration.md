@@ -15,6 +15,13 @@ through them verifies against the store; it changes only local state and exits n
 still lacks a record. `agw vm import-host-keys --help` covers a VM with no matching entry, and
 `agw vm recover NAME`, which changes the VM, can instead record keys the operator confirms.
 
+Current reinit also enables present and future approved Tailscale subnet routes without checking
+local-network overlaps, warning and listing the routes currently reported. Use
+`agw vm reinit NAME --no-accept-routes` to disable acceptance instead. A later rekey requests the
+bare VM name by default, so update clients using its old MagicDNS name or supply
+`--hostname-prefix PREFIX`. Reinit itself leaves the name unchanged. See `agw vm reinit --help`,
+`agw vm rekey --help`, and `agw guide show concept-tailscale` before choosing these effects.
+
 Once a VM has a record, one `agw vm reinit NAME` removes sshd and sudoers grants and the admin's
 group access to agent tmux servers, none of which is used any more. That changes the VM: afterwards
 the operator's own `ssh -o SetEnv` and `sudo` no longer pass `AGENTWORKS_*` or arbitrary variables.

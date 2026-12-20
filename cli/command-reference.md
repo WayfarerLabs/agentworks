@@ -795,6 +795,20 @@ interactively. These options are mutually exclusive. `--prompt` requires usable 
 `--wait-for-share` when moving the VM to a different tailnet and sharing it back before
 verification.
 
+`vm create`, `vm reinit`, and `vm rekey` enable subnet-route acceptance by default. Each accepts
+`--no-accept-routes` to disable it, including a previously enabled preference. Acceptance is
+unconditional: there is no local-network overlap check, and future approved routes are accepted too.
+The command warns and lists the subnet routes currently reported by Tailscale. Create/reinit apply
+this during initialization, after provisioning has joined; rekey applies it after joining.
+
+`vm create` and `vm rekey` take `--hostname-prefix PREFIX` for a Tailscale-only name of
+`PREFIX-NAME`; the default blank prefix requests the bare VM name. The composed name must be a DNS
+label of at most 63 characters, using lowercase letters, digits and hyphens, with alphanumeric ends.
+OS/backend names still use the system slug. An assigned MagicDNS label different from the requested
+name, such as a collision suffix, is reported as a warning. A rekey of an existing VM can therefore
+change its MagicDNS name; update clients using the old name, or supply the desired prefix. Reinit
+leaves the name alone. Prefix and route options are per-operation, not a saved profile.
+
 **Power-state semantics:** running and on-demand targets permit automatic activation for commands
 that need a live VM. Reconciliation also restores an idle running-intent VM; on-demand alone does
 not require that. Stopped intent prevents automatic power-on. Ordinary diagnostics and cleanup may
@@ -815,35 +829,36 @@ current power state; this never starts a VM. The human table adds `STATUS` only 
 and the command reports progress before provider work. `--status` cannot be combined with
 `--names-only`.
 
-`vm create <name>` takes the VM name as a required positional. The name becomes the VM's hostname
-(`{slug}-{name}`, below), so unlike other resource names it cannot hold an underscore, which no DNS
-hostname allows. Optional flags: `--template` (a declared vm-template), `--admin-template` (a
-declared admin-template; defaults to the reserved `default` admin-template, which always exists),
-`--spec` (an inline final VM layer), `--admin-spec` (an inline final admin layer), and `--site` (a
-declared vm-site; falls back to `defaults.site`, else the one ENABLED site is inferred when there is
-exactly one, several prompt interactively, and non-interactive runs error naming the options). The
-selected admin-template is stored on the VM row (NULL = `default`) and drives its admin user on
-every later `vm reinit`, `vm shell`, and admin-mode session. An unknown `--admin-template` name
-fails before the VM row is created or anything is provisioned. Hardware (`cpus`, `memory`, `disk`,
-`swap`) starts with the vm-template and the admin username comes from the admin-template. `--spec`
-may supply a typed final VM layer for hardware or other VM-template fields, while `--admin-spec` may
-supply a typed final admin layer. The removed individual override flags do not return. On Azure,
-`cpus` + `memory` select the smallest fitting VM size from the site's catalog (built-in B-series, or
-the site's `vm_sizes` platform key); an off-ratio request rounds up and warns. These are immutable
-provisioning parameters stored in the database. All initialization follows the effective VM and
-admin declarations, with config and registry resources backing referenced packages, credentials,
-secrets, and install commands. Both final layers are stored in one desired VM record and reapplied
-by `vm reinit`. Templates carry no `site`: placement is per-host, so it never travels inside a
-shared template.
+`vm create <name>` takes the VM name as a required positional. The name becomes the VM's OS/backend
+hostname (`{slug}-{name}`, below), so unlike other resource names it cannot hold an underscore,
+which no DNS hostname allows. Optional flags: `--template` (a declared vm-template),
+`--admin-template` (a declared admin-template; defaults to the reserved `default` admin-template,
+which always exists), `--spec` (an inline final VM layer), `--admin-spec` (an inline final admin
+layer), and `--site` (a declared vm-site; falls back to `defaults.site`, else the one ENABLED site
+is inferred when there is exactly one, several prompt interactively, and non-interactive runs error
+naming the options). The selected admin-template is stored on the VM row (NULL = `default`) and
+drives its admin user on every later `vm reinit`, `vm shell`, and admin-mode session. An unknown
+`--admin-template` name fails before the VM row is created or anything is provisioned. Hardware
+(`cpus`, `memory`, `disk`, `swap`) starts with the vm-template and the admin username comes from the
+admin-template. `--spec` may supply a typed final VM layer for hardware or other VM-template fields,
+while `--admin-spec` may supply a typed final admin layer. The removed individual override flags do
+not return. On Azure, `cpus` + `memory` select the smallest fitting VM size from the site's catalog
+(built-in B-series, or the site's `vm_sizes` platform key); an off-ratio request rounds up and
+warns. These are immutable provisioning parameters stored in the database. All initialization
+follows the effective VM and admin declarations, with config and registry resources backing
+referenced packages, credentials, secrets, and install commands. Both final layers are stored in one
+desired VM record and reapplied by `vm reinit`. Templates carry no `site`: placement is per-host, so
+it never travels inside a shared template.
 
 During provisioning, the platform joins the VM to the tailnet once, through its own channel, and
 then reads the VM's Tailscale address. If the address cannot be read, create logs the node out of
-the tailnet and fails, removing the partial VM; the error says whether the logout worked, and names
-the node for removal in the Tailscale admin console when it did not. The join has spent the auth key
-by then, so before running create again, replace a single-use key with a fresh one; a reusable key
-works as is. When create cannot remove the partial VM it made (on AWS, Proxmox, Lima or WSL2), it
-names what may remain and keeps the VM in a failed state, so `agw vm delete <name>` can retry the
-removal.
+the tailnet and fails, removing the partial VM. The error says whether the logout worked and gives
+the requested node name as context when it did not. The assigned name may differ: identify and
+confirm the device created by that attempt before removing it in the Tailscale admin console. The
+join has spent the auth key by then, so before running create again, replace a single-use key with a
+fresh one; a reusable key works as is. When create cannot remove the partial VM it made (on AWS,
+Proxmox, Lima or WSL2), it names what may remain and keeps the VM in a failed state, so
+`agw vm delete <name>` can retry the removal.
 
 Agentworks then reaches the VM over SSH at that address. Its first connection records the VM's host
 key, and the VM contract's base checks follow on verified connections: the Debian release first,
@@ -973,12 +988,14 @@ operator abort keeps the row either way.
 Once the site binds, delete logs the VM's node out of the tailnet through the platform's own
 channel, then deletes the backend VM; it does not stop individual workloads first, since deleting
 the VM ends them. The logout is best effort: when it does not run or fails, delete goes on and, once
-the row is gone, names the node to remove in the Tailscale admin console. A VM that is stopped or
-deallocated is not logged out, since nothing reaches it (a stopped WSL2 distro is usually booted by
-the hold delete keeps on it, and is then logged out, unless the VM's intent is stopped, which admits
-no hold), and neither is a cloud VM whose host key was never recorded, since nothing could verify
-the VM that answered. When the node was logged out before a backend delete failed, the error says
-so, and `agw vm rekey <name>` puts the VM back on Tailscale if you would rather keep it.
+the row is gone, reports the VM and its recorded tailnet address. The assigned node name is not
+recorded; identify and confirm that VM's device in the Tailscale admin console before removing it. A
+VM that is stopped or deallocated is not logged out, since nothing reaches it (a stopped WSL2 distro
+is usually booted by the hold delete keeps on it, and is then logged out, unless the VM's intent is
+stopped, which admits no hold), and neither is a cloud VM whose host key was never recorded, since
+nothing could verify the VM that answered. When the node was logged out before a backend delete
+failed, the error says so, and `agw vm rekey <name>` puts the VM back on Tailscale if you would
+rather keep it.
 
 `vm backup` exports the VM row and exact owner tree of agents, workspaces, sessions, events, grants,
 desired instance specs, and workspace files. It does not create or copy a provider VM snapshot,

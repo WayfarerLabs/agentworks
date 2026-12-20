@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from uuid import uuid4
 
 import pytest
 
@@ -291,3 +292,56 @@ def test_forced_prompt_cancellation_preserves_intent_and_holds_no_lock(db, make_
         closed[0].get("tailscale-auth-key")
     with native_locks(db.path, vm_exclusive("box")):
         pass
+
+
+@pytest.mark.parametrize("accept_routes", [True, False])
+def test_rekey_selects_node_name_and_applies_routes_after_join(db, make_config, monkeypatch, accept_routes):
+    import agentworks.execution as execution
+    from agentworks.execution.access import Admin
+    from agentworks.execution.requests import Command
+    from tests.vm_access_support import RecordingVMAccess
+
+    config = make_config()
+    _seed_vm(db)
+    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "fresh-key")
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    guest = _fake_rekey_channel(monkeypatch)
+    access = execution.vm_access(db.get_vm("box"), config, Admin())
+    assert isinstance(access, RecordingVMAccess)
+
+    manager.rekey_vm(
+        db, config, "box", hostname_prefix="work", accept_routes=accept_routes, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    assert "--hostname=work-box" in guest.payloads[0]
+    assert access.requests()[0] == Command(
+        ("tailscale", "set", f"--accept-routes={str(accept_routes).lower()}"), elevated=True, deadline=60
+    )
+    assert db.get_vm("box").hostname == "box"
+
+
+@pytest.mark.parametrize("failure", ["join-failed", "join-unknown", "settle-failed"])
+def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monkeypatch, failure):
+    from agentworks.capabilities.vm_platform.tailscale_join import LOGOUT_SCRIPT
+    from agentworks.errors import AgentworksError
+    from tests._root_channel_fakes import Answer
+
+    config = make_config()
+    _seed_vm(db)
+    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "fresh-key")
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    prefix = "requested-" + uuid4().hex[:8]
+    guest = _fake_rekey_channel(
+        monkeypatch,
+        rekey=Answer(status=None if failure == "join-unknown" else 1 if failure == "join-failed" else 0),
+        read=Answer(status=1),
+    )
+    respond = guest.respond
+    assert respond is not None
+    guest.respond = lambda payload, seen: Answer(status=1) if payload == LOGOUT_SCRIPT else respond(payload, seen)
+
+    with pytest.raises(AgentworksError) as caught:
+        manager.rekey_vm(db, config, "box", hostname_prefix=prefix, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert f"{prefix}-box" in str(caught.value) + (caught.value.hint or "")
+    assert sum(b"fresh-key" in script for script in guest.scripts) == 1

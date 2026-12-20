@@ -27,7 +27,7 @@ import pytest
 from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT
 from agentworks.db import DesiredRuntimeState as Target
 from agentworks.db import ProvisioningStatus, VMStatus
-from agentworks.execution.requests import Forward
+from agentworks.execution.requests import Command, Forward
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
@@ -433,6 +433,15 @@ def _fake_rekey_channel(
     monkeypatch.setattr(
         ProxmoxPlatform, "run_as_root", lambda self, vm, ctx, script, deadline: guest.run_as_root(script, deadline)
     )
+    from agentworks.execution.results import Completed, Result
+    from tests.vm_access_support import Admin, RecordingVMAccess
+
+    access = RecordingVMAccess([], Admin())
+    access.respond(
+        Command(("tailscale", "status", "--json"), deadline=60),
+        Result(Completed(0), b'{"Peer": {}, "Self": {"DNSName": "box.tailnet.ts.net."}}'),
+    )
+    monkeypatch.setattr("agentworks.execution.vm_access", lambda *args, **kwargs: access)
     monkeypatch.setattr(reachability, "wait", lambda access, *, wording: answers)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda config, db: None)
     return guest
