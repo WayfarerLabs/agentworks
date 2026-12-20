@@ -1,10 +1,11 @@
 # Declarative env: plan
 
-Status: drafting the FRD. Tracks [#1054](https://github.com/WayfarerLabs/agentworks/issues/1054).
+Status: FRD accepted on 2026-12-20; writing the HLA. Tracks
+[#1054](https://github.com/WayfarerLabs/agentworks/issues/1054).
 
 ## Design
 
-- [ ] Have the operator accept the [FRD](./frd.md), including its ruling on how `env` is applied.
+- [x] Have the operator accept the [FRD](./frd.md), including its ruling on how `env` is applied.
 - [ ] Write the HLA: the `env` applied record and its codec, which sites compose from it, the
       session's launch record and stale comparison, pending-change reporting through
       `applied_set.py`, the apply points and their locks, harness setup's env inputs, `env show` and

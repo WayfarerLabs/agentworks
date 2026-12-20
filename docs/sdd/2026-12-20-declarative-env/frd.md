@@ -1,6 +1,6 @@
 # Declarative env
 
-Status: draft, awaiting the operator's acceptance.
+Status: accepted by the operator on 2026-12-20, with Q1 ruled (R10).
 
 ## Purpose
 
@@ -42,9 +42,10 @@ specs, and uses secrets from their configured sources.
 ### R1. Applied at the declaring scope
 
 The VM, the admin, a workspace, an agent and a session each record the `env` they applied. A scope's
-`env` is applied when the scope is: create, reinit or repair for the VM (with the admin), an agent
-and a workspace, and launch (create, start or restart) for a session. Between applications, a change
-to the declarations changes nothing any operation uses. Templates and instance specs are the only
+`env` is applied when the scope is: `vm create` and `vm reinit` for the VM and the admin,
+`agent create` and `agent reinit` for an agent, `workspace create` and `workspace repair` for a
+workspace, and launch (create, start or restart) for a session. Between applications, a change to
+the declarations changes nothing any operation uses. Templates and instance specs are the only
 producers, as for files.
 
 ### R2. Launches use applied env
@@ -103,14 +104,11 @@ is applied.
 Applying a scope's `env` follows the native lock hierarchy as the scope's other setup does. No lock
 is held while a secret source prompts.
 
-## To be ruled
+### R10. Applied by the existing verbs only
 
-- **How `env` is applied (Q1).** The existing verbs apply `env` with the rest of their scope, as
-  they apply files. Since `env` never rests on the VM, applying it alone needs no guest work, only
-  the record. Options: the existing verbs only, so an `env` edit costs a reinit or repair; or those
-  verbs plus a guest-free `agw env apply` for a VM, agent or workspace, which records the declared
-  `env` and nothing else. The second is not the general `agw apply` declined on 2026-11-28: it
-  applies one kind whose application is a record write.
+`env` is applied only by the verbs in R1, with the rest of its scope, as files are. There is no
+separate command that applies `env` alone, so an `env` change to a VM, agent or workspace takes that
+scope's reinit or repair.
 
 ## Out of scope
 
@@ -148,3 +146,7 @@ is held while a secret source prompts.
 [The lead's reading: `env` already references secrets; getting it right means the applied record
 pins which secret each variable takes while every launch still resolves its current value, so
 rotation needs no apply and nothing a record holds can reveal a secret (R3, R4).]
+
+[Asked to accept this FRD, R1 to R9, the operator chose "Accept". Asked whether `env` is applied by
+the existing verbs plus a guest-free `agw env apply`, or by the existing verbs only (Q1), the
+operator chose "Existing verbs only" (R10).]
