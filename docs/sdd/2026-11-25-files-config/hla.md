@@ -1,7 +1,8 @@
 # Files config: high-level architecture
 
-Status: merged with the design in #968. The [FRD](./frd.md) is accepted (2026-11-28). "Today" below
-describes the code at `442c17a15` (0.21.0).
+Status: locked ([locked.md](./locked.md)). Merged with the design in #968, and amended in #1046 to
+match the build. The [FRD](./frd.md) is accepted (2026-11-28). "Today" below describes the code at
+`442c17a15` (0.21.0).
 
 ## Today
 
