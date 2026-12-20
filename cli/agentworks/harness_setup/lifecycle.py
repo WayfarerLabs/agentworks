@@ -216,11 +216,14 @@ def apply_vm_setup(
     held: NativeLockSet,
     operation: str,
     failures: list[SetupFailure],
+    reserved: frozenset[str] = frozenset(),
 ) -> None:
     """Apply VM then admin setup as the admin, on Phase B's ``files`` and its access.
 
     ``files`` carries Phase B's bound, so every setup request has the one
-    create and reinit give each of their own.
+    create and reinit give each of their own. ``reserved`` holds the absolute
+    paths of the VM's and the admin's declared files, which both setups
+    leave to the files step.
     """
     access = files.access
     for item in inputs:
@@ -238,6 +241,7 @@ def apply_vm_setup(
                 redactor=Redactor(logger.redactions),
                 prior=None,
                 checkpoint=lambda claims: None,
+                reserved=reserved,
             )
         else:
             invocation = UserSetupInvocation(
@@ -249,6 +253,7 @@ def apply_vm_setup(
                 redactor=Redactor(logger.redactions),
                 prior=None,
                 checkpoint=lambda claims: None,
+                reserved=reserved,
                 username=vm.admin_username,
                 home=managed_home(vm.admin_username),
             )
@@ -278,8 +283,13 @@ def apply_agent_setup(
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = False,
+    reserved: frozenset[str] = frozenset(),
 ) -> NativeSetupState:
-    """Execute as the actual agent, after core establishes its SSH access."""
+    """Execute as the actual agent, after core establishes its SSH access.
+
+    ``reserved`` holds the absolute paths of the agent's declared files,
+    which setup leaves to the files step.
+    """
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
@@ -298,6 +308,7 @@ def apply_agent_setup(
         redactor=Redactor(logger.redactions),
         prior=None,
         checkpoint=lambda claims: None,
+        reserved=reserved,
         username=username,
         home=managed_home(username),
     )
@@ -329,8 +340,13 @@ def apply_workspace_setup(
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = True,
+    reserved: frozenset[str] = frozenset(),
 ) -> NativeSetupState:
-    """Execute project setup as admin before publishing the new workspace row."""
+    """Execute project setup as admin before publishing the new workspace row.
+
+    ``reserved`` holds the absolute paths of the workspace's declared files,
+    which setup leaves to the files step.
+    """
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
@@ -350,6 +366,7 @@ def apply_workspace_setup(
         redactor=Redactor(logger.redactions),
         prior=None,
         checkpoint=lambda claims: None,
+        reserved=reserved,
         workspace_name=inputs.name,
         root=root,
         linux_group=linux_group,

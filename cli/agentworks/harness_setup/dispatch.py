@@ -309,6 +309,7 @@ def run_setup(
                 group=call.linux_group if isinstance(call, WorkspaceSetupInvocation) else "",
                 root=isinstance(call, VMSetupInvocation),
                 retain_origins=retained_origins,
+                reserved=call.reserved,
             )
             if isinstance(call, WorkspaceSetupInvocation):
                 reconcile_workspace_excludes(
@@ -322,6 +323,7 @@ def run_setup(
                     report_incomplete=report_incomplete,
                     redactor=call.redactor,
                     shared_paths=application.shared_paths,
+                    reserved=call.reserved,
                 )
         except _SetupInfrastructureFailure as error:
             raise error.original from None

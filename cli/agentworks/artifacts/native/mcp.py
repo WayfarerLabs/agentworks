@@ -340,6 +340,7 @@ def apply_mcp(
             observed=initial,
             group=group,
             operation="MCP publication",
+            reserved=invocation.reserved,
             preserve_metadata=initial is not None,
         )
 

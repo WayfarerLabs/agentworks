@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from agentworks.errors import ExternalError
 from agentworks.execution.requests import Bytes, DiscardOutput, NoInput, Script, Shell
-from agentworks.vms.home_layout import GIT_CREDENTIAL_STATE_DIR
+from agentworks.vms.home_layout import GIT_CREDENTIAL_STATE_DIR, RELEASED_GIT_CREDENTIAL_FILES
 
 if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
@@ -119,7 +119,25 @@ def _state_archive(state: UserCredentialState) -> bytes:
     return raw.getvalue()
 
 
-_RECONCILE_SCRIPT = r"""set -Eeu
+def _render_home_layout(script: str) -> str:
+    """``script`` with the home layout's names in place of their placeholders.
+
+    The released credential files come from ``home_layout``, where declared
+    account files are refused at them, so the two cannot drift.
+    """
+    store, helper, scopes, warn = RELEASED_GIT_CREDENTIAL_FILES
+    for placeholder, value in (
+        ("@STATE_DIR@", GIT_CREDENTIAL_STATE_DIR),
+        ("@RELEASED_STORE@", store),
+        ("@RELEASED_HELPER@", helper),
+        ("@RELEASED_SCOPES@", scopes),
+        ("@RELEASED_WARN@", warn),
+    ):
+        script = script.replace(placeholder, value)
+    return script
+
+
+_RECONCILE_SCRIPT = _render_home_layout(r"""set -Eeu
 trap 'exit 29' ERR
 parent="$HOME/@STATE_DIR@"
 root="$HOME/@STATE_DIR@/git-credentials"
@@ -197,7 +215,7 @@ remove_owned_path() {
 # witness before cleanup because removing an absent config value succeeds.
 legacy_store_owned=0
 if git config --global --fixed-value --get-all credential.helper \
-        '!~/.agentworks-git-cred-helper.sh' >/dev/null 2>&1; then
+        '!~/@RELEASED_HELPER@' >/dev/null 2>&1; then
     legacy_store_owned=1
 else
     rc=$?
@@ -209,13 +227,13 @@ fi
 # absent, never an older credential newly reachable.
 rm -rf "$stage" "$current_tmp"
 if [ "$legacy_store_owned" -eq 1 ]; then
-    remove_owned_path "$HOME/.git-credentials"
+    remove_owned_path "$HOME/@RELEASED_STORE@"
 fi
-remove_owned_path "$HOME/.agentworks-git-cred-helper.sh"
-remove_owned_path "$HOME/.agentworks-git-scopes.gitconfig"
-remove_owned_path "$HOME/.agentworks-git-cred-warn.sh"
-remove_config_value credential.helper '!~/.agentworks-git-cred-helper.sh'
-remove_config_value include.path '~/.agentworks-git-scopes.gitconfig'
+remove_owned_path "$HOME/@RELEASED_HELPER@"
+remove_owned_path "$HOME/@RELEASED_SCOPES@"
+remove_owned_path "$HOME/@RELEASED_WARN@"
+remove_config_value credential.helper '!~/@RELEASED_HELPER@'
+remove_config_value include.path '~/@RELEASED_SCOPES@'
 remove_config_value include.path '~/@STATE_DIR@/git-credentials/current/config.gitconfig'
 
 if [ "$desired" = "empty" ]; then
@@ -288,7 +306,7 @@ for candidate in "$root/generations"/*; do
     [ -d "$candidate" ] || continue
     [ "$candidate" = "$active" ] || rm -rf "$candidate"
 done
-""".replace("@STATE_DIR@", GIT_CREDENTIAL_STATE_DIR)
+""")
 
 
 _RECONCILE_FAILURES = {

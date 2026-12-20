@@ -36,6 +36,7 @@ from agentworks.linux_users import managed_home
 
 from . import phase_a
 from .dotfiles import sync_dotfiles
+from .files_step import apply_admin_files, apply_vm_files
 from .mise import (
     MISE_ACTIVATE_LINES,
     _mise_shims_path,
@@ -82,6 +83,7 @@ if TYPE_CHECKING:
     from agentworks.db import Database, DesiredOverlayRecord
     from agentworks.db.instance_state import VersionedPayload
     from agentworks.debian import DebianRelease
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import Files
     from agentworks.git_credentials import CredentialRequest
@@ -166,6 +168,8 @@ def run_initialization(
     operation: VMInitializationOperation,
     setup_failures: list[SetupFailure],
     setup_inputs: tuple[SetupInputs, ...] = (),
+    declared_vm_files: PreparedFiles,
+    declared_admin_files: PreparedFiles,
     held: NativeLockSet,
     setup_values: Mapping[str, str] | None = None,
     legacy_conversion: tuple[DesiredOverlayRecord, VersionedPayload] | None = None,
@@ -183,6 +187,11 @@ def run_initialization(
     ``access`` is the admin's, and every step's requests run on it, bounded
     by ``STEP_DEADLINE`` through one ``Files``. Initialization runs under
     the caller's ``held`` set, which must hold the vm exclusive.
+
+    ``declared_vm_files`` and ``declared_admin_files`` are the prepared
+    files of the VM and the admin, applied first with ``setup_values``,
+    which hold every secret they registered; native setup leaves their
+    paths alone.
     """
     from agentworks.native_locks.rows import vm_exclusive
 
@@ -194,7 +203,7 @@ def run_initialization(
 
     files = access.files(deadline=STEP_DEADLINE)
     try:
-        _phase_b_setup(
+        reserved = _phase_b_setup(
             db,
             config,
             registry,
@@ -208,6 +217,9 @@ def run_initialization(
             logger,
             debian_release=debian_release,
             operation=operation,
+            declared_vm_files=declared_vm_files,
+            declared_admin_files=declared_admin_files,
+            values=setup_values or {},
         )
         if setup_inputs:
             from agentworks.harness_setup.lifecycle import apply_vm_setup
@@ -225,6 +237,7 @@ def run_initialization(
                 held=held,
                 operation=operation.value,
                 failures=setup_failures,
+                reserved=reserved,
             )
         # Terminal guest mutation follows every integration's setup.
         authorized_keys = _reconcile_authorized_keys(files, config, home, logger)
@@ -298,13 +311,35 @@ def run_initialization(
 def _retire_workspace_tmuxinator_projects(db: Database, vm_name: str, files: Files, log: InitLog) -> None:
     """Remove the workspace tmuxinator projects and admin discovery links earlier
     releases generated, for every workspace on this VM. Non-fatal: a failure
-    warns once and reinit continues."""
-    from agentworks.workspaces.retired_tmuxinator import retire_tmuxinator_projects
+    warns once and reinit continues.
+
+    A workspace whose ``files`` record holds the project file is left out, since
+    that file is a declared file's now; so is one whose record does not decode,
+    with a warning, since it may hold it.
+    """
+    from agentworks.declared_files.record import read_files
+    from agentworks.errors import StateError
+    from agentworks.workspaces.retired_tmuxinator import PROJECT_NAME, retire_tmuxinator_projects
 
     log.step("Remove leftover workspace tmuxinator projects")
-    failures = retire_tmuxinator_projects(
-        files.access, [workspace.workspace_path for workspace in db.list_workspaces(vm_name=vm_name)]
-    )
+    paths: list[str] = []
+    for workspace in db.list_workspaces(vm_name=vm_name):
+        try:
+            declared = PROJECT_NAME in read_files(db, "workspace", workspace.name).get("workspace", {})
+        except StateError:
+            warn(
+                log,
+                f"The declared files record of workspace '{workspace.name}' could not be read, so a leftover "
+                f"tmuxinator project in it was left in place. Inspect it with 'agw workspace describe "
+                f"{workspace.name}'.",
+            )
+            continue
+        except ValueError:
+            # The state tables refuse a name a damaged row can carry, so no record can hold its project.
+            declared = False
+        if not declared:
+            paths.append(workspace.workspace_path)
+    failures = retire_tmuxinator_projects(files.access, paths)
     if failures:
         warn(
             log,
@@ -389,8 +424,17 @@ def _phase_b_setup(
     *,
     debian_release: DebianRelease,
     operation: VMInitializationOperation,
-) -> None:
-    """Phase B: setup on the admin's ``files.access``. Non-fatal steps warn and continue."""
+    declared_vm_files: PreparedFiles,
+    declared_admin_files: PreparedFiles,
+    values: Mapping[str, str],
+) -> frozenset[str]:
+    """Phase B: setup on the admin's ``files.access``. Non-fatal steps warn and continue.
+
+    The VM's declared files and then the admin's are applied first, once
+    the selected APT sources resolve, and a refusal raises. Returns the
+    paths of both components' declared files, which native setup leaves
+    alone.
+    """
     with output.section("VM Initialization"):
         from agentworks.resources.access import kind_dict
 
@@ -413,6 +457,46 @@ def _phase_b_setup(
             apt_packages,
             apt_sources,
             debian_release=debian_release,
+        )
+
+        # The declared files come before every other step, so nothing a later
+        # step installs runs before them, and a refusal stops initialization
+        # before it changes anything else. The VM's place is kept off the
+        # selected sources' lists and the admin's dotfiles checkout.
+        setup_context = context_values(vm_name=vm_name, user=admin_username)
+        admin_dotfiles_destination = (
+            render_scalar_field(
+                type(admin),
+                "dotfiles_destination",
+                admin.dotfiles_destination,
+                setup_context,
+                location=f"admin/{admin_username}.dotfiles_destination",
+            )
+            if admin.dotfiles_source
+            else None
+        )
+        vm_files = apply_vm_files(
+            db,
+            config,
+            files,
+            vm_name,
+            declared_vm_files,
+            values,
+            logger,
+            apt_sources=[source for source, _ in resolved_apt_sources.values()],
+            admin_dotfiles_destination=admin_dotfiles_destination,
+            operation=operation.value,
+        )
+        admin_files = apply_admin_files(
+            db,
+            files,
+            vm_name,
+            admin_username,
+            declared_admin_files,
+            values,
+            logger,
+            dotfiles_destination=admin_dotfiles_destination,
+            operation=operation.value,
         )
 
         # Non-fatal: ensure cloud-init won't regenerate SSH host keys on reboot.
@@ -509,6 +593,24 @@ def _phase_b_setup(
         # Non-fatal: apt packages (direct list + apt-package entries)
         _install_apt_packages(files, vm_template, apt_packages, logger)
 
+        # The VM's declared files again: apt's `--force-confnew` replaces a
+        # declared file a package ships, keeping ours as `.dpkg-old`, so this
+        # pass rewrites it, and warns of that copy beside a secret file. It
+        # changes nothing when no installation touched a declared file.
+        apply_vm_files(
+            db,
+            config,
+            files,
+            vm_name,
+            declared_vm_files,
+            values,
+            logger,
+            apt_sources=[source for source, _ in resolved_apt_sources.values()],
+            admin_dotfiles_destination=admin_dotfiles_destination,
+            operation=operation.value,
+            after_packages=True,
+        )
+
         # Identity profile fragments. Runs AFTER apt install because apt uses
         # `--force-confnew`, which would replace the agentworks block in
         # `/etc/zsh/zprofile` with zsh-common's package default if zsh got
@@ -543,7 +645,6 @@ def _phase_b_setup(
         # commands below (which run in it) so they stay in the VM section; the
         # login-shell usermod is a separate admin step further down.
         admin_shell = admin.shell
-        setup_context = context_values(vm_name=vm_name, user=admin_username)
 
         # Non-fatal: system install commands (VM-level, system-wide). Kept in
         # the VM section: they run via ``{admin_shell} -lc`` explicitly, so
@@ -645,16 +746,11 @@ def _phase_b_setup(
 
         # Non-fatal: dotfiles (can override mise config, can provide lockfile).
         if admin.dotfiles_source:
+            assert admin_dotfiles_destination is not None
             sync_dotfiles(
                 files,
                 source=admin.dotfiles_source,
-                destination=render_scalar_field(
-                    type(admin),
-                    "dotfiles_destination",
-                    admin.dotfiles_destination,
-                    setup_context,
-                    location=f"admin/{admin_username}.dotfiles_destination",
-                ),
+                destination=admin_dotfiles_destination,
                 install_cmd=render_scalar_field(
                     type(admin),
                     "dotfiles_install_cmd",
@@ -717,3 +813,4 @@ def _phase_b_setup(
 
         # An install command can replace an rc file too.
         _ensure_agentworks_files_sourced(files, logger, home=home, shell=admin_shell)
+    return vm_files.reserved | admin_files.reserved

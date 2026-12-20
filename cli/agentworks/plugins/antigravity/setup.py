@@ -84,6 +84,7 @@ def user_init(
             observed=observed,
             group=None,
             operation="Antigravity settings publication",
+            reserved=invocation.reserved,
         )
     mcp = apply_mcp(
         "antigravity",

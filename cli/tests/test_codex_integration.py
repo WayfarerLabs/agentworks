@@ -66,6 +66,7 @@ from agentworks.plugins.codex.recorder import recorder_script
 from agentworks.schema import RefOwner, merge_model
 from tests.conftest import requires_posix_shell
 from tests.vm_access_support import (
+    WRITTEN_IDENTITY,
     Admin,
     Call,
     RecordingVMAccess,
@@ -180,7 +181,7 @@ def _installs_the_recorder(call: Call) -> Result | None:
     if call.request == HOME_PROBE:
         return Result(Completed(0), b"/home/me")
     if _is_file_write(call.request):
-        return Result(Completed(0))
+        return Result(Completed(0), WRITTEN_IDENTITY)
     return None
 
 

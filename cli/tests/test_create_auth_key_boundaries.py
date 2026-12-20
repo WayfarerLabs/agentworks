@@ -26,7 +26,6 @@ import pytest
 
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.vm_platform import ProvisionRequest, ssh_exposure, wsl2
-from agentworks.capabilities.vm_platform.bootstrap_script import REBOOT_SENTINEL_PATH
 from agentworks.capabilities.vm_platform.lima import _REBOOT_CLEAR_MARKER, LimaPlatform
 from agentworks.capabilities.vm_platform.lima_host import LimaHost
 from agentworks.capabilities.vm_platform.tailscale_join import CREATE_RERUN_HINT, JOIN_FRAGMENT, LOGOUT_SCRIPT
@@ -36,6 +35,7 @@ from agentworks.errors import AgentworksError
 from agentworks.plugins.aws.platform import EC2Platform
 from agentworks.plugins.azure.platform import AzureVMPlatform
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 from tests._aws_fakes import install_fakes as install_aws_fakes
 from tests._azure_platform_support import _install_fakes as install_azure_fakes
 from tests._gcp_platform_fakes import gce_ctx, gce_platform

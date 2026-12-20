@@ -207,6 +207,11 @@ def create_vm(
     ensure_recipe_enabled(registry, "admin-template", selected_admin_template)
     resolved_admin_username = admin.username
     validate_admin_username(resolved_admin_username)
+    from agentworks.declared_files.prepare import files_plan
+
+    # Declared files that cannot all be applied refuse before anything prompts or resolves.
+    vm_files_plan = files_plan("vm", layered_vm_tmpl)
+    admin_files_plan = files_plan("admin", layered_admin)
 
     # Resolve the target site and its declaration. An undeclared site
     # fails here with the stranded-site ConfigError + manifest hint,
@@ -326,6 +331,12 @@ def create_vm(
     setup_inputs = prepare_vm_setup(db, registry, name=vm_name, template=vm_tmpl, admin=admin)
     for setup_input in setup_inputs:
         setup_input.register(resolver, registry)
+    from agentworks.declared_files.prepare import prepare_files
+
+    declared_vm_files = prepare_files(vm_files_plan)
+    declared_admin_files = prepare_files(admin_files_plan)
+    for declared in (declared_vm_files, declared_admin_files):
+        declared.plan.register_secrets(resolver)
 
     scope = OperationScope(level=ScopeLevel.VM, system_slug=slug, vm=vm_name)
 
@@ -474,7 +485,13 @@ def create_vm(
                     "vm-create",
                     redactions=tuple(
                         dict.fromkeys(
-                            (tailscale_auth_key, *git_redactions, *(resolver.values.values() if setup_inputs else ()))
+                            (
+                                tailscale_auth_key,
+                                *git_redactions,
+                                *(resolver.values.values() if setup_inputs else ()),
+                                *declared_vm_files.redactions(resolver.values),
+                                *declared_admin_files.redactions(resolver.values),
+                            )
                         )
                     ),
                 )
@@ -682,6 +699,8 @@ def create_vm(
                 operation=_mgr.VMInitializationOperation.VM_CREATE,
                 setup_failures=setup_failures,
                 setup_inputs=setup_inputs,
+                declared_vm_files=declared_vm_files,
+                declared_admin_files=declared_admin_files,
                 held=vm_lock,
                 setup_values=resolver.values,
             )

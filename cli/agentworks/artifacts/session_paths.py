@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -16,10 +17,26 @@ if TYPE_CHECKING:
     from agentworks.artifacts.application import ArtifactFile, OwnedArtifactFile
 
 
+_SESSION_PACKAGE_STEM = "agw-s-"
+_SESSION_DIGEST_LENGTH = 32
+_SESSION_PACKAGE_NAME = re.compile(re.escape(_SESSION_PACKAGE_STEM) + f"[0-9a-f]{{{_SESSION_DIGEST_LENGTH}}}-")
+
+
 def session_package_prefix(session_uuid: str, run_id: str | None = None) -> str:
     """Keep a bounded ownership namespace independent of a reusable display name."""
-    prefix = "agw-s-" + hashlib.sha256(session_uuid.encode()).hexdigest()[:32] + "-"
+    digest = hashlib.sha256(session_uuid.encode()).hexdigest()[:_SESSION_DIGEST_LENGTH]
+    prefix = _SESSION_PACKAGE_STEM + digest + "-"
     return prefix if run_id is None else prefix + hashlib.sha256(run_id.encode()).hexdigest()[:8] + "-"
+
+
+def is_session_package_name(name: str) -> bool:
+    """Whether ``name`` begins with some session's :func:`session_package_prefix`, with or without a run id.
+
+    Needs no session: session start and delete retire packages in this
+    namespace against the session's own record, so a path component here
+    belongs to session artifacts whatever session it names.
+    """
+    return _SESSION_PACKAGE_NAME.match(name) is not None
 
 
 def session_publication_roots(

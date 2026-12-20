@@ -31,6 +31,8 @@ from .boundary import _platform_ops_ctx, _warn_legacy_release
 if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, DesiredOverlayRecord, InstanceStateInspection, VMRow
+    from agentworks.declared_files.inspection import DeclaredFiles
+    from agentworks.declared_files.record import FilesComponent
     from agentworks.instance_description import InstanceSpecUnavailableReason, InstanceStateDescription
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
@@ -727,6 +729,7 @@ def _vm_instance_state(
 ) -> tuple[InstanceStateDescription, SSHAppliedState | None]:
     """Collect same-snapshot VM declaration and lifecycle evidence."""
     from agentworks.db import AppliedStateKey
+    from agentworks.declared_files.entry import project_file_texts
     from agentworks.errors import NotFoundError, StateError
     from agentworks.instance_description import (
         ComparisonDifference,
@@ -807,6 +810,7 @@ def _vm_instance_state(
 
     current_vm: SpecResolution
     current_admin: SpecResolution
+    declared_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": None, "admin": None}
     if desired_unavailable is not None:
         vm_spec = admin_spec = InstanceSpec("unavailable", reason=desired_unavailable)
         current_vm = UnresolvedSpec(vm_selection, "instance-spec-unavailable")
@@ -822,7 +826,7 @@ def _vm_instance_state(
             else InstanceSpec(
                 "present",
                 recorded_at=cast("DesiredOverlayRecord", record).recorded_at,
-                spec=vm_overlay.payload.value,
+                spec=project_file_texts(vm_overlay.payload.value),
             )
         )
         admin_spec = (
@@ -831,32 +835,30 @@ def _vm_instance_state(
             else InstanceSpec(
                 "present",
                 recorded_at=cast("DesiredOverlayRecord", record).recorded_at,
-                spec=vm_codec.encode_admin_overlay(admin_overlay),
+                spec=project_file_texts(vm_codec.encode_admin_overlay(admin_overlay)),
             )
         )
         try:
-            current_vm = project_resolved_spec(
-                resolve_vm(
-                    registry,
-                    vm.template,
-                    overlay=None if vm_overlay is None else vm_overlay.declaration,
-                    instance_name=vm.name,
-                ),
-                vm_selection,
+            vm_resolution = resolve_vm(
+                registry,
+                vm.template,
+                overlay=None if vm_overlay is None else vm_overlay.declaration,
+                instance_name=vm.name,
             )
+            declared_files["vm"] = vm_resolution.value.files
+            current_vm = project_resolved_spec(vm_resolution, vm_selection)
         except NotFoundError:
             current_vm = UnresolvedSpec(vm_selection, "missing-selection")
             issues.append(InstanceStateIssue(InstanceStateIssueCode.CURRENT_DECLARATION_UNRESOLVED, slot="vm"))
         try:
-            current_admin = project_resolved_spec(
-                resolve_admin(
-                    registry,
-                    vm.admin_template,
-                    overlay=admin_overlay,
-                    instance_name=vm.name,
-                ),
-                admin_selection,
+            admin_resolution = resolve_admin(
+                registry,
+                vm.admin_template,
+                overlay=admin_overlay,
+                instance_name=vm.name,
             )
+            declared_files["admin"] = admin_resolution.value.files
+            current_admin = project_resolved_spec(admin_resolution, admin_selection)
         except NotFoundError:
             current_admin = UnresolvedSpec(admin_selection, "missing-selection")
             issues.append(InstanceStateIssue(InstanceStateIssueCode.CURRENT_DECLARATION_UNRESOLVED, slot="admin"))
@@ -1021,9 +1023,17 @@ def _vm_instance_state(
         unconsumed_records=tuple(unconsumed_facts),
         issues=tuple(issues),
     )
+    from agentworks.declared_files.inspection import include_declared_files
     from agentworks.harness_setup.inspection import include_native_setup
 
-    return include_native_setup(state, inspection), ssh_applied
+    state = include_declared_files(
+        include_native_setup(state, inspection),
+        inspection,
+        owner_kind="vm",
+        owner_name=vm.name,
+        declared=declared_files,
+    )
+    return state, ssh_applied
 
 
 def _add_current_ssh_comparison(

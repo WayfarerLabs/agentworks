@@ -33,6 +33,7 @@ from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
+from tests.declared_files._apply_support import applying_no_files, no_files
 from tests.nested_locks_support import holding_vm
 from tests.vm_access_support import answer_destination_identity
 
@@ -137,7 +138,7 @@ def native(monkeypatch, tmp_path, vm_access_recorder):
     vm_access_recorder.answer = answer_destination_identity
     monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *a: "fixture")
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", applying_no_files(lambda *a, **k: None))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.workspaces.backends.vm.create_vm_workspace", lambda *a, **k: "/work/project")
     monkeypatch.setattr(
@@ -240,6 +241,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 credential_redactions=(),
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
+                declared_files=no_files("agent"),
                 held=held,
             )
         else:
@@ -253,6 +255,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 template=ResolvedTemplate("default"),
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
+                declared_files=no_files("workspace"),
                 held=held,
             )
 
@@ -327,6 +330,7 @@ def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm
             template=ResolvedAgentTemplate("default"),
             credential_requests=(),
             credential_redactions=(),
+            declared_files=no_files("agent"),
             held=held,
         )
     native.removed_agent.assert_not_called()
@@ -434,6 +438,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
             credential_requests=(),
             credential_redactions=(),
             setup_inputs=prepared,
+            declared_files=no_files("agent"),
             held=held,
         )
     exclusive.assert_not_called()
@@ -463,13 +468,15 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
         with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive(vm.name)):
             pass
         events.append("core")
-        return AuthorizedKeysUnproven()
+        # The paths of the VM's and the admin's declared files, which both setups leave alone.
+        return frozenset({"/etc/tool/config", "/home/admin/.config/tool"})
 
     def vm_setup(self, invocation):
         assert events == ["core"]
         # Setup runs on Phase B's own access and bound.
         assert invocation.access is vm_access_recorder.access(vm_name=vm.name)
         assert invocation.files.deadline == 60
+        assert invocation.reserved == {"/etc/tool/config", "/home/admin/.config/tool"}
         assert invocation.environment["TOKEN"] == "vm-private"
         assert "ADMIN_ONLY" not in invocation.environment
         assert "AGENTWORKS_AGENT" not in invocation.environment
@@ -481,6 +488,7 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
     def user_setup(self, invocation):
         assert events == ["core", "vm"]
         assert invocation.username == vm.admin_username
+        assert invocation.reserved == {"/etc/tool/config", "/home/admin/.config/tool"}
         assert invocation.environment["ADMIN_ONLY"] == "admin"
         assert self.owner_kind == "vm" and self.owner_name == vm.name
         assert db.get_vm(vm.name).init_status != InitStatus.COMPLETE.value
@@ -519,6 +527,8 @@ def test_vm_and_admin_setup_follow_core_before_terminal_checkpoint(
             debian_release=DebianRelease.TRIXIE,
             operation=VMInitializationOperation.VM_REINIT,
             setup_inputs=inputs,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
             setup_values={"vm-token": "vm-private"},
             setup_failures=failures,
             held=held,
