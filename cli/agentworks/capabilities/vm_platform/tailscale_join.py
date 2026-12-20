@@ -11,6 +11,7 @@ settle here and for ``vm delete``.
 
 from __future__ import annotations
 
+import shlex
 import time
 from typing import TYPE_CHECKING
 
@@ -85,14 +86,20 @@ def readiness_failure(incomplete: str, result: RootScriptResult) -> str:
     return f"{incomplete} ({outcome})" + (f":\n{reason}" if reason else "")
 
 
+def join_fragment(hostname: str | None = None) -> str:
+    """The credential-on-stdin join, optionally selecting a Tailscale-only name."""
+    return JOIN_FRAGMENT if hostname is None else f"{JOIN_FRAGMENT} --hostname={shlex.quote(hostname)}"
+
+
 def join_tailscale(
     run_as_root: Callable[[bytes, float], RawRun],
     auth_key: str,
     *,
     node: str,
     log: Callable[[RunRequest, Result], None] | None,
+    hostname: str | None = None,
 ) -> None:
-    """Join the VM to the tailnet as ``node`` with ``auth_key``, exactly once.
+    """Join once, naming the requested node in diagnostics, not an observed assignment.
 
     ``log`` records the join in the caller's operation log: its outcome and
     ``tailscale up``'s streams, with the key redacted, never the script. A
@@ -105,7 +112,9 @@ def join_tailscale(
     naming ``node``, since the node may have joined. None retries.
     """
     try:
-        result = root_script.run(run_as_root, JOIN_FRAGMENT, deadline=JOIN_DEADLINE_SECONDS, secret=auth_key, log=log)
+        result = root_script.run(
+            run_as_root, join_fragment(hostname), deadline=JOIN_DEADLINE_SECONDS, secret=auth_key, log=log
+        )
     except ChannelUnreachable as error:
         raise ProvisioningError(f"node '{node}' did not join the tailnet: {error}", hint=error.hint) from error
     except ConnectivityError as error:
@@ -121,8 +130,16 @@ def join_tailscale(
 
 def _join_unknown(node: str) -> ProvisioningError:
     return ProvisioningError(
-        f"the outcome of joining node '{node}' to the tailnet is unknown",
-        hint=f"If '{node}' is listed in the Tailscale admin console, remove it there.",
+        f"the outcome of joining with node name '{node}' is unknown",
+        hint=_node_removal_hint(node),
+    )
+
+
+def _node_removal_hint(node: str) -> str:
+    """A requested name is context for identifying an attempt's device, never removal authority."""
+    return (
+        f"If this join attempt created a device for '{node}', identify it in the Tailscale admin console; "
+        "its assigned name may differ. Confirm it is this VM before removing it."
     )
 
 
@@ -211,7 +228,7 @@ def settle_tailnet_address(
         raise ConnectivityError(f"{failure}, and the logout did not run to an outcome", hint=rerun_hint) from failure
     raise ConnectivityError(
         f"{failure}, and its logout exited with status {status}",
-        hint=f"Remove '{node}' in the Tailscale admin console. {rerun_hint}",
+        hint=f"{_node_removal_hint(node)} {rerun_hint}",
     ) from failure
 
 
@@ -229,6 +246,7 @@ def complete_cloud_bootstrap(
     node: str,
     readiness_command: str = DEFAULT_READINESS_COMMAND,
     readiness_label: str = DEFAULT_READINESS_LABEL,
+    hostname: str | None = None,
     log: Callable[[RunRequest, Result], None] | None,
 ) -> str:
     """Finish a cloud VM's key-free bootstrap: wait for it, join as ``node`` once, and return the settled address.
@@ -272,5 +290,5 @@ def complete_cloud_bootstrap(
         output.warn(f"{readiness_label} completed with recoverable errors; continuing")
     elif result.status != 0:
         raise ProvisioningError(readiness_failure(incomplete, result))
-    join_tailscale(target.run_as_root, auth_key, node=node, log=log)
+    join_tailscale(target.run_as_root, auth_key, node=node, log=log, hostname=hostname)
     return settle_tailnet_address(target.run_as_root, node=node, rerun_hint=CREATE_RERUN_HINT, log=log)

@@ -83,7 +83,7 @@ class ProvisionRequest:
     debian_release: DebianRelease
     # The R11 hostname ({slug}-{vm_name} or {vm_name}), computed by the
     # manager and recorded in vms.hostname; platforms bake it via their
-    # bootstrap paths and tailscaled picks it up as the node name.
+    # bootstrap paths. Tailscale can use a distinct name (below).
     hostname: str
     system_slug: str | None
     admin_username: str
@@ -106,6 +106,9 @@ class ProvisionRequest:
     memory_gib: int
     disk_gib: int
     swap_gib: int
+    # Tailscale-only name selected by core; None preserves implicit naming
+    # for callers that construct provision requests without an override.
+    tailscale_hostname: str | None = None
 
 
 @dataclass

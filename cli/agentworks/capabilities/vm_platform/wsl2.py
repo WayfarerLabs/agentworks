@@ -1001,10 +1001,17 @@ class WSL2Platform(VMPlatform):
                 )
                 request.progress.step("Join Tailscale")
                 join_tailscale(
-                    run_as_root, request.tailscale_auth_key, node=request.hostname, log=request.progress.record
+                    run_as_root,
+                    request.tailscale_auth_key,
+                    node=request.tailscale_hostname or request.hostname,
+                    log=request.progress.record,
+                    hostname=request.tailscale_hostname,
                 )
                 tailnet_address = settle_tailnet_address(
-                    run_as_root, node=request.hostname, rerun_hint=CREATE_RERUN_HINT, log=request.progress.record
+                    run_as_root,
+                    node=request.tailscale_hostname or request.hostname,
+                    rerun_hint=CREATE_RERUN_HINT,
+                    log=request.progress.record,
                 )
             except Exception as failure:
                 # WSL2's error convention holds: the errors from _wsl and

@@ -172,6 +172,8 @@ def run_initialization(
     declared_admin_files: PreparedFiles,
     held: NativeLockSet,
     setup_values: Mapping[str, str] | None = None,
+    accept_routes: bool = True,
+    requested_hostname: str | None = None,
     legacy_conversion: tuple[DesiredOverlayRecord, VersionedPayload] | None = None,
 ) -> None:
     """Run Phase B (initialization) with status tracking and event logging.
@@ -217,6 +219,8 @@ def run_initialization(
             logger,
             debian_release=debian_release,
             operation=operation,
+            accept_routes=accept_routes,
+            requested_hostname=requested_hostname,
             declared_vm_files=declared_vm_files,
             declared_admin_files=declared_admin_files,
             values=setup_values or {},
@@ -427,6 +431,8 @@ def _phase_b_setup(
     declared_vm_files: PreparedFiles,
     declared_admin_files: PreparedFiles,
     values: Mapping[str, str],
+    accept_routes: bool = True,
+    requested_hostname: str | None = None,
 ) -> frozenset[str]:
     """Phase B: setup on the admin's ``files.access``. Non-fatal steps warn and continue.
 
@@ -499,8 +505,21 @@ def _phase_b_setup(
             operation=operation.value,
         )
 
+        # Routing belongs to initialization, after provisioning has joined.
+        from agentworks.vms.tailscale_settings import configure_tailscale
+
+        try:
+            configure_tailscale(
+                files.access,
+                accept_routes=accept_routes,
+                requested_hostname=requested_hostname,
+                log=logger,
+            )
+        except STEP_FAILURES as error:
+            warn_step(logger, "Tailscale preference or status update failed", error)
+
         # Non-fatal: ensure cloud-init won't regenerate SSH host keys on reboot.
-        # Runs first so VMs predating the create-time bootstrap step are
+        # Runs early so VMs predating the create-time bootstrap step are
         # repaired on reinit even if a later step warns. Idempotent overwrite
         # with identical content.
         _preserve_ssh_host_keys(files, logger)

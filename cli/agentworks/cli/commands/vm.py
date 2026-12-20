@@ -59,6 +59,16 @@ def vm_create(
             ),
         ),
     ] = None,
+    accept_routes: Annotated[
+        bool,
+        typer.Option(
+            "--accept-routes/--no-accept-routes",
+            help="Accept Tailscale subnet routes (including future approved routes)",
+        ),
+    ] = True,
+    hostname_prefix: Annotated[
+        str, typer.Option("--hostname-prefix", help="Prefix the Tailscale node name; default: bare VM name")
+    ] = "",
 ) -> None:
     """Create a new VM (provision + initialize).
 
@@ -81,6 +91,8 @@ def vm_create(
         admin_spec=admin_spec,
         site=site,
         interaction=interaction,
+        accept_routes=accept_routes,
+        hostname_prefix=hostname_prefix,
     )
 
 
@@ -359,6 +371,16 @@ def vm_rekey(
             help="Prompt for the replacement auth key instead of using a configured secret source.",
         ),
     ] = False,
+    accept_routes: Annotated[
+        bool,
+        typer.Option(
+            "--accept-routes/--no-accept-routes",
+            help="Accept Tailscale subnet routes (including future approved routes)",
+        ),
+    ] = True,
+    hostname_prefix: Annotated[
+        str, typer.Option("--hostname-prefix", help="Prefix the Tailscale node name; default: bare VM name")
+    ] = "",
 ) -> None:
     """Assign a new Tailscale auth key to a VM (logout + rejoin)."""
     interaction = ordinary_tty_interaction_policy()
@@ -373,6 +395,8 @@ def vm_rekey(
         secret=secret,
         prompt=prompt,
         interaction=interaction,
+        accept_routes=accept_routes,
+        hostname_prefix=hostname_prefix,
     )
 
 
@@ -417,6 +441,13 @@ def vm_reinit(
             ),
         ),
     ] = None,
+    accept_routes: Annotated[
+        bool,
+        typer.Option(
+            "--accept-routes/--no-accept-routes",
+            help="Accept Tailscale subnet routes (including future approved routes)",
+        ),
+    ] = True,
 ) -> None:
     """Re-run initialization on a provisioned VM using its stored templates and final specs."""
     interaction = ordinary_tty_interaction_policy()
@@ -430,6 +461,7 @@ def vm_reinit(
         admin_template=admin_template,
         admin_spec=admin_spec,
         interaction=interaction,
+        accept_routes=accept_routes,
     )
 
 

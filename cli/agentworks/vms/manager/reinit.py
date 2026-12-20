@@ -45,6 +45,7 @@ def reinit_vm(
     *,
     admin_template: str | None = None,
     admin_spec: str | None = None,
+    accept_routes: bool = True,
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Re-run initialization on a VM that has already been provisioned.
@@ -429,6 +430,7 @@ def reinit_vm(
                         logger,
                         debian_release=verified_release,
                         operation=_mgr.VMInitializationOperation.VM_REINIT,
+                        accept_routes=accept_routes,
                         setup_failures=setup_failures,
                         legacy_conversion=legacy_conversion,
                         setup_inputs=setup_inputs,
