@@ -62,8 +62,8 @@ set) is the extra time a slow link needs, added once where a remote deadline bec
   arrives first.
 - Platform channels that cross a network: a remote Lima host's commands, root channel and detached
   runs, and `PublicSSH`'s root scripts.
-- Platform status reads bounded over a network: Proxmox's (whose single HTTP requests stay capped at
-  30 seconds within it) and GCP's instance read.
+- Platform status reads bounded over a network: Proxmox's (within which each socket wait of its HTTP
+  requests stays capped at 30 seconds) and GCP's instance read.
 
 Nothing else takes it. A request with no deadline stays unbounded. ssh's `ServerAliveInterval` and
 `ServerAliveCountMax` detect a dead connection, which a slow link is not. Local processes
@@ -71,9 +71,11 @@ Nothing else takes it. A request with no deadline stays unbounded. ssh's `Server
 (`tailscale ping --timeout=5s` within a 10-second process bound) only falls back to the slower
 platform read when it times out. Cloud SDK operation budgets (AWS, Azure, GCP's long operations) are
 already minutes long and have no shared chokepoint. Public-address `PROBE_WAIT_SECONDS` is a boot
-budget, so a slow link gets fewer probes inside it. The CLI parses the variable once at entry, and a
-caller that never goes through the CLI gets 0; the operation log records each request's nominal
-deadline.
+budget: each probe's deadline (10 seconds plus the allowance) is cut to what remains of it, so the
+wait never outlasts it and a slow link gets fewer probes inside it. The CLI parses the variable once
+at entry, except for a generated completion callback, a local read that sends no remote request
+(`completions/README.md`); a caller that never goes through the CLI gets 0. The operation log
+records each request's nominal deadline.
 
 `Script` and `PythonProgram` take `login` and `interactive`, for a payload that must see the
 environment the account's login or interactive startup builds, as a harness's own shell would. A

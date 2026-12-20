@@ -36,6 +36,12 @@ hashes it, and hands both to one of the three shell backends.
    recognizer on the completion-shaped stream pair (stdin a tty, stderr not) so an ordinary
    interactive run of the same command is never mistaken for a completion probe.
 
+   Every callback also skips the CLI's entry validation of `AGW_MAX_NETWORK_LATENCY_SECONDS`: a
+   callback is a local read that sends no remote request, so a wrong value must not cost Tab its
+   candidates. The marker and the shipped marker-free shapes (`is_marker_free_completion_callback`,
+   with stderr discarded, as every generated callback does) are what count; an operator's own run of
+   the same command still validates.
+
    Resource and secret completers are Registry-backed and may need database-published live
    references. Their marker-free names-only callbacks use the shared `load_completion_registry`
    helper, which owns the bounded read-only opener and declared-candidate fallback when state is

@@ -55,8 +55,11 @@ _SUDO_REFUSAL_PREFIX = "sudo: "
 
 PROBE_WAIT_SECONDS = 120
 """How long a VM gets to answer at its public address: a fresh allow, or a VM that has just started, needs time.
-A boot budget, so it takes no network-latency allowance: on a slow link each probe takes longer and fewer fit."""
+A boot budget, so it takes no network-latency allowance, and the wait never outlasts it: each probe's deadline
+(PROBE_DEADLINE_SECONDS plus the allowance) is cut to what remains, so on a slow link fewer probes fit."""
 PROBE_DEADLINE_SECONDS = 10
+PROBE_MIN_SECONDS = 1.0
+"""The least time a probe is sent with: a wait with less left ends instead of sending one that cannot complete."""
 PROBE_INTERVAL_SECONDS = 3
 REFUSED_KEY_INTERVAL_SECONDS = 10
 """The pause after a refused key, when the wait retries it: sshd's PerSourcePenalties (Debian 13) penalizes an
@@ -100,7 +103,13 @@ class PublicSSH:
         server's banner there too, and a script that started has already
         connected and logged in, so text in the log cannot mean either failure.
         A refused connection raises :class:`_ConnectionRefused` the same way.
+        ``deadline`` is sized for a fast link and takes the network-latency
+        allowance.
         """
+        return self._run_as_root_within(script, network_latency.with_allowance(deadline))
+
+    def _run_as_root_within(self, script: bytes, seconds: float) -> RawRun:
+        """:meth:`run_as_root` with ``seconds`` as the process's whole wait, allowance included."""
         with ssh_process.client_log() as log:
             argv = ssh_process.build_argv(
                 execution.resolve_ssh(),
@@ -110,7 +119,7 @@ class PublicSSH:
                 ROOT_COMMAND,
                 client_log=log,
             )
-            raw = root_script.run_process(argv, script, network_latency.with_allowance(deadline))
+            raw = root_script.run_process(argv, script, seconds)
             text = ssh_process.client_log_text(log)
         if envelope.holds_a_start_line(raw.stderr):
             return raw
@@ -161,14 +170,20 @@ class PublicSSH:
         no SSH server listening, and one that never answered may have hung.
         Only the second warns :data:`PROBE_FAILURE_HINT` first, since an
         address that refuses is one the allow already lets through.
+
+        The wait never outlasts ``seconds``: each probe gets
+        :data:`PROBE_DEADLINE_SECONDS` plus the network-latency allowance, cut
+        to what remains, and the wait ends rather than send a probe with less
+        than :data:`PROBE_MIN_SECONDS` left.
         """
         expires = time.monotonic() + seconds
         waited = False
         refused: KeyRefused | None = None
         while True:
             connection_refused: _ConnectionRefused | None = None
+            deadline = min(network_latency.with_allowance(PROBE_DEADLINE_SECONDS), expires - time.monotonic())
             try:
-                result = root_script.run(self.run_as_root, "true", deadline=PROBE_DEADLINE_SECONDS)
+                result = root_script.run(self._run_as_root_within, "true", deadline=deadline)
             except _ConnectionRefused as error:
                 # A VM that has just started refuses until its sshd listens, so this is waited out too.
                 refused, connection_refused = None, error
@@ -182,13 +197,13 @@ class PublicSSH:
                     return
                 self._refuse_without_sudo(result)
             remaining = expires - time.monotonic()
-            if remaining <= 0:
+            if remaining <= PROBE_MIN_SECONDS:
                 break
             if not waited:
                 output.detail("Waiting for the VM to answer at its public address...")
                 waited = True
             interval = PROBE_INTERVAL_SECONDS if refused is None else REFUSED_KEY_INTERVAL_SECONDS
-            time.sleep(min(interval, remaining))
+            time.sleep(min(interval, remaining - PROBE_MIN_SECONDS))
         if refused is not None:
             raise refused
         restart = f"'agw vm stop {self._vm_name}' and 'agw vm start {self._vm_name}'"

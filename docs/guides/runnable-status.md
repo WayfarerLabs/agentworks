@@ -117,10 +117,10 @@ The bundled WSL2 and local or remote Lima status calls have a 10-second process 
 GCP passes a 10-second timeout with retries disabled to its instance read. Proxmox bounds its status
 read at 10 seconds. The bounds that cross a network (remote Lima, GCP and Proxmox) take the
 network-latency allowance on top (`AGW_MAX_NETWORK_LATENCY_SECONDS`, 0 unless set); WSL2 and local
-Lima are local and do not. When the allowance extends Proxmox's bound past 30 seconds, each HTTP
-request within it is still capped at 30. The AWS and Azure SDK status calls retain their client
-defaults because their shared clients do not expose a safe status-only total deadline; those calls
-may exceed 10 seconds after the progress line has been printed.
+Lima are local and do not. When the allowance extends Proxmox's bound past 30 seconds, each socket
+wait of an HTTP request within it is still capped at 30 seconds. The AWS and Azure SDK status calls
+retain their client defaults because their shared clients do not expose a safe status-only total
+deadline; those calls may exceed 10 seconds after the progress line has been printed.
 
 ## Machine output
 

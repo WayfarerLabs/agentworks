@@ -916,8 +916,8 @@ resolution preview).
 deadlines sized for a fast one. It defaults to 0 and accepts 0 to 3600. A slow, high-latency link
 (in-flight Wi-Fi, a Tailscale DERP relay) can make attach fail at "Verifying Tailscale
 connectivity..." or a status read while plain `ssh` to the VM works; set the variable for that shell
-or one command, for example `AGW_MAX_NETWORK_LATENCY_SECONDS=30 agw console attach`, and unset it
-once the link is back to normal.
+or one command, for example `AGW_MAX_NETWORK_LATENCY_SECONDS=30 agw console attach my-console`, and
+unset it once the link is back to normal.
 
 A VM that really is unreachable takes longer to report, since the connectivity check's 16 attempts
 each wait the allowance too. An invalid value is an error before the command does anything.

@@ -193,18 +193,19 @@ def _global_options(
     """Global options for all commands."""
     from agentworks import network_latency, output
     from agentworks.bootstrap import begin_request_warning_scope
-    from agentworks.completions.spec import is_legacy_database_completion
+    from agentworks.completions.spec import is_legacy_database_completion, is_marker_free_completion_callback
 
     global _completion_mode  # noqa: PLW0603
 
     try:
-        legacy_completion = (
-            sys.stdin.isatty() and not sys.stderr.isatty() and is_legacy_database_completion(sys.argv[1:])
-        )
+        # Every generated callback discards stderr; an operator's own run shows it.
+        stderr_discarded = not sys.stderr.isatty()
+        legacy_completion = stderr_discarded and sys.stdin.isatty() and is_legacy_database_completion(sys.argv[1:])
     except (AttributeError, OSError, ValueError):
         # Detached callers can have missing or closed process streams.
-        legacy_completion = False
+        stderr_discarded = legacy_completion = False
     _completion_mode = completion_probe or legacy_completion
+    completion_callback = _completion_mode or (stderr_discarded and is_marker_free_completion_callback(sys.argv[1:]))
 
     output.set_non_interactive(non_interactive)
     output.set_suppress_deprecations(no_deprecations)
@@ -215,10 +216,10 @@ def _global_options(
     _set_debug(debug or os.environ.get("AGW_DEBUG") == "1")
     _mirror_debug_to_env()
     # Validated here, before any command runs, so an invalid value fails before
-    # any work. A completion probe sends no remote request, so a bad value must
-    # not break tab completion.
+    # any work. A completion callback is a local read that sends no remote
+    # request, so a bad value must not break tab completion.
     network_latency.set_allowance(
-        0.0 if _completion_mode else network_latency.parse(os.environ.get(network_latency.VARIABLE))
+        0.0 if completion_callback else network_latency.parse(os.environ.get(network_latency.VARIABLE))
     )
 
 

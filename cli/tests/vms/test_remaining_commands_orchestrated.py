@@ -523,6 +523,8 @@ def test_a_rekeyed_vm_that_does_not_answer_raises_and_keeps_the_new_address(
     assert row is not None and row.tailscale_host == NEW_ADDRESS
     # The rekey's own hint: the join is done, so it finishes the work rather than repeating the rekey.
     assert caught.value.hint == rekeyed_unanswered_hint("box", NEW_ADDRESS, accept_routes=False)
+    # Its key is spent, so the CLI must not suggest running it again to see more.
+    assert caught.value.rerun_safe is False
 
 
 def test_rekey_gate_serves_the_boundary_cache(

@@ -76,11 +76,12 @@ class VMNotAnswering(ConnectivityError):
     machine fails the wait exactly as a missing node or a broken guest does,
     so the hint has the operator tell them apart with ``tailscale ping``
     before choosing the network-latency allowance or recovery. A caller whose
-    retry would be wrong passes its own ``hint``, as rekey does
-    (:func:`rekeyed_unanswered_hint`).
+    retry would be wrong passes its own ``hint`` and ``rerun_safe=False``, as
+    rekey does (:func:`rekeyed_unanswered_hint`).
     """
 
-    def __init__(self, vm_name: str, address: str | None, *, hint: str | None = None) -> None:
+    def __init__(self, vm_name: str, address: str | None, *, hint: str | None = None, rerun_safe: bool = True) -> None:
+        self.rerun_safe = rerun_safe
         super().__init__(
             f"VM '{vm_name}' is running but did not answer over SSH at {address}"
             if address

@@ -965,9 +965,10 @@ the error says what gets the VM answering again (on a cloud, a restart with `agw
 VM that does not answer at its new address keeps that address recorded, and its hint says not to
 rekey again, which would spend another auth key. Check the address with `tailscale ping`; if it does
 not answer, share the VM back to your tailnet when it joined another one, or run
-`agw vm recover <name>`. Then finish with `agw vm reinit <name>` (with
-`AGW_MAX_NETWORK_LATENCY_SECONDS` set on a slow link), which re-runs the VM's initialization without
-an auth key and applies the route setting that recover does not.
+`agw vm recover <name>`. Then finish with `agw vm reinit <name>`, adding `--no-accept-routes` if the
+rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on a slow link), which re-runs the VM's
+initialization without an auth key and applies the route setting that recover does not. The error's
+hint names the exact command, and the CLI does not suggest a debug rerun of the rekey.
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.

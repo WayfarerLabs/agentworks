@@ -569,7 +569,10 @@ def rekey_vm(
             # The new address is recorded either way: the old one died with the logout.
             if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
                 raise VMNotAnswering(
-                    name, new_ip, hint=rekeyed_unanswered_hint(name, new_ip, accept_routes=accept_routes)
+                    name,
+                    new_ip,
+                    hint=rekeyed_unanswered_hint(name, new_ip, accept_routes=accept_routes),
+                    rerun_safe=False,
                 )
             configure_tailscale(access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger)
             output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")

@@ -61,6 +61,17 @@ _LEGACY_FLAG_OPTIONS.update(
 )
 
 
+# The marker-free callbacks generated scripts make into Registry-backed and
+# static listings, with the value options any of them passes. Their commands
+# open state read-only on their own, so they carry no probe marker.
+_MARKER_FREE_CALLBACK_VALUE_OPTIONS: dict[tuple[str, str], frozenset[str]] = {
+    ("resource", "list"): frozenset({"--kind"}),
+    ("resource", "kinds"): frozenset(),
+    ("secret", "list"): frozenset(),
+}
+_GUIDE_TOPICS_CALLBACK = ["guide", "list"]
+
+
 def is_legacy_database_completion(argv: list[str]) -> bool:
     """Recognize only the exact marker-free names-only calls we shipped."""
     if len(argv) < 3:
@@ -68,12 +79,31 @@ def is_legacy_database_completion(argv: list[str]) -> bool:
     path = (argv[0], argv[1])
     if path not in DATABASE_BACKED_COMPLETION_PATHS:
         return False
-    tokens = argv[2:]
+    return _is_names_only_shape(argv[2:], _LEGACY_VALUE_OPTIONS[path], _LEGACY_FLAG_OPTIONS[path])
+
+
+def is_marker_free_completion_callback(argv: list[str]) -> bool:
+    """Whether ``argv`` is exactly a callback a generated script makes without the probe marker.
+
+    That is a pre-0.14 database-backed call (:func:`is_legacy_database_completion`),
+    a Registry-backed or static names-only listing (resource refs, resource
+    kinds, secrets), or the guide topic listing. Each is an ordinary local
+    read an operator can also run, so the shape alone does not say that a
+    shell is completing; the caller adds what the invocation's streams say.
+    """
+    if argv == _GUIDE_TOPICS_CALLBACK or is_legacy_database_completion(argv):
+        return True
+    if len(argv) < 3:
+        return False
+    path = (argv[0], argv[1])
+    value_options = _MARKER_FREE_CALLBACK_VALUE_OPTIONS.get(path)
+    return value_options is not None and _is_names_only_shape(argv[2:], value_options, frozenset())
+
+
+def _is_names_only_shape(tokens: list[str], value_options: frozenset[str], flag_options: frozenset[str]) -> bool:
+    """One ``--names-only`` and nothing but the listed options, each value option with its value."""
     if tokens.count("--names-only") != 1 or "--output" in tokens:
         return False
-
-    value_options = _LEGACY_VALUE_OPTIONS[path]
-    flag_options = _LEGACY_FLAG_OPTIONS[path]
     index = 0
     while index < len(tokens):
         token = tokens[index]

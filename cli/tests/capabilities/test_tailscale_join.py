@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from agentworks.capabilities.vm_platform.base import parse_tailnet_address
-from agentworks.capabilities.vm_platform.public_ssh import KeyRefused, PublicSSH
+from agentworks.capabilities.vm_platform.public_ssh import PROBE_MIN_SECONDS, KeyRefused, PublicSSH
 from agentworks.capabilities.vm_platform.tailscale_join import (
     ADDRESS_READS,
     CLOUD_INIT_RECOVERABLE_STATUS,
@@ -67,7 +67,8 @@ def cloud(monkeypatch: pytest.MonkeyPatch) -> Callable[[FakeGuest], PublicSSH]:
 
     def channel(guest: FakeGuest) -> PublicSSH:
         target = PublicSSH("203.0.113.7", "agw", Path("/k"), TrustBinding(TrustMode.VM, "vm1"))
-        monkeypatch.setattr(target, "run_as_root", guest.run_as_root)
+        # The one dispatch every root script reaches, the readiness probes included.
+        monkeypatch.setattr(target, "_run_as_root_within", guest.run_as_root)
         return target
 
     return channel
@@ -385,7 +386,7 @@ def test_readiness_stops_at_its_bound_without_sending_the_key_and_keeps_the_refu
         complete_cloud_bootstrap(cloud(guest), KEY, node=NODE, log=None)
 
     assert set(guest.payloads) == {"true"}
-    assert clock.now >= READINESS_WAIT_SECONDS
+    assert READINESS_WAIT_SECONDS - PROBE_MIN_SECONDS <= clock.now <= READINESS_WAIT_SECONDS
     assert caught.value.hint == refused.hint
 
 
@@ -413,7 +414,7 @@ def test_an_admin_without_passwordless_sudo_fails_the_create_with_create_s_own_g
         probes.append(script)
         return RawRun(b"", b"sudo: a password is required\n")
 
-    monkeypatch.setattr(target, "run_as_root", refused)
+    monkeypatch.setattr(target, "_run_as_root_within", refused)
 
     with pytest.raises(ProvisioningError) as caught:
         complete_cloud_bootstrap(target, KEY, node=NODE, log=None)
