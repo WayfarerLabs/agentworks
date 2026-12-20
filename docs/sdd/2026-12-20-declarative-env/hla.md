@@ -18,12 +18,12 @@ Status: draft. The [FRD](./frd.md) is accepted (2026-12-20). "Today" below descr
   `agent shell` and `exec` (`agents/manager/access.py:186,290`), session create, start and restart
   (`sessions/manager/_env.py:361-427`), console panes and the console's admin shell
   (`sessions/multi_console/secrets_env.py:323,339,362`), and harness native setup
-  (`harness_setup/inputs.py:94-100`). `env show` merges the same way without composing
-  (`env/show.py:122`).
+  (`harness_setup/inputs.py:94-100`). Harness readiness, artifact routing and artifact inspection
+  read the same live tables, and `env show` merges them without composing (`env/show.py:122`).
 - **Secrets.** A command collects the secret names its targets need
   (`secrets/orchestration.py:163`), resolves them once before its lock, re-checks under the lock
   (`orchestration.py:135`), and sends the values inside the request on SSH stdin (ADR 0013, ADR
-  0026). `compose_env` raises if a secret it meets was not pre-resolved (`env/compose.py:97-105`),
+  0026). `compose_env` raises if a secret it meets was not pre-resolved (`env/compose.py:68-74`),
   which keeps the collected set and the composed set from drifting apart.
 - **Records.** No record of applied `env` exists. The nearest is harness native setup's declaration,
   which keeps each scope's `env` as `{secret: NAME}` or the sha256 of the authored plaintext
@@ -63,9 +63,10 @@ Its payload, per component, lists each variable with:
 
 **Why authored plaintext, not a digest.** For `files` the record is evidence of what was written;
 here it is what every launch composes from, so it must carry the text. The text is stored
-unrendered, so `${agw:NAME}` still renders per launch (for example a session's own name). It is the
-same text the stored instance overlay already persists verbatim, so the record adds no new class of
-data to the local database or to `vm backup`.
+unrendered, so `${agw:NAME}` still renders per launch (for example a session's own name). This puts
+template-authored plaintext in the local state database and in `vm backup`, where until now only an
+instance spec's `env` rested verbatim and harness setup deliberately kept a digest of literal values
+(`db/README.md:123`). R3, as accepted, takes that trade; the new ADR records it.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
@@ -90,13 +91,15 @@ setup and under the same lock set, which adds no lock entities (R9):
 | `workspace create`, `workspace repair` | the workspace                  | the workspace, exclusive       |
 | `session create`, `start`, `restart`   | the session and its launch set | the session, exclusive         |
 
-- **When in the operation.** The record is written before harness setup captures its inputs, so
-  setup is declared against the `env` the operation applies, never against an unapplied edit. On a
-  create it is buffered and written with the new owner's row, as `files` does for a fresh owner.
+- **When in the operation.** Harness setup's inputs are prepared before the lock, from the same
+  declarations the operation records, so setup is declared against the `env` the operation applies,
+  never against an unapplied edit. On a create the record is written with the new owner's row.
 - **Batch.** Each `agent reinit` worker writes its own agent's record under its own lock; the
   coordinator's pending warning compares against applied records.
 - **Nested creates.** A workspace or agent created inside `session create` (`--new-workspace`,
   `--new-agent`) records its `env` at that create, so the session's first launch composes from it.
+- **`workspace copy`.** A copied workspace declares no `env` of its own, so the copy records an
+  empty component, and the copy is declarative from the start.
 
 Applying needs no guest work, but R10 keeps it inside these verbs: there is no `env`-only apply.
 
@@ -113,10 +116,13 @@ holds.
   between.
 - **Secrets.** Resolution is unchanged: per command, from the configured sources, before any lock,
   carried in the request. A recorded secret whose declaration has since been removed from config is
-  still resolved by name; if its source no longer supplies it, the error names the scope's pending
-  removal and its remedy rather than reading as a source failure.
-- **Harness setup.** Its inputs (`harness_setup/inputs.py:55-129`) are built from the records the
-  same operation just wrote, so its declaration hash only moves when applied `env` moves.
+  still resolved by name. If its source no longer supplies it, the pending warning, which shell,
+  exec and session launch give before resolving, has already named the removal and its remedy; the
+  resolution error itself is unchanged.
+- **Harness setup, readiness and artifacts.** Setup's inputs (`harness_setup/inputs.py:55-129`), its
+  readiness check, artifact routing and artifact inspection all read applied tables, so setup's
+  declaration hash only moves when applied `env` moves, and an unapplied edit neither marks setup
+  stale nor blocks a launch.
 - **Consoles.** Panes and the admin shell compose from the applied records of the VM, workspace and
   admin or agent, as today without session scope. A pane opened after an ancestor is re-applied can
   differ from its session's own launch set; that is reported nowhere and is documented as console
@@ -145,9 +151,13 @@ through `applied_set.compare`, from the declarations and records alone.
 
 - **Inspection.** `vm describe`, `agent describe`, `workspace describe` and `session describe` add
   an `env` comparison per component beside the `files` one: matching or drifted, naming each added,
-  changed and removed variable and the remedy. No describe prints a secret value or resolves one.
+  changed and removed variable and the remedy. A session's stale report is a separate `launch-env`
+  comparison, so pending and stale stay distinct within describe's existing states. No describe
+  prints a secret value or resolves one.
 - **Warning.** Every site that composes env warns once per pending scope, through `warn_pending`,
-  next to the `files` call already there. A batch's coordinator warns and its workers stay silent.
+  next to the `files` call already there. Agent and workspace create and reinit compose the VM's
+  `env` into setup, so they warn for it too. A batch's coordinator warns and its workers stay
+  silent.
 - **Remedy.** VM and admin: `agw vm reinit`. Agent: `agw agent reinit`. Workspace:
   `agw workspace repair`. Session: `agw session restart`.
 
@@ -158,9 +168,9 @@ context is not pending (R4): the reference is unchanged, and the next launch res
 
 By default `env show` shows what a launch in the given context would get from the applied records:
 each variable, its winning scope and declaring layer, and beside it any pending change. A flag shows
-the declared values instead. Secret values stay redacted unless `--reveal`, which resolves through
-the source chain as today. `env show` keeps its own merge (`env/show.py:390-421`) but reads the same
-applied tables the composition sites read, so the two cannot disagree.
+the declared values instead. Secret values stay redacted unless `--resolve`, which resolves through
+the source chain as today. `env show` takes its winners from the same applied result the launch set
+is built from, replacing its own merge (`env/show.py:390-416`), so the two cannot disagree.
 
 ## Upgrade
 
@@ -172,9 +182,10 @@ fallback with a fixed end:
   never pending (there is nothing to compare), and describe and `env show` label it "env never
   applied" with its remedy. `agw doctor` lists such scopes.
 - **Any apply records it,** after which the scope is declarative for good.
-- **The fallback is removed in a named later release,** after which an unrecorded scope refuses to
-  compose, naming its remedy. The release is the operator's call; until it is set, this is a known
-  half-migrated state, kept visible by the label and the doctor check.
+- **The fallback is removed in 0.23.0** (the operator's 2026-12-20 ruling), after which an
+  unrecorded scope refuses to compose, naming its remedy. Until then this is a known half-migrated
+  state, kept visible by the label and the doctor check, and the fallback lives in one module so its
+  removal is one small change.
 
 Treating an absent record as an empty set was rejected: it would strip `env` from every existing
 instance at upgrade.

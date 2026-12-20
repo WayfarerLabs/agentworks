@@ -24,4 +24,7 @@ Planned in the HLA's Delivery section once the design settles.
 
 ## Closeout
 
+- [ ] File an issue for 0.23.0 to remove the upgrade fallback (the operator's 2026-12-20 ruling),
+      once the implementation merges.
+
 - [ ] Write `locked.md`.

@@ -150,3 +150,6 @@ rotation needs no apply and nothing a record holds can reveal a secret (R3, R4).
 [Asked to accept this FRD, R1 to R9, the operator chose "Accept". Asked whether `env` is applied by
 the existing verbs plus a guest-free `agw env apply`, or by the existing verbs only (Q1), the
 operator chose "Existing verbs only" (R10).]
+
+[Asked when the upgrade fallback, under which a scope with no applied record composes from its live
+declarations, should be removed, the operator chose "0.23.0".]
