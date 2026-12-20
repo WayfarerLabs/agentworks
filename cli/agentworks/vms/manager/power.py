@@ -538,8 +538,13 @@ def rekey_vm(
                     f"Once it answers, run the same 'agw vm rekey {name}' command again, with every option you gave it."
                 )
                 raise
-            # The script has run, so the auth key is spent: whatever fails from here, running the
-            # rekey again would spend another, so no error suggests it (``rerun_safe``).
+            except AgentworksError as error:
+                # Only ChannelUnreachable proves the script never ran; any other failure may have
+                # spent the key, so it does not suggest running the rekey again (``rerun_safe``).
+                error.rerun_safe = False
+                raise
+            # The script has run, so the auth key is spent: every agentworks error from here is marked
+            # unsafe to rerun (``rerun_safe``); an untyped crash takes the CLI's generic path.
             try:
                 recovery.require_success(
                     result,

@@ -194,7 +194,6 @@ def _global_options(
     from agentworks import network_latency, output
     from agentworks.bootstrap import begin_request_warning_scope
     from agentworks.completions.spec import is_legacy_database_completion, is_marker_free_completion_callback
-    from agentworks.terminal import stderr_is_terminal
 
     global _completion_mode  # noqa: PLW0603
 
@@ -206,9 +205,8 @@ def _global_options(
         # Detached callers can have missing or closed process streams.
         legacy_completion = False
     _completion_mode = completion_probe or legacy_completion
-    # Every generated callback discards stderr; an operator's own run shows it on a terminal.
-    stderr_not_terminal = not stderr_is_terminal()
-    completion_callback = _completion_mode or (stderr_not_terminal and is_marker_free_completion_callback(sys.argv[1:]))
+    # The marker-free callbacks are local reads that never consume the allowance.
+    completion_callback = _completion_mode or is_marker_free_completion_callback(sys.argv[1:])
 
     output.set_non_interactive(non_interactive)
     output.set_suppress_deprecations(no_deprecations)

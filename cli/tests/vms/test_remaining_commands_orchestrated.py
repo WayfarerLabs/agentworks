@@ -531,12 +531,12 @@ def test_a_rekeyed_vm_that_does_not_answer_raises_and_keeps_the_new_address(
     assert row is not None and row.tailscale_host == NEW_ADDRESS
     # The rekey's own hint: the join is done, so it finishes the work rather than repeating the rekey.
     assert caught.value.hint == rekeyed_unanswered_hint("box", NEW_ADDRESS, accept_routes=False)
-    # Its key is spent, so the CLI must not suggest running it again to see more.
-    assert caught.value.rerun_safe is False
 
 
-@pytest.mark.parametrize("step", ["script-failed", "script-unknown", "address-read", "wait", "route-setting"])
-def test_every_failure_after_the_rekey_script_ran_is_not_safe_to_rerun(
+@pytest.mark.parametrize(
+    "step", ["script-raised", "script-failed", "script-unknown", "address-read", "wait", "route-setting"]
+)
+def test_every_failure_once_the_rekey_script_may_have_run_is_not_safe_to_rerun(
     db: Database,
     make_config,  # noqa: ANN001
     _ts_key: None,
@@ -544,8 +544,8 @@ def test_every_failure_after_the_rekey_script_ran_is_not_safe_to_rerun(
     captured_output,  # noqa: ANN001
     step: str,
 ) -> None:
-    """The script spent the auth key, so the CLI suggests no rerun for any step after it."""
-    from agentworks.errors import AgentworksError
+    """The script may have spent the auth key, so the CLI suggests no rerun for it or any step after it."""
+    from agentworks.errors import AgentworksError, ConnectivityError
 
     config = make_config()
     _seed_vm(db)
@@ -555,6 +555,9 @@ def test_every_failure_after_the_rekey_script_ran_is_not_safe_to_rerun(
     _fake_rekey_channel(
         monkeypatch,
         rekey_status={"script-failed": 1, "script-unknown": None}.get(step, 0),
+        rekey=Answer(raises=ConnectivityError("the rekey script's outcome is unknown"))
+        if step == "script-raised"
+        else None,
         read=Answer(status=1) if step == "address-read" else None,
         answers=step != "wait",
         route_setting_fails=step == "route-setting",
@@ -980,5 +983,7 @@ def test_a_channel_that_cannot_reach_the_vm_ends_the_rekey_at_once_naming_a_comm
     # Before the script ran the node is as it was, so the rekey is what follows; after it, the repair is.
     assert ("agw vm rekey box" if unreachable_at == "rekey" else "agw vm recover box") in hint
     assert "admin console" not in hint
+    # Only a script that never ran leaves the rekey safe to run again.
+    assert caught.value.rerun_safe is (unreachable_at == "rekey")
     row = db.get_vm("box")
     assert row is not None and row.tailscale_host == "100.64.0.9"

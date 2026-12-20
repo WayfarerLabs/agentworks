@@ -249,7 +249,6 @@ def clear_screen_on_detach(setting: ClearOnDetach) -> bool:
 # so the two's-complement values are written out directly.
 _STD_INPUT_HANDLE = 0xFFFFFFF6
 _STD_OUTPUT_HANDLE = 0xFFFFFFF5
-_STD_ERROR_HANDLE = 0xFFFFFFF4
 
 # Console output mode bit that makes the console interpret VT escape
 # sequences rather than printing them literally. Windows Terminal has it
@@ -375,33 +374,6 @@ def _emit_to_terminal(payload: str) -> None:
         _windows_emit_to_terminal(payload)
         return
     _write_to_terminal(payload)
-
-
-def stderr_is_terminal() -> bool:
-    """Whether stderr is an interactive terminal an operator reads.
-
-    On Windows ``isatty`` also passes a character device such as ``NUL``
-    (``2>NUL``), so a real console is required as well there:
-    ``GetConsoleMode`` succeeds only on one.
-    """
-    try:
-        if not sys.stderr.isatty():
-            return False
-    except _TTY_ERRORS:
-        return False
-    if sys.platform != "win32":
-        return True
-    kernel32 = _kernel32()
-    if kernel32 is None:
-        return True
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        mode = wintypes.DWORD()
-        return bool(kernel32.GetConsoleMode(kernel32.GetStdHandle(_STD_ERROR_HANDLE), ctypes.byref(mode)))
-    except (*_TTY_ERRORS, _ctypes_argument_error()):
-        return True
 
 
 def _stdout_is_tty() -> bool:

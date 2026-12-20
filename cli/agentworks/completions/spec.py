@@ -87,9 +87,9 @@ def is_marker_free_completion_callback(argv: list[str]) -> bool:
 
     These carry no probe marker: a names-only listing of resource refs,
     resource kinds or secrets, or the guide topic listing. Each is an
-    ordinary local read an operator can also run, so the shape alone does not
-    say that a shell is completing; the caller adds what the invocation's
-    streams say. Pre-0.14 database-backed calls are
+    ordinary local read an operator can also run, and none consumes the
+    network-latency allowance, so the CLI skips that validation for these
+    exact shapes however they are invoked. Pre-0.14 database-backed calls are
     :func:`is_legacy_database_completion`'s, with their own stream check.
     """
     if argv == _GUIDE_TOPICS_CALLBACK:

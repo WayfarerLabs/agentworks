@@ -66,20 +66,19 @@ def test_nearby_invocations_are_not_marker_free_callbacks(argv: list[str]) -> No
 
 
 @pytest.mark.parametrize(
-    ("argv", "stderr_on_terminal", "skipped"),
+    ("argv", "skipped"),
     [
-        (["guide", "list"], False, True),
-        (["resource", "kinds", "--names-only"], False, True),
-        (["guide", "list"], True, False),
-        (["version"], False, False),
+        (["guide", "list"], True),
+        (["resource", "kinds", "--names-only"], True),
+        (["version"], False),
+        (["guide", "list", "--agent"], False),
     ],
-    ids=["callback", "names-only-callback", "callback-shape-on-a-terminal", "ordinary-command"],
+    ids=["guide-topics", "resource-kinds", "ordinary-command", "near-shape"],
 )
-def test_the_entry_skips_validation_only_for_a_callback_whose_stderr_is_not_a_terminal(
-    argv: list[str], stderr_on_terminal: bool, skipped: bool, monkeypatch: pytest.MonkeyPatch
+def test_the_entry_skips_validation_only_for_a_marker_free_callback_shape(
+    argv: list[str], skipped: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("sys.argv", ["agw", *argv])
-    monkeypatch.setattr("agentworks.terminal.stderr_is_terminal", lambda: stderr_on_terminal)
 
     result = CliRunner().invoke(app, argv, env={network_latency.VARIABLE: INVALID})
 
@@ -117,37 +116,15 @@ def test_bash_callbacks_return_the_same_candidates_under_an_invalid_allowance(tm
         assert section.strip(), completer
 
 
-def test_an_ordinary_command_with_stderr_redirected_still_validates(tmp_path: Path) -> None:
-    """Stderr that is not a terminal alone does not skip validation: only a callback's shape with it does."""
-
-    def run(allowance: str | None) -> int:
-        return subprocess.run(
-            [str(_installed_agw()), "vm", "list"],
-            env=_environment(tmp_path, allowance),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=60,
-            check=False,
-        ).returncode
-
-    assert run(None) == 0
-    assert run(INVALID) == 1
-
-
 @pytest.mark.windows
 @pytest.mark.parametrize("argv", [["guide", "list"], ["resource", "kinds", "--names-only"]])
-@pytest.mark.parametrize("stderr", [subprocess.DEVNULL, subprocess.PIPE], ids=["null-device", "pipe"])
-def test_a_callback_runs_under_an_invalid_allowance_with_stderr_redirected(
-    argv: list[str], stderr: int, tmp_path: Path
-) -> None:
-    """``2>$null`` and ``2>/dev/null`` (``NUL`` on Windows, a character device ``isatty`` accepts) alike."""
+def test_a_callback_runs_as_a_real_process_under_an_invalid_allowance(argv: list[str], tmp_path: Path) -> None:
+    """Reproduced on Windows: Tab lost guide topics and resource kinds once the variable was invalid."""
     completed = subprocess.run(
         [str(_installed_agw()), *argv],
         env=_environment(tmp_path, INVALID),
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=stderr,
+        capture_output=True,
         timeout=60,
         check=False,
     )

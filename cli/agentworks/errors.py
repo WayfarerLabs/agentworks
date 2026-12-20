@@ -45,13 +45,11 @@ class AgentworksError(Exception):
         entity_kind: str | None = None,
         entity_name: str | None = None,
         hint: str | None = None,
-        rerun_safe: bool = True,
     ) -> None:
         super().__init__(message)
         self.entity_kind = entity_kind
         self.entity_name = entity_name
         self.hint = hint
-        self.rerun_safe = rerun_safe
 
     def add_hint(self, hint: str | None) -> None:
         """Append ``hint`` to this error's hint, after a space; ``None`` or ``""`` changes nothing."""

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 from functools import partial
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any
 
 from agentworks.capabilities.vm_platform.wall_bound import CallTimedOut, call_within
 from agentworks.errors import (
@@ -21,13 +21,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from google.api_core.exceptions import GoogleAPICallError
-
-
-class _Entity(TypedDict):
-    """The entity fields every translated error carries."""
-
-    entity_kind: str | None
-    entity_name: str | None
 
 
 class GCEError(ProvisioningError):
@@ -102,7 +95,7 @@ def google_error(exc: Exception, *, operation: str, resource: str | None = None)
     from google.auth import exceptions as auth_exceptions
 
     target = f" for {resource}" if resource else ""
-    common: _Entity = {
+    common = {
         "entity_kind": "gcp-resource" if resource else None,
         "entity_name": resource,
     }
@@ -176,7 +169,7 @@ def _names_a_quota(exc: GoogleAPICallError) -> bool:
         return False
 
 
-def _quota_error(operation: str, target: str, common: _Entity) -> GCEQuotaError:
+def _quota_error(operation: str, target: str, common: dict[str, Any]) -> GCEQuotaError:
     return GCEQuotaError(
         f"Google Cloud quota or rate limit was exhausted while {operation}{target}",
         hint="review the project's Compute Engine quotas before retrying",

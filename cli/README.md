@@ -920,8 +920,8 @@ or one command, for example `AGW_MAX_NETWORK_LATENCY_SECONDS=30 agw console atta
 unset it once the link is back to normal.
 
 A VM that really is unreachable takes longer to report, since the connectivity check's 16 attempts
-each wait the allowance too. An invalid value is an error before the command does anything, except
-for the local reads shell completion makes, which ignore it
-([`completions/README.md`](agentworks/completions/README.md)).
+each wait the allowance too. An invalid value is an error before the command does anything. The
+local listings shell completion calls ignore the variable, so a bad value is reported by the next
+command that uses it ([`completions/README.md`](agentworks/completions/README.md)).
 [`execution/README.md`](agentworks/execution/README.md) lists where the allowance applies and what
 it leaves alone.
