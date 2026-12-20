@@ -31,7 +31,7 @@ from agentworks.execution.requests import Command, Forward
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
-from agentworks.vms.manager.tailscale import RekeyStep, VMNotAnswering, rekeyed_failure_hint, rekeyed_unanswered_hint
+from agentworks.vms.manager.tailscale import VMNotAnswering, rekeyed_recorded_hint, rekeyed_unrecorded_hint
 from tests._root_channel_fakes import Answer, FakeGuest
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
 
@@ -533,7 +533,7 @@ def test_a_rekeyed_vm_that_does_not_answer_raises_and_keeps_the_new_address(
     row = db.get_vm("box")
     assert row is not None and row.tailscale_host == NEW_ADDRESS
     # The rekey's own hint: the join is done, so it finishes the work rather than repeating the rekey.
-    assert caught.value.hint == rekeyed_unanswered_hint("box", NEW_ADDRESS, accept_routes=False)
+    assert caught.value.hint == rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
 
 
 @pytest.mark.parametrize(
@@ -576,15 +576,7 @@ def test_every_failure_once_the_rekey_script_may_have_run_is_not_safe_to_rerun(
     assert caught.value.rerun_safe is False
 
 
-@pytest.mark.parametrize(
-    ("step", "rekey_step"),
-    [
-        ("script", RekeyStep.SCRIPT),
-        ("address-read", RekeyStep.ADDRESS),
-        ("wait", RekeyStep.WAIT),
-        ("route-setting", RekeyStep.ROUTES),
-    ],
-)
+@pytest.mark.parametrize("step", ["address-read", "wait", "route-setting"])
 def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_guidance(
     db: Database,
     make_config,  # noqa: ANN001
@@ -592,7 +584,6 @@ def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_gu
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
     step: str,
-    rekey_step: RekeyStep,
 ) -> None:
     """A not-delivered request calls running it again safe; the rekey around it is not, so its guidance wins."""
     from agentworks.errors import AgentworksError
@@ -607,7 +598,6 @@ def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_gu
     monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
     _fake_rekey_channel(
         monkeypatch,
-        rekey=Answer(raises=not_started) if step == "script" else None,
         read=Answer(raises=not_started) if step == "address-read" else None,
         wait_raises=not_started if step == "wait" else None,
         route_setting_raises=not_started if step == "route-setting" else None,
@@ -616,7 +606,13 @@ def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_gu
     with pytest.raises(AgentworksError) as caught:
         vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
 
-    assert caught.value.hint == rekeyed_failure_hint("box", rekey_step, accept_routes=False)
+    # Before the record the read raises with the rekey's own hint; after it, the request's hint is replaced.
+    expected = (
+        rekeyed_unrecorded_hint("box", accept_routes=False)
+        if step == "address-read"
+        else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
+    )
+    assert caught.value.hint == expected
     assert caught.value.rerun_safe is False
 
 

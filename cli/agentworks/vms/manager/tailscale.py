@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-from enum import Enum
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -78,7 +77,7 @@ class VMNotAnswering(ConnectivityError):
     so the hint has the operator tell them apart with ``tailscale ping``
     before choosing the network-latency allowance or recovery. A caller whose
     retry would be wrong passes its own ``hint``, as rekey does
-    (:func:`rekeyed_unanswered_hint`).
+    (:func:`rekeyed_recorded_hint`).
     """
 
     def __init__(self, vm_name: str, address: str | None, *, hint: str | None = None) -> None:
@@ -107,14 +106,17 @@ def unanswered_hint(vm_name: str, address: str) -> str:
     )
 
 
-def rekeyed_unanswered_hint(vm_name: str, address: str, *, accept_routes: bool) -> str:
-    """:class:`VMNotAnswering`'s hint after a rekey: the join is done, so the rekey must not run again.
+def rekeyed_recorded_hint(vm_name: str, address: str, *, accept_routes: bool) -> str:
+    """The way forward from a rekey that failed after recording its new address: never the rekey again.
 
-    Only the wait and the route setting were left. Every branch ends with
-    ``vm reinit``, which re-runs the VM's initialization (idempotent, with no
-    auth key) and so applies the route setting; ``vm recover`` does not. It
-    does not re-check the node name, which the join already requested.
-    Running the rekey again would spend another auth key.
+    :class:`VMNotAnswering`'s hint after a rekey, and the hint a request that
+    did not complete then gets in place of its own, which is about that one
+    request. Only the wait and the route setting were left. Every branch
+    ends with ``vm reinit``, which re-runs the VM's initialization
+    (idempotent, with no auth key) and so applies the route setting;
+    ``vm recover`` does not. It does not re-check the node name, which the
+    join already requested. Running the rekey again would spend another auth
+    key.
     """
     reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
     return (
@@ -126,40 +128,18 @@ def rekeyed_unanswered_hint(vm_name: str, address: str, *, accept_routes: bool) 
     )
 
 
-class RekeyStep(Enum):
-    """The rekey's steps once its script may have run, named in the guidance for a failure there."""
+def rekeyed_unrecorded_hint(vm_name: str, *, accept_routes: bool) -> str:
+    """The way forward from a rekey whose script ran but whose new address was not recorded.
 
-    SCRIPT = "running the rekey script"
-    SCRIPT_RESULT = "checking the script's result"
-    ADDRESS = "reading the new address"
-    RECORD = "recording the new address"
-    WAIT = "waiting for SSH"
-    ROUTES = "applying the route setting"
-
-
-def rekeyed_failure_hint(vm_name: str, step: RekeyStep, *, accept_routes: bool) -> str:
-    """The way forward from a rekey that failed at ``step``, once its script may have spent the auth key.
-
-    It replaces a request's own hint (that running the request again is
-    safe, say), which is about an inner request, not about the rekey. Up to
-    the address read the node may be logged out, so recovery, which rejoins
-    it, comes first; after it only the wait and the route setting were left.
-    Every way ends with ``vm reinit``, which applies the route setting that
-    ``vm recover`` does not.
+    The node may be logged out: ``vm recover`` rejoins it, and ``vm reinit``
+    then applies the route setting that ``vm recover`` does not. Running the
+    rekey again would spend another auth key.
     """
     reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
-    spent = (
-        f"The rekey failed while {step.value}, after its script may have spent the auth key, "
-        f"so do not run 'agw vm rekey {vm_name}' again"
-    )
-    if step in (RekeyStep.SCRIPT, RekeyStep.SCRIPT_RESULT, RekeyStep.ADDRESS):
-        return (
-            f"{spent}: run 'agw vm recover {vm_name}', which rejoins the node through the platform's own channel, "
-            f"then finish with '{reinit}', which applies the route setting."
-        )
     return (
-        f"{spent}. Once the VM answers over SSH, finish with '{reinit}', which re-runs its initialization without "
-        f"an auth key and applies the route setting; if it does not answer, run 'agw vm recover {vm_name}'."
+        "Do not run the rekey again, which would spend another auth key: run "
+        f"'agw vm recover {vm_name}', which rejoins the node through the platform's own channel, then finish "
+        f"with '{reinit}', which applies the route setting."
     )
 
 
