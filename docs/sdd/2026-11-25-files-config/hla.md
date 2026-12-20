@@ -1,7 +1,7 @@
 # Files config: high-level architecture
 
-Status: draft. The [FRD](./frd.md) is accepted (2026-11-28). "Today" below describes the code at
-`442c17a15` (0.21.0).
+Status: merged with the design in #968. The [FRD](./frd.md) is accepted (2026-11-28). "Today" below
+describes the code at `442c17a15` (0.21.0).
 
 ## Today
 
