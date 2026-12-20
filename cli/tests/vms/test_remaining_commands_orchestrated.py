@@ -31,7 +31,7 @@ from agentworks.execution.requests import Command, Forward
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
-from agentworks.vms.manager.tailscale import VMNotAnswering, rekeyed_unanswered_hint
+from agentworks.vms.manager.tailscale import RekeyStep, VMNotAnswering, rekeyed_failure_hint, rekeyed_unanswered_hint
 from tests._root_channel_fakes import Answer, FakeGuest
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
 
@@ -417,10 +417,11 @@ def _fake_rekey_channel(
     answers: bool = True,
     rekey: Answer | None = None,
     read: Answer | None = None,
-    route_setting_fails: bool = False,
+    wait_raises: BaseException | None = None,
+    route_setting_raises: BaseException | None = None,
 ) -> FakeGuest:
     """Answer the platform's root channel from a fake guest (the rekey script, then the address read), let the
-    wait answer as ``answers`` says, and keep the SSH config untouched."""
+    wait answer as ``answers`` says (or raise ``wait_raises``), and keep the SSH config untouched."""
     from agentworks.execution import reachability
 
     def respond(payload: str, seen: int) -> Answer:
@@ -442,15 +443,17 @@ def _fake_rekey_channel(
         Command(("tailscale", "status", "--json"), deadline=60),
         Result(Completed(0), b'{"Peer": {}, "Self": {"DNSName": "box.tailnet.ts.net."}}'),
     )
-    if route_setting_fails:
-        from agentworks.execution.errors import CommandFailed
-
-        access.respond(
-            Command(("tailscale", "set", "--accept-routes=true"), elevated=True, deadline=60),
-            CommandFailed("box", 1, Result(Completed(1)), streams_logged=True),
-        )
+    if route_setting_raises is not None:
+        for flag in ("--accept-routes=true", "--accept-routes=false"):
+            access.respond(Command(("tailscale", "set", flag), elevated=True, deadline=60), route_setting_raises)
     monkeypatch.setattr("agentworks.execution.vm_access", lambda *args, **kwargs: access)
-    monkeypatch.setattr(reachability, "wait", lambda access, *, wording: answers)
+
+    def wait(access: object, *, wording: object) -> bool:
+        if wait_raises is not None:
+            raise wait_raises
+        return answers
+
+    monkeypatch.setattr(reachability, "wait", wait)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda config, db: None)
     return guest
 
@@ -546,6 +549,8 @@ def test_every_failure_once_the_rekey_script_may_have_run_is_not_safe_to_rerun(
 ) -> None:
     """The script may have spent the auth key, so the CLI suggests no rerun for it or any step after it."""
     from agentworks.errors import AgentworksError, ConnectivityError
+    from agentworks.execution.errors import CommandFailed
+    from agentworks.execution.results import Completed, Result
 
     config = make_config()
     _seed_vm(db)
@@ -560,12 +565,58 @@ def test_every_failure_once_the_rekey_script_may_have_run_is_not_safe_to_rerun(
         else None,
         read=Answer(status=1) if step == "address-read" else None,
         answers=step != "wait",
-        route_setting_fails=step == "route-setting",
+        route_setting_raises=(
+            CommandFailed("box", 1, Result(Completed(1)), streams_logged=True) if step == "route-setting" else None
+        ),
     )
 
     with pytest.raises(AgentworksError) as caught:
         vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
 
+    assert caught.value.rerun_safe is False
+
+
+@pytest.mark.parametrize(
+    ("step", "rekey_step"),
+    [
+        ("script", RekeyStep.SCRIPT),
+        ("address-read", RekeyStep.ADDRESS),
+        ("wait", RekeyStep.WAIT),
+        ("route-setting", RekeyStep.ROUTES),
+    ],
+)
+def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    step: str,
+    rekey_step: RekeyStep,
+) -> None:
+    """A not-delivered request calls running it again safe; the rekey around it is not, so its guidance wins."""
+    from agentworks.errors import AgentworksError
+    from agentworks.execution.errors import ExecutionIncomplete
+    from agentworks.execution.results import NotDelivered, NotDeliveredReason, Result
+
+    not_started = ExecutionIncomplete("box", Result(NotDelivered(NotDeliveredReason.LAUNCHER_FAILED)))
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
+    _fake_rekey_channel(
+        monkeypatch,
+        rekey=Answer(raises=not_started) if step == "script" else None,
+        read=Answer(raises=not_started) if step == "address-read" else None,
+        wait_raises=not_started if step == "wait" else None,
+        route_setting_raises=not_started if step == "route-setting" else None,
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
+
+    assert caught.value.hint == rekeyed_failure_hint("box", rekey_step, accept_routes=False)
     assert caught.value.rerun_safe is False
 
 

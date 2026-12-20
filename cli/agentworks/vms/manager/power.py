@@ -15,7 +15,7 @@ from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 from ._helpers import _guard_incomplete_vm, _require_known_power_state, _require_vm, operation_log
 from .boundary import _auth_key_boundary, _live_vm_boundary, _warn_legacy_release
-from .tailscale import VMNotAnswering, rekeyed_unanswered_hint
+from .tailscale import RekeyStep, VMNotAnswering, rekeyed_failure_hint, rekeyed_unanswered_hint
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -414,6 +414,23 @@ def _backend_named(vm: VMRow) -> str:
     return f"on vm-site '{vm.site}' ({', '.join(identifiers)})"
 
 
+def _guide_spent_key_failure(error: AgentworksError, vm_name: str, step: RekeyStep, *, accept_routes: bool) -> None:
+    """Mark a rekey failure at ``step`` as unsafe to rerun, and give a request's failure the rekey's way forward.
+
+    A request's own errors (``ExecutionIncomplete``, ``RequestRefused``,
+    ``CommandFailed``) describe that one inner request, so their hint can
+    call running it again safe, which is untrue of the rekey around it. The
+    rekey's own errors already carry its guidance (the script's result, the
+    address read, a VM that does not answer), and the rest name no rerun, so
+    they keep their hints.
+    """
+    from agentworks.execution.errors import CommandFailed, ExecutionIncomplete, RequestRefused
+
+    error.rerun_safe = False
+    if isinstance(error, ExecutionIncomplete | RequestRefused | CommandFailed):
+        error.hint = rekeyed_failure_hint(vm_name, step, accept_routes=accept_routes)
+
+
 def rekey_vm(
     db: Database,
     config: Config,
@@ -508,7 +525,6 @@ def rekey_vm(
                 entity_name=name,
             )
 
-        recover_hint = f"Run 'agw vm recover {name}' to rejoin it."
         # The log has the key in its redaction set before its first write. The
         # activation gate converges power state (a race from the running check
         # above), then holds the VM for the rekey's duration (WSL2 anchors the
@@ -539,12 +555,12 @@ def rekey_vm(
                 )
                 raise
             except AgentworksError as error:
-                # Only ChannelUnreachable proves the script never ran; any other failure may have
-                # spent the key, so it does not suggest running the rekey again (``rerun_safe``).
-                error.rerun_safe = False
+                # Only ChannelUnreachable proves the script never ran; any other failure may have spent the key.
+                _guide_spent_key_failure(error, name, RekeyStep.SCRIPT, accept_routes=accept_routes)
                 raise
-            # The script has run, so the auth key is spent: every agentworks error from here is marked
-            # unsafe to rerun (``rerun_safe``); an untyped crash takes the CLI's generic path.
+            # The script has run, so the auth key is spent: every agentworks error from here is guided
+            # as a spent-key failure at the step it came from; an untyped crash takes the CLI's generic path.
+            step = RekeyStep.SCRIPT_RESULT
             try:
                 recovery.require_success(
                     result,
@@ -555,13 +571,15 @@ def rekey_vm(
                         f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}'."
                     ),
                 )
+                step = RekeyStep.ADDRESS
                 new_ip = settle_tailnet_address(
                     partial(platform.run_as_root, vm, ops_ctx),
                     node=tailscale_hostname,
-                    rerun_hint=recover_hint,
+                    rerun_hint=rekeyed_failure_hint(name, RekeyStep.ADDRESS, accept_routes=accept_routes),
                     log=logger.record,
                 )
 
+                step = RekeyStep.RECORD
                 # Update DB and SSH config with the new IP (correct regardless of
                 # reachability: the old IP is definitely dead after logout)
                 db.update_vm_tailscale(name, new_ip)
@@ -572,6 +590,7 @@ def rekey_vm(
                 if wait_for_share:
                     output.pause("Share the VM back to your tailnet, then press Enter to verify connectivity...")
 
+                step = RekeyStep.WAIT
                 output.info(f"Verifying SSH to {new_ip}...")
                 access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
                 # The new address is recorded either way: the old one died with the logout.
@@ -579,10 +598,11 @@ def rekey_vm(
                     raise VMNotAnswering(
                         name, new_ip, hint=rekeyed_unanswered_hint(name, new_ip, accept_routes=accept_routes)
                     )
+                step = RekeyStep.ROUTES
                 configure_tailscale(
                     access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger
                 )
             except AgentworksError as error:
-                error.rerun_safe = False
+                _guide_spent_key_failure(error, name, step, accept_routes=accept_routes)
                 raise
             output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")

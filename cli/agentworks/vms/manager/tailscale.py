@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from enum import Enum
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -122,6 +123,43 @@ def rekeyed_unanswered_hint(vm_name: str, address: str, *, accept_routes: bool) 
         f"joined another one, or run 'agw vm recover {vm_name}'. Then finish with '{reinit}' (with "
         f"{network_latency.VARIABLE} set if the link is slow), which re-runs the VM's initialization without an "
         "auth key and applies the route setting."
+    )
+
+
+class RekeyStep(Enum):
+    """The rekey's steps once its script may have run, named in the guidance for a failure there."""
+
+    SCRIPT = "running the rekey script"
+    SCRIPT_RESULT = "checking the script's result"
+    ADDRESS = "reading the new address"
+    RECORD = "recording the new address"
+    WAIT = "waiting for SSH"
+    ROUTES = "applying the route setting"
+
+
+def rekeyed_failure_hint(vm_name: str, step: RekeyStep, *, accept_routes: bool) -> str:
+    """The way forward from a rekey that failed at ``step``, once its script may have spent the auth key.
+
+    It replaces a request's own hint (that running the request again is
+    safe, say), which is about an inner request, not about the rekey. Up to
+    the address read the node may be logged out, so recovery, which rejoins
+    it, comes first; after it only the wait and the route setting were left.
+    Every way ends with ``vm reinit``, which applies the route setting that
+    ``vm recover`` does not.
+    """
+    reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
+    spent = (
+        f"The rekey failed while {step.value}, after its script may have spent the auth key, "
+        f"so do not run 'agw vm rekey {vm_name}' again"
+    )
+    if step in (RekeyStep.SCRIPT, RekeyStep.SCRIPT_RESULT, RekeyStep.ADDRESS):
+        return (
+            f"{spent}: run 'agw vm recover {vm_name}', which rejoins the node through the platform's own channel, "
+            f"then finish with '{reinit}', which applies the route setting."
+        )
+    return (
+        f"{spent}. Once the VM answers over SSH, finish with '{reinit}', which re-runs its initialization without "
+        f"an auth key and applies the route setting; if it does not answer, run 'agw vm recover {vm_name}'."
     )
 
 
