@@ -22,7 +22,7 @@ from abc import abstractmethod
 from typing import TYPE_CHECKING, ClassVar
 
 import agentworks.execution as execution
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.capabilities.vm_platform.base import VMPlatform, close_provisioning_access_or_warn
 from agentworks.errors import ConnectivityError, StateError
 from agentworks.execution import client, envelope, root_script, ssh_process, trust
@@ -54,7 +54,8 @@ _PROVIDER_ACCESS_HINT = (
 _SUDO_REFUSAL_PREFIX = "sudo: "
 
 PROBE_WAIT_SECONDS = 120
-"""How long a VM gets to answer at its public address: a fresh allow, or a VM that has just started, needs time."""
+"""How long a VM gets to answer at its public address: a fresh allow, or a VM that has just started, needs time.
+A boot budget, so it takes no network-latency allowance: on a slow link each probe takes longer and fewer fit."""
 PROBE_DEADLINE_SECONDS = 10
 PROBE_INTERVAL_SECONDS = 3
 REFUSED_KEY_INTERVAL_SECONDS = 10
@@ -109,7 +110,7 @@ class PublicSSH:
                 ROOT_COMMAND,
                 client_log=log,
             )
-            raw = root_script.run_process(argv, script, deadline)
+            raw = root_script.run_process(argv, script, network_latency.with_allowance(deadline))
             text = ssh_process.client_log_text(log)
         if envelope.holds_a_start_line(raw.stderr):
             return raw

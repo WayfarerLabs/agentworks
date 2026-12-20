@@ -11,6 +11,7 @@ import pytest
 from google.api_core import exceptions as api_exceptions
 from google.cloud import compute_v1
 
+from agentworks import network_latency
 from agentworks.capabilities.vm_platform import ssh_exposure
 from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT
 from agentworks.db import VMRow, VMStatus
@@ -64,6 +65,17 @@ def _vm(result_metadata: dict[str, str]) -> VMRow:
         last_seen_at=None,
         platform_metadata=result_metadata,
     )
+
+
+def test_the_status_read_takes_the_network_latency_allowance(monkeypatch: pytest.MonkeyPatch) -> None:
+    platform, cache = gce_platform(monkeypatch, gce_guest())
+    vm = _vm(platform.create(gce_request(), gce_ctx()).platform_metadata)
+    cache.instances.get_calls.clear()
+    network_latency.set_allowance(30)
+
+    platform.status(vm, gce_ctx())
+
+    assert [call["timeout"] for call in cache.instances.get_calls] == [40]
 
 
 def test_full_create_retains_secret_free_request_and_joins_once(

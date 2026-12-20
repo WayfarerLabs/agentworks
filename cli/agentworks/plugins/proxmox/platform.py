@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, model_validator
 
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.capabilities.vm_platform.base import ProvisionRequest, ProvisionResult, VMPlatform
 from agentworks.capabilities.vm_platform.bootstrap_script import run_bootstrap
 from agentworks.capabilities.vm_platform.debian_release import (
@@ -531,7 +531,9 @@ class ProxmoxPlatform(VMPlatform):
         # A guest that is gone, or whose identity a token cannot audit,
         # refuses; only an API failure reads as UNKNOWN.
         try:
-            result = self._guest(vm, ctx, expires=time.monotonic() + STATUS_DEADLINE_SECONDS)
+            result = self._guest(
+                vm, ctx, expires=time.monotonic() + network_latency.with_allowance(STATUS_DEADLINE_SECONDS)
+            )
         except ProxmoxAPIError:
             return VMStatus.UNKNOWN
         pve_status = result.get("status", "")

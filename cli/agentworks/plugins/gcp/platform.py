@@ -8,7 +8,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.capabilities.vm_platform.base import ProvisionRequest, ProvisionResult
 from agentworks.capabilities.vm_platform.bootstrap_script import generate_bootstrap_script
 from agentworks.capabilities.vm_platform.cloud_init import PROVISIONING_PACKAGES
@@ -563,7 +563,7 @@ class GCEPlatform(PublicAddressPlatform):
         identity = _VMIdentity.from_row(vm)
         instances = self._clients.client("instances", ctx)
         try:
-            current = self._owned_instance(instances, identity, timeout=10)
+            current = self._owned_instance(instances, identity, timeout=network_latency.with_allowance(10))
         except (ConnectivityError, GCEError):
             return VMStatus.UNKNOWN
         if current is None:

@@ -191,7 +191,7 @@ def _global_options(
     ] = False,
 ) -> None:
     """Global options for all commands."""
-    from agentworks import output
+    from agentworks import network_latency, output
     from agentworks.bootstrap import begin_request_warning_scope
     from agentworks.completions.spec import is_legacy_database_completion
 
@@ -214,6 +214,12 @@ def _global_options(
     # env for layers below the CLI. Only this callback writes AGW_DEBUG.
     _set_debug(debug or os.environ.get("AGW_DEBUG") == "1")
     _mirror_debug_to_env()
+    # Validated here, before any command runs, so an invalid value fails before
+    # any work. A completion probe sends no remote request, so a bad value must
+    # not break tab completion.
+    network_latency.set_allowance(
+        0.0 if _completion_mode else network_latency.parse(os.environ.get(network_latency.VARIABLE))
+    )
 
 
 # -- Interactivity gate ----------------------------------------------------

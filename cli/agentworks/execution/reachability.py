@@ -23,8 +23,10 @@ from agentworks.execution.results import Unknown, UnknownReason
 if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
 
-# About 235 to 240 seconds in all when every attempt fails: a cold tailnet
-# path can need minutes, and a longer bound only lengthens a failure.
+# About 235 to 240 seconds in all when every attempt runs to its deadline,
+# and 16 times the network-latency allowance more (each probe's deadline
+# takes it, in VMAccess.run): a cold tailnet path can need minutes, and a
+# longer bound only lengthens a failure.
 ATTEMPTS = 16
 PROBE_DEADLINE = 10
 PAUSE_SECONDS = 5

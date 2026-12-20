@@ -45,6 +45,36 @@ and `cwd` (absolute; `None` is the home directory); the first three also take `d
 local waiting; it never claims the guest command stopped). `vm exec` sends a `Script` under the
 identity's default shell, with several arguments shell-joined.
 
+### The network-latency allowance
+
+A deadline is sized for a fast link. The operator's network-latency allowance
+(`AGW_MAX_NETWORK_LATENCY_SECONDS`, `agentworks/network_latency.py`: 0 to 3600 seconds, 0 unless
+set) is the extra time a slow link needs, added once where a remote deadline becomes a timer:
+
+- `VMAccess.run`, for every request's `deadline`: probes, status observation, file operations and
+  detached work alike.
+- ssh's `ConnectTimeout` (`ssh_process.connect_timeout`, rounded up to whole seconds), on every VM
+  and host connection.
+- The terminal handover: the client's waits on the parking connection in `attach.py`, and the
+  guest's wait for its terminal half, `attach.handover_wait()` (`HANDOVER_WAIT_SECONDS` plus the
+  allowance), which the envelope carries to the launcher as `handover_wait`. The client's collect
+  bound is derived from the same wait plus `HANDOVER_COLLECT_MARGIN_SECONDS`, so the guest's refusal
+  arrives first.
+- Platform channels that cross a network: a remote Lima host's commands, root channel and detached
+  runs, and `PublicSSH`'s root scripts.
+- Platform status reads bounded over a network: Proxmox's (whose single HTTP requests stay capped at
+  30 seconds within it) and GCP's instance read.
+
+Nothing else takes it. A request with no deadline stays unbounded. ssh's `ServerAliveInterval` and
+`ServerAliveCountMax` detect a dead connection, which a slow link is not. Local processes
+(`wsl.exe`, a local `limactl`) cross no network. The fast power-state check
+(`tailscale ping --timeout=5s` within a 10-second process bound) only falls back to the slower
+platform read when it times out. Cloud SDK operation budgets (AWS, Azure, GCP's long operations) are
+already minutes long and have no shared chokepoint. Public-address `PROBE_WAIT_SECONDS` is a boot
+budget, so a slow link gets fewer probes inside it. The CLI parses the variable once at entry, and a
+caller that never goes through the CLI gets 0; the operation log records each request's nominal
+deadline.
+
 `Script` and `PythonProgram` take `login` and `interactive`, for a payload that must see the
 environment the account's login or interactive startup builds, as a harness's own shell would. A
 script's source and a program's source travel in the request and reach the guest as an in-memory
@@ -92,9 +122,10 @@ second layer. `LoginShell` and `TerminalCommand` have no such option, so an atta
 
 `reachability.wait(access, wording=)` is the one retry loop: it polls a fixed `true` probe (16
 attempts, 10 seconds each, 5 seconds apart, a second probe confirming an answer that followed a
-failure) and returns whether the VM answered. It polls only `CONNECTION`, `TRUNCATED` and `DEADLINE`
-and raises every other outcome at once, so a changed host key or a refused key is neither waited out
-nor repeated against the VM's sshd. The caller decides what an exhausted wait means.
+failure; each probe's 10 seconds take the network-latency allowance like any request's deadline) and
+returns whether the VM answered. It polls only `CONNECTION`, `TRUNCATED` and `DEADLINE` and raises
+every other outcome at once, so a changed host key or a refused key is neither waited out nor
+repeated against the VM's sshd. The caller decides what an exhausted wait means.
 
 `execution.enrollment_access(vm, config, log=)` is the admin's access in Enroll mode, which may
 record a new host key. Create's first contact is its only caller; every other access verifies
@@ -319,12 +350,13 @@ to that socket, collects the launcher and the request, and execs the login shell
 command on the terminal. A terminal command that cannot be found exits 127, and one that cannot be
 executed 126; a working directory that cannot be entered is refused while parking, before the
 terminal is touched. No guest text reaches a command line, and the parked launcher removes its
-directory when the second connection is served, when the client closes its end, after 30 seconds, or
-on `SIGHUP` or `SIGTERM`. The client gives up on a parking connection that never reports `parked`
-within 60 seconds (its own bound for connecting and running the account's startup files; the 30
-seconds above start only after `parked`), and raises before the terminal is touched. On Windows the
-parking client starts off the operator's console (`share_console=False`; `ssh_process.spawn` says
-why). `clear_screen_on_exit` clears the visible screen after the terminal is restored and before the
+directory when the second connection is served, when the client closes its end, after the envelope's
+`handover_wait` (30 seconds plus the network-latency allowance), or on `SIGHUP` or `SIGTERM`. The
+client gives up on a parking connection that never reports `parked` within 60 seconds plus the
+allowance (its own bound for connecting and running the account's startup files; the handover wait
+starts only after `parked`), and raises before the terminal is touched. On Windows the parking
+client starts off the operator's console (`share_console=False`; `ssh_process.spawn` says why).
+`clear_screen_on_exit` clears the visible screen after the terminal is restored and before the
 notice about a dropped connection, for a full-screen attach on a terminal that does not restore
 cleanly (`[terminal] clear_on_detach`).
 
@@ -342,11 +374,10 @@ it; the pane runs it as the account that parked (`handover.account`), the only o
 the socket. A pane another account's tmux server creates, such as an agent's pane in the admin's
 console, takes `command(switch_user=True)`, which puts `sudo -n -u <account>` in front. sudo's
 `env_reset` passes `TERM` and none of tmux's other four variables, so such a shell has `TERM` alone
-of them (conformance vector `T2-pane-through-sudo`). Leaving the block normally waits up to
-`HANDOVER_COLLECT_SECONDS` (the launcher's `HANDOVER_WAIT_SECONDS`, 30, and a margin) for the
-launcher's trailer and sets `handover.collected`; leaving it on an exception (the pane could not be
-created) closes the parking stdin at once, so the launcher cleans up. Either way the connection has
-ended afterwards.
+of them (conformance vector `T2-pane-through-sudo`). Leaving the block normally waits up to the
+launcher's handover wait plus a 5-second margin for the launcher's trailer and sets
+`handover.collected`; leaving it on an exception (the pane could not be created) closes the parking
+stdin at once, so the launcher cleans up. Either way the connection has ended afterwards.
 
 The variables that describe the terminal come from whoever owns it, since they say what the shell
 runs on and are no one's environment. An attach's terminal is the operator's, reached over ssh: its

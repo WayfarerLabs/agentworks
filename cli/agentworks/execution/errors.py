@@ -11,6 +11,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
+from agentworks import network_latency
 from agentworks.errors import AuthorizationError, ConfigError, ConnectivityError, ExternalError, StateError
 
 if TYPE_CHECKING:
@@ -210,6 +211,7 @@ class ExecutionIncomplete(ConnectivityError):
                 hint += (
                     " A startup file of the login account that reads standard input"
                     " (a bare 'cat' in ~/.bashrc or ~/.zshenv, say) is the usual cause."
+                    f" On a slow link, {network_latency.VARIABLE} gives the connection more time."
                 )
         elif isinstance(completion, NotDelivered):
             summary = f"the command did not start on VM '{vm_name}' ({completion.reason.value})"
@@ -234,6 +236,8 @@ class ExecutionIncomplete(ConnectivityError):
                     " Tailscale node through the platform's own channel; on a cloud that channel uses the"
                     " same key and sshd, so if they are what fails, use the provider's console."
                 )
+            elif reason is UnknownReason.DEADLINE:
+                hint += f" On a slow link, {network_latency.VARIABLE} extends remote deadlines."
         super().__init__(
             _with_tail(summary, result.client_log_tail),
             entity_kind="vm",

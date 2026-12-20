@@ -105,7 +105,8 @@ Session and console observers reach the VM directly, with no VM activation or pr
 work. Sessions send one compound probe per selected VM on its admin's access, as root, once, with a
 10-second deadline plus the 6 seconds one row's tmux clients may take. Consoles send one exact tmux
 session-name enumeration per selected VM on its admin's access, one request with a 10-second
-deadline. Independent VMs run with finite concurrency.
+deadline. Each of these deadlines takes the operator's network-latency allowance on top
+(`AGW_MAX_NETWORK_LATENCY_SECONDS`, 0 unless set). Independent VMs run with finite concurrency.
 
 VM observation uses the existing version-2 platform status operation. It may run that operation's
 provider preflight and resolve its declared credentials, but it does not run authenticated runup
@@ -113,8 +114,11 @@ tests or use a guest transport. Status calls are serial within a provider site a
 parallel across at most eight sites.
 
 The bundled WSL2 and local or remote Lima status calls have a 10-second process or transport bound.
-GCP passes a 10-second timeout with retries disabled to its instance read. Proxmox passes a
-10-second timeout to its status HTTP request. The AWS and Azure SDK status calls retain their client
+GCP passes a 10-second timeout with retries disabled to its instance read. Proxmox bounds its status
+read at 10 seconds. The bounds that cross a network (remote Lima, GCP and Proxmox) take the
+network-latency allowance on top (`AGW_MAX_NETWORK_LATENCY_SECONDS`, 0 unless set); WSL2 and local
+Lima are local and do not. When the allowance extends Proxmox's bound past 30 seconds, each HTTP
+request within it is still capped at 30. The AWS and Azure SDK status calls retain their client
 defaults because their shared clients do not expose a safe status-only total deadline; those calls
 may exceed 10 seconds after the progress line has been printed.
 

@@ -239,8 +239,9 @@ that is still starting never shortens it. Create's wait for cloud-init gives clo
 minutes, and when the agent answered and then lost the script, as when cloud-init restarts it, asks
 again within them. A create from a template without the agent fails after that first two-minute
 wait, with nothing dispatched. A started VM that does not answer over Tailscale SSH fails `vm start`
-with a hint to run `agw vm recover`, which can also restart a broken SSH server here, since the
-guest agent does not depend on it.
+with a hint to check the path with `tailscale ping` before choosing more time for a slow link or
+`agw vm recover`, which can also restart a broken SSH server here, since the guest agent does not
+depend on it.
 
 QEMU Guest Agent does not provide an interactive terminal, so `vm shell --platform` is unavailable
 for Proxmox. Use the Proxmox web UI's serial console for interactive access. Normal Agentworks work

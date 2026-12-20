@@ -23,14 +23,16 @@ ERROR_BODY_LIMIT_BYTES = 4096
 REQUEST_TIMEOUT_SECONDS = 30.0
 """The socket timeout of a request whose caller passes none, so an API that stops answering fails the call.
 
-It bounds the connection and each wait for the answer, as ssh's
-``ConnectTimeout`` (``ssh_process.CONNECT_TIMEOUT_SECONDS``) bounds a host
-connection. The calls that wait on long work (clone, start, stop, delete)
-return a task UPID at once and ``wait_for_task`` polls it, so no single
-request needs longer. A call with a budget of its own gives each request
-what remains of it when that is less: the identity check
-(``identity.find_guest``) when ``status`` or a root script bounds it, and
-the guest agent.
+It bounds the connection and each wait for the answer. Unlike ssh's
+``ConnectTimeout`` (``ssh_process.connect_timeout``), which bounds a whole
+phase of several round trips and so takes the network-latency allowance, it
+takes none: a socket timeout restarts with every read, so a slow link's
+latency never accumulates against it. The calls that wait on long work (clone, start, stop, delete) return a task UPID
+at once and ``wait_for_task`` polls it, so no single request needs longer. A
+call with a budget of its own gives each request what remains of it when
+that is less: the identity check (``identity.find_guest``) when ``status`` or
+a root script bounds it, and the guest agent. ``status``'s own bound takes
+the allowance, so this cap still limits each single read within it.
 """
 
 

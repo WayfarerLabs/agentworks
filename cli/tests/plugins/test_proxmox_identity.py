@@ -16,12 +16,14 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from agentworks import network_latency
 from agentworks.capabilities.base import RunContext
 from agentworks.db import VMStatus
 from agentworks.errors import StateError
 from agentworks.execution import root_script
 from agentworks.execution.root_script import RawRun
 from agentworks.plugins.proxmox import guest_agent
+from agentworks.plugins.proxmox import platform as proxmox_platform
 from agentworks.plugins.proxmox.api import REQUEST_TIMEOUT_SECONDS, ProxmoxAPIError
 from agentworks.plugins.proxmox.identity import find_guest
 from agentworks.plugins.proxmox.platform import STATUS_DEADLINE_SECONDS, ProxmoxPlatform
@@ -165,6 +167,21 @@ def test_the_identity_check_comes_before_the_deadline(monkeypatch: pytest.Monkey
     _platform().run_as_root(ROW, RunContext(), b"true", 30)
 
     assert passed == [30]
+
+
+def test_the_status_read_takes_the_network_latency_allowance(monkeypatch: pytest.MonkeyPatch) -> None:
+    expiries: list[float | None] = []
+
+    def guest(self: ProxmoxPlatform, vm: VMRow, ctx: RunContext, *, expires: float | None = None) -> dict[str, object]:
+        expiries.append(expires)
+        return {"status": "running"}
+
+    monkeypatch.setattr(proxmox_platform, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    monkeypatch.setattr(ProxmoxPlatform, "_guest", guest)
+    network_latency.set_allowance(30)
+
+    assert _platform().status(ROW, RunContext()) is VMStatus.RUNNING
+    assert expiries == [1000.0 + STATUS_DEADLINE_SECONDS + 30]
 
 
 SLOW_READ_SECONDS = 16.0

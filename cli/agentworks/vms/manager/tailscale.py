@@ -6,7 +6,7 @@ import subprocess
 from functools import partial
 from typing import TYPE_CHECKING
 
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.errors import ConnectivityError, UserAbort
 from agentworks.programs import resolve_program
 
@@ -70,19 +70,59 @@ def _is_tailscale_reachable(tailscale_host: str) -> bool:
 class VMNotAnswering(ConnectivityError):
     """A running VM did not answer over SSH after a start, or has no tailnet address to answer at.
 
-    The hint names ``agw vm recover``, which repairs what a start cannot: a
-    removed or expired Tailscale node, a broken sshd, a missing python3.
+    With no address, the hint is :func:`no_address_hint`: ``agw vm recover``
+    repairs what a start cannot, such as a removed or expired Tailscale node.
+    With one, it is :func:`unanswered_hint`: a slow or blocked path from this
+    machine fails the wait exactly as a missing node or a broken guest does,
+    so the hint has the operator tell them apart with ``tailscale ping``
+    before choosing the network-latency allowance or recovery. A caller whose
+    retry would be wrong passes its own ``hint``, as rekey does
+    (:func:`rekeyed_unanswered_hint`).
     """
 
-    def __init__(self, vm_name: str, address: str | None) -> None:
+    def __init__(self, vm_name: str, address: str | None, *, hint: str | None = None) -> None:
         super().__init__(
             f"VM '{vm_name}' is running but did not answer over SSH at {address}"
             if address
             else f"VM '{vm_name}' is running but has no tailnet address recorded",
             entity_kind="vm",
             entity_name=vm_name,
-            hint=f"Run 'agw vm recover {vm_name}'.",
+            hint=hint or (unanswered_hint(vm_name, address) if address else no_address_hint(vm_name)),
         )
+
+
+def no_address_hint(vm_name: str) -> str:
+    """:class:`VMNotAnswering`'s hint for a VM with no tailnet address: recovery joins it again."""
+    return f"Run 'agw vm recover {vm_name}'."
+
+
+def unanswered_hint(vm_name: str, address: str) -> str:
+    """:class:`VMNotAnswering`'s hint for a VM that has an address and never answered at it."""
+    return (
+        f"Check the path with 'tailscale ping {address}'. If it answers, the link from this machine may be slow: "
+        f"retry with {network_latency.VARIABLE} set to the extra seconds it needs, such as 30. If it does not "
+        f"answer, or more time does not help, run 'agw vm recover {vm_name}', which rejoins a removed or expired "
+        "Tailscale node and repairs the guest's SSH."
+    )
+
+
+def rekeyed_unanswered_hint(vm_name: str, address: str, *, accept_routes: bool) -> str:
+    """:class:`VMNotAnswering`'s hint after a rekey: the join is done, so the rekey must not run again.
+
+    Only the wait and the route setting were left. Every branch ends with
+    ``vm reinit``, which re-runs the VM's initialization (idempotent, with no
+    auth key) and so applies the route setting; ``vm recover`` does not. It
+    does not re-check the node name, which the join already requested.
+    Running the rekey again would spend another auth key.
+    """
+    reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
+    return (
+        f"The new address {address} is recorded; do not run the rekey again, which would spend another auth key. "
+        f"Check it with 'tailscale ping {address}'. If it does not answer, share the VM back to your tailnet if it "
+        f"joined another one, or run 'agw vm recover {vm_name}'. Then finish with '{reinit}' (with "
+        f"{network_latency.VARIABLE} set if the link is slow), which re-runs the VM's initialization without an "
+        "auth key and applies the route setting."
+    )
 
 
 def _await_tailnet(db: Database, config: Config, vm: VMRow, *, already_running: bool) -> None:

@@ -31,7 +31,7 @@ from agentworks.execution.requests import Command, Forward
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
-from agentworks.vms.manager.tailscale import VMNotAnswering
+from agentworks.vms.manager.tailscale import VMNotAnswering, rekeyed_unanswered_hint
 from tests._root_channel_fakes import Answer, FakeGuest
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
 
@@ -516,11 +516,13 @@ def test_a_rekeyed_vm_that_does_not_answer_raises_and_keeps_the_new_address(
     _fake_status(monkeypatch, VMStatus.RUNNING)
     _fake_rekey_channel(monkeypatch, answers=False)
 
-    with pytest.raises(VMNotAnswering):
-        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+    with pytest.raises(VMNotAnswering) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
 
     row = db.get_vm("box")
     assert row is not None and row.tailscale_host == NEW_ADDRESS
+    # The rekey's own hint: the join is done, so it finishes the work rather than repeating the rekey.
+    assert caught.value.hint == rekeyed_unanswered_hint("box", NEW_ADDRESS, accept_routes=False)
 
 
 def test_rekey_gate_serves_the_boundary_cache(

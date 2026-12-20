@@ -15,7 +15,7 @@ from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 from ._helpers import _guard_incomplete_vm, _require_known_power_state, _require_vm, operation_log
 from .boundary import _auth_key_boundary, _live_vm_boundary, _warn_legacy_release
-from .tailscale import VMNotAnswering
+from .tailscale import VMNotAnswering, rekeyed_unanswered_hint
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,8 +57,9 @@ def start_vm(
     asked to run. A VM with no host-key record is refused before that, since
     the wait could only fail; the refusal names ``agw vm recover``, which
     starts a stopped VM and reads its keys through the platform. A VM that
-    does not answer fails naming recover too, which repairs what a start
-    cannot.
+    does not answer fails with :class:`VMNotAnswering`, whose hint has the
+    operator check the path with ``tailscale ping`` before allowing more
+    time or running recover.
     """
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
@@ -567,6 +568,8 @@ def rekey_vm(
             access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
             # The new address is recorded either way: the old one died with the logout.
             if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
-                raise VMNotAnswering(name, new_ip)
+                raise VMNotAnswering(
+                    name, new_ip, hint=rekeyed_unanswered_hint(name, new_ip, accept_routes=accept_routes)
+                )
             configure_tailscale(access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger)
             output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")

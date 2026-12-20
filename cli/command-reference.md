@@ -808,11 +808,15 @@ operation. Describe and `list --status` show target and observation independentl
 `manual` for stopped intent, `idle` for on-demand, and no disposition for running intent.
 
 `vm start`, and the automatic start, start the VM and wait up to about four minutes for it to answer
-over SSH at its tailnet address. A VM that does not answer fails with a hint to run
-`agw vm recover <name>`; the VM is left running. Neither rejoins Tailscale, so a VM whose node was
-removed in the admin console, or whose ephemeral key's node expired while it was offline, fails this
-way, and `agw vm recover` rejoins it. `vm start` refuses a VM with no recorded host key before it
-starts it, naming recover, which starts a stopped VM and records the keys.
+over SSH at its tailnet address (longer under `AGW_MAX_NETWORK_LATENCY_SECONDS`). A VM that does not
+answer fails, and the VM is left running. A slow link from this machine fails the wait the same way
+as a missing node or a broken guest, so the hint has you run `tailscale ping` on the VM's address
+first: if it answers, retry with `AGW_MAX_NETWORK_LATENCY_SECONDS` set; if not, run
+`agw vm recover <name>`. A VM with no tailnet address recorded is pointed straight at
+`agw vm recover`. Neither `vm start` nor the automatic start rejoins Tailscale, so a VM whose node
+was removed in the admin console, or whose ephemeral key's node expired while it was offline, fails
+this way, and `agw vm recover` rejoins it. `vm start` refuses a VM with no recorded host key before
+it starts it, naming recover, which starts a stopped VM and records the keys.
 
 Plain `vm list` is a local inventory read. Add `--status` to query each selected VM platform for
 current power state; this never starts a VM. The human table adds `STATUS` only for that request,
@@ -958,8 +962,12 @@ names `agw vm recover`, which rejoins it. When the platform's channel cannot rea
 (after its own wait of about two minutes), rekey stops at that first call and does not try a logout;
 the error says what gets the VM answering again (on a cloud, a restart with `agw vm stop` and
 `agw vm start`, or the provider's serial console) and to run the rekey again after that. A rekeyed
-VM that does not answer at its new address fails naming `agw vm recover`, as `vm start` does; the
-new address is recorded either way.
+VM that does not answer at its new address keeps that address recorded, and its hint says not to
+rekey again, which would spend another auth key. Check the address with `tailscale ping`; if it does
+not answer, share the VM back to your tailnet when it joined another one, or run
+`agw vm recover <name>`. Then finish with `agw vm reinit <name>` (with
+`AGW_MAX_NETWORK_LATENCY_SECONDS` set on a slow link), which re-runs the VM's initialization without
+an auth key and applies the route setting that recover does not.
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.
