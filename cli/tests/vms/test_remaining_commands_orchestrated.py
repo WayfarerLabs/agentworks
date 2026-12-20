@@ -417,6 +417,7 @@ def _fake_rekey_channel(
     answers: bool = True,
     rekey: Answer | None = None,
     read: Answer | None = None,
+    route_setting_fails: bool = False,
 ) -> FakeGuest:
     """Answer the platform's root channel from a fake guest (the rekey script, then the address read), let the
     wait answer as ``answers`` says, and keep the SSH config untouched."""
@@ -441,6 +442,13 @@ def _fake_rekey_channel(
         Command(("tailscale", "status", "--json"), deadline=60),
         Result(Completed(0), b'{"Peer": {}, "Self": {"DNSName": "box.tailnet.ts.net."}}'),
     )
+    if route_setting_fails:
+        from agentworks.execution.errors import CommandFailed
+
+        access.respond(
+            Command(("tailscale", "set", "--accept-routes=true"), elevated=True, deadline=60),
+            CommandFailed("box", 1, Result(Completed(1)), streams_logged=True),
+        )
     monkeypatch.setattr("agentworks.execution.vm_access", lambda *args, **kwargs: access)
     monkeypatch.setattr(reachability, "wait", lambda access, *, wording: answers)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda config, db: None)
@@ -524,6 +532,37 @@ def test_a_rekeyed_vm_that_does_not_answer_raises_and_keeps_the_new_address(
     # The rekey's own hint: the join is done, so it finishes the work rather than repeating the rekey.
     assert caught.value.hint == rekeyed_unanswered_hint("box", NEW_ADDRESS, accept_routes=False)
     # Its key is spent, so the CLI must not suggest running it again to see more.
+    assert caught.value.rerun_safe is False
+
+
+@pytest.mark.parametrize("step", ["script-failed", "script-unknown", "address-read", "wait", "route-setting"])
+def test_every_failure_after_the_rekey_script_ran_is_not_safe_to_rerun(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    step: str,
+) -> None:
+    """The script spent the auth key, so the CLI suggests no rerun for any step after it."""
+    from agentworks.errors import AgentworksError
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
+    _fake_rekey_channel(
+        monkeypatch,
+        rekey_status={"script-failed": 1, "script-unknown": None}.get(step, 0),
+        read=Answer(status=1) if step == "address-read" else None,
+        answers=step != "wait",
+        route_setting_fails=step == "route-setting",
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
     assert caught.value.rerun_safe is False
 
 

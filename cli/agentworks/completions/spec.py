@@ -83,15 +83,16 @@ def is_legacy_database_completion(argv: list[str]) -> bool:
 
 
 def is_marker_free_completion_callback(argv: list[str]) -> bool:
-    """Whether ``argv`` is exactly a callback a generated script makes without the probe marker.
+    """Whether ``argv`` is exactly a Registry-backed or static callback a generated script makes.
 
-    That is a pre-0.14 database-backed call (:func:`is_legacy_database_completion`),
-    a Registry-backed or static names-only listing (resource refs, resource
-    kinds, secrets), or the guide topic listing. Each is an ordinary local
-    read an operator can also run, so the shape alone does not say that a
-    shell is completing; the caller adds what the invocation's streams say.
+    These carry no probe marker: a names-only listing of resource refs,
+    resource kinds or secrets, or the guide topic listing. Each is an
+    ordinary local read an operator can also run, so the shape alone does not
+    say that a shell is completing; the caller adds what the invocation's
+    streams say. Pre-0.14 database-backed calls are
+    :func:`is_legacy_database_completion`'s, with their own stream check.
     """
-    if argv == _GUIDE_TOPICS_CALLBACK or is_legacy_database_completion(argv):
+    if argv == _GUIDE_TOPICS_CALLBACK:
         return True
     if len(argv) < 3:
         return False

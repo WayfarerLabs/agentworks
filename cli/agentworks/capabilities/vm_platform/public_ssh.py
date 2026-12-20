@@ -59,7 +59,8 @@ A boot budget, so it takes no network-latency allowance, and the wait never outl
 (PROBE_DEADLINE_SECONDS plus the allowance) is cut to what remains, so on a slow link fewer probes fit."""
 PROBE_DEADLINE_SECONDS = 10
 PROBE_MIN_SECONDS = 1.0
-"""The least time a probe is sent with: a wait with less left ends instead of sending one that cannot complete."""
+"""The least time a probe is sent with: a wait with less left ends instead of sending one that cannot complete,
+and no probe is cut below it, even when a pause overslept."""
 PROBE_INTERVAL_SECONDS = 3
 REFUSED_KEY_INTERVAL_SECONDS = 10
 """The pause after a refused key, when the wait retries it: sshd's PerSourcePenalties (Debian 13) penalizes an
@@ -171,17 +172,22 @@ class PublicSSH:
         Only the second warns :data:`PROBE_FAILURE_HINT` first, since an
         address that refuses is one the allow already lets through.
 
-        The wait never outlasts ``seconds``: each probe gets
-        :data:`PROBE_DEADLINE_SECONDS` plus the network-latency allowance, cut
-        to what remains, and the wait ends rather than send a probe with less
-        than :data:`PROBE_MIN_SECONDS` left.
+        The wait never outlasts ``seconds`` by more than a probe's floor: each
+        probe gets :data:`PROBE_DEADLINE_SECONDS` plus the network-latency
+        allowance, cut to what remains but never below
+        :data:`PROBE_MIN_SECONDS`, and the wait ends rather than send another
+        probe with less than that left.
         """
         expires = time.monotonic() + seconds
         waited = False
         refused: KeyRefused | None = None
         while True:
             connection_refused: _ConnectionRefused | None = None
-            deadline = min(network_latency.with_allowance(PROBE_DEADLINE_SECONDS), expires - time.monotonic())
+            # Never below the floor, even when a pause overslept or the whole wait is shorter than it.
+            deadline = max(
+                PROBE_MIN_SECONDS,
+                min(network_latency.with_allowance(PROBE_DEADLINE_SECONDS), expires - time.monotonic()),
+            )
             try:
                 result = root_script.run(self._run_as_root_within, "true", deadline=deadline)
             except _ConnectionRefused as error:

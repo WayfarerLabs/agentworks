@@ -194,18 +194,21 @@ def _global_options(
     from agentworks import network_latency, output
     from agentworks.bootstrap import begin_request_warning_scope
     from agentworks.completions.spec import is_legacy_database_completion, is_marker_free_completion_callback
+    from agentworks.terminal import stderr_is_terminal
 
     global _completion_mode  # noqa: PLW0603
 
     try:
-        # Every generated callback discards stderr; an operator's own run shows it.
-        stderr_discarded = not sys.stderr.isatty()
-        legacy_completion = stderr_discarded and sys.stdin.isatty() and is_legacy_database_completion(sys.argv[1:])
+        legacy_completion = (
+            sys.stdin.isatty() and not sys.stderr.isatty() and is_legacy_database_completion(sys.argv[1:])
+        )
     except (AttributeError, OSError, ValueError):
         # Detached callers can have missing or closed process streams.
-        stderr_discarded = legacy_completion = False
+        legacy_completion = False
     _completion_mode = completion_probe or legacy_completion
-    completion_callback = _completion_mode or (stderr_discarded and is_marker_free_completion_callback(sys.argv[1:]))
+    # Every generated callback discards stderr; an operator's own run shows it on a terminal.
+    stderr_not_terminal = not stderr_is_terminal()
+    completion_callback = _completion_mode or (stderr_not_terminal and is_marker_free_completion_callback(sys.argv[1:]))
 
     output.set_non_interactive(non_interactive)
     output.set_suppress_deprecations(no_deprecations)

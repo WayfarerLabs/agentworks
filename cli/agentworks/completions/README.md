@@ -38,9 +38,13 @@ hashes it, and hands both to one of the three shell backends.
 
    Every callback also skips the CLI's entry validation of `AGW_MAX_NETWORK_LATENCY_SECONDS`: a
    callback is a local read that sends no remote request, so a wrong value must not cost Tab its
-   candidates. The marker and the shipped marker-free shapes (`is_marker_free_completion_callback`,
-   with stderr discarded, as every generated callback does) are what count; an operator's own run of
-   the same command still validates.
+   candidates. What counts is the marker, the pre-0.14 shapes above, or a Registry-backed or static
+   shape (`is_marker_free_completion_callback`) whose stderr is not a terminal
+   (`terminal.stderr_is_terminal`, which on Windows also requires a real console, since `isatty`
+   accepts `NUL`). Every generated callback discards stderr, and an operator's own run of the same
+   command on a terminal still validates. Any other stderr that is not a terminal (`nohup`,
+   `2>&1 | tee`) also skips it for those shapes; that is harmless, because they are local reads the
+   allowance cannot affect.
 
    Resource and secret completers are Registry-backed and may need database-published live
    references. Their marker-free names-only callbacks use the shared `load_completion_registry`

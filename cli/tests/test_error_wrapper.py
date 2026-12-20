@@ -150,7 +150,9 @@ def test_the_footer_suggests_a_debug_rerun_only_when_running_again_is_safe(
 
     @test_app.command("wait")
     def wait() -> None:
-        raise VMNotAnswering("box", "100.64.0.9", rerun_safe=rerun_safe)
+        error = VMNotAnswering("box", "100.64.0.9")
+        error.rerun_safe = rerun_safe
+        raise error
 
     monkeypatch.setattr(cli_mod, "app", test_app)
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path / "logs")

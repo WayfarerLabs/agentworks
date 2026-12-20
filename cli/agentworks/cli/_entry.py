@@ -17,6 +17,9 @@ from agentworks.path_rendering import format_host_path
 if TYPE_CHECKING:
     from pathlib import Path
 
+RERUN_WITH_DEBUG = "rerun with --debug or AGW_DEBUG=1 to print on stderr"
+"""The footer's suggestion, left out for an error whose command must not run again (``rerun_safe``)."""
+
 
 def _reconfigure_std_streams() -> None:
     """Make console writes crash-free and machine-readable on every platform.
@@ -195,10 +198,6 @@ def _flush_quietly() -> None:
         if stream is not None:
             with tolerating_dead_sink(stream):
                 stream.flush()
-
-
-RERUN_WITH_DEBUG = "rerun with --debug or AGW_DEBUG=1 to print on stderr"
-"""The footer's suggestion, left out for an error whose command must not run again (``rerun_safe``)."""
 
 
 def _echo_traceback_footer(log_path: Path | None, *, rerun: bool) -> None:

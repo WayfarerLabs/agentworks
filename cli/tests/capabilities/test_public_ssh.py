@@ -261,6 +261,34 @@ def test_the_wait_holds_its_window_whatever_the_network_latency_allowance(
     assert all(deadline >= public_ssh.PROBE_MIN_SECONDS for deadline in deadlines)
 
 
+@pytest.mark.parametrize(
+    "seconds", [public_ssh.PROBE_WAIT_SECONDS, 0.5], ids=["oversleeping", "shorter-than-the-floor"]
+)
+def test_no_probe_gets_less_than_the_floor(
+    seconds: float, monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
+) -> None:
+    """A pause that oversleeps, or a wait shorter than the floor, still hands each probe the floor at least."""
+    clock = _Clock(monkeypatch)
+    monkeypatch.setattr(
+        "agentworks.capabilities.vm_platform.public_ssh.time.sleep",
+        lambda pause: setattr(clock, "now", clock.now + pause + 7),
+    )
+    deadlines: list[float] = []
+
+    def run_process(argv: list[str], script: bytes, deadline: float) -> RawRun:
+        deadlines.append(deadline)
+        Path(argv[argv.index("-E") + 1]).write_text("")
+        return RawRun(b"", b"")
+
+    monkeypatch.setattr(root_script, "run_process", run_process)
+
+    with pytest.raises(ChannelUnreachable):
+        target().wait_until_answering(seconds=seconds)
+
+    assert deadlines
+    assert min(deadlines) >= public_ssh.PROBE_MIN_SECONDS
+
+
 def test_an_address_that_refuses_the_connection_raises_without_the_firewall_warning(
     monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
 ) -> None:

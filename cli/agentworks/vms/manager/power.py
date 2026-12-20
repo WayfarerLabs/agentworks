@@ -538,41 +538,46 @@ def rekey_vm(
                     f"Once it answers, run the same 'agw vm rekey {name}' command again, with every option you gave it."
                 )
                 raise
-            recovery.require_success(
-                result,
-                script="rekey",
-                vm_name=name,
-                hint=(
-                    f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ. "
-                    f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}'."
-                ),
-            )
-            new_ip = settle_tailnet_address(
-                partial(platform.run_as_root, vm, ops_ctx),
-                node=tailscale_hostname,
-                rerun_hint=recover_hint,
-                log=logger.record,
-            )
-
-            # Update DB and SSH config with the new IP (correct regardless of
-            # reachability: the old IP is definitely dead after logout)
-            db.update_vm_tailscale(name, new_ip)
-            sync_ssh_config_or_warn(config, db)
-            db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
-
-            # If the operator needs to share the VM back, pause before connectivity check
-            if wait_for_share:
-                output.pause("Share the VM back to your tailnet, then press Enter to verify connectivity...")
-
-            output.info(f"Verifying SSH to {new_ip}...")
-            access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
-            # The new address is recorded either way: the old one died with the logout.
-            if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
-                raise VMNotAnswering(
-                    name,
-                    new_ip,
-                    hint=rekeyed_unanswered_hint(name, new_ip, accept_routes=accept_routes),
-                    rerun_safe=False,
+            # The script has run, so the auth key is spent: whatever fails from here, running the
+            # rekey again would spend another, so no error suggests it (``rerun_safe``).
+            try:
+                recovery.require_success(
+                    result,
+                    script="rekey",
+                    vm_name=name,
+                    hint=(
+                        f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ. "
+                        f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}'."
+                    ),
                 )
-            configure_tailscale(access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger)
+                new_ip = settle_tailnet_address(
+                    partial(platform.run_as_root, vm, ops_ctx),
+                    node=tailscale_hostname,
+                    rerun_hint=recover_hint,
+                    log=logger.record,
+                )
+
+                # Update DB and SSH config with the new IP (correct regardless of
+                # reachability: the old IP is definitely dead after logout)
+                db.update_vm_tailscale(name, new_ip)
+                sync_ssh_config_or_warn(config, db)
+                db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
+
+                # If the operator needs to share the VM back, pause before connectivity check
+                if wait_for_share:
+                    output.pause("Share the VM back to your tailnet, then press Enter to verify connectivity...")
+
+                output.info(f"Verifying SSH to {new_ip}...")
+                access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
+                # The new address is recorded either way: the old one died with the logout.
+                if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
+                    raise VMNotAnswering(
+                        name, new_ip, hint=rekeyed_unanswered_hint(name, new_ip, accept_routes=accept_routes)
+                    )
+                configure_tailscale(
+                    access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger
+                )
+            except AgentworksError as error:
+                error.rerun_safe = False
+                raise
             output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")
