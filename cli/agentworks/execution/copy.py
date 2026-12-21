@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import stat
 import tarfile
 import tempfile
@@ -61,8 +62,22 @@ def _copy_failure(category: int, *, partial: bool = True) -> AgentworksError:
     return error_type(message, hint=f"{hint} {_PARTIAL}" if partial else hint)
 
 
+def _download_root(remote: str) -> str:
+    """Derive placement from a caller's literal POSIX guest operand without resolving links."""
+    spelling = remote.rstrip("/")
+    if spelling == "~":
+        raise ValidationError(
+            "download source requires an explicit home path",
+            hint="Use ~/. for home contents or an explicit named home path.",
+        )
+    name = posixpath.basename(spelling)
+    return "." if name in ("", ".", "..") else name
+
+
 def check_local_copy(operands: CopyOperands, *, recursive: bool) -> None:
     """Check caller-supplied upload roots or download parents before preparation, without walking them."""
+    if not operands.upload:
+        _download_root(operands.remote)
     try:
         if operands.upload:
             copy_program.source_metadata(operands.local, recursive)
@@ -76,6 +91,7 @@ def check_local_copy(operands: CopyOperands, *, recursive: bool) -> None:
 
 def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd: str | None) -> int:
     """Stream file data with per-entry identity metadata and private local staging."""
+    expected_root = None if operands.upload else _download_root(operands.remote)
     cancellation.checkpoint()
     source = Path(copy_program.__file__).read_text(encoding="utf-8")
     try:
@@ -93,7 +109,7 @@ def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd
                 access.run(PythonProgram(source, args, cwd=cwd, log_streams=False), stdout=ToFile(archive), check=True)
                 cancellation.checkpoint()
                 with archive.open("rb") as content:
-                    copy_program.receive(operands.local, content, recursive)
+                    copy_program.receive(operands.local, content, recursive, expected_root=expected_root)
     except CommandFailed as error:
         if error.status in _FAILURES:
             raise _copy_failure(error.status) from None

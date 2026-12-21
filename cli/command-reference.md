@@ -1099,7 +1099,10 @@ selected VM; agent copies also require a workspace grant. A missing workspace di
 Absolute remote paths stay absolute, and the workspace is a relative-path base, not confinement.
 Paths containing `..` follow the receiving filesystem's native resolution, including its treatment
 of symbolic links. `NAME:` means `NAME:.`. Remote `~` and `~/path` select the account home even with
-`--workspace`; `~other` remains literal. Remote paths always use POSIX syntax.
+`--workspace`; `~other` remains literal. Bare home-root downloads (`NAME:~` or `NAME:~/`, including
+repeated trailing slashes) refuse before activation. Use `NAME:~/.` for home contents or an explicit
+named home path to retain its basename. Upload home destinations keep their normal behavior. Remote
+paths always use POSIX syntax.
 
 With `--workspace`, the copy holds the selected workspace shared and its stored tree exclusive
 through the transfer, including shared holds for directories traversed by legacy `..` workspace
@@ -1121,8 +1124,9 @@ command. POSIX controllers accept single-letter managed names, including `a:file
 trailing separator requires an existing directory and does not remove a source directory's basename.
 Directory copies require `-r` or `--recursive`. A file copied into an existing directory uses its
 basename; a directory copied into an existing directory nests or merges under its basename. An
-explicit source `.` copies its contents into the destination. Existing files are overwritten in
-place, and unrelated destination entries remain.
+explicit source `.` or `..` copies its contents into the destination. Download archives must match
+the requested source basename or contents mode before any destination writes. Existing files are
+overwritten in place, and unrelated destination entries remain.
 
 Source symbolic links are followed, including during recursion; broken or cyclic links fail. Only
 regular files and directories are copied. A regular file whose readable length differs from its

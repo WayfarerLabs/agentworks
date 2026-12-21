@@ -79,6 +79,33 @@ def copy(
 
 @pytest.mark.windows
 @pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("remote", ["~", "~/", "~////"])
+def test_bare_home_download_refuses_before_preparation(
+    db, make_config, monkeypatch, tmp_path, resolve_counter, vm_access_recorder, kind, remote
+):
+    config = make_config()
+    seed(db)
+    for operation in ("load_request_registry", "gated_vm_boundary", "copy_paths"):
+        monkeypatch.setattr(module(kind), operation, lambda *a, **kw: pytest.fail("bare home reached preparation"))
+    name = "box" if kind == "vm" else "worker"
+    service = scp_vm if kind == "vm" else scp_agent
+    with pytest.raises(ValidationError):
+        service(
+            db,
+            config,
+            f"{name}:{remote}",
+            str(tmp_path / "new"),
+            recursive=True,
+            workspace_name="project",
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+    assert resolve_counter == []
+    assert vm_access_recorder.calls == []
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("kind", ["vm", "agent"])
 @pytest.mark.parametrize(
     "root",
     [

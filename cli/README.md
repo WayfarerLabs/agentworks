@@ -114,14 +114,15 @@ agw agent scp -r --workspace my-workspace my-agent:. ./workspace-copy
 ```
 
 Both operands are required. Relative remote paths use the account home or the selected workspace;
-absolute paths remain absolute. Source links are followed. Existing files are overwritten with their
-destination permissions retained. New entries honor destination creation policy (remote umask `022`
-and default ACLs, local workstation policy). POSIX creation modes honor ordinary source mode bits;
-new Windows directories inherit native parent ACLs. Uploads reject invalid local source roots before
-activation or secret preparation, with entries checked again during packing. Downloads reject a
-missing or non-directory local destination parent before activation; a new final name under an
-existing directory is valid. Transfers use private local archive staging proportional to the copy
-size; failures can leave partial destination changes. See
+absolute paths remain absolute. For home downloads, use `NAME:~/.` for contents or an explicit named
+home path; bare `NAME:~` and `NAME:~/` sources refuse. Source links are followed. Existing files are
+overwritten with their destination permissions retained. New entries honor destination creation
+policy (remote umask `022` and default ACLs, local workstation policy). POSIX creation modes honor
+ordinary source mode bits; new Windows directories inherit native parent ACLs. Uploads reject
+invalid local source roots before activation or secret preparation, with entries checked again
+during packing. Downloads reject a missing or non-directory local destination parent before
+activation; a new final name under an existing directory is valid. Transfers use private local
+archive staging proportional to the copy size; failures can leave partial destination changes. See
 [Copying files](command-reference.md#copying-files) for placement, path and cleanup details.
 
 Receiving requires a trusted destination directory namespace: its directory ancestors must remain
