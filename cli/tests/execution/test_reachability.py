@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks import network_latency
 from agentworks.execution import reachability
 from agentworks.execution.errors import CommandFailed, ExecutionIncomplete, TrustMismatch, TrustMissing, VMNotReady
 from agentworks.execution.results import (
@@ -30,6 +31,35 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     slept: list[float] = []
     monkeypatch.setattr("agentworks.execution.reachability.time.sleep", slept.append)
     return slept
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """A monotonic clock that pauses advance; ``timed_out`` advances it by each probe's deadline."""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr("agentworks.deadline.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("agentworks.execution.reachability.time.sleep", sleep)
+    return now
+
+
+def timed_out(clock: list[float]) -> RecordingVMAccess:
+    """Every probe runs to its deadline, plus the allowance ``VMAccess.run`` adds, and does not answer."""
+    recording = access()
+    recording.default_outcome = Result(Unknown(UnknownReason.DEADLINE))
+
+    def advance(call: Call) -> None:
+        clock[0] += network_latency.with_allowance(call.request.deadline)
+
+    recording.answer = advance
+    return recording
+
+
+def deadlines(recording: RecordingVMAccess) -> list[float | None]:
+    return [call.request.deadline for call in recording.calls]
 
 
 def access(*outcomes: Result | BaseException) -> RecordingVMAccess:
@@ -100,3 +130,36 @@ def test_a_failure_waiting_cannot_fix_raises_on_the_first_attempt(
         reachability.wait(recording, wording=reachability.Wording.VERIFY)
     assert probes(recording) == 1
     assert sleeps == []
+
+
+def test_with_no_allowance_a_vm_that_never_answers_gets_every_attempt_in_the_window(clock: list[float]) -> None:
+    recording = timed_out(clock)
+
+    assert reachability.wait(recording, wording=reachability.Wording.RECONNECT) is False
+    assert deadlines(recording) == [reachability.PROBE_DEADLINE] * reachability.ATTEMPTS
+    assert clock[0] == reachability.WAIT_SECONDS
+
+
+@pytest.mark.parametrize("allowance", [50, network_latency.MAX_SECONDS])
+def test_a_long_allowance_gets_fewer_longer_probes_within_one_allowance_more(
+    clock: list[float], allowance: float
+) -> None:
+    """Each probe takes the allowance, and the window takes it once, so the last full-length probe fits."""
+    network_latency.set_allowance(allowance)
+    recording = timed_out(clock)
+
+    assert reachability.wait(recording, wording=reachability.Wording.RECONNECT) is False
+    assert 1 <= len(recording.calls) < reachability.ATTEMPTS
+    assert clock[0] <= reachability.WAIT_SECONDS + allowance
+    assert recording.calls[0].request == reachability.PROBE
+
+
+def test_the_last_probe_is_cut_to_what_the_window_has_left(clock: list[float]) -> None:
+    """At 3 seconds' allowance the 14th probe has 4 seconds left, which is 1 before the allowance."""
+    network_latency.set_allowance(3)
+    recording = timed_out(clock)
+
+    assert reachability.wait(recording, wording=reachability.Wording.RECONNECT) is False
+    assert deadlines(recording)[:-1] == [reachability.PROBE_DEADLINE] * (len(recording.calls) - 1)
+    assert deadlines(recording)[-1] == reachability.PROBE_MIN_SECONDS
+    assert clock[0] == reachability.WAIT_SECONDS + 3

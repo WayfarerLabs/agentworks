@@ -53,6 +53,8 @@ set) is the extra time a slow link needs, added once where a remote deadline bec
 
 - `VMAccess.run`, for every request's `deadline`: probes, status observation, file operations and
   detached work alike.
+- The reachability wait's window (`reachability.WAIT_SECONDS`), once, so its last full-length probe
+  still fits.
 - ssh's `ConnectTimeout` (`ssh_process.connect_timeout`, rounded up to whole seconds), on every VM
   and host connection.
 - The terminal handover: the client's waits on the parking connection in `attach.py`, and the
@@ -122,12 +124,15 @@ rebuilds the payload's environment from root's passwd entry. An agent-bound acce
 elevated request with `PermissionDenied` before anything resolves, and the guest's `sudo -n` is the
 second layer. `LoginShell` and `TerminalCommand` have no such option, so an attach never elevates.
 
-`reachability.wait(access, wording=)` is the one retry loop: it polls a fixed `true` probe (16
+`reachability.wait(access, wording=)` is the one retry loop: it polls a fixed `true` probe (up to 16
 attempts, 10 seconds each, 5 seconds apart, a second probe confirming an answer that followed a
-failure; each probe's 10 seconds take the network-latency allowance like any request's deadline) and
-returns whether the VM answered. It polls only `CONNECTION`, `TRUNCATED` and `DEADLINE` and raises
-every other outcome at once, so a changed host key or a refused key is neither waited out nor
-repeated against the VM's sshd. The caller decides what an exhausted wait means.
+failure) and returns whether the VM answered. It is bounded by time as well: a window of 235 seconds
+(16 probes that each run to their deadline) plus the network-latency allowance once. Each probe's 10
+seconds take the allowance like any request's deadline and are cut to what the window has left, so a
+slow link gets fewer, longer probes rather than a longer wait. It polls only `CONNECTION`,
+`TRUNCATED` and `DEADLINE` and raises every other outcome at once, so a changed host key or a
+refused key is neither waited out nor repeated against the VM's sshd. The caller decides what an
+exhausted wait means.
 
 `execution.enrollment_access(vm, config, log=)` is the admin's access in Enroll mode, which may
 record a new host key. Create's first contact is its only caller; every other access verifies

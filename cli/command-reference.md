@@ -808,10 +808,10 @@ operation. Describe and `list --status` show target and observation independentl
 `manual` for stopped intent, `idle` for on-demand, and no disposition for running intent.
 
 `vm start`, and the automatic start, start the VM and wait up to about four minutes for it to answer
-over SSH at its tailnet address (longer under `AGW_MAX_NETWORK_LATENCY_SECONDS`). A VM that does not
-answer fails, and the VM is left running. A slow link from this machine fails the wait the same way
-as a missing node or a broken guest, so the hint has you run `tailscale ping` on the VM's address
-first: if it answers, retry with `AGW_MAX_NETWORK_LATENCY_SECONDS` set; if not, run
+over SSH at its tailnet address (plus the seconds `AGW_MAX_NETWORK_LATENCY_SECONDS` sets). A VM that
+does not answer fails, and the VM is left running. A slow link from this machine fails the wait the
+same way as a missing node or a broken guest, so the hint has you run `tailscale ping` on the VM's
+address first: if it answers, retry with `AGW_MAX_NETWORK_LATENCY_SECONDS` set; if not, run
 `agw vm recover <name>`. A VM with no tailnet address recorded is pointed straight at
 `agw vm recover`. Neither `vm start` nor the automatic start rejoins Tailscale, so a VM whose node
 was removed in the admin console, or whose ephemeral key's node expired while it was offline, fails

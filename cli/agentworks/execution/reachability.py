@@ -15,7 +15,8 @@ import time
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from agentworks import output
+from agentworks import network_latency, output
+from agentworks.deadline import Deadline
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.requests import Command
 from agentworks.execution.results import Unknown, UnknownReason
@@ -23,14 +24,18 @@ from agentworks.execution.results import Unknown, UnknownReason
 if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
 
-# About 235 to 240 seconds in all when every attempt runs to its deadline,
-# and 16 times the network-latency allowance more (each probe's deadline
-# takes it, in VMAccess.run): a cold tailnet path can need minutes, and a
-# longer bound only lengthens a failure.
+# A cold tailnet path can need minutes, and a longer bound only lengthens a failure.
 ATTEMPTS = 16
 PROBE_DEADLINE = 10
 PAUSE_SECONDS = 5
 CONFIRM_PAUSE_SECONDS = 2
+WAIT_SECONDS = ATTEMPTS * PROBE_DEADLINE + (ATTEMPTS - 1) * PAUSE_SECONDS
+"""The window at no allowance, 235 seconds: exactly :data:`ATTEMPTS` probes that each run to their deadline.
+
+The window takes the network-latency allowance once, so the last full-length probe still fits; each probe
+takes it too, in ``VMAccess.run``, so a slow link gets fewer, longer probes rather than a longer wait."""
+PROBE_MIN_SECONDS = 1.0
+"""The least deadline a probe is sent with, before the allowance: a wait with less room ends instead."""
 
 PROBE = Command(("true",), deadline=PROBE_DEADLINE)
 
@@ -65,35 +70,51 @@ class Wording(Enum):
 
 
 def wait(access: VMAccess, *, wording: Wording) -> bool:
-    """Whether the VM answered and held, polling up to :data:`ATTEMPTS` times.
+    """Whether the VM answered and held, polling up to :data:`ATTEMPTS` times within :data:`WAIT_SECONDS`.
 
     An answer on the first attempt returns at once. One after a failed attempt
     is confirmed by a second probe after :data:`CONFIRM_PAUSE_SECONDS`, since a
     path that just came up can flap; a failed confirmation is one more failed
     attempt. Failed attempts are :data:`PAUSE_SECONDS` apart. Returns ``False``
-    when the attempts run out. Errors raised before dispatch (``TrustMissing``,
-    ``ClientUnsupported``) propagate from the first attempt, and so does every
-    outcome outside :data:`POLLED`, with its typed error.
+    when the attempts run out, or the window plus one network-latency allowance
+    has no room for a pause and another probe. Each probe's deadline is cut to
+    the window's remainder, never below :data:`PROBE_MIN_SECONDS`, so only a
+    confirmation (its pause and a probe at that floor) can outlast the window. Errors raised before dispatch
+    (``TrustMissing``, ``ClientUnsupported``) propagate from the first attempt,
+    and so does every outcome outside :data:`POLLED`, with its typed error.
     """
     output.detail(wording.waiting_message)
+    window = Deadline.after(network_latency.with_allowance(WAIT_SECONDS))
     for attempt in range(ATTEMPTS):
         if attempt:
+            if _room(window) < PAUSE_SECONDS + PROBE_MIN_SECONDS:
+                break
             time.sleep(PAUSE_SECONDS)
-        if not _answered(access):
+        if not _answered(access, window):
             continue
         if attempt:
             time.sleep(CONFIRM_PAUSE_SECONDS)
-            if not _answered(access):
+            if not _answered(access, window):
                 continue
         output.detail(wording.success_message)
         return True
     return False
 
 
-def _answered(access: VMAccess) -> bool:
-    """One probe: ``True`` when it completed with 0, ``False`` for a polled outcome; anything else raises."""
+def _room(window: Deadline) -> float:
+    """What the window has left for probe deadlines before the allowance ``VMAccess.run`` adds to each."""
+    return (window.remaining() or 0.0) - network_latency.allowance()
+
+
+def _answered(access: VMAccess, window: Deadline) -> bool:
+    """One probe, cut to the window: ``True`` when it completed with 0, ``False`` for a polled outcome.
+
+    Anything else raises.
+    """
+    room = _room(window)
+    probe = PROBE if room >= PROBE_DEADLINE else Command(("true",), deadline=max(PROBE_MIN_SECONDS, room))
     try:
-        access.run(PROBE, check=True)
+        access.run(probe, check=True)
     except ExecutionIncomplete as error:
         if error.result.completion in POLLED:
             return False
