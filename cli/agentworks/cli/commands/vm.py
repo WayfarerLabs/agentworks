@@ -588,10 +588,7 @@ def vm_scp(
         str | None, typer.Option("--workspace", help="Base remote relative paths in a workspace")
     ] = None,
 ) -> None:
-    """Copy files between this workstation and the VM's admin account.
-
-    Downloads of home contents use NAME:~/.; bare NAME:~ is refused.
-    """
+    """Copy files between this workstation and the VM's admin account; use NAME:~/. for home contents."""
     interaction = ordinary_tty_interaction_policy()
     from agentworks.config import load_config
     from agentworks.vms.manager import scp_vm
