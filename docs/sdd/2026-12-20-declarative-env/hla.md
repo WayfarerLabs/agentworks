@@ -278,8 +278,9 @@ instance at upgrade.
 - The sample config's `env` comments.
 - `docs/guides/idempotency.md`, beside its declared-files section.
 - For the first PR, `cli/command-reference.md`'s `workspace copy` text (`:1131-1137`) and its
-  `workspace list` and `describe` JSON contract (`:394-399`), where a null `template` now means no
-  template, and an upgrade guide entry: existing copies show no template, in JSON as null.
+  `workspace list` and `describe` JSON contract (`:394-399`, with the instance-state `selection`
+  shapes at `:310` and `:323`), where a null `template` or `selection` now means no template, and an
+  upgrade guide entry: existing copies show no template, in JSON as null.
 - An ADR recording that operations compose `env` from applied records, so the slice is authority
   rather than evidence alone, and that authored plaintext rests in the state database because
   plaintext `env` is not sensitive; ADR 0013's amendment already says it holds for `env`.

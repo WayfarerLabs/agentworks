@@ -200,14 +200,18 @@ The first implementation PR, before any `env` code, carries the HLA's
   template as no template layer: the stored overlay folded over the built-in defaults, or those
   defaults alone, with no template layer in the provenance. The fold's default source is its own
   `built-in` (`resources/inheritance.py:79`), and `ResolvedTemplate.name` (`:32`) becomes
-  `str | None`, `None` for no template, so the type checker finds every reader of the name. The live
-  resolver's fallback for an undeclared selection (`:153-158`) loses its `None` branch, which never
-  runs once NULL resolves. The create-time resolvers keep reading `None` as a request for `default`
+  `str | None`, `None` for no template. The create path narrows it before it inserts
+  (`workspaces/realize.py:150`, `:196`), since it resolves a named selection and the type alone no
+  longer says so; a no-template resolution reaches only the persisted readers. The live resolver's
+  fallback for an undeclared selection (`:153-158`) loses its `None` branch, which never runs once
+  NULL resolves. The create-time resolvers keep reading `None` as a request for `default`
   (`:64-85`), since `workspace create` resolves its selection before it inserts.
 - **Readers of the column.** Each site that reads a workspace row's NULL as `default` reads it as no
   template:
   - describe: its selection (`workspaces/manager/create.py:430-433`) is absent, and its current
-    declaration (`:439-447`) resolves by the persisted rule rather than the create-time resolver;
+    declaration (`:439-447`) resolves strictly, so a named template gone from config still reports
+    `missing-selection`; the strict rule is factored to take the overlay the inspection already
+    decoded (`instance_description.py:293`, `:344`) rather than reading it again;
   - the selection is optional in the shared types: `DeclarationSlot.selection`
     (`instance_description.py:64`), `single_declaration_instance_state` (`:237`), `UnresolvedSpec`
     and `project_resolved_spec` (`resources/resolved_spec.py:65`, `:87`, `:159-167`); the JSON
@@ -215,8 +219,10 @@ The first implementation PR, before any `env` code, carries the HLA's
     (`:472`) shows `<none>`, as do describe's `Template:` line (`workspaces/manager/create.py:458`)
     and `workspace list` (`_tpl_name`, `:536-539`), matching the session prompt
     (`sessions/manager/_prompts.py:48`);
-  - live publication (`resources/live_publish.py:316`): a NULL row publishes no selected template
-    and no template references, as an unpublished selection does today (`:318-324`);
+  - live publication (`resources/live_publish.py:316`): a NULL row publishes no selected template,
+    and its `layered` is the overlay over the built-in defaults, so an overlay's own references stay
+    visible to inspection (ADR 0024); it does not take the unpublished branch (`:318-324`), whose
+    `layered=None` would hide them;
   - `resolve_ws_template_env_or_empty` (`workspaces/templates.py:184-197`) gives no template's empty
     table for `None`; its callers' catches at `vm shell` and `env show`
     (`vms/manager/_helpers.py:85`, `:91`, `env/show.py:322`, `:328`) stay for a named template gone
@@ -689,8 +695,9 @@ R10 adds no command, so it has no test of its own.
 - Completions: none; a flag flows from Typer (`completions/README.md:10-14`).
 - The first PR's: `cli/command-reference.md`'s `workspace copy` text (`:1131-1137`) and the
   `workspace list` and `describe` JSON contract (`:394-399`), where a null `template` now means no
-  template; an upgrade guide entry, that existing copies show no template, in JSON as null, and that
-  legacy rows with a null template now show `default`.
+  template, and the instance-state `selection` shapes (`:310`, `:323`), which become nullable; an
+  upgrade guide entry, that existing copies show no template, in JSON as null, and that legacy rows
+  with a null template now show `default`.
 
 ## Left open
 
