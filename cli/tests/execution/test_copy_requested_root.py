@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import tarfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,7 +19,7 @@ from tests.execution.test_copy import LocalAccess, archive
 pytestmark = pytest.mark.windows
 
 
-def download(data, destination, remote, *, recursive=True):
+def download(data: bytes, destination: Path, remote: str, *, recursive: bool = True) -> int:
     staging = []
 
     def run(request, *, stdout, check):
