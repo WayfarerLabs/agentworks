@@ -260,13 +260,13 @@ The first implementation PR, before any `env` code, carries the HLA's
   (`sessions/manager/_create_roll.py:359-367`), as its legacy `task create` predecessor did (carried
   over by migration 17, `db/migrations.py:609-628`), and which `delete_workspace` removes with it
   (`db/database.py:703-714`); a stored overlay, which only a create persists
-  (`workspaces/realize.py:199`); or an applied record a create wrote (`:181`, `:203`, `:207`,
-  `:217`), whose operation stays `workspace-create` until a repair rewrites that record
-  (`declared_files/apply.py:197-218`). Copy writes none of them
-  (`workspaces/manager/copy.py:320-326`). Every other `copied` row becomes no template: each copy,
-  and a create that left no proof, which the HLA states as an R8 departure (the lead's assumption,
-  put to the operator on 2026-12-21, as is showing a copy's template as `<none>`). The column's type
-  and nullability are unchanged, so no table rebuild and no schema sentinel changes.
+  (`workspaces/realize.py:199`); or an applied record a create wrote (`workspaces/realize.py:181`,
+  `:203`, `:207`, `:217`), whose operation stays `workspace-create` until a later operation rewrites
+  that record, as repair does for files (`declared_files/apply.py:197-218`). Copy writes none of
+  them (`workspaces/manager/copy.py:320-326`). Every other `copied` row becomes no template: each
+  copy, and a create that left no proof, which the HLA states as an R8 departure (the lead's
+  assumption, put to the operator on 2026-12-21, as is showing a copy's template as `<none>`). The
+  column's type and nullability are unchanged, so no table rebuild and no schema sentinel changes.
 
 ## 4. Applying
 

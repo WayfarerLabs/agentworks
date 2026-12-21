@@ -156,12 +156,12 @@ named `copied` therefore binds every copy, and without one the strict resolvers 
   created the workspace (`created_workspace`, set only by `session create --new-workspace` or its
   legacy `task create` predecessor, and deleted with the workspace), a stored instance overlay,
   which only a create with a spec writes, or a record a create applied, whose operation stays
-  `workspace-create` until a repair changes it. A proven create keeps `copied`, a real template
-  name, and changes nothing (R8). The rest are copies or creates without a proof, and the migration
-  treats them as copies. Each loses the `env` a template named `copied` gave it, and its recorded
-  `files` read as pending removal, so a later `agw workspace repair` removes those it finds
-  unchanged, including where that template has since left config, whose files repair leaves in place
-  today. That departs from R8, but only where a template literally named `copied` is or was
+  `workspace-create` until a later operation rewrites that record. A proven create keeps `copied`, a
+  real template name, and changes nothing (R8). The rest are copies or creates without a proof, and
+  the migration treats them as copies. Each loses the `env` a template named `copied` gave it, and
+  its recorded `files` read as pending removal, so a later `agw workspace repair` removes those it
+  finds unchanged, including where that template has since left config, whose files repair leaves in
+  place today. That departs from R8, but only where a template literally named `copied` is or was
   declared: for a copy that inherited one, which is #1048's bug, and for an unproven create. The
   upgrade guide says so. That treatment, and showing a copy's template as none in describe, are the
   lead's assumptions, put to the operator on 2026-12-21.
