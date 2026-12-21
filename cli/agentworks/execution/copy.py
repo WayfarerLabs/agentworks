@@ -50,8 +50,8 @@ _FAILURES: dict[int, tuple[type[AgentworksError], str, str]] = {
     ),
     copy_program.EXIT_IO: (
         ExternalError,
-        "copy storage operation failed",
-        "Check available disk space and storage access.",
+        "copy source read or storage operation failed",
+        "Check source size consistency, available disk space and storage access.",
     ),
 }
 _PARTIAL = "The destination may contain partial changes."
@@ -62,8 +62,8 @@ def _copy_failure(category: int, *, partial: bool = True) -> AgentworksError:
     return error_type(message, hint=f"{hint} {_PARTIAL}" if partial else hint)
 
 
-def _download_root(remote: str) -> str:
-    """Derive placement from a caller's literal POSIX guest operand without resolving links."""
+def _download_source(remote: str, *, recursive: bool) -> tuple[str, bool]:
+    """Derive placement and directory intent from a caller's literal POSIX guest operand."""
     spelling = remote.rstrip("/")
     if spelling == "~":
         raise ValidationError(
@@ -71,13 +71,17 @@ def _download_root(remote: str) -> str:
             hint="Use ~/. for home contents or an explicit named home path.",
         )
     name = posixpath.basename(spelling)
-    return "." if name in ("", ".", "..") else name
+    root = "." if name in ("", ".", "..") else name
+    require_directory = remote.endswith("/") or root == "."
+    if require_directory and not recursive:
+        raise _copy_failure(copy_program.EXIT_RECURSIVE, partial=False)
+    return root, require_directory
 
 
 def check_local_copy(operands: CopyOperands, *, recursive: bool) -> None:
     """Check caller-supplied upload roots or download parents before preparation, without walking them."""
     if not operands.upload:
-        _download_root(operands.remote)
+        _download_source(operands.remote, recursive=recursive)
     try:
         if operands.upload:
             copy_program.source_metadata(operands.local, recursive)
@@ -91,7 +95,9 @@ def check_local_copy(operands: CopyOperands, *, recursive: bool) -> None:
 
 def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd: str | None) -> int:
     """Stream file data with per-entry identity metadata and private local staging."""
-    expected_root = None if operands.upload else _download_root(operands.remote)
+    expected_root, require_directory = (
+        (None, False) if operands.upload else _download_source(operands.remote, recursive=recursive)
+    )
     cancellation.checkpoint()
     source = Path(copy_program.__file__).read_text(encoding="utf-8")
     try:
@@ -109,7 +115,13 @@ def copy_paths(access: VMAccess, operands: CopyOperands, *, recursive: bool, cwd
                 access.run(PythonProgram(source, args, cwd=cwd, log_streams=False), stdout=ToFile(archive), check=True)
                 cancellation.checkpoint()
                 with archive.open("rb") as content:
-                    copy_program.receive(operands.local, content, recursive, expected_root=expected_root)
+                    copy_program.receive(
+                        operands.local,
+                        content,
+                        recursive,
+                        expected_root=expected_root,
+                        require_directory=require_directory,
+                    )
     except CommandFailed as error:
         if error.status in _FAILURES:
             raise _copy_failure(error.status) from None

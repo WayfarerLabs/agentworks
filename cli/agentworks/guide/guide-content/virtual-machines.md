@@ -86,10 +86,11 @@ agent copies never elevate. Uploads check the local source root before activatio
 preparation; packing checks entries when used. Downloads reject a missing or non-directory local
 destination parent before activation, while allowing a new final name under an existing directory.
 Source links are followed. To download home contents, use `NAME:~/.`; bare `NAME:~` and `NAME:~/`
-sources refuse before activation. An explicit named home path retains its basename. The workspace is
-a relative base, not confinement. Private archive staging uses local disk proportional to the copy;
-failure or interruption can leave partial destination changes. Inspect each command's help for
-options and the CLI reference's copying-files section for full placement and literal-path rules.
+sources refuse before activation. Directory-only download spellings also require `-r` before
+preparation. An explicit named home path retains its basename. The workspace is a relative base, not
+confinement. Private archive staging uses local disk proportional to the copy; failure or
+interruption can leave partial destination changes. Inspect each command's help for options and the
+CLI reference's copying-files section for full placement and literal-path rules.
 
 Receiving requires a trusted destination directory namespace: its directory ancestors must remain
 stable during the copy. Archive checks reject unsupported names and the descendant links or reparse

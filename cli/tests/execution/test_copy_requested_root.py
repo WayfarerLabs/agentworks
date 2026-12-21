@@ -191,3 +191,65 @@ def test_remote_link_dotdot_uses_guest_resolution_without_normalization(tmp_path
         == 0
     )
     assert (destination / "data").read_bytes() == b"native target"
+
+
+@pytest.mark.parametrize(
+    "remote,root",
+    [
+        ("reports/", "reports"),
+        ("./reports///", "reports"),
+        ("~/reports/", "reports"),
+        ("selected-link/", "selected-link"),
+        ("reports/.", "."),
+        ("reports/..", "."),
+        (".", "."),
+        ("..", "."),
+        ("/", "."),
+        ("///", "."),
+    ],
+)
+@pytest.mark.parametrize("placement", ["explicit-file", "directory-child", "new-leaf"])
+def test_directory_selected_download_refuses_matching_file_before_writes(tmp_path, remote, root, placement):
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w:gz") as packed:
+        member = tarfile.TarInfo(root)
+        member.size = len(b"incoming")
+        packed.addfile(member, io.BytesIO(b"incoming"))
+    destination = tmp_path / "destination"
+    target = destination
+    if placement == "directory-child":
+        destination.mkdir()
+        target = destination / root if root != "." else destination / "sentinel"
+    if placement != "new-leaf":
+        target.write_bytes(b"preserve populated destination")
+    before = {str(p.relative_to(tmp_path)): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(ExternalError):
+        download(output.getvalue(), destination, remote)
+    after = {str(p.relative_to(tmp_path)): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    assert after == before
+    if placement == "new-leaf":
+        assert not destination.exists()
+
+
+@pytest.mark.parametrize("recursive", [False, True])
+def test_recursive_permission_does_not_require_a_named_file_to_be_directory(tmp_path, recursive):
+    source = tmp_path / "reports"
+    source.write_bytes(b"ordinary named file")
+    destination = tmp_path / "out"
+    destination.mkdir()
+    (destination / "reports").write_bytes(b"replace existing")
+    assert download(archive(source), destination, "reports", recursive=recursive) == 0
+    assert (destination / "reports").read_bytes() == b"ordinary named file"
+
+
+@requires_symlinks
+def test_directory_selected_source_link_preserves_named_placement(tmp_path):
+    source = tmp_path / "actual"
+    source.mkdir()
+    (source / "data").write_bytes(b"directory link")
+    link = tmp_path / "selected-link"
+    link.symlink_to(source, target_is_directory=True)
+    destination = tmp_path / "out"
+    destination.mkdir()
+    assert download(archive(str(link) + os.sep), destination, "selected-link/") == 0
+    assert (destination / "selected-link" / "data").read_bytes() == b"directory link"

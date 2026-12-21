@@ -1125,8 +1125,9 @@ trailing separator requires an existing directory and does not remove a source d
 Directory copies require `-r` or `--recursive`. A file copied into an existing directory uses its
 basename; a directory copied into an existing directory nests or merges under its basename. An
 explicit source `.` or `..` copies its contents into the destination. Download archives must match
-the requested source basename or contents mode before any destination writes. Existing files are
-overwritten in place, and unrelated destination entries remain.
+the requested source basename, contents mode and any directory-only source spelling before any
+destination writes. Existing files are overwritten in place, and unrelated destination entries
+remain.
 
 Source symbolic links are followed, including during recursion; broken or cyclic links fail. Only
 regular files and directories are copied. A regular file whose readable length differs from its
@@ -1140,7 +1141,8 @@ Uploads check the local source root before activation or secret preparation: mis
 roots, unsupported types and directories without recursive mode fail early. This check does not walk
 the source tree; packing validates entries again when used. Downloads reject a missing or
 non-directory local destination parent before activation or secret preparation. A new final name
-beneath an existing directory is valid; the receiver still checks paths when used.
+beneath an existing directory is valid; the receiver still checks paths when used. Directory-only
+remote sources (trailing `/`, `.`, `..` or `/`) without `-r` also refuse before preparation.
 
 Receiving requires a trusted destination directory namespace: its directory ancestors must remain
 stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
@@ -1170,7 +1172,8 @@ whole tree is not atomic. Copy failures distinguish missing paths, recursive-mod
 permission denials, link cycles, incompatible path types, archive failures and storage failures,
 with recovery hints. Arbitrary peer diagnostics, file contents and content digests stay out of
 arguments, errors and operation logs. Completion offers local files, managed endpoint prefixes and
-workspace names from local inventory; it never probes remote directories.
+workspace names from local inventory; it never probes remote directories. Native Windows PowerShell
+completion omits alphabetic one-letter endpoints reserved for drive paths.
 
 #### Host keys
 

@@ -318,7 +318,7 @@ function Register-ArgumentCompleter {{
 }}
 . '{escaped}'
 function agw {{
-    if (($args -join ' ') -eq '--completion-probe {kind} list --names-only') {{ 'box'; 'other' }}
+    if (($args -join ' ') -eq '--completion-probe {kind} list --names-only') {{ 'box'; 'other'; 'a'; 'Z'; '7' }}
     elseif (($args -join ' ') -eq '--completion-probe workspace list --names-only') {{ 'project' }}
     else {{ throw 'unexpected inventory callback' }}
 }}
@@ -347,7 +347,9 @@ function Complete([string]$suffix) {{
     )
     data = json.loads(result.stdout)
     for key in ("first", "second", "flags"):
-        assert {"box:", "other:"} <= set(data[key])
+        assert {"box:", "other:", "7:"} <= set(data[key])
+        for endpoint in ("a:", "Z:"):
+            assert (endpoint in data[key]) == (os.name != "nt")
         assert any("local-file" in value for value in data[key])
     assert data["workspace"] == ["project"]
     assert data["prefix"] == ["box:"]

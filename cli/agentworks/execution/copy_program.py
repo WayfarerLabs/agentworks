@@ -225,10 +225,17 @@ def _finish_directory(path: str, source_mode: int) -> None:
     os.chmod(path, (current & ~0o700) | (current & source_mode & 0o700))
 
 
-def receive(destination: str, source: BinaryIO, recursive: bool, *, expected_root: str | None = None) -> None:
+def receive(
+    destination: str,
+    source: BinaryIO,
+    recursive: bool,
+    *,
+    expected_root: str | None = None,
+    require_directory: bool = False,
+) -> None:
     """Receive an untrusted archive into an operator-selected destination.
 
-    Downloads supply the independently requested root name, checked before writes.
+    Downloads supply the independently requested root name and directory requirement, checked before writes.
     The explicit destination may follow links. Receiving requires a trusted
     destination directory namespace: its directory ancestors must remain stable
     during the copy. Archive checks reject unsupported names and the descendant
@@ -259,6 +266,8 @@ def receive(destination: str, source: BinaryIO, recursive: bool, *, expected_roo
                             raise CopyError("invalid archive root")
                         if expected_root is not None and parts[0] != expected_root:
                             raise CopyError("archive root does not match the requested source")
+                        if require_directory and not member.isdir():
+                            raise CopyError("archive root is not the requested directory")
                         root_name = parts[0]
                         root_directory = member.isdir()
                         root = destination

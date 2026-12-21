@@ -70,12 +70,16 @@ DYNAMIC_SNIPPETS: dict[str, str] = {
     "scp_vms": (
         "@(& { [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete); "
         "agw --completion-probe vm list --names-only 2>$null "
+        "| Where-Object { [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT "
+        "-or $_ -cnotmatch '^[A-Za-z]$' } "
         "| ForEach-Object { $_ + ':' } "
         "| Where-Object { $_.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase) } })"
     ),
     "scp_agents": (
         "@(& { [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete); "
         "agw --completion-probe agent list --names-only 2>$null "
+        "| Where-Object { [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT "
+        "-or $_ -cnotmatch '^[A-Za-z]$' } "
         "| ForEach-Object { $_ + ':' } "
         "| Where-Object { $_.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase) } })"
     ),

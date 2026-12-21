@@ -548,3 +548,34 @@ def test_cli_requires_both_operands_and_forwards_modifiers(monkeypatch, kind):
     assert runner.invoke(app, [kind, "scp", "-r", "--workspace", "project", ".", "box:."]).exit_code == 7
     assert observed[0][0] == (".", "box:.")
     assert observed[0][1]["recursive"] and observed[0][1]["workspace_name"] == "project"
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("remote", ["reports/", "reports///", ".", "..", "/", "~/.", "reports/.."])
+def test_directory_only_download_without_recursive_refuses_before_preparation(
+    db, make_config, monkeypatch, tmp_path, resolve_counter, vm_access_recorder, kind, remote
+):
+    config = make_config()
+    seed(db)
+    for operation in ("load_request_registry", "gated_vm_boundary", "copy_paths"):
+        monkeypatch.setattr(
+            module(kind), operation, lambda *a, **kw: pytest.fail("directory-only copy reached preparation")
+        )
+    name = "box" if kind == "vm" else "worker"
+    service = scp_vm if kind == "vm" else scp_agent
+    destination = tmp_path / "out"
+    destination.write_bytes(b"preserve")
+    with pytest.raises(ValidationError):
+        service(
+            db,
+            config,
+            f"{name}:{remote}",
+            str(destination),
+            recursive=False,
+            workspace_name="project",
+            interaction=TtyInteractionPolicy.REFUSE,
+        )
+    assert destination.read_bytes() == b"preserve"
+    assert resolve_counter == []
+    assert vm_access_recorder.calls == []

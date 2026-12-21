@@ -118,3 +118,6 @@ duplicate shell suppresses topic completion rather than producing a partial cand
 The `vm scp` and `agent scp` operands combine native local file completion with managed `NAME:`
 prefixes from the same read-only inventory probes. `--workspace` completes workspace names. No
 callback connects to a VM or lists a remote directory.
+
+Native Windows PowerShell SCP completion omits alphabetic one-letter managed names because native
+Windows operand parsing reserves those prefixes for drive paths. POSIX PowerShell retains them.
