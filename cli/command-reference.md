@@ -957,38 +957,36 @@ serial console) or recreation.
 
 `vm rekey` restarts `tailscaled`, logs the node out, joins with the new key and restarts it again,
 in one script through the platform's own channel, then reads and records the new address and waits
-for the VM to answer there. If the new address cannot be read, the node is logged out. When the
-platform's channel cannot reach the VM at all (after its own wait of about two minutes), rekey stops
-at that first call and does not try a logout; the error says what gets the VM answering again (on a
-cloud, a restart with `agw vm stop` and `agw vm start`, or the provider's serial console) and to run
-the rekey again after that. A rekeyed VM that does not answer at its new address keeps that address
-recorded, and its hint says not to rekey again, which would spend another auth key. Check the
-address with `tailscale ping`; if it does not answer, share the VM back to your tailnet when it
-joined another one, or run `agw vm recover <name>`. Then finish with `agw vm reinit <name>`, adding
-`--no-accept-routes` if the rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on a slow
-link), which re-runs the VM's initialization without an auth key and applies the route setting that
-recover does not. The error's hint names the exact command, and the CLI does not suggest a debug
-rerun of the rekey.
+for the VM to answer there. When the platform's channel cannot reach the VM at all (after its own
+wait of about two minutes), rekey stops at that first call and does not try a logout; the error says
+what gets the VM answering again (on a cloud, a restart with `agw vm stop` and `agw vm start`, or
+the provider's serial console) and to run the rekey again after that.
 
-A rekey script that failed, whose outcome is unknown, or whose call failed any other way than an
-unreachable channel leaves the node's state unknown: it may still be on its old tailnet, logged out,
-or joined, and the script may still be running. Its hint says not to run the rekey again and
-prescribes no repair: let it settle, then look before changing anything, with `agw vm logs <name>`
-and `tailscale status` on the VM through `agw vm shell --platform <name>` (on Proxmox, the web UI's
-console).
+Once the script may have run, the auth key may be spent, so no later failure suggests running the
+rekey again with the same key or a debug rerun. What the error's hint advises depends on how far the
+rekey got, and the hint names the exact commands:
 
-A script that succeeded but whose new address cannot be read gets a hint that follows the key the
-rekey used. After the template's key, it says not to rekey again, which would spend another key: run
-`agw vm recover <name>`, which rejoins with the template's key, then the same `agw vm reinit`. After
-`--secret` or `--prompt`, it says recover rejoins with the template's key, not the one the rekey
-used: if that key is for another tailnet, run the rekey again with a key for the intended tailnet
-(the same one only if it is reusable) and check `tailscale status` on the VM; if it is for the
-template's tailnet, recover, then reinit. A new address that was read but that the state database
-could not record raises a state error naming it, whose hint is to run `agw vm recover <name>`, which
-reads and records the address (rejoining only a node that needs a login), then the same reinit. Any
-error after the new address is recorded, a failure to record the rekey event included, gets the same
-guidance as a VM that does not answer there: in place of a request's retry guidance, and after any
-other hint (a refused SSH key keeps its repair, which the reinit needs too).
+- **Outcome unknown.** The script failed, gave no outcome, or its call broke off. The node may be on
+  its old tailnet, logged out, or joined, and the script may still be running, so the hint
+  prescribes no repair: let it settle, then look at the operation log (`agw vm logs <name>`) and at
+  `tailscale status` on the VM, through whatever way in the platform offers.
+- **Address unread.** The script succeeded but the new address could not be read. The node may be
+  logged out (when the reads ran out, rekey tried a logout) or healthy (when the channel stopped
+  reaching the VM). `agw vm recover <name>` records the address of a node that has one and rejoins
+  only one that needs a login, with the template's key, so after the template's key the hint is
+  recover, then `agw vm reinit`. After `--secret` or `--prompt`, the key may be for another tailnet,
+  so the hint is to check `tailscale status` first and run the rekey again with a key for that
+  tailnet only for a logged-out node.
+- **Address unwritten.** The address was read but the state database could not record it. The error
+  names the address and the database's own reason (a locked database, a full disk); the hint is
+  recover, which reads and records the address, then reinit.
+- **Recorded.** Anything that fails after the new address is recorded, a VM that does not answer
+  there included, keeps that address. Check it with `tailscale ping`; if it does not answer, share
+  the VM back to your tailnet when it joined another one, or run recover. Then finish with reinit,
+  adding `--no-accept-routes` if the rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on
+  a slow link), which re-runs the VM's initialization without an auth key and applies the route
+  setting that recover does not. A request's own retry advice gives way to this; another hint, such
+  as a refused SSH key's repair, stays in front of it.
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.

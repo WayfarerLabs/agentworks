@@ -359,13 +359,17 @@ def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monke
     ("key", "key_option"),
     [("template", None), ("secret", "--secret replacement-key"), ("prompt", "--prompt")],
 )
-@pytest.mark.parametrize("failure", ["script-raised", "script-failed", "script-unknown", "address-read"])
+@pytest.mark.parametrize(
+    "failure", ["script-raised", "script-failed", "script-unknown", "address-read", "address-unreachable"]
+)
 def test_guidance_before_the_record_follows_what_is_known_of_the_node(
     db, make_config, monkeypatch, captured_output, key, key_option, failure
 ) -> None:
     """A script that failed or has no known outcome gets look-first guidance whatever the key; a joined node
-    whose address could not be read gets the way forward for the key it used, since recovery uses the template's."""
+    whose address could not be read, logged out or not, gets the way forward for the key it used."""
+    from agentworks.execution.root_script import ChannelUnreachable
     from tests._root_channel_fakes import Answer
+    from tests.vms.test_remaining_commands_orchestrated import _proxmox
 
     config = make_config(
         '[secret_config]\nsources = ["env-var"]\n',
@@ -383,7 +387,10 @@ def test_guidance_before_the_record_follows_what_is_known_of_the_node(
         monkeypatch,
         rekey_status={"script-failed": 1, "script-unknown": None}.get(failure, 0),
         rekey=Answer(raises=ConnectivityError("lost mid-script")) if failure == "script-raised" else None,
-        read=Answer(status=1) if failure == "address-read" else None,
+        read={
+            "address-read": Answer(status=1),
+            "address-unreachable": Answer(raises=ChannelUnreachable("VM 'box' did not answer")),
+        }.get(failure),
     )
 
     with pytest.raises(AgentworksError) as caught:
@@ -398,15 +405,16 @@ def test_guidance_before_the_record_follows_what_is_known_of_the_node(
 
     hint = caught.value.hint or ""
     unread = {
-        option: rekeyed_unread_address_hint("box", accept_routes=True, key_option=option)
+        option: rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=option)
         for option in {None, key_option}
     }
-    if failure == "address-read":
+    unknown = rekeyed_unknown_outcome_hint(_proxmox(), "box")
+    if failure.startswith("address"):
         # The guidance for the key that was used, and not the template key's when it chose its own.
         assert unread[key_option] in hint
         assert all(text not in hint for option, text in unread.items() if option != key_option)
-        assert rekeyed_unknown_outcome_hint("box") not in hint
+        assert unknown not in hint
     else:
-        assert rekeyed_unknown_outcome_hint("box") in hint
+        assert unknown in hint
         assert all(text not in hint for text in unread.values())
     assert caught.value.rerun_safe is False

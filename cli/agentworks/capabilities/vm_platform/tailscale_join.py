@@ -204,9 +204,9 @@ def settle_tailnet_address(
     log it out (after a create, core has not even enrolled its host key), so
     when the reads are exhausted :func:`log_out` runs once over the same
     channel. The error's hint is ``rerun_hint``, the caller's way forward
-    (after a rekey: recover, or another rekey with a key for the intended
-    tailnet; after a recover: ``agw vm recover`` again; before a create runs
-    again: a fresh key); when the
+    from every exit, logout or not (after a rekey: look, then recover or a
+    rekey with a key for the intended tailnet; after a recover: ``agw vm
+    recover`` again; before a create runs again: a fresh key); when the
     logout ran and failed, it first names ``node`` for removal in the
     Tailscale admin console. A :class:`ChannelUnreachable` read propagates at
     once with ``rerun_hint`` and no logout: nothing reaches the VM, so the

@@ -34,6 +34,7 @@ from agentworks.vms import manager as vm_manager
 from agentworks.vms.manager.tailscale import (
     VMNotAnswering,
     rekeyed_recorded_hint,
+    rekeyed_unknown_outcome_hint,
     rekeyed_unread_address_hint,
     rekeyed_unwritten_address_hint,
 )
@@ -42,7 +43,8 @@ from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
 
 if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope, RunContext
-    from agentworks.db import Database
+    from agentworks.capabilities.vm_platform import VMPlatform
+    from agentworks.db import Database, VMRow
     from tests.vm_access_support import AccessRecorder
 
 
@@ -415,6 +417,13 @@ def test_rekey_rejects_an_unusable_key_before_status_or_daemon_action(
 NEW_ADDRESS = "100.64.0.77"
 
 
+def _proxmox() -> ProxmoxPlatform:
+    """A platform like the seeded VM's, for the rekey hints that read the platform's class."""
+    from tests._proxmox_fakes import PROXMOX_CONFIG
+
+    return ProxmoxPlatform("pve-site", dict(PROXMOX_CONFIG))
+
+
 def _fake_rekey_channel(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -581,7 +590,7 @@ def test_every_failure_once_the_rekey_script_may_have_run_is_not_safe_to_rerun(
     assert caught.value.rerun_safe is False
 
 
-@pytest.mark.parametrize("step", ["address-read", "wait", "route-setting"])
+@pytest.mark.parametrize("step", ["script", "address-read", "wait", "route-setting"])
 def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_guidance(
     db: Database,
     make_config,  # noqa: ANN001
@@ -603,6 +612,7 @@ def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_gu
     monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
     _fake_rekey_channel(
         monkeypatch,
+        rekey=Answer(raises=not_started) if step == "script" else None,
         read=Answer(raises=not_started) if step == "address-read" else None,
         wait_raises=not_started if step == "wait" else None,
         route_setting_raises=not_started if step == "route-setting" else None,
@@ -611,24 +621,44 @@ def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_gu
     with pytest.raises(AgentworksError) as caught:
         vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
 
-    # Before the record the read raises with the rekey's own hint; after it, the request's hint is replaced.
-    expected = (
-        rekeyed_unread_address_hint("box", accept_routes=False, key_option=None)
-        if step == "address-read"
-        else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
-    )
+    # The script call and the record replace the request's hint; the read raises with the rekey's own.
+    expected = {
+        "script": rekeyed_unknown_outcome_hint(_proxmox(), "box"),
+        "address-read": rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=False, key_option=None),
+    }.get(step, rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False))
     assert caught.value.hint == expected
     assert caught.value.rerun_safe is False
 
 
-@pytest.mark.parametrize("write", ["address", "event"])
-def test_a_state_database_write_that_fails_after_the_key_was_spent_raises_typed_with_the_rekeys_guidance(
+@pytest.mark.parametrize("platform_name", ["wsl2", "proxmox", "aws-ec2"])
+def test_an_unknown_rekey_outcome_names_the_way_in_its_platform_offers(platform_name: str) -> None:
+    """The native shell where the platform has one; the platform's own way in where it has none."""
+    from agentworks.capabilities.vm_platform.base import offers_native_shell
+    from agentworks.capabilities.vm_platform.wsl2 import WSL2Platform
+    from agentworks.plugins.aws.platform import EC2Platform
+
+    platform: VMPlatform
+    if platform_name == "wsl2":
+        platform = WSL2Platform("wsl2", {})
+    elif platform_name == "proxmox":
+        platform = _proxmox()
+    else:
+        platform = EC2Platform("aws-site", {"region": "us-east-1", "auth": {"mode": "ambient"}})
+
+    hint = rekeyed_unknown_outcome_hint(platform, "box")
+
+    assert ("agw vm shell --platform box" in hint) is offers_native_shell(platform)
+    assert platform.native_shell_unavailable_hint is None or platform.native_shell_unavailable_hint in hint
+
+
+@pytest.mark.parametrize("failure", ["address-write", "address-write-shared", "event-write", "read-after-record"])
+def test_a_state_database_failure_after_the_key_was_spent_raises_typed_with_the_rekeys_guidance(
     db: Database,
     make_config,  # noqa: ANN001
     _ts_key: None,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
-    write: str,
+    failure: str,
 ) -> None:
     """The node joined either way; whether its address reached the database decides the way forward."""
     import sqlite3
@@ -636,17 +666,23 @@ def test_a_state_database_write_that_fails_after_the_key_was_spent_raises_typed_
     from agentworks.errors import StateError
 
     locked = sqlite3.OperationalError("database is locked")
-    update_vm_tailscale, insert_vm_event = db.update_vm_tailscale, db.insert_vm_event
+    update_vm_tailscale, insert_vm_event, get_vm = db.update_vm_tailscale, db.insert_vm_event, db.get_vm
 
     def update(name: str, address: str) -> None:
-        if write == "address":
+        if failure.startswith("address-write"):
             raise locked
         update_vm_tailscale(name, address)
 
     def insert(name: str, event: str, detail: str | None = None) -> None:
-        if write == "event" and event == "rekey":
+        if failure == "event-write" and event == "rekey":
             raise locked
         insert_vm_event(name, event, detail)
+
+    def read(name: str) -> VMRow | None:
+        row = get_vm(name)
+        if failure == "read-after-record" and row is not None and row.tailscale_host == NEW_ADDRESS:
+            raise locked
+        return row
 
     config = make_config()
     _seed_vm(db)
@@ -655,20 +691,33 @@ def test_a_state_database_write_that_fails_after_the_key_was_spent_raises_typed_
     _fake_rekey_channel(monkeypatch)
     monkeypatch.setattr(db, "update_vm_tailscale", update)
     monkeypatch.setattr(db, "insert_vm_event", insert)
+    monkeypatch.setattr(db, "get_vm", read)
+    monkeypatch.setattr("agentworks.output.pause", lambda message: None)
 
     with pytest.raises(StateError) as caught:
-        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
+        vm_manager.rekey_vm(
+            db,
+            config,
+            "box",
+            interaction=TtyInteractionPolicy.REFUSE,
+            accept_routes=False,
+            wait_for_share=failure == "address-write-shared",
+        )
 
     assert caught.value.__cause__ is locked
+    # The driver's reason reaches the operator: a locked database and a full disk need different fixes.
+    assert str(locked) in str(caught.value)
     expected = (
-        rekeyed_unwritten_address_hint("box", NEW_ADDRESS, accept_routes=False)
-        if write == "address"
+        rekeyed_unwritten_address_hint(
+            "box", NEW_ADDRESS, accept_routes=False, wait_for_share=failure == "address-write-shared"
+        )
+        if failure.startswith("address-write")
         else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
     )
     assert caught.value.hint == expected
     assert caught.value.rerun_safe is False
-    row = db.get_vm("box")
-    assert row is not None and row.tailscale_host == ("100.64.0.9" if write == "address" else NEW_ADDRESS)
+    row = get_vm("box")
+    assert row is not None and row.tailscale_host == ("100.64.0.9" if failure.startswith("address") else NEW_ADDRESS)
 
 
 @pytest.mark.parametrize("step", ["wait", "route-setting"])
