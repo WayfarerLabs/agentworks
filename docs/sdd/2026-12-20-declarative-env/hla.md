@@ -15,7 +15,7 @@ Status: draft. The [FRD](./frd.md) is accepted (2026-12-20). "Today" below descr
   config registry plus the stored overlay (`resolve_live_template` in `vms/templates.py:244` and its
   siblings), merges the scopes by the ladder (`env/merge.py:22`), and renders with `compose_env`
   (`env/compose.py:38`). The sites are `vm shell` and `exec` (`vms/manager/exec.py:142,303`),
-  `agent shell` and `exec` (`agents/manager/access.py:186,290`), session create, start and restart
+  `agent shell` and `exec` (`agents/manager/access.py:186,290`), every session launch
   (`sessions/manager/_env.py:361-427`), console panes and the console's admin shell
   (`sessions/multi_console/secrets_env.py:323,339,362`), and harness native setup
   (`harness_setup/inputs.py:94-100`). Harness readiness, artifact routing and artifact inspection
@@ -68,8 +68,7 @@ here it is what every launch composes from, so it must carry the text. The text 
 unrendered, so `${agw:NAME}` still renders per launch (for example a session's own name). This puts
 template-authored plaintext in the local state database and in `vm backup`, where until now only an
 instance spec's `env` rested verbatim and harness setup deliberately kept a digest of literal values
-(`db/README.md:123`). R3, as accepted, takes that trade (pending the operator's ruling); the new ADR
-records it.
+(`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3); the new ADR records it.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
@@ -92,8 +91,8 @@ setup and under the same lock set, which adds no lock entities (R9):
 | -------------------------------------- | -------------------- | ------------------------------ |
 | `vm create`, `vm reinit`               | `vm` and `admin`     | the VM, exclusive              |
 | `agent create`, `agent reinit` (batch) | the agent            | the agent's account, exclusive |
-| `workspace create`, `workspace repair` | the workspace        | the workspace, exclusive       |
-| `session create`, `start`, `restart`   | the session's launch | the session, exclusive         |
+| `workspace create`, `repair`, `copy`   | the workspace        | the workspace, exclusive       |
+| every session launch                   | the session's launch | the session, exclusive         |
 
 - **When in the operation.** Harness setup's inputs are prepared before the lock, from the same
   declarations the operation records, so setup is declared against the `env` the operation applies,
@@ -104,11 +103,13 @@ setup and under the same lock set, which adds no lock entities (R9):
   composes; the workers stay silent.
 - **Nested creates.** A workspace or agent created inside `session create` (`--new-workspace`,
   `--new-agent`) records its `env` at that create, so the session's first launch composes from it.
-- **`workspace copy`** (pending the operator's ruling, amending R1 and R10). The copy records the
-  workspace's `env`. A workspace bound to the `copied` marker resolves no template `env`, so copy
-  and repair record its instance overlay's `env` alone, normally empty. A copied workspace is
-  declarative from the start, `agw workspace repair` is a working remedy for it, and it keeps
-  composing after 0.23.0.
+- **Session launches.** A session launches under `session create`, `start`, `restart` and
+  `reconcile`, and under `vm reconcile` for a child session whose stored target is running. All of
+  them prepare and spawn through one launch path, so each records the launch the same way.
+- **`workspace copy`** (R1, as amended on 2026-12-21). The copy records the workspace's `env`. A
+  workspace bound to the `copied` marker resolves no template `env`, so copy and repair record its
+  instance overlay's `env` alone, normally empty. A copied workspace is declarative from the start,
+  `agw workspace repair` is a working remedy for it, and it keeps composing after 0.23.0.
 
 Applying needs no guest work, but R10 keeps it inside these verbs: there is no `env`-only apply.
 
@@ -144,8 +145,7 @@ holds.
 A session is its own scope, applied at launch (R1). Each launch records its **launch**: every
 winning variable with its winning scope, declaring layer and content, as other scopes' entries carry
 them. Identity variables are managed and not recorded. The entries whose scope is `session` are what
-the session applied of its own declaration, so one list serves both comparisons (pending the
-operator's ruling):
+the session applied of its own declaration, so one list serves both comparisons (R6):
 
 - **Pending.** A session whose own declaration changed since launch is pending in its `env`
   comparison: its declared table, less the identity keys a session discards, against those `session`

@@ -1,6 +1,7 @@
 # Declarative env
 
-Status: accepted by the operator on 2026-12-20, with Q1 ruled (R10).
+Status: accepted by the operator on 2026-12-20, with Q1 ruled (R10); R1 and R6 amended by the
+operator's rulings of 2026-12-21.
 
 ## Purpose
 
@@ -43,10 +44,11 @@ specs, and uses secrets from their configured sources.
 
 The VM, the admin, a workspace, an agent and a session each record the `env` they applied. A scope's
 `env` is applied when the scope is: `vm create` and `vm reinit` for the VM and the admin,
-`agent create` and `agent reinit` for an agent, `workspace create` and `workspace repair` for a
-workspace, and launch (create, start or restart) for a session. Between applications, a change to
-the declarations changes nothing any operation uses. Templates and instance specs are the only
-producers, as for files.
+`agent create` and `agent reinit` for an agent, `workspace create`, `workspace repair` and
+`workspace copy` for a workspace, and every launch of a session: `session create`, `session start`,
+`session restart` and `session reconcile`, and `vm reconcile` when it starts a child session.
+Between applications, a change to the declarations changes nothing any operation uses. Templates and
+instance specs are the only producers, as for files.
 
 ### R2. Launches use applied env
 
@@ -81,11 +83,11 @@ secret.
 
 ### R6. A running session can be stale
 
-A session records the env it was launched with, as references, per variable and winning scope. When
-its scopes' applied env, or its own declaration, has changed since, describe reports the session as
-stale and names `session restart` as the remedy. Attaching to a session does not change its env.
-"Pending" (declared, not applied) and "stale" (applied, not in a running session) stay distinct
-terms.
+A session records the env it was launched with, as references, per variable and winning scope. A
+change to its own declaration since launch is pending, as for any scope (R5). When its ancestors'
+applied env has changed since launch, describe reports the running session as stale. Both name
+`session restart` as the remedy. Attaching to a session does not change its env. "Pending"
+(declared, not applied) and "stale" (applied, not in a running session) stay distinct terms.
 
 ### R7. Inspection
 
@@ -153,3 +155,23 @@ operator chose "Existing verbs only" (R10).]
 
 [Asked when the upgrade fallback, under which a scope with no applied record composes from its live
 declarations, should be removed, the operator chose "0.23.0".]
+
+### 2026-12-21
+
+[Asked whether to amend R1 and R10 so `workspace copy` applies `env`, a copy on the `copied` marker
+recording its instance spec's `env` alone, and to note on #1048 the sites where copied workspaces
+may already fail, the operator chose "Yes, both". Asked whether a session's own `env` change reads
+as pending, with "stale" kept for ancestors' changes under a running session (R6), the operator
+chose "Yes". Asked to accept that template-authored plaintext `env` now rests in the state database
+and in `vm backup`, with secrets kept as names only (R3), the operator chose "Accept".]
+
+[Asked to OK R1's verb list as "vm create/reinit, agent create/reinit, workspace create/repair,
+session launch", the operator chose "Change it" and wrote:]
+
+> It should be session start/restart, right?
+>
+> And also session reconcile, right?
+
+[The lead's reading: yes to both. R1 now names each verb that launches a session. `vm reconcile`
+starts a child session whose stored target is running through the same launch path, so R1 names it
+too.]
