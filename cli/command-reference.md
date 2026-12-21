@@ -764,7 +764,7 @@ just a vm-site.
 | `agw vm verify-connection <name>`                                    | Test the canonical admin connection without starting the VM    |
 | `agw vm shell <name> [--workspace <ws>]`                             | Admin shell on a VM (optionally rooted in a workspace)         |
 | `agw vm shell <name> --platform`                                     | A shell through the platform's own channel, without Tailscale  |
-| `agw vm exec <name> [--workspace <ws>] -- <cmd...>`                  | Run a one-shot command as admin (optionally from a workspace)  |
+| `agw vm exec [--workspace <ws>] <name> -- <cmd...>`                  | Run a one-shot command as admin (optionally from a workspace)  |
 | `agw vm start <name>`                                                | Record running intent, start the VM, and wait for it to answer |
 | `agw vm set-desired-state <name> <state>`                            | Record running, stopped, or on-demand without runtime work     |
 | `agw vm reconcile [<name>] [--all] [--dry-run]`                      | Apply the named VM scope or explicitly selected fleet          |
@@ -1169,7 +1169,7 @@ Manage agents (isolated Linux users) on VMs. Agents are VM-scoped and access wor
 | `agw agent revoke-workspaces <name> <ws>...`           | Revoke workspace access                  |
 | `agw agent revoke-workspaces <name> --all`             | Revoke all explicit grants               |
 | `agw agent shell <name> [--workspace <ws>]`            | Open an interactive shell as the agent   |
-| `agw agent exec <name> [--workspace <ws>] -- <cmd...>` | Run a one-shot command non-interactively |
+| `agw agent exec [--workspace <ws>] <name> -- <cmd...>` | Run a one-shot command non-interactively |
 | `agw agent delete <name>`                              | Delete an agent                          |
 
 `agent create <name>` takes the agent name as a required positional. Optional flags: `--vm`,
