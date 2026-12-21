@@ -70,6 +70,8 @@ unrendered, so `${agw:NAME}` still renders per launch (for example a session's o
 template-authored plaintext in the local state database and in `vm backup`, where until now only an
 instance spec's `env` rested verbatim and harness setup deliberately kept a digest of literal values
 (`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3); the new ADR records it.
+On a host that cannot give a backup private file permissions, `vm backup` already refuses when an
+overlay holds authored text, and it refuses the same way when an `env` record holds plaintext.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
@@ -97,8 +99,10 @@ setup and under the same lock set, which adds no lock entities (R9):
 
 - **When in the operation.** Harness setup's inputs are prepared before the lock, from the same
   declarations the operation records, so setup is declared against the `env` the operation applies,
-  never against an unapplied edit. On a create the record is written with the new owner's row. A
-  session's is written once its tmux session is up, so it is the env the running session has.
+  never against an unapplied edit. On a create the record is written with the new owner's row, so a
+  fresh owner's setup inputs take the planned table. A session's is written at the checkpoint just
+  before its tmux spawn, with the evidence startup recovery keys on, so it always names the env of
+  the latest spawn attempt, including one that recovery later finalizes.
 - **Batch.** Each `agent reinit` worker writes its own agent's record under its own lock. The
   coordinator prepares each target's setup, so it gives the pending warning for the VM that setup
   composes; the workers stay silent.
@@ -112,7 +116,8 @@ setup and under the same lock set, which adds no lock entities (R9):
   workspace bound to the `copied` marker resolves no template `env`, so copy and repair record its
   instance overlay's `env` alone, which is empty today, since nothing gives a copy an overlay. A
   copied workspace is declarative from the start, `agw workspace repair` is a working remedy for it,
-  and it keeps composing after 0.23.0.
+  and it keeps composing after 0.23.0. How a copy is told from a workspace bound to a real template
+  named `copied` awaits the operator's ruling on folding in #1048, whose marker is ambiguous today.
 
 Applying needs no guest work, but R10 keeps it inside these verbs: there is no `env`-only apply.
 
@@ -145,19 +150,20 @@ holds.
 
 ## Sessions
 
-A session is its own scope, applied at launch (R1). Each launch records its **launch**: every
-winning variable with its winning scope, declaring layer and content, as other scopes' entries carry
-them. Identity variables are managed and not recorded. The entries whose scope is `session` are what
-the session applied of its own declaration, so one list serves both comparisons (R6):
+A session is its own scope, applied at launch (R1). Each launch records its **launch**: the
+session's whole applied declaration, as `session` entries, and every variable an ancestor won with,
+each with its scope, declaring layer and content. The `session` entries keep even the identity keys
+a launch discards, since harness setup's declaration hashes the whole table, so artifact evidence
+rebuilt from the record matches what launch captured. One list serves both comparisons (R6):
 
 - **Pending.** A session whose own declaration changed since launch is pending in its `env`
-  comparison: its declared table, less the identity keys a session discards, against those `session`
-  entries. `agw session restart` applies it.
+  comparison: its declared table against those `session` entries. `agw session restart` applies it.
 - **Stale (R6).** Reserved for ancestors' applied `env` changing under a running session. Describe
   recomposes from the ancestors' current applied records plus the launch's `session` entries,
-  connecting to nothing and resolving no secret. If the result differs from the launch, the running
-  session is stale, naming each variable, with `agw session restart` as the remedy. A stopped
-  session is not reported stale: its next start applies everything.
+  connecting to nothing and resolving no secret. If the result's winners differ from the launch's,
+  the running session is stale, naming each variable, with `agw session restart` as the remedy. A
+  stopped session is not reported stale: its next start applies everything. Nor is one whose
+  ancestor has no record: that reads as not recorded, never as drift.
 
 The two words stay distinct in every output.
 
@@ -187,10 +193,13 @@ context is not pending (R4): the reference is unchanged, and the next launch res
 
 By default `env show` shows what a launch in the given context would get from the applied records:
 each variable, its winning scope and declaring layer, and on its row any pending change, with a row
-of its own for a variable declared and not yet applied. A flag shows the declared values instead.
-Secret values stay redacted unless `--resolve`, which resolves through the source chain as today.
-`env show` takes its winners from the same applied result a session's launch record is built from,
-replacing its own merge (`env/show.py:390-416`), so the two cannot disagree.
+of its own for a variable declared and not yet applied. Below that, each scope's own status (its
+pending changes, or never applied) shows whatever wins, so a change to a shadowed variable is still
+visible. For a session it previews the next launch, which applies the session's current declaration
+over its ancestors' records; describe reports what the running session has. A flag shows the
+declared values instead. Secret values stay redacted unless `--resolve`, which resolves through the
+source chain as today. `env show` takes its winners from the same applied result a session's launch
+record is built from, replacing its own merge (`env/show.py:390-416`), so the two cannot disagree.
 
 ## Upgrade
 
