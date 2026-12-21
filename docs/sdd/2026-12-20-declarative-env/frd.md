@@ -1,6 +1,6 @@
 # Declarative env
 
-Status: accepted by the operator on 2026-12-20, with Q1 ruled (R10); R1 and R6 amended by the
+Status: accepted by the operator on 2026-12-20, with Q1 ruled (R10); R1, R6 and R9 amended by the
 operator's rulings of 2026-12-21.
 
 ## Purpose
@@ -103,8 +103,8 @@ is applied.
 
 ### R9. Concurrent operations
 
-Applying a scope's `env` follows the native lock hierarchy as the scope's other setup does. No lock
-is held while a secret source prompts.
+Applying a scope's `env` follows the native lock hierarchy as the scope's other setup does. Applying
+`env` adds no lock entity and changes no command's secret-resolution ordering.
 
 ### R10. Applied by the existing verbs only
 
@@ -178,3 +178,12 @@ too.]
 
 [Asked whether R1 should also name `vm reconcile`, when it starts a child session, as applying that
 session's `env`, the operator chose "OK".]
+
+[Asked whether to reword R9 as "Applying env adds no lock entity and changes no command's
+secret-resolution ordering", so the runtime families keep prompting under their sanctioned lock
+sets, the operator chose "Reword as proposed". Asked how the `env` design should tell a copied
+workspace from a real template named `copied` (#1048), the operator chose "Fold #1048 in". Asked
+whether, on Windows, `vm backup` should refuse only for instance-spec or unknown-source plaintext in
+`env` records, the operator wrote:]
+
+> We need to simplify here. plaintext env should not be considered sensitive

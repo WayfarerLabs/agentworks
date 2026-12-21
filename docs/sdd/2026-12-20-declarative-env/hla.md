@@ -1,8 +1,8 @@
 # Declarative env: high-level architecture
 
-Status: draft. The [FRD](./frd.md) is accepted (2026-12-20), with R1 and R6 amended by the
-operator's rulings of 2026-12-21. "Today" below describes the code at `44da527f7`; paths are under
-`cli/agentworks/`.
+Status: draft. The [FRD](./frd.md) is accepted (2026-12-20), with R1, R6 and R9 amended by the
+operator's rulings of 2026-12-21, which also fold #1048 into this effort and rule plaintext `env`
+not sensitive. "Today" below describes the code at `44da527f7`; paths are under `cli/agentworks/`.
 
 ## Today
 
@@ -71,13 +71,11 @@ here it is what every launch composes from, so it must carry the text. The text 
 unrendered, so `${agw:NAME}` still renders per launch (for example a session's own name). This puts
 template-authored plaintext in the local state database and in `vm backup`, where until now only an
 instance spec's `env` rested verbatim and harness setup deliberately kept a digest of literal values
-(`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3); the new ADR records it.
-On a host that cannot give a backup private file permissions, `vm backup` already refuses when any
-instance overlay is present, since overlays carry instance-spec text. It refuses the same way for an
-`env` record holding plaintext an instance spec declared, treating any layer it does not recognize
-as a template as an instance spec, and fails closed on one it cannot read. Each refusal names the
-owner and a true remedy. Template-authored plaintext does not refuse there: it already rests in the
-operator's config on that host, and refusing it would refuse nearly every Windows backup.
+(`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3), and ruled the same day
+that plaintext `env` is not sensitive: a value that is belongs in `{secret: ...}`, which a record
+holds by name only. So an `env` record adds no refusal to `vm backup` on a host that cannot give a
+backup private file permissions; that host's existing refusal for instance overlays is unchanged.
+The new ADR records both.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
@@ -94,9 +92,8 @@ by construction.
 ## Applying
 
 Each verb in R1 writes its scope's component from the declarations it resolved, with the rest of its
-setup and under the same lock set, which adds no lock entities (R9; its clause on prompting under a
-lock awaits the operator's ruling, since runtime orchestration prompts under its sanctioned sets
-today and this design keeps that):
+setup and under the same lock set. It adds no lock entity and changes no command's secret-resolution
+ordering (R9): the runtime families still resolve under their final sets sanctioned to prompt.
 
 | Verb                                   | Writes                        | Lock set (unchanged)           |
 | -------------------------------------- | ----------------------------- | ------------------------------ |
@@ -121,13 +118,35 @@ today and this design keeps that):
   records the launch at the checkpoint before its tmux spawn, at `session create`'s spawn or at the
   shared start path's, whichever orchestrator reached it.
 - **`workspace copy`** (R1, as amended on 2026-12-21). The copy records the workspace's `env`. A
-  workspace bound to the `copied` marker resolves no template `env`, so copy and repair record its
+  copy has no template ([below](#workspaces-with-no-template)), so copy and repair record its
   instance overlay's `env` alone, which is empty today, since nothing gives a copy an overlay. A
   copied workspace is declarative from the start, `agw workspace repair` is a working remedy for it,
-  and it keeps composing after 0.23.0. How a copy is told from a workspace bound to a real template
-  named `copied` awaits the operator's ruling on folding in #1048, whose marker is ambiguous today.
+  and it keeps composing after 0.23.0.
 
 Applying needs no guest work, but R10 keeps it inside these verbs: there is no `env`-only apply.
+
+## Workspaces with no template
+
+The operator folded issue #1048 into this effort on 2026-12-21. `workspace copy` stores the marker
+`copied` in the column that holds template names (`workspaces/manager/copy.py:324`). A real template
+named `copied` therefore binds every copy, and without one the strict resolvers fail on a copy
+(issue #946: `session create` on a copied workspace). The marker goes:
+
+- **Representation.** A workspace's `template` is a template name, or NULL for no template, and
+  `workspace copy` stores NULL. `workspace create` already stores a concrete name, `default`
+  included (`workspaces/realize.py:192-198`), so NULL is free to carry this meaning. VMs and agents
+  keep reading NULL as `default`: neither kind has an instance without a template.
+- **Resolution.** The persisted-workspace resolvers (`workspaces/templates.py:121-183`) resolve NULL
+  as no template layer: the stored overlay alone, or nothing. Every reader of a persisted
+  workspace's template goes through them, so the per-site readings of a workspace row's NULL as
+  `default` go, and so does the marker's tolerance at `vm shell` and `env show`. `env`, `files`, Git
+  identity, harness readiness and artifact routing then all give a copy what its overlay declares.
+- **Migration.** One migration, in order: legacy NULL rows become `default`, which is what they
+  resolve to today, then `copied` rows become NULL. Nothing in the state database tells a copy from
+  a workspace created from a real template named `copied`, so the second step treats each as a copy
+  (the lead's assumption, put to the operator on 2026-12-21).
+- **Delivery.** It ships first, as its own PR, and closes issues #946 and #1048; `env` then reads a
+  durable binding.
 
 ## Composing
 
@@ -246,13 +265,15 @@ instance at upgrade.
 - The sample config's `env` comments.
 - `docs/guides/idempotency.md`, beside its declared-files section.
 - An ADR recording that operations compose `env` from applied records, so the slice is authority
-  rather than evidence alone, and that plaintext authored text rests in the state database; ADR
-  0013's amendment already says it holds for `env`.
+  rather than evidence alone, and that authored plaintext rests in the state database because
+  plaintext `env` is not sensitive; ADR 0013's amendment already says it holds for `env`.
 
 ## Delivery
 
-One implementation PR after the design merges, since composing from records without writing them, or
-writing them without composing from them, is useless and misleading on `main`:
+Two implementation PRs after the design merges. The first gives copies
+[no template](#workspaces-with-no-template), with its migration. The second is all of `env`, since
+composing from records without writing them, or writing them without composing from them, is useless
+and misleading on `main`:
 
 - the `env` slice, its codec, backup and doctor support, and the session kind's new key;
 - the writes in every verb of R1, including batch and nested creates;

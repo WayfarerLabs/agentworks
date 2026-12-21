@@ -1,6 +1,7 @@
 # Declarative env: plan
 
-Status: FRD accepted on 2026-12-20 and amended by the operator's rulings of 2026-12-21; the HLA and
+Status: FRD accepted on 2026-12-20 and amended by the operator's rulings of 2026-12-21, which also
+fold [#1048](https://github.com/WayfarerLabs/agentworks/issues/1048) into this effort; the HLA and
 LLD are in review. Tracks [#1054](https://github.com/WayfarerLabs/agentworks/issues/1054).
 
 ## Design
@@ -15,10 +16,14 @@ LLD are in review. Tracks [#1054](https://github.com/WayfarerLabs/agentworks/iss
       findings, then mark the design PR ready and address published feedback.
 - [x] Note on [#1048](https://github.com/WayfarerLabs/agentworks/issues/1048) where copied
       workspaces fail at strict template resolution today, as the operator approved on 2026-12-21.
-- [ ] Record the operator's ruling on R9's prompting clause, against the runtime families'
+- [x] Record the operator's ruling on R9's prompting clause, against the runtime families'
       sanctioned prompting under their lock sets, and update the FRD, HLA and LLD to match.
-- [ ] Record the operator's ruling on folding #1048's durable copy provenance into this effort, and
+- [x] Record the operator's ruling on folding #1048's durable copy provenance into this effort, and
       update the copy rule in the HLA and LLD to match.
+- [x] Record the operator's ruling that plaintext `env` is not sensitive, and drop the Windows
+      backup refusal for `env` records from the HLA and LLD.
+- [ ] Record the operator's ruling on how the #1048 migration treats existing `copied` rows, and on
+      whether describe keeps saying a workspace was copied, and update the HLA and LLD to match.
 - [ ] Merge the design PR.
 
 Done when the FRD is accepted, the HLA and LLD agree with each other and with the code at HEAD, no
