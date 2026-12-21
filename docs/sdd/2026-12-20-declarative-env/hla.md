@@ -173,9 +173,10 @@ won with, with its scope, declaring layer and content. Each comparison reads one
   recomposes from the ancestors' current applied records plus the session's component, connecting to
   nothing and resolving no secret. If the ancestors' winners differ from the recorded ones, the
   running session is stale, naming each variable, with `agw session restart` as the remedy. A
-  stopped session is not reported stale: its next start applies everything. When an ancestor has no
-  record, its values are unknown, so describe names it with its apply command and reports drift only
-  where it can prove it: a key supplied by a recorded ancestor that outranks every unrecorded one.
+  stopped session is not reported stale: its next start applies everything. An ancestor with no
+  record enters the comparison as the live declarations a restart would compose, so it is compared
+  like any other until the fallback's removal in 0.23.0, from which such a session reads as not
+  recorded, naming each ancestor's apply command.
 
 The two words stay distinct in every output.
 
