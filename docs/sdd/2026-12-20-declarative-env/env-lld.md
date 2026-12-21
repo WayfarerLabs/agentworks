@@ -48,44 +48,50 @@ is what an existing instance already has. Payload version 1, for a VM, workspace
 }
 ```
 
-and for a session, its last launch:
+and for a session, its last launch, its own applied table as a component beside the variables its
+ancestors won with:
 
 ```json
 {
-  "launch": [
+  "components": {
+    "session": {
+      "entries": [
+        {
+          "key": "NPM_TOKEN",
+          "declared_by": { "kind": "session-template", "name": "dev" },
+          "content": { "secret": "npm-token" }
+        }
+      ]
+    }
+  },
+  "ancestors": [
     {
       "key": "EDITOR",
       "scope": "vm",
       "declared_by": { "kind": "vm-template", "name": "default" },
       "content": { "plaintext": "vim" }
-    },
-    {
-      "key": "NPM_TOKEN",
-      "scope": "session",
-      "declared_by": { "kind": "session-template", "name": "dev" },
-      "content": { "secret": "npm-token" }
     }
   ]
 }
 ```
 
-- `components`: exactly the owner's: `vm` and `admin` for a VM, `agent`, or `workspace`. Unlike
-  `files` (`declared_files/record.py:83-90`), an empty component is kept: a present record is what
-  the scope applied, an empty table included, and an absent one means never applied
+- `components`: exactly the owner's: `vm` and `admin` for a VM, `agent`, `workspace`, or `session`.
+  Unlike `files` (`declared_files/record.py:83-90`), an empty component is kept: a present record is
+  what the scope applied, an empty table included, and an absent one means never applied
   ([section 6](#6-upgrade)).
-- `launch`: a session's only, its last launch: every variable of the session's own applied
-  declaration with `scope` `session`, identity keys included, and each variable an ancestor won
-  with, `scope` one of `vm`, `workspace`, `admin`, `agent`, never both `admin` and `agent`. The
-  `session` entries are the session's whole applied table, as harness setup's declaration hashes it
-  (`harness_setup/inputs.py:111-128`), so artifact inputs rebuilt from the record match those
-  captured at launch ([section 8](#8-sessions)). An ancestor's identity keys never win in a session
-  context, so they are not recorded.
+- `session` (a session's component): the session's whole applied table, identity keys included, as
+  harness setup's declaration hashes it (`harness_setup/inputs.py:111-128`), so artifact inputs
+  rebuilt from the record match those captured at launch. An identity key a session declares is
+  applied and recorded, and discarded at composition, as today.
+- `ancestors`: a session's only: each variable an ancestor won with at its last launch, `scope` one
+  of `vm`, `workspace`, `admin`, `agent`, never both `admin` and `agent`. Every entry is a winner:
+  an ancestor's identity keys never win in a session context, and the session outranks every
+  ancestor (`env/merge.py:47-57`), so no key is in both parts.
 - `key`: an env var name (`env/entry.py:25-31`), unique within its list.
 - `declared_by`: the last layer that contributed the key, template or instance spec, as `files`
-  records it ([section 3](#3-planned-components)). In a `launch` entry whose scope is not `session`
-  it is `null` when that scope composed from the upgrade fallback, which has no declaring layers
-  ([section 6](#6-upgrade)). A `session` entry always has one: a session's own scope is applied at
-  its launch.
+  records it ([section 3](#3-planned-components)). In an `ancestors` entry it is `null` when that
+  scope composed from the upgrade fallback, which has no declaring layers ([section 6](#6-upgrade)).
+  A component entry always has one.
 - `content`: `{"plaintext": <authored text>}`, unrendered, or `{"secret": <name>}`. Never a value, a
   digest of a value or a source binding (R3).
 
@@ -101,12 +107,12 @@ class RecordedVar:
     declared_by: tuple[str, str] | None   # None only from an unrecorded table (section 6)
     entry: EnvEntry                        # the authored plaintext arm or secret arm
 
-type Winners = Mapping[str, tuple[EnvScope, RecordedVar]]
+type Winners = Mapping[str, tuple[EnvScope, RecordedVar]]   # each key's winning scope
 
 @dataclass(frozen=True)
 class EnvRecord:
-    components: Mapping[EnvComponent, Mapping[str, RecordedVar]]   # a session's is empty
-    launch: Winners | None                                          # a session's only
+    components: Mapping[EnvScope, Mapping[str, RecordedVar]]
+    ancestors: Winners | None                                       # a session's only
 
 class EnvReference(NamedTuple):            # what entries compare by
     kind: Literal["sha256", "secret"]
@@ -121,34 +127,41 @@ def write_env(db: Database, kind: InstanceKind, name: str, record: EnvRecord, *,
 def canonicalize_env(record: AppliedStateSlice) -> VersionedPayload: ...
 ```
 
-`EnvComponent` is `vm`, `admin`, `agent` or `workspace`; `EnvScope` adds `session`. `write_env`
-replaces the whole slice with `replace_applied_slices` (`db/instance_state.py:547-590`) and never
-reads the old one: every verb writes the owner's complete record, a VM's two components together, so
-an apply heals a slice payload that no longer decodes. That covers a payload in a readable row; a
-database that cannot be read is the backup and restore path `db/README.md` describes.
+`EnvScope` is `vm`, `admin`, `agent`, `workspace` or `session`, a component's name and a ladder
+position alike. `write_env` replaces the whole slice with `replace_applied_slices`
+(`db/instance_state.py:547-590`) and never reads the old one: every verb writes the owner's complete
+record, a VM's two components together, so an apply heals a slice payload that no longer decodes.
+That covers a payload in a readable row; a database that cannot be read is the backup and restore
+path `db/README.md` describes.
 
 The decoder is a trust boundary (persisted state). It checks the exact top-level field for the owner
-kind (`components`, or `launch` for a session), the components against the owner kind, the exact
-field sets above, each key's form and uniqueness, each `declared_by` as two non-empty strings, or
-`null` in a `launch` entry whose scope is not `session`, each `scope` in the closed set with not
-both user scopes, and `content` as exactly one of a string `plaintext` (empty allowed, as authored)
-or a non-empty `secret`. It maps `{"plaintext": t}` to `EnvEntry`'s `{"value": t}` and
+kind (`components`, and `ancestors` for a session only), the components against the owner kind, the
+exact field sets above, each key's form and uniqueness within its list, each `declared_by` as two
+non-empty strings, or `null` in an `ancestors` entry, each `scope` one of the four ancestors with
+not both user scopes, and `content` as exactly one of a string `plaintext` (empty allowed, as
+authored) or a non-empty `secret`. It maps `{"plaintext": t}` to `EnvEntry`'s `{"value": t}` and
 `{"secret": n}` to `{"secret": n}`, then calls `EnvEntry.model_validate`, so a recorded entry is the
 type composition already takes (`env/entry.py:62-89`). A different payload version raises
 `UnsupportedEnvVersionError(StateError)`; anything else raises
 `StateError("stored env record is malformed")` naming no payload value, with the owner's apply verb
 as its hint ([section 7](#7-pending-changes), Remedies).
 
-`canonicalize_env` joins backup's per-key dispatch (`vms/backup.py:192-196`). An `env` record
-holding a plaintext entry carries authored text, as a desired overlay does, so both Windows
-safeguards that refuse a backup without private file permissions take it too: the preflight beside
-`has_vm_owner_tree_desired_overlay` (`:76-77`) gains
-`instance_state.has_vm_owner_tree_plaintext_env`, and the snapshot check (`:124-125`) refuses when
-any decoded `env` slice in `applied_slices` holds one. A record of secret names alone does not
-refuse. `doctor_state.py`'s `_report_instance_state` gains an `ENV` branch beside `FILES`
-(`:469-477`): `decode_env`, `OK` "env recorded", coverage fact, and `UnsupportedEnvVersionError`
-joins the unsupported tuple (`:493-498`). `db/README.md` lists the key and, since this slice is what
-launches compose from rather than evidence alone, says so beside the evidence wording (`:57-68`).
+`canonicalize_env` joins backup's per-key dispatch (`vms/backup.py:192-196`). On a host without
+private file permissions, backup today refuses whenever the VM's owner tree has any desired overlay
+(`:76-77`, `:124-125`, `db/instance_state.py:497-499`), since an overlay carries instance-spec text.
+An `env` record carries the same class of text when a plaintext entry is declared by an instance
+spec, or has no declaring layer (the fallback, whose source is unknown), so both safeguards refuse
+for it too. `env/record.py`'s `holds_instance_plaintext(record)` decides; the owner-tree query
+behind the overlay preflight (`_vm_owner_tree_desired_overlay_rows`, `db/instance_state.py:506-531`,
+which already takes the record type and key as parameters) is generalized to list the tree's slices
+for a key, so the db package selects rows and never reads a payload. A slice that does not decode, a
+future version included, refuses: the check fails closed. Template-authored plaintext does not
+refuse: it already rests in the operator's config on that host. Refusing it too would refuse nearly
+every Windows backup once a VM is applied, since template plaintext is common. `doctor_state.py`'s
+`_report_instance_state` gains an `ENV` branch beside `FILES` (`:469-477`): `decode_env`, `OK` "env
+recorded", coverage fact, and `UnsupportedEnvVersionError` joins the unsupported tuple (`:493-498`).
+`db/README.md` lists the key and, since this slice is what launches compose from rather than
+evidence alone, says so beside the evidence wording (`:57-68`).
 
 ## 3. Planned components
 
@@ -177,9 +190,11 @@ folding that issue into this effort.
 
 ## 4. Applying
 
-Each verb writes its scope's record under the lock set it already holds (R9), adding no lock entity
-and moving no prompt: every write follows the command's resolve, wherever that command resolves
-today ([section 5](#5-composing), Secrets).
+Each verb writes its scope's record under the lock set it already holds, adding no lock entity and
+moving no prompt (R9, whose clause on prompting under a lock awaits the operator's ruling: the
+runtime families prompt under their sanctioned sets today, and this design keeps that): every write
+follows the command's resolve, wherever that command resolves today ([section 5](#5-composing),
+Secrets).
 
 | Verb                                   | Planned beside                                                                                       | Written                                                                                                                    | Under                                          |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -225,8 +240,9 @@ today ([section 5](#5-composing), Secrets).
   calls after every precheck and immediately before the spawn, in one transaction with the
   runtime-unknown evidence that startup recovery keys on. The record therefore always names the env
   of the latest spawn attempt: a startup recovery that finalizes that attempt without spawning again
-  (`_execute.py:146-184`) finds its record already matching and writes nothing, and a spawn that
-  fails leaves a stopped or unknown session, which reports no stale. A nested workspace or agent is
+  (`_execute.py:146-184`) finds its record already matching and writes nothing. Any server on the
+  session's socket therefore belongs to the attempt the record names, whether the spawn then
+  succeeded, failed after dispatch, or was never acknowledged. A nested workspace or agent is
   recorded by its realize before the session composes (`_create_roll.py:266`), from the same planned
   table the pre-create target used ([section 5](#5-composing)).
 
@@ -278,16 +294,16 @@ def applied_scopes(
 
 `applied_scopes` returns each named scope's table: `applying`'s for a scope the calling operation
 records itself, which needs no row (a session at launch, a nested create, an owner's setup);
-otherwise its record's: a component, or for a session the `launch` entries whose scope is `session`.
-With no record it is `unrecorded_table`'s. A record that does not decode raises its codec error, so
-nothing composes from a damaged record. `admin` and `agent` are exclusive, as `effective_env`
-requires (`env/merge.py:42-43`). The registry is read only by the fallback.
+otherwise its record's component. With no record it is `unrecorded_table`'s. A record that does not
+decode raises its codec error, so nothing composes from a damaged record. `admin` and `agent` are
+exclusive, as `effective_env` requires (`env/merge.py:42-43`). The registry is read only by the
+fallback.
 
 `target` builds the `SecretTarget` and `compose` calls `compose_env` from the same tables, so the
 collected and composed sets come from one value and `compose_env`'s drift check
 (`env/compose.py:68-74`) keeps holding. `winners` applies `SecretTarget.effective_env`'s identity
 discard (`secrets/orchestration.py:100-121`) and walks the ladder for each key's winning scope; it
-is a session's `launch` record and `env show`'s rows.
+gives a session record's `ancestors` and `env show`'s rows.
 
 ### Sites
 
@@ -387,10 +403,11 @@ The operator ruled that the fallback is removed in 0.23.0.
   `env show`'s tolerant branches (`vms/manager/_helpers.py:69-93`, `env/show.py:300-328`), moved
   into `env/unrecorded.py`. The fallback is never pending ([section 7](#7-pending-changes)).
   Describe reports it `not-recorded`, `env show` labels its rows "never applied", both with the
-  remedy, and doctor warns per owner. A session launched over such a scope records its winners with
-  `declared_by` `null` ([section 2](#2-the-applied-record)); describe's evidence shows them as never
-  applied. The stale comparison compares references only, so applying that ancestor unchanged later
-  leaves the session matching.
+  remedy, and doctor warns per owner. A session launched over such a scope records its `ancestors`
+  entries from it with `declared_by` `null` ([section 2](#2-the-applied-record)); describe's
+  evidence shows them as never applied. While any ancestor is unrecorded the stale comparison is
+  `not-recorded` ([section 8](#8-sessions)); once every ancestor is applied, unchanged, it compares
+  references only and reads `match`.
 - **Any apply records it**, and from then on that scope composes only from its record.
 - **0.23.0.** `env/unrecorded.py` is deleted; `applied_scopes` gives an unrecorded owner empty
   unrecorded tables and loses `tolerant_workspace`, whose three callers drop the argument; and
@@ -422,9 +439,8 @@ admin, an agent and a session, and `workspace_env_table`'s rule for a workspace
 ([section 3](#3-planned-components)). A declaration that does not resolve is `unverifiable`. Nothing
 on this path resolves a secret or connects (R5).
 
-A session's pending set compares its declared table, with the identity keys a session context
-discards removed (`env/identity.py`, as `SecretTarget.effective_env` drops them), against its
-`launch` entries whose scope is `session`.
+A session's pending set is the same comparison as any owner's: its declared table against its
+`session` component, both whole.
 
 ### Describe
 
@@ -443,9 +459,10 @@ beside `files`, passed by the agent, workspace and session callers at
 - `unverifiable` when the declaration does not resolve or the record does not decode, with the
   existing applied-record issue codes, as `files`' `_inspected_record` does (`:187-231`).
 
-The record also appears as lifecycle evidence (`env: recorded`), listing each key, its scope for a
-session, its declaring layer and its kind, and a secret's name; no text. A running session adds
-`launch-env` ([section 8](#8-sessions)).
+The record also appears as lifecycle evidence (`env: recorded`), listing each key, its declaring
+layer and its kind, and a secret's name; no text. A session's evidence lists its component, identity
+keys included, since they were applied, and its `ancestors` with their scopes. A running session
+adds `launch-env` ([section 8](#8-sessions)).
 
 ### Warning
 
@@ -453,7 +470,7 @@ session, its declaring layer and its kind, and a secret's name; no text. A runni
 
 ```python
 def warn_if_pending(db: Database, owner_kind: Literal["vm", "agent", "workspace"], owner_name: str,
-                    declared: Mapping[EnvComponent, DeclaresScope | None]) -> None: ...
+                    declared: Mapping[EnvScope, DeclaresScope | None]) -> None: ...
 def warn_if_workspace_pending(db: Database, registry: Registry, workspace: WorkspaceRow) -> None: ...
 ```
 
@@ -499,20 +516,20 @@ prepares each target's setup and warns; its workers re-prepare inside `output.wo
 ## 8. Sessions
 
 Each launch records, from the scopes it composed (`definition.env_scopes` for start and restart and
-the composing scopes for create), the session's whole applied table and the ancestors' entries of
-`EnvScopes.winners()`, as the session's `launch` record. One list serves both of a session's
-comparisons:
+the composing scopes for create), the session's whole applied table as its `session` component and
+the ancestor entries of `EnvScopes.winners()` as its `ancestors`. Each comparison reads one part:
 
-- **Pending** (`env`, [section 7](#7-pending-changes)): its declared table against the `session`
-  entries, both whole, identity keys included.
+- **Pending** (`env`, [section 7](#7-pending-changes)): its declared table against its component.
 - **Stale** (`launch-env`): `include_launch_env(state, recorded, current)` recomposes `current`, the
   `applied_scopes` over the session's VM, workspace and agent or admin, with the session scope taken
-  from the record's `session` entries, and compares the references of `current.winners()` with the
-  recorded list's winners, the record taken through the same identity discard. It is `match`,
-  `drift` naming each variable with `agw session restart <session>`, or `not-recorded` for a session
-  not launched since this release or one with an ancestor that has no record. That last case keeps
-  an unrecorded ancestor, whether on the fallback or, after 0.23.0, an empty stand-in, from reading
-  as drift. It is reported only when the status describe already observed
+  from the record's component, and compares the references of `current.winners()`' ancestor entries
+  with `ancestors`. The session outranks every ancestor and both sides use the same component, so a
+  key the session won matches by construction. It is `match`, `drift` naming each variable with
+  `agw session restart <session>`, or `not-recorded`: for a session not launched since this release,
+  with the restart remedy, or for one with an ancestor that has no record, with that ancestor's
+  apply verb as the remedy, since a restart would not record it. That last case keeps an unrecorded
+  ancestor, whether on the fallback or, after 0.23.0, an empty stand-in, from reading as drift. It
+  is reported only when the status describe already observed
   (`sessions/manager/_queries.py:186-201`) is running: a stopped session has no environment to be
   stale, and its next start applies everything.
 
@@ -526,16 +543,21 @@ the two keys keep "pending" and "stale" apart within describe's existing states
 
 By default `show_env` (`env/show.py:77-179`) shows what a launch in the context would get from the
 applied records: `applied_scopes` over the flags' context, rendered as today. With `--session` it is
-a next-launch preview: the ancestors' applied records plus the session's current declaration, since
-every launch applies it; what the running session has is describe's `launch-env`. Each row takes its
-winning scope from `EnvScopes.winners`, which replaces `_per_key_provenance`
-(`env/show.py:390-416`). `ResolvedEnvRow` gains `declared_by`, `None` on an unrecorded row, which
-the table shows as "never applied" with its remedy, and `pending`: `"changed"` or `"removed"` when
-that key is pending in the row's winning scope, or `"added"` on a row of its own, with no applied
-value, for a key a scope declares and has not applied. Below the table, a per-scope list gives each
-composed scope's status whatever the winners: its pending additions, changes and removals by key
-with the remedy, or "never applied" for a scope with no record, so a change to a shadowed key and an
-empty or fully shadowed unrecorded scope still show.
+a next-launch preview: the ancestors' applied records plus the session's current declaration, passed
+as `applying`, since every launch applies it; what the running session has is describe's
+`launch-env`. Each row is a variable the launch gets, its winning scope from `EnvScopes.winners`,
+which replaces `_per_key_provenance` (`env/show.py:390-416`). `ResolvedEnvRow` gains `declared_by`,
+`None` from an unrecorded scope, and `pending`: `"changed"` or `"removed"` when that key is pending
+in the row's winning scope (R7's pending changes beside the values). A session's scope in the
+preview is what the launch applies, so its rows carry no mark.
+
+Below the table, a per-scope list gives each composed scope's status whatever the winners, from the
+comparison describe uses (`env/inspection.py`'s per-component comparison): its pending additions,
+changes and removals by key with the remedy, or "never applied" with the remedy for a scope with no
+record. Additions, changes to shadowed keys and an empty or fully shadowed unrecorded scope show
+there, and only there. In the preview, the session's entry gives what its next launch changes from
+the last (describe's `env`), or nothing for a session with no record, since every launch applies its
+scope.
 
 `--declared` shows the declared tables instead, from the per-scope declared resolution the pending
 comparison uses, so a workspace whose binding does not resolve shows as unresolved rather than
@@ -547,18 +569,18 @@ Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support
 `tests/_initializer_support.py` and `tests/instance_state_support.py`. "Resolves nothing" means a
 `Resolver` and a source chain that raise when called.
 
-| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R1          | each verb in [section 4](#4-applying) writes its owner's complete record once, at its row: a fresh agent's, workspace's and VM's in the insert transaction, so a rolled-back create leaves none; `vm reinit` refused by its contract check writes none, and one whose Phase B fails keeps the new record; each batch agent worker writes only its agent; a `session create --new-workspace --new-agent` records both before the session composes; a session's record is written after a successful spawn, by `session create`, `start`, `restart` and `reconcile` and by `vm reconcile` starting a child, and left as it was by a failed one; `workspace copy` records its overlay's `env`, empty without one, and `workspace repair` of a copied workspace records it too; editing a template and running `vm shell`, `agent exec` or a console pane writes no record; a startup recovery that finalizes an attempt without spawning again leaves that attempt's record matching, and an injected failure between spawn and acknowledgement leaves the record naming the spawned env; the batch reinit coordinator accepting an unchanged target keeps its `env` element, so the worker proceeds |
-| R2          | with a template edited after apply, `vm exec`, `agent exec`, a session start, a console pane and agent setup each send the recorded values in the request; `target` and `compose` of one `EnvScopes` never trip `compose_env`'s drift check; readiness after an unapplied `env` edit reports setup current, and after an ancestor's apply reports it stale; `${agw:session_name}` in a recorded entry renders per session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| R3          | no encoded record, operation log, describe output or `env show` without `--resolve` holds a resolved value (asserted against the fake's values); the payload holds no source name; decode refuses a value-shaped field, both arms, an empty secret, an unknown field, a missing or extra component, `launch` off a session, `components` on one and a launch with both user scopes, raising errors that echo no payload value; on a host without private file permissions, `vm backup` refuses at preflight and at snapshot when an `env` record holds a plaintext entry, and proceeds with secret names alone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| R4          | a secret's value rotated under its name reaches the next launch with no record write (`recorded_at` and `operation` unchanged) and no pending warning; a changed source chain is not pending; a variable moved between plaintext and secret, a renamed secret, an added, removed or edited variable each are                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| R5          | describe and the warning resolve nothing and connect to nothing; one composition warns once per scope and kind, and two compositions of one scope warn once; a batch `session start` and a batch `agent reinit` over a pending VM warn once, from the coordinator; agent create over a VM with pending `env` and setup inputs warns once, and without setup inputs does not; projection parity: a committed fixture of a setup declaration persisted by the pre-change `SetupInputs.declaration` decodes, re-encodes byte for byte from the new code's inputs, and reads as current to readiness; a first declared file on an owner with no `files` record still warns; an owner with no `env` record draws no `env` warning                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| R6          | for a running session, re-applying an ancestor with a changed value makes `launch-env` drift with the restart remedy, an unchanged re-apply does not, and a changed interpolation context does not; a stopped session reports no `launch-env`; a session declaration edit drifts `env` and leaves `launch-env` matching; restart brings both to `match`; a session declaring an ignored `AGENTWORKS_SESSION` key reads `launch-env` `match` and artifact inspection current right after launch; with an ancestor unrecorded `launch-env` is `not-recorded`, not `drift`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| R7          | `env show` shows recorded values after a template edit, marking the row changed, and `--declared` the edit; an added key gets its own marked row; `--resolve` resolves a recorded secret whose declaration was removed; without it nothing resolves; an edit to a VM key shadowed by the admin shows in the per-scope list with its remedy, and an empty unrecorded scope is labelled; `--session` previews the session's current declaration over the ancestors' records                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| R8          | over a state with no `env` records, every site of [section 5](#5-composing) composes exactly the env it composed before this change, from shared fixtures, a workspace whose binding does not resolve included at a tolerant and a strict site; a session launched there records its launch, with `null` layers for the unrecorded scopes, and that record decodes and later reads `match` after an unchanged apply of the VM; describe is `not-recorded` and never `drift`; no warning is issued; doctor lists each VM, workspace and agent once and no session; the schema version is unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| R9          | every command's lock request is unchanged; a VM record rewritten between preparation and the set refuses agent create, agent reinit, workspace create, session create and session start with `StateConflictError` and no record written; agent reinit's completion check passes over its own write; no record write precedes the command's resolve                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| Codec       | round trip and canonical form, an empty component kept; a `null` `declared_by` decodes in a non-`session` `launch` entry and is refused in a `session` entry and in a component; `canonicalize_env` keeps a future version as it is; doctor reports a malformed record `FAIL` and a future one `INFO`; an apply over a malformed record succeeds without reading it; composing from a malformed record refuses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Requirement | Tests                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R1          | each verb in [section 4](#4-applying) writes its owner's complete record once, at its row: a fresh agent's, workspace's and VM's in the insert transaction, so a rolled-back create leaves none; `vm reinit` refused by its contract check writes none, and one whose Phase B fails keeps the new record; each batch agent worker writes only its agent; a `session create --new-workspace --new-agent` records both before the session composes; a session's record is written in `before_spawn` by `session create`, `start`, `restart` and `reconcile` and by `vm reconcile` starting a child, so a spawn that fails after the checkpoint leaves that attempt's record; `workspace copy` records its overlay's `env`, empty without one, and `workspace repair` of a copied workspace records it too; editing a template and running `vm shell`, `agent exec` or a console pane writes no record; a startup recovery that finalizes an attempt without spawning again leaves that attempt's record matching, and an injected failure between spawn and acknowledgement leaves the record naming the spawned env; the batch reinit coordinator accepting an unchanged target keeps its `env` element, so the worker proceeds |
+| R2          | with a template edited after apply, `vm exec`, `agent exec`, a session start, a console pane and agent setup each send the recorded values in the request; `target` and `compose` of one `EnvScopes` never trip `compose_env`'s drift check; readiness after an unapplied `env` edit reports setup current, and after an ancestor's apply reports it stale; `${agw:session_name}` in a recorded entry renders per session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| R3          | no encoded record, operation log, describe output or `env show` without `--resolve` holds a resolved value (asserted against the fake's values); the payload holds no source name; decode refuses a value-shaped field, both arms, an empty secret, an unknown field, a missing or extra component, `ancestors` off a session, a `session` ancestor, and ancestors with both user scopes, raising errors that echo no payload value; on a host without private file permissions, `vm backup` refuses at preflight and at snapshot when an `env` record holds a plaintext entry declared by an instance spec or by no layer, or a slice that does not decode, and proceeds with template-declared plaintext or secret names alone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| R4          | a secret's value rotated under its name reaches the next launch with no record write (`recorded_at` and `operation` unchanged) and no pending warning; a changed source chain is not pending; a variable moved between plaintext and secret, a renamed secret, an added, removed or edited variable each are                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| R5          | describe and the warning resolve nothing and connect to nothing; one composition warns once per scope and kind, and two compositions of one scope warn once; a batch `session start` and a batch `agent reinit` over a pending VM warn once, from the coordinator; agent create over a VM with pending `env` and setup inputs warns once, and without setup inputs does not; projection parity: a committed fixture of a setup declaration persisted by the pre-change `SetupInputs.declaration` decodes, re-encodes byte for byte from the new code's inputs, and reads as current to readiness; a first declared file on an owner with no `files` record still warns; an owner with no `env` record draws no `env` warning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| R6          | for a running session, re-applying an ancestor with a changed value makes `launch-env` drift with the restart remedy, an unchanged re-apply does not, and a changed interpolation context does not; a stopped session reports no `launch-env`; a session declaration edit drifts `env` and leaves `launch-env` matching; restart brings both to `match`; a session declaring an ignored `AGENTWORKS_SESSION` key reads `launch-env` `match` and artifact inspection current right after launch; with an ancestor unrecorded `launch-env` is `not-recorded` with that ancestor's apply verb, not `drift`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| R7          | `env show` shows recorded values after a template edit, marking the row changed, and `--declared` the edit; an added key shows in the per-scope list and adds no row; `--resolve` resolves a recorded secret whose declaration was removed; without it nothing resolves; an edit to a VM key shadowed by the admin shows in the per-scope list with its remedy, and an empty unrecorded scope is labelled; `--session` previews the session's current declaration over the ancestors' records, with no marks on its rows and its last-launch changes in the list                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| R8          | over a state with no `env` records, every site of [section 5](#5-composing) composes exactly the env it composed before this change, from shared fixtures, a workspace whose binding does not resolve included at a tolerant and a strict site; a session launched there records its launch, with `null` layers for the unrecorded scopes, and that record decodes, reads `not-recorded` while any ancestor is unrecorded, and reads `match` after an unchanged apply of every ancestor; describe is `not-recorded` and never `drift`; no warning is issued; doctor lists each VM, workspace and agent once and no session; the schema version is unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| R9          | every command's lock request is unchanged; a VM record rewritten between preparation and the set refuses agent create, agent reinit, workspace create, session create and session start with `StateConflictError` and no record written; agent reinit's completion check passes over its own write; no record write precedes the command's resolve                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Codec       | round trip and canonical form, an empty component kept; a `null` `declared_by` decodes in an `ancestors` entry and is refused in a component; `canonicalize_env` keeps a future version as it is; doctor reports a malformed record `FAIL` and a future one `INFO`; an apply over a malformed record succeeds without reading it; composing from a malformed record refuses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 R10 adds no command, so it has no test of its own.
 

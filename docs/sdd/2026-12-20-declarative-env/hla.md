@@ -70,16 +70,19 @@ unrendered, so `${agw:NAME}` still renders per launch (for example a session's o
 template-authored plaintext in the local state database and in `vm backup`, where until now only an
 instance spec's `env` rested verbatim and harness setup deliberately kept a digest of literal values
 (`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3); the new ADR records it.
-On a host that cannot give a backup private file permissions, `vm backup` already refuses when an
-overlay holds authored text, and it refuses the same way when an `env` record holds plaintext.
+On a host that cannot give a backup private file permissions, `vm backup` already refuses when any
+instance overlay is present, since overlays carry instance-spec text. It refuses the same way for an
+`env` record holding plaintext an instance spec declared, and fails closed on one it cannot read.
+Template-authored plaintext does not refuse there: it already rests in the operator's config on that
+host, and refusing it would refuse nearly every Windows backup.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
 pending change, which R4 rules out.
 
-Components follow the existing owners: the VM's slice carries `vm` and `admin`, and the workspace's
-and agent's one each. A session's slice is instead one list, its **launch** (below): each winning
-variable of its last launch with its winning scope, in the same shape.
+Components follow the existing owners: the VM's slice carries `vm` and `admin`, and the workspace's,
+agent's and session's one each. A session's slice also lists its **ancestors** (below): each
+variable an ancestor won with at its last launch, with its scope, in the same shape.
 
 The comparison projects each entry to a hashable reference: plaintext to the sha256 of its authored
 text, a secret to its name. That is the projection harness setup already records, so the two agree
@@ -88,7 +91,9 @@ by construction.
 ## Applying
 
 Each verb in R1 writes its scope's component from the declarations it resolved, with the rest of its
-setup and under the same lock set, which adds no lock entities (R9):
+setup and under the same lock set, which adds no lock entities (R9; its clause on prompting under a
+lock awaits the operator's ruling, since runtime orchestration prompts under its sanctioned sets
+today and this design keeps that):
 
 | Verb                                   | Writes               | Lock set (unchanged)           |
 | -------------------------------------- | -------------------- | ------------------------------ |
@@ -110,8 +115,8 @@ setup and under the same lock set, which adds no lock entities (R9):
   `--new-agent`) records its `env` at that create, so the session's first launch composes from it.
 - **Session launches.** A session launches under `session create`, `start`, `restart` and
   `reconcile`, and under `vm reconcile` for a child session whose stored target is running. Each
-  records the launch right after its tmux spawn, at `session create`'s spawn or at the shared start
-  path's, whichever orchestrator reached it.
+  records the launch at the checkpoint before its tmux spawn, at `session create`'s spawn or at the
+  shared start path's, whichever orchestrator reached it.
 - **`workspace copy`** (R1, as amended on 2026-12-21). The copy records the workspace's `env`. A
   workspace bound to the `copied` marker resolves no template `env`, so copy and repair record its
   instance overlay's `env` alone, which is empty today, since nothing gives a copy an overlay. A
@@ -133,11 +138,13 @@ holds.
   environment composed for its entities reads, so every command that compares it under its lock set
   refuses, as for a moved binding, if an apply changed a record in between. `vm shell` and `exec`
   and `agent shell` and `exec` hold no set across composition and compose from their one read.
-- **Secrets.** Resolution is unchanged: per command, from the configured sources, before any lock,
-  carried in the request. A recorded secret whose declaration has since been removed from config is
-  still resolved by name. If its source no longer supplies it, the resolution error is unchanged;
-  the pending warning, which shell, exec and session launch give before resolving, has already
-  reported the scope's pending removal and its remedy, and describe names the variable.
+- **Secrets.** Resolution is unchanged: from the configured sources, carried in the request, at the
+  point each command resolves today, most before any lock and the runtime families under their
+  sanctioned final sets. Reading records instead of live templates moves no resolution. A recorded
+  secret whose declaration has since been removed from config is still resolved by name. If its
+  source no longer supplies it, the resolution error is unchanged; the pending warning, which shell,
+  exec and session launch give before resolving, has already reported the scope's pending removal
+  and its remedy, and describe names the variable.
 - **Harness setup, readiness and artifacts.** Setup's inputs (`harness_setup/inputs.py:55-129`), its
   readiness check, artifact routing and artifact inspection all read applied tables, so setup's
   declaration hash only moves when applied `env` moves, and an unapplied edit neither marks setup
@@ -150,20 +157,22 @@ holds.
 
 ## Sessions
 
-A session is its own scope, applied at launch (R1). Each launch records its **launch**: the
-session's whole applied declaration, as `session` entries, and every variable an ancestor won with,
-each with its scope, declaring layer and content. The `session` entries keep even the identity keys
-a launch discards, since harness setup's declaration hashes the whole table, so artifact evidence
-rebuilt from the record matches what launch captured. One list serves both comparisons (R6):
+A session is its own scope, applied at launch (R1). Each launch records the session's whole applied
+declaration as its component, like any scope's, keeping even the identity keys a launch discards,
+since harness setup's declaration hashes the whole table and artifact evidence rebuilt from the
+record must match what launch captured. Beside it, **ancestors** lists every variable an ancestor
+won with, with its scope, declaring layer and content. Each comparison reads one part (R6):
 
 - **Pending.** A session whose own declaration changed since launch is pending in its `env`
-  comparison: its declared table against those `session` entries. `agw session restart` applies it.
+  comparison, the same comparison as any scope's: its declared table against its component.
+  `agw session restart` applies it.
 - **Stale (R6).** Reserved for ancestors' applied `env` changing under a running session. Describe
-  recomposes from the ancestors' current applied records plus the launch's `session` entries,
-  connecting to nothing and resolving no secret. If the result's winners differ from the launch's,
-  the running session is stale, naming each variable, with `agw session restart` as the remedy. A
+  recomposes from the ancestors' current applied records plus the session's component, connecting to
+  nothing and resolving no secret. If the ancestors' winners differ from the recorded ones, the
+  running session is stale, naming each variable, with `agw session restart` as the remedy. A
   stopped session is not reported stale: its next start applies everything. Nor is one whose
-  ancestor has no record: that reads as not recorded, never as drift.
+  ancestor has no record: that reads as not recorded, with the ancestor's apply command as the
+  remedy, never as drift.
 
 The two words stay distinct in every output.
 
@@ -192,9 +201,9 @@ context is not pending (R4): the reference is unchanged, and the next launch res
 ## `env show`
 
 By default `env show` shows what a launch in the given context would get from the applied records:
-each variable, its winning scope and declaring layer, and on its row any pending change, with a row
-of its own for a variable declared and not yet applied. Below that, each scope's own status (its
-pending changes, or never applied) shows whatever wins, so a change to a shadowed variable is still
+each variable, its winning scope and declaring layer, and a mark on its row when that value has a
+pending change. Below that, each scope's own status (its pending additions, changes and removals, or
+never applied) shows whatever wins, so an addition or a change to a shadowed variable is still
 visible. For a session it previews the next launch, which applies the session's current declaration
 over its ancestors' records; describe reports what the running session has. A flag shows the
 declared values instead. Secret values stay redacted unless `--resolve`, which resolves through the
