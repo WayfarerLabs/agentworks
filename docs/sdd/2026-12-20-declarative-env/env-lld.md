@@ -243,14 +243,24 @@ The first implementation PR, before any `env` code, carries the HLA's
 
   ```sql
   UPDATE workspaces SET template = 'default' WHERE template IS NULL;
-  UPDATE workspaces SET template = NULL WHERE template = 'copied';
+  UPDATE workspaces SET template = NULL
+  WHERE template = 'copied'
+    AND NOT EXISTS (SELECT 1 FROM sessions s
+                    WHERE s.workspace_name = workspaces.name AND s.created_workspace = 1)
+    AND NOT EXISTS (SELECT 1 FROM instance_records r
+                    WHERE r.instance_kind = 'workspace' AND r.instance_name = workspaces.name
+                      AND r.record_type = 'desired-overlay' AND r.record_key = 'spec');
   ```
 
-  The first keeps a legacy NULL row resolving to `default`, as it does today; the second makes each
-  `copied` row a workspace with no template, including one created from a real template named
-  `copied`, a departure from R8 the HLA states (the lead's assumption, put to the operator on
-  2026-12-21, as is showing a copy's template as `<none>`). The column's type and nullability are
-  unchanged, so no table rebuild and no schema sentinel changes.
+  The first keeps a legacy NULL row resolving to `default`, as it does today. The second keeps a
+  `copied` row the state database proves was created: a session that created it, whose
+  `created_workspace` only `session create --new-workspace` sets
+  (`sessions/manager/_create_roll.py:359-367`) and which `delete_workspace` removes with it
+  (`db/database.py:703-714`), or a stored overlay, which only a create persists
+  (`workspaces/realize.py:199`; copy writes none). Every other `copied` row becomes no template:
+  each copy, and a create that left no proof, which the HLA states as an R8 departure (the lead's
+  assumption, put to the operator on 2026-12-21, as is showing a copy's template as `<none>`). The
+  column's type and nullability are unchanged, so no table rebuild and no schema sentinel changes.
 
 ## 4. Applying
 
@@ -655,7 +665,7 @@ Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support
 | R8          | over a state with no `env` records, every site of [section 5](#5-composing) composes exactly the env it composed before this change, from shared fixtures, a workspace whose binding does not resolve included at a tolerant and a strict site; a session launched there records its ancestors with their live declaring layers, and that record decodes and reads `match` while those scopes stay unchanged, on the fallback or after an unchanged apply; describe is `not-recorded` and never `drift`; no warning is issued; doctor lists each VM, workspace and agent once and no session; the schema version is unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | R9          | every command's lock request is unchanged; a VM record rewritten between preparation and the set refuses agent create, agent reinit, workspace create, session create and session start with `StateConflictError` and no record written; agent reinit's completion check passes over its own write; no record write precedes the command's resolve                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Codec       | round trip and canonical form, an empty component kept; a missing `declared_by` and a key in both a session's component and `ancestors` are refused; `canonicalize_env` keeps a future version as it is; doctor reports a malformed record `FAIL` and a future one `INFO`; an apply over a malformed record succeeds without reading it; composing from a malformed record refuses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| No template | (first PR) `workspace copy` inserts NULL; with a workspace template named `default` declared (an `env` key, a file, Git identity and a secret reference), a copy's `env`, `files`, Git identity, readiness, live publication, `workspace list` and describe JSON (`template` and `selection` null) take nothing from it; `session create`, `agent exec` and a console pane on a copy succeed (issue #946); a workspace bound to a named template gone from config fails strict selection as today; the migration turns a NULL row into `default` and a `copied` row into NULL, in that order, and leaves every other row as it was                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| No template | (first PR) `workspace copy` inserts NULL; with a workspace template named `default` declared (an `env` key, a file, Git identity and a secret reference), a copy's `env`, `files`, Git identity, readiness, live publication, `workspace list` and describe JSON (`template` and `selection` null) take nothing from it; `session create`, `agent exec` and a console pane on a copy succeed (issue #946); a workspace bound to a named template gone from config fails strict selection as today; the migration turns a NULL row into `default` first; a `copied` row with a creating session keeps `copied`, as does one with a stored overlay, while an actual copy and an unproven `copied` row become NULL; every other row is left as it was                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 R10 adds no command, so it has no test of its own.
 
@@ -696,8 +706,10 @@ R10 adds no command, so it has no test of its own.
 - The first PR's: `cli/command-reference.md`'s `workspace copy` text (`:1131-1137`) and the
   `workspace list` and `describe` JSON contract (`:394-399`), where a null `template` now means no
   template, and the instance-state `selection` shapes (`:310`, `:323`), which become nullable; an
-  upgrade guide entry, that existing copies show no template, in JSON as null, and that legacy rows
-  with a null template now show `default`.
+  upgrade guide entry, that existing copies show no template, in JSON as null, that legacy rows with
+  a null template now show `default`, and that where a workspace template named `copied` is
+  declared, a workspace the upgrade treats as a copy stops taking its `env` and `files`, and a later
+  `agw workspace repair` removes the files it recorded from it that are unchanged.
 
 ## Left open
 

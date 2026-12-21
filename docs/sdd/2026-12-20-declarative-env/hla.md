@@ -151,12 +151,17 @@ named `copied` therefore binds every copy, and without one the strict resolvers 
   `default`, a site that misses this binds a copy to `default` silently, so the test that guards the
   split declares a `default` workspace template and checks that no copy takes anything from it.
 - **Migration.** One migration, in order: legacy NULL rows become `default`, which is what they
-  resolve to today, then `copied` rows become NULL. Nothing in the state database tells a copy from
-  a workspace created from a real template named `copied`, so the second step treats each as a copy:
-  a workspace really bound to such a template, or a copy that picked one up, loses that template's
-  `env` and `files` at upgrade, a departure from R8 limited to a template literally named `copied`.
-  That, and showing a copy's template as none in describe, are the lead's assumptions, put to the
-  operator on 2026-12-21.
+  resolve to today, then `copied` rows become NULL unless the state database proves the workspace
+  was created. A copy never gets either proof, while a create can leave one: a session that created
+  the workspace (`created_workspace`, set only by `session create --new-workspace` and deleted with
+  the workspace), or a stored instance overlay, which only a create with a spec writes. A proven
+  create keeps `copied`, a real template name, and changes nothing (R8). The rest are copies or
+  creates without either proof, and the migration treats them as copies. Each loses the `env` a real
+  template named `copied` gave it, and its recorded `files` read as pending removal, so a later
+  `agw workspace repair` removes those it finds unchanged. That departs from R8, but only where a
+  template literally named `copied` exists: for a copy that inherited one, which is #1048's bug, and
+  for an unproven create. The upgrade guide says so. That treatment, and showing a copy's template
+  as none in describe, are the lead's assumptions, put to the operator on 2026-12-21.
 - **Delivery.** It ships first, as its own PR, and closes issue #1048 and #946's copy case; `env`
   then reads a durable binding. #946's other case, a named template gone from config, is not this
   design's and stays with that issue.
@@ -280,7 +285,8 @@ instance at upgrade.
 - For the first PR, `cli/command-reference.md`'s `workspace copy` text (`:1131-1137`) and its
   `workspace list` and `describe` JSON contract (`:394-399`, with the instance-state `selection`
   shapes at `:310` and `:323`), where a null `template` or `selection` now means no template, and an
-  upgrade guide entry: existing copies show no template, in JSON as null.
+  upgrade guide entry: existing copies show no template, in JSON as null, and where a template named
+  `copied` is declared, the repair consequence the migration bullet states.
 - An ADR recording that operations compose `env` from applied records, so the slice is authority
   rather than evidence alone, and that authored plaintext rests in the state database because
   plaintext `env` is not sensitive; ADR 0013's amendment already says it holds for `env`.
