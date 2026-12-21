@@ -1,7 +1,8 @@
 # Declarative env: high-level architecture
 
-Status: draft. The [FRD](./frd.md) is accepted (2026-12-20). "Today" below describes the code at
-`44da527f7`; paths are under `cli/agentworks/`.
+Status: draft. The [FRD](./frd.md) is accepted (2026-12-20), with R1 and R6 amended by the
+operator's rulings of 2026-12-21. "Today" below describes the code at `44da527f7`; paths are under
+`cli/agentworks/`.
 
 ## Today
 
@@ -104,12 +105,14 @@ setup and under the same lock set, which adds no lock entities (R9):
 - **Nested creates.** A workspace or agent created inside `session create` (`--new-workspace`,
   `--new-agent`) records its `env` at that create, so the session's first launch composes from it.
 - **Session launches.** A session launches under `session create`, `start`, `restart` and
-  `reconcile`, and under `vm reconcile` for a child session whose stored target is running. All of
-  them prepare and spawn through one launch path, so each records the launch the same way.
+  `reconcile`, and under `vm reconcile` for a child session whose stored target is running. Each
+  records the launch right after its tmux spawn, at `session create`'s spawn or at the shared start
+  path's, whichever orchestrator reached it.
 - **`workspace copy`** (R1, as amended on 2026-12-21). The copy records the workspace's `env`. A
   workspace bound to the `copied` marker resolves no template `env`, so copy and repair record its
-  instance overlay's `env` alone, normally empty. A copied workspace is declarative from the start,
-  `agw workspace repair` is a working remedy for it, and it keeps composing after 0.23.0.
+  instance overlay's `env` alone, which is empty today, since nothing gives a copy an overlay. A
+  copied workspace is declarative from the start, `agw workspace repair` is a working remedy for it,
+  and it keeps composing after 0.23.0.
 
 Applying needs no guest work, but R10 keeps it inside these verbs: there is no `env`-only apply.
 
@@ -199,7 +202,9 @@ fallback with a fixed end:
   keeping its own tolerance of a workspace binding that does not resolve. It shows no declaring
   layer and is never pending (there is nothing to compare), and describe and `env show` label it
   "env never applied" with its remedy. `agw doctor` lists such VMs, workspaces and agents; a
-  session's scope is applied at every launch, so sessions are not listed.
+  session's scope is applied at every launch, so sessions are not listed. A session launched over
+  such a scope records those variables with no declaring layer, so its launch record stays whole
+  through the upgrade.
 - **Any apply records it,** after which the scope is declarative for good.
 - **The fallback is removed in 0.23.0** (the operator's 2026-12-20 ruling), after which an
   unrecorded scope refuses to compose, naming its remedy. Until then this is a known half-migrated
