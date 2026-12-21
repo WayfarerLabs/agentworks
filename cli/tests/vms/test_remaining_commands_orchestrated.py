@@ -31,7 +31,12 @@ from agentworks.execution.requests import Command, Forward
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
-from agentworks.vms.manager.tailscale import VMNotAnswering, rekeyed_recorded_hint, rekeyed_unrecorded_hint
+from agentworks.vms.manager.tailscale import (
+    VMNotAnswering,
+    rekeyed_recorded_hint,
+    rekeyed_unread_address_hint,
+    rekeyed_unwritten_address_hint,
+)
 from tests._root_channel_fakes import Answer, FakeGuest
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
 
@@ -608,12 +613,62 @@ def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_gu
 
     # Before the record the read raises with the rekey's own hint; after it, the request's hint is replaced.
     expected = (
-        rekeyed_unrecorded_hint("box", accept_routes=False, key_option=None)
+        rekeyed_unread_address_hint("box", accept_routes=False, key_option=None)
         if step == "address-read"
         else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
     )
     assert caught.value.hint == expected
     assert caught.value.rerun_safe is False
+
+
+@pytest.mark.parametrize("write", ["address", "event"])
+def test_a_state_database_write_that_fails_after_the_key_was_spent_raises_typed_with_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    write: str,
+) -> None:
+    """The node joined either way; whether its address reached the database decides the way forward."""
+    import sqlite3
+
+    from agentworks.errors import StateError
+
+    locked = sqlite3.OperationalError("database is locked")
+    update_vm_tailscale, insert_vm_event = db.update_vm_tailscale, db.insert_vm_event
+
+    def update(name: str, address: str) -> None:
+        if write == "address":
+            raise locked
+        update_vm_tailscale(name, address)
+
+    def insert(name: str, event: str, detail: str | None = None) -> None:
+        if write == "event" and event == "rekey":
+            raise locked
+        insert_vm_event(name, event, detail)
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch)
+    monkeypatch.setattr(db, "update_vm_tailscale", update)
+    monkeypatch.setattr(db, "insert_vm_event", insert)
+
+    with pytest.raises(StateError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
+
+    assert caught.value.__cause__ is locked
+    expected = (
+        rekeyed_unwritten_address_hint("box", NEW_ADDRESS, accept_routes=False)
+        if write == "address"
+        else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
+    )
+    assert caught.value.hint == expected
+    assert caught.value.rerun_safe is False
+    row = db.get_vm("box")
+    assert row is not None and row.tailscale_host == ("100.64.0.9" if write == "address" else NEW_ADDRESS)
 
 
 @pytest.mark.parametrize("step", ["wait", "route-setting"])

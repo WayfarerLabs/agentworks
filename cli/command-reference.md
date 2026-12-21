@@ -970,16 +970,25 @@ link), which re-runs the VM's initialization without an auth key and applies the
 recover does not. The error's hint names the exact command, and the CLI does not suggest a debug
 rerun of the rekey.
 
-A failed script, or a new address that cannot be read, gets a hint that follows the key the rekey
-used (a failed script also names `agw vm logs <name>`). After the template's key, it says not to
-rekey again, which would spend another key: run `agw vm recover <name>`, which rejoins with the
-template's key, then the same `agw vm reinit`. After `--secret` or `--prompt`, it says recover
-rejoins with the template's key, not the one the rekey used: if that key is for another tailnet, run
-the rekey again with a key for the intended tailnet (the same one only if it is reusable) and check
-`tailscale status` on the VM; if it is for the template's tailnet, recover, then reinit. Any error
-after the new address is recorded gets the same guidance as a VM that does not answer there: in
-place of a request's retry guidance, and after any other hint (a refused SSH key keeps its repair,
-which the reinit needs too).
+A rekey script that failed, whose outcome is unknown, or whose call failed any other way than an
+unreachable channel leaves the node's state unknown: it may still be on its old tailnet, logged out,
+or joined, and the script may still be running. Its hint says not to run the rekey again and
+prescribes no repair: let it settle, then look before changing anything, with `agw vm logs <name>`
+and `tailscale status` on the VM through `agw vm shell --platform <name>` (on Proxmox, the web UI's
+console).
+
+A script that succeeded but whose new address cannot be read gets a hint that follows the key the
+rekey used. After the template's key, it says not to rekey again, which would spend another key: run
+`agw vm recover <name>`, which rejoins with the template's key, then the same `agw vm reinit`. After
+`--secret` or `--prompt`, it says recover rejoins with the template's key, not the one the rekey
+used: if that key is for another tailnet, run the rekey again with a key for the intended tailnet
+(the same one only if it is reusable) and check `tailscale status` on the VM; if it is for the
+template's tailnet, recover, then reinit. A new address that was read but that the state database
+could not record raises a state error naming it, whose hint is to run `agw vm recover <name>`, which
+reads and records the address (rejoining only a node that needs a login), then the same reinit. Any
+error after the new address is recorded, a failure to record the rekey event included, gets the same
+guidance as a VM that does not answer there: in place of a request's retry guidance, and after any
+other hint (a refused SSH key keeps its repair, which the reinit needs too).
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.

@@ -9,10 +9,17 @@ import pytest
 
 from agentworks import output
 from agentworks.db import VMStatus
-from agentworks.errors import AgentworksError, ConfigError, ExternalError, NotFoundError, ValidationError
+from agentworks.errors import (
+    AgentworksError,
+    ConfigError,
+    ConnectivityError,
+    ExternalError,
+    NotFoundError,
+    ValidationError,
+)
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager
-from agentworks.vms.manager.tailscale import rekeyed_unrecorded_hint
+from agentworks.vms.manager.tailscale import rekeyed_unknown_outcome_hint, rekeyed_unread_address_hint
 from tests.conftest import ManifestDoc
 from tests.vms.test_remaining_commands_orchestrated import (
     _fake_rekey_channel,
@@ -352,11 +359,12 @@ def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monke
     ("key", "key_option"),
     [("template", None), ("secret", "--secret replacement-key"), ("prompt", "--prompt")],
 )
-@pytest.mark.parametrize("failure", ["script-result", "address-read"])
-def test_guidance_before_the_record_follows_the_key_the_rekey_used(
+@pytest.mark.parametrize("failure", ["script-raised", "script-failed", "script-unknown", "address-read"])
+def test_guidance_before_the_record_follows_what_is_known_of_the_node(
     db, make_config, monkeypatch, captured_output, key, key_option, failure
 ) -> None:
-    """Recovery rejoins with the template's key, so the hint says so whenever the rekey chose its own key."""
+    """A script that failed or has no known outcome gets look-first guidance whatever the key; a joined node
+    whose address could not be read gets the way forward for the key it used, since recovery uses the template's."""
     from tests._root_channel_fakes import Answer
 
     config = make_config(
@@ -373,7 +381,8 @@ def test_guidance_before_the_record_follows_the_key_the_rekey_used(
     _fake_status(monkeypatch, VMStatus.RUNNING)
     _fake_rekey_channel(
         monkeypatch,
-        rekey_status=1 if failure == "script-result" else 0,
+        rekey_status={"script-failed": 1, "script-unknown": None}.get(failure, 0),
+        rekey=Answer(raises=ConnectivityError("lost mid-script")) if failure == "script-raised" else None,
         read=Answer(status=1) if failure == "address-read" else None,
     )
 
@@ -388,8 +397,16 @@ def test_guidance_before_the_record_follows_the_key_the_rekey_used(
         )
 
     hint = caught.value.hint or ""
-    # The hint embeds the guidance for the key that was used, and not the template key's when it chose its own.
-    assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=key_option) in hint
-    if key_option is not None:
-        assert rekeyed_unrecorded_hint("box", accept_routes=True, key_option=None) not in hint
+    unread = {
+        option: rekeyed_unread_address_hint("box", accept_routes=True, key_option=option)
+        for option in {None, key_option}
+    }
+    if failure == "address-read":
+        # The guidance for the key that was used, and not the template key's when it chose its own.
+        assert unread[key_option] in hint
+        assert all(text not in hint for option, text in unread.items() if option != key_option)
+        assert rekeyed_unknown_outcome_hint("box") not in hint
+    else:
+        assert rekeyed_unknown_outcome_hint("box") in hint
+        assert all(text not in hint for text in unread.values())
     assert caught.value.rerun_safe is False

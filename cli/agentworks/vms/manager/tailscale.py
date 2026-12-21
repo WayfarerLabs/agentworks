@@ -128,11 +128,46 @@ def rekeyed_recorded_hint(vm_name: str, address: str, *, accept_routes: bool) ->
     )
 
 
-def rekeyed_unrecorded_hint(vm_name: str, *, accept_routes: bool, key_option: str | None) -> str:
-    """The way forward from a rekey whose script ran but whose new address was not recorded.
+def rekeyed_unknown_outcome_hint(vm_name: str) -> str:
+    """The way forward from a rekey whose script failed or whose outcome is unknown: look before acting.
 
-    The node may be logged out, and running the rekey with the same key again
-    would spend another auth key. ``key_option`` is the rekey's own key
+    The node may still be on its old tailnet, logged out, or joined to the
+    new one, and the script may still be running, so no rejoin, recovery or
+    reinit is prescribed until the VM's actual Tailscale state is known.
+    ``vm shell --platform`` reaches the VM without its Tailscale where the
+    platform offers a shell; Proxmox offers none, so its web UI's serial
+    console is named instead.
+    """
+    return (
+        "Do not run the rekey again: its script failed or its outcome is unknown, so the node may still be on its "
+        "old tailnet, logged out, or joined, and the script may still be running. Let it settle, then inspect "
+        f"before changing anything: 'agw vm logs {vm_name}' for the script's output, and 'tailscale status' on the "
+        f"VM through its platform ('agw vm shell --platform {vm_name}' where the platform offers one; on Proxmox, "
+        "the serial console in its web UI)."
+    )
+
+
+def rekeyed_unwritten_address_hint(vm_name: str, address: str, *, accept_routes: bool) -> str:
+    """The way forward from a rekey whose node joined and reported ``address``, which could not be recorded.
+
+    ``vm recover`` reads the address again and records it, and rejoins only
+    a node that needs a login, which this one did not; ``vm reinit`` then
+    applies the route setting, which recover does not.
+    """
+    reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
+    return (
+        f"Do not run the rekey again, which would spend another auth key: the node joined at {address}, but that "
+        f"address was not recorded. Run 'agw vm recover {vm_name}', which reads and records the address (it "
+        f"rejoins only a node that needs a login), then finish with '{reinit}', which applies the route setting."
+    )
+
+
+def rekeyed_unread_address_hint(vm_name: str, *, accept_routes: bool, key_option: str | None) -> str:
+    """The way forward from a rekey whose script succeeded but whose new address could not be read.
+
+    When its reads run out, ``settle_tailnet_address`` logs the node out, so
+    it needs a rejoin, and running the rekey with the same key again would
+    spend another auth key. ``key_option`` is the rekey's own key
     choice (``--secret NAME`` or ``--prompt``), or ``None`` for the
     template's key. ``vm recover`` rejoins with the template's key, so it
     leads back to the intended tailnet only when the rekey's key is for the
@@ -142,14 +177,13 @@ def rekeyed_unrecorded_hint(vm_name: str, *, accept_routes: bool, key_option: st
     another tailnet, a rekey with a key for it, which applies the route
     setting itself when it completes.
     """
+    reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
     if key_option is None:
-        reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
         return (
             "Do not run the rekey again, which would spend another auth key: run "
             f"'agw vm recover {vm_name}', which rejoins the node with the template's auth key through the "
             f"platform's own channel, then finish with '{reinit}', which applies the route setting."
         )
-    reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
     return (
         f"'agw vm recover {vm_name}' rejoins with the template's auth key, not the one this rekey used "
         f"({key_option}). If that key is for another tailnet, recover would put the VM back on the template's: "

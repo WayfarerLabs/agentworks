@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -15,7 +16,13 @@ from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 from ._helpers import _guard_incomplete_vm, _require_known_power_state, _require_vm, operation_log
 from .boundary import _auth_key_boundary, _live_vm_boundary, _warn_legacy_release
-from .tailscale import VMNotAnswering, rekeyed_recorded_hint, rekeyed_unrecorded_hint
+from .tailscale import (
+    VMNotAnswering,
+    rekeyed_recorded_hint,
+    rekeyed_unknown_outcome_hint,
+    rekeyed_unread_address_hint,
+    rekeyed_unwritten_address_hint,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -543,36 +550,54 @@ def rekey_vm(
                 # can too (a refused key or a changed host key over a public address), but any of
                 # them is treated as having possibly spent the key, which is the conservative side.
                 error.rerun_safe = False
+                error.add_hint(rekeyed_unknown_outcome_hint(name))
                 raise
             # The script has run, so the auth key is spent: every agentworks error from here is marked
-            # unsafe to rerun; an untyped crash takes the CLI's generic path.
-            # Recovery rejoins with the template's key, so the way forward depends on which key this was.
-            key_option = f"--secret {secret}" if secret is not None else "--prompt" if prompt else None
-            unrecorded_hint = rekeyed_unrecorded_hint(name, accept_routes=accept_routes, key_option=key_option)
+            # unsafe to rerun, and a failed write to the state database is raised typed so it is marked too.
             recorded_ip: str | None = None
             try:
+                # A failed or unknown result says nothing certain about the node, so its hint is to look first.
                 recovery.require_success(
                     result,
                     script="rekey",
                     vm_name=name,
                     hint=(
                         f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ. "
-                        f"Run 'agw vm logs {name}' for its output. {unrecorded_hint}"
+                        f"{rekeyed_unknown_outcome_hint(name)}"
                     ),
                 )
+                # The script succeeded, so the node joined. Recovery rejoins with the template's key, so the
+                # way forward from an unread address depends on which key this was.
+                key_option = f"--secret {secret}" if secret is not None else "--prompt" if prompt else None
                 new_ip = settle_tailnet_address(
                     partial(platform.run_as_root, vm, ops_ctx),
                     node=tailscale_hostname,
-                    rerun_hint=unrecorded_hint,
+                    rerun_hint=rekeyed_unread_address_hint(name, accept_routes=accept_routes, key_option=key_option),
                     log=logger.record,
                 )
 
                 # Update DB and SSH config with the new IP (correct regardless of
                 # reachability: the old IP is definitely dead after logout)
-                db.update_vm_tailscale(name, new_ip)
+                try:
+                    db.update_vm_tailscale(name, new_ip)
+                except sqlite3.Error as error:
+                    raise StateError(
+                        f"VM '{name}' joined the tailnet at {new_ip}, but the state database could not record it",
+                        entity_kind="vm",
+                        entity_name=name,
+                        hint=rekeyed_unwritten_address_hint(name, new_ip, accept_routes=accept_routes),
+                    ) from error
                 recorded_ip = new_ip
                 sync_ssh_config_or_warn(config, db)
-                db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
+                try:
+                    db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
+                except sqlite3.Error as error:
+                    # The address is recorded, so the handler below adds the rekey's way forward.
+                    raise StateError(
+                        f"VM '{name}' rejoined at {new_ip}, but the state database could not record the rekey event",
+                        entity_kind="vm",
+                        entity_name=name,
+                    ) from error
 
                 # If the operator needs to share the VM back, pause before connectivity check
                 if wait_for_share:
@@ -593,7 +618,8 @@ def rekey_vm(
                 # Once the new address is recorded, every error gets the rekey's way forward: in place of
                 # a request's retry guidance, which is about that one request, and after any other hint
                 # (a refused key's repair, say). The wait's own VMNotAnswering already carries it. Before
-                # the record, the script's result and the address read raise with the rekey's own hints.
+                # the record, the script's result, the address read and the address write raise with the
+                # rekey's own hints.
                 if recorded_ip is not None and not isinstance(error, VMNotAnswering):
                     rekey_hint = rekeyed_recorded_hint(name, recorded_ip, accept_routes=accept_routes)
                     if isinstance(error, ExecutionIncomplete) and error.hint_is_retry_guidance:
