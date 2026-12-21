@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import tarfile
 import tempfile
 import zlib
@@ -66,7 +67,9 @@ def check_local_copy(operands: CopyOperands, *, recursive: bool) -> None:
         if operands.upload:
             copy_program.source_metadata(operands.local, recursive)
         else:
-            os.stat(os.path.dirname(operands.local) or os.curdir)
+            parent = os.stat(os.path.dirname(operands.local) or os.curdir)
+            if not stat.S_ISDIR(parent.st_mode):
+                raise copy_program.CopyError("destination parent is not a directory", copy_program.EXIT_TYPE)
     except (OSError, ValueError) as error:
         raise _copy_failure(copy_program.failure_category(error), partial=False) from None
 

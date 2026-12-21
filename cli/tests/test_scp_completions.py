@@ -67,6 +67,25 @@ printf '%s\\n' "${{COMPREPLY[@]}}"
     assert complete(["local"]) == ["local space"]
 
 
+@requires_posix_shell
+@pytest.mark.parametrize("kind", ["vm", "agent"])
+def test_bash_empty_inventory_keeps_only_local_candidates(tmp_path, kind, bash_completion):
+    (tmp_path / "local space").write_bytes(b"fixture")
+    shell, loader = bash_completion
+    script = f"source {shlex.quote(str(loader))}\n" + generate("bash")
+    script += f"""
+agw() {{ return 0; }}
+COMP_WORDS=(agw {kind} scp '')
+COMP_CWORD=3
+COMP_LINE='agw {kind} scp '
+COMP_POINT=${{#COMP_LINE}}
+_agentworks
+printf '%s\\n' "${{COMPREPLY[@]}}"
+"""
+    result = subprocess.run([shell], input=script, text=True, capture_output=True, check=True, cwd=tmp_path)
+    assert result.stdout.splitlines() == ["local space"]
+
+
 def _bash_tab_argv(tmp_path: Path, line: str, completion: tuple[str, Path]) -> list[bytes]:
     """Run a real Readline completion and capture the command's parsed operands."""
     import pty

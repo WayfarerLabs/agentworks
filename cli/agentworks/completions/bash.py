@@ -254,6 +254,7 @@ def _emit_leaf_completions(lines: list[str], spec: CommandSpec, token_offset: in
             if param.dynamic_completer in ("scp_vms", "scp_agents"):
                 _emit_file_completion(lines, f"{indent}    ")
                 lines.append(f"{indent}    while IFS= read -r candidate; do")
+                lines.append(f'{indent}        [[ -n "$candidate" ]] || continue')
                 lines.append(f'{indent}        candidate="$candidate:"')
                 lines.append(f'{indent}        [[ "$candidate" == "$cur"* ]] && COMPREPLY+=("$candidate")')
                 lines.append(f'{indent}    done < <(printf "%s\\n" "{words}")')

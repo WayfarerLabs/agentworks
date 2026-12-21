@@ -170,6 +170,8 @@ def _pack_entry(
         member.size = metadata.st_size
         with open(path, "rb") as content:
             archive.addfile(member, content)
+            if content.read(1):
+                raise CopyError("source content exceeds its advertised size", EXIT_IO)
             archive.members.clear()  # type: ignore[attr-defined]
 
 

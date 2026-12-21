@@ -119,8 +119,8 @@ destination permissions retained. New entries honor destination creation policy 
 and default ACLs, local workstation policy). POSIX creation modes honor ordinary source mode bits;
 new Windows directories inherit native parent ACLs. Uploads reject invalid local source roots before
 activation or secret preparation, with entries checked again during packing. Downloads reject a
-missing local destination parent before activation; a new final name under an existing parent is
-valid. Transfers use private local archive staging proportional to the copy size; failures can leave
+missing or non-directory local destination parent before activation; a new final name under an
+existing directory is valid. Transfers use private local archive staging proportional to the copy size; failures can leave
 partial destination changes. See [Copying files](command-reference.md#copying-files) for placement,
 path and cleanup details.
 

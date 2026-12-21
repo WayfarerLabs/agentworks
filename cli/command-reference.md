@@ -1125,16 +1125,17 @@ explicit source `.` copies its contents into the destination. Existing files are
 place, and unrelated destination entries remain.
 
 Source symbolic links are followed, including during recursion; broken or cyclic links fail. Only
-regular files and directories are copied. The explicit destination path follows normal filesystem
-resolution. Incoming archives cannot supply links or traversal names. Distinct source entries that
+regular files and directories are copied. A regular file whose readable length differs from its
+advertised size is refused during packing, including pseudo-files that report zero size but return
+content. The explicit destination path follows normal filesystem resolution. Incoming archives cannot supply links or traversal names. Distinct source entries that
 resolve to the same destination object are refused before overwriting an earlier entry. This is an
 archive boundary restriction, not complete OpenSSH scp compatibility.
 
 Uploads check the local source root before activation or secret preparation: missing or broken-link
 roots, unsupported types and directories without recursive mode fail early. This check does not walk
-the source tree; packing validates entries again when used. Downloads check for a missing local
-destination parent before activation or secret preparation. A new final name beneath an existing
-parent is valid; the receiver still checks paths when used.
+the source tree; packing validates entries again when used. Downloads reject a missing or
+non-directory local destination parent before activation or secret preparation. A new final name
+beneath an existing directory is valid; the receiver still checks paths when used.
 
 Receiving requires a trusted destination directory namespace: its directory ancestors must remain
 stable during the copy. Archive checks reject unsupported names and the descendant links or reparse

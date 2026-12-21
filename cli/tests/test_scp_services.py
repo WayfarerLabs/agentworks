@@ -143,6 +143,25 @@ def test_missing_download_parent_refuses_before_registry_preparation_gate_or_dis
 
 @pytest.mark.windows
 @pytest.mark.parametrize("kind", ["vm", "agent"])
+@pytest.mark.parametrize("leaf", ["new", ""])
+def test_file_download_parent_refuses_before_preparation(
+    db, make_config, monkeypatch, tmp_path, resolve_counter, vm_access_recorder, kind, leaf
+):
+    config = make_config()
+    seed(db)
+    parent = tmp_path / "file-parent"
+    parent.write_bytes(b"preserve")
+    for operation in ("load_request_registry", "gated_vm_boundary", "copy_paths"):
+        monkeypatch.setattr(module(kind), operation, lambda *a, **kw: pytest.fail("invalid parent reached preparation"))
+    with pytest.raises(ValidationError):
+        copy(kind, db, config, upload=False, local=str(parent) + os.sep + leaf, recursive=False)
+    assert parent.read_bytes() == b"preserve"
+    assert resolve_counter == []
+    assert vm_access_recorder.calls == []
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("kind", ["vm", "agent"])
 @pytest.mark.parametrize(
     "destination", ["new-leaf", "existing-directory", pytest.param("parent-link", marks=requires_symlinks)]
 )

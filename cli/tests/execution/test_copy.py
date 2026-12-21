@@ -468,3 +468,37 @@ def test_incoming_directory_cannot_write_through_windows_junction(tmp_path):
         assert not (outside / "file").exists()
     finally:
         junction.rmdir()
+
+
+@pytest.mark.parametrize("advertised", [0, 3, 12])
+@pytest.mark.parametrize("upload", [True, False])
+def test_inconsistent_source_size_refuses_before_destination_write(tmp_path, monkeypatch, advertised, upload):
+    source = tmp_path / "source"
+    source.write_bytes(b"sixsix")
+    destination = tmp_path / "destination"
+    destination.write_bytes(b"preserve populated destination")
+    metadata = source.stat()
+    altered = list(metadata)
+    altered[6] = advertised
+    original = copy_program.source_metadata
+
+    def source_metadata(path, recursive):
+        return os.stat_result(altered) if str(path) == str(source) else original(path, recursive)
+
+    monkeypatch.setattr(copy_program, "source_metadata", source_metadata)
+    calls = []
+
+    def run(request, *, stdout=None, check=False):
+        calls.append(request)
+        assert stdout is not None
+        with stdout.path.open("wb") as output:
+            copy_program.pack(str(source), output, False)
+        pytest.fail("inconsistent source unexpectedly packed")
+
+    operands = CopyOperands(
+        "box", str(destination if upload else source), str(source if upload else destination), upload
+    )
+    with pytest.raises(ExternalError):
+        copy_paths(SimpleNamespace(run=run), operands, recursive=False, cwd=None)
+    assert destination.read_bytes() == b"preserve populated destination"
+    assert bool(calls) == (not upload)
