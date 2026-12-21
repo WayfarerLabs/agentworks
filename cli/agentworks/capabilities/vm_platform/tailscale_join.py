@@ -232,12 +232,21 @@ def settle_tailnet_address(
     try:
         status = log_out(run_as_root, log=log).status
     except ChannelUnreachable as error:
-        error.add_hint(rerun_hint)
-        raise
+        # Still a ChannelUnreachable, as callers expect, but naming the reads that ran out first.
+        unreachable = ChannelUnreachable(
+            f"{failure}, and the logout could not reach the VM: {error}",
+            entity_kind=error.entity_kind,
+            entity_name=error.entity_name,
+            hint=error.hint,
+        )
+        unreachable.add_hint(rerun_hint)
+        raise unreachable from error
     except ConnectivityError:
         status = None
     except AgentworksError as error:
-        # A refused token while polling, say: the logout may have started and may still be running.
+        # A refused token while polling, say: the logout may have started and may still be running. The
+        # error stays itself, so its own repair leads its hint, and its message names the reads too.
+        error.args = (f"{failure}, and the logout failed: {error}",)
         error.add_hint(_after(LOGOUT_PENDING_HINT, rerun_hint))
         raise
     if status == 0:

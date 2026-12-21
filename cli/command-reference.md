@@ -979,11 +979,13 @@ the rekey got, and the hint names the exact commands:
   only one that needs a login, with the template's key, so after the template's key the hint is
   recover, then `agw vm reinit`. After `--secret` or `--prompt`, the key may be for another tailnet,
   so the hint is to check `tailscale status` first and run the rekey again with a key for that
-  tailnet only for a logged-out node. When that logout reached no outcome, it may still be pending,
-  so the hint first says to wait for it before checking or running anything. A rekey with
-  `--wait-for-share` stopped before its pause, and recover waits for the VM over the tailnet, so the
-  hint says to share the VM back as soon as it has joined: a logged-out node's rejoin is a new
-  login, which a share made before it does not cover.
+  tailnet only for a logged-out node. When that logout reached no outcome, or failed some other way
+  once it may have started (a refused API token while polling it, say), it may still be pending, so
+  the hint first says to wait for it before checking or running anything; a logout that could not
+  reach the VM was never sent and gets no such wait. A rekey with `--wait-for-share` stopped before
+  its pause, and recover waits for the VM over the tailnet, so the hint says to share the VM back
+  while recover runs, as soon as the node has joined: a logged-out node's rejoin is a new login,
+  which a share made before it does not cover.
 - **Address unwritten.** The address was read but the state database could not record it. The error
   names the address and the database's own reason; the hint is recover, which reads and records the
   address (after sharing the VM back, with `--wait-for-share`), then reinit.

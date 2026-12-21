@@ -188,7 +188,8 @@ def rekeyed_unread_address_hint(
 ) -> str:
     """The way forward from a rekey whose script succeeded but whose new address could not be read.
 
-    The rekey gives it to every failure between the two: reads that ran out
+    The rekey gives it to every failure after its script succeeded and
+    before the new address was read: reads that ran out
     followed by a logout that succeeded, failed or has no outcome, a read
     whose channel could not reach the VM, with no logout at all, and a
     provider's own error at a read. So the node may be logged out or
@@ -203,19 +204,20 @@ def rekeyed_unread_address_hint(
     first and rekeys only a logged-out node. Recover waits for the VM over
     the tailnet, and the rekey stopped before ``--wait-for-share``'s pause;
     a logged-out node's rejoin is a new login that an earlier share does not
-    cover, so with that option the share comes as soon as the node has
-    joined, whether it already had or recover joins it.
+    cover, so with that option the share is part of the recover step: as
+    soon as the node has joined, whether it already had or recover joins it,
+    and before the reinit.
     """
     reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
     share = (
-        " Share the VM back to your tailnet as soon as it has joined (recover waits for it there; the rekey "
-        "stopped before its pause)."
+        "; while it runs, share the VM back to your tailnet as soon as the node has joined, since recover waits for "
+        "it there and the rekey stopped before its pause"
         if wait_for_share
         else ""
     )
     recover = (
         f"run 'agw vm recover {vm_name}', which records the node's address and rejoins it with the template's auth "
-        f"key only if it needs a login, then '{reinit}', which applies the route setting.{share}"
+        f"key only if it needs a login{share}. Then run '{reinit}', which applies the route setting."
     )
     if key_option is None:
         return f"Do not run the rekey again, which would spend another auth key: {recover}"
