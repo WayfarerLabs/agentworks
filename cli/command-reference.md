@@ -963,7 +963,9 @@ what gets the VM answering again (on a cloud, a restart with `agw vm stop` and `
 the provider's serial console) and to run the rekey again after that.
 
 Once the script may have run, the auth key may be spent, so no later failure suggests running the
-rekey again with the same key or a debug rerun. What the error's hint advises depends on how far the
+rekey again with the same key or a debug rerun, a local one included: a state database or operation
+log that fails is reported with its own reason (a locked database, a full disk) and the guidance of
+the state below that the rekey had reached. What the error's hint advises depends on how far the
 rekey got, and the hint names the exact commands:
 
 - **Outcome unknown.** The script failed, gave no outcome, or its call broke off. The node may be on
@@ -976,10 +978,12 @@ rekey got, and the hint names the exact commands:
   only one that needs a login, with the template's key, so after the template's key the hint is
   recover, then `agw vm reinit`. After `--secret` or `--prompt`, the key may be for another tailnet,
   so the hint is to check `tailscale status` first and run the rekey again with a key for that
-  tailnet only for a logged-out node.
+  tailnet only for a logged-out node. When that logout reached no outcome, it may still be pending,
+  so the hint first says to wait for it before checking or running anything. A rekey with
+  `--wait-for-share` stopped before its pause, so the hint says to share the VM back before recover.
 - **Address unwritten.** The address was read but the state database could not record it. The error
-  names the address and the database's own reason (a locked database, a full disk); the hint is
-  recover, which reads and records the address, then reinit.
+  names the address and the database's own reason; the hint is recover, which reads and records the
+  address (after sharing the VM back, with `--wait-for-share`), then reinit.
 - **Recorded.** Anything that fails after the new address is recorded, a VM that does not answer
   there included, keeps that address. Check it with `tailscale ping`; if it does not answer, share
   the VM back to your tailnet when it joined another one, or run recover. Then finish with reinit,

@@ -15,6 +15,7 @@ from agentworks.capabilities.vm_platform.tailscale_join import (
     CLOUD_INIT_RECOVERABLE_STATUS,
     DEFAULT_READINESS_COMMAND,
     JOIN_FRAGMENT,
+    LOGOUT_PENDING_HINT,
     LOGOUT_SCRIPT,
     READINESS_WAIT_SECONDS,
     complete_cloud_bootstrap,
@@ -223,14 +224,15 @@ def test_a_logout_that_ran_and_failed_names_the_node_for_the_admin_console() -> 
     "logout", [Answer(status=None), Answer(raises=ConnectivityError("dropped"))], ids=["unknown", "channel-raised"]
 )
 def test_a_logout_that_did_not_run_to_an_outcome_does_not_advise_removing_the_node(logout: Answer) -> None:
-    """Nothing says the node is stuck: removing it could take a healthy node off the tailnet."""
+    """Nothing says the node is stuck: removing it could take a healthy node off the tailnet. The logout may
+    still be pending, so waiting for it comes before the caller's way forward."""
     guest = reads_failing(Answer(status=1), logout=logout)
 
     with pytest.raises(ConnectivityError) as caught:
         settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=None)
 
     assert guest.count(LOGOUT) == 1
-    assert caught.value.hint == HINT
+    assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
 
 
 def test_an_unreachable_channel_ends_the_reads_at_once() -> None:

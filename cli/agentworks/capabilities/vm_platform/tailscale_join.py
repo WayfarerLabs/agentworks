@@ -56,6 +56,12 @@ LOGOUT_SCRIPT = "\n".join(
 """The one logout: a logout can take the network away from its own channel (Azure's did), so it ignores ``SIGHUP``
 and ``SIGPIPE`` and writes nothing until ``tailscale logout`` is done, then reports its output and status."""
 
+LOGOUT_PENDING_HINT = (
+    "The logout may still be pending: wait for it to finish before checking the node or running anything, "
+    "since a logout that lands after a rejoin undoes it."
+)
+"""Leads the hint of a settle whose logout reached no outcome, ahead of the caller's way forward."""
+
 CREATE_RERUN_HINT = "The join spent the auth key: replace a single-use key before running the create again."
 """The settle's guidance after a create's node was logged out.
 
@@ -208,7 +214,8 @@ def settle_tailnet_address(
     rekey with a key for the intended tailnet; after a recover: ``agw vm
     recover`` again; before a create runs again: a fresh key); when the
     logout ran and failed, it first names ``node`` for removal in the
-    Tailscale admin console. A :class:`ChannelUnreachable` read propagates at
+    Tailscale admin console, and when the logout reached no outcome, it first
+    says to wait for it (:data:`LOGOUT_PENDING_HINT`). A :class:`ChannelUnreachable` read propagates at
     once with ``rerun_hint`` and no logout: nothing reaches the VM, so the
     node may well be healthy. ``log`` records the reads and the logout in the
     caller's operation log.
@@ -227,7 +234,9 @@ def settle_tailnet_address(
     if status == 0:
         raise ConnectivityError(f"{failure}; the node was logged out of the tailnet", hint=rerun_hint) from failure
     if status is None:
-        raise ConnectivityError(f"{failure}, and the logout did not run to an outcome", hint=rerun_hint) from failure
+        raise ConnectivityError(
+            f"{failure}, and the logout did not run to an outcome", hint=f"{LOGOUT_PENDING_HINT} {rerun_hint}"
+        ) from failure
     raise ConnectivityError(
         f"{failure}, and its logout exited with status {status}",
         hint=f"{_node_removal_hint(node)} {rerun_hint}",

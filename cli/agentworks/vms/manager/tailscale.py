@@ -184,7 +184,7 @@ def rekeyed_unwritten_address_hint(vm_name: str, address: str, *, accept_routes:
 
 
 def rekeyed_unread_address_hint(
-    platform: VMPlatform, vm_name: str, *, accept_routes: bool, key_option: str | None
+    platform: VMPlatform, vm_name: str, *, accept_routes: bool, key_option: str | None, wait_for_share: bool
 ) -> str:
     """The way forward from a rekey whose script succeeded but whose new address could not be read.
 
@@ -199,21 +199,27 @@ def rekeyed_unread_address_hint(
     template's key, so after the template's key it is safe either way; ``vm
     reinit`` then applies the route setting, which recover does not. A chosen
     key may be for another tailnet, where recover's rejoin would be wrong, so
-    that branch looks first and rekeys only a logged-out node.
+    that branch looks first and rekeys only a logged-out node. Recover waits
+    for the VM over the tailnet, and the rekey stopped before
+    ``--wait-for-share``'s pause, so with that option sharing back comes
+    before recover.
     """
     reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
+    recover = (
+        f"'agw vm recover {vm_name}', which records the node's address and rejoins it with the template's auth key "
+        f"only if it needs a login, then '{reinit}', which applies the route setting."
+    )
+    if wait_for_share:
+        recover = f"share the VM back to your tailnet (the rekey stopped before its pause), then run {recover}"
+    else:
+        recover = f"run {recover}"
     if key_option is None:
-        return (
-            "Do not run the rekey again, which would spend another auth key: run "
-            f"'agw vm recover {vm_name}', which records the node's address and rejoins it with the template's auth "
-            f"key only if it needs a login, then finish with '{reinit}', which applies the route setting."
-        )
+        return f"Do not run the rekey again, which would spend another auth key: {recover}"
     return (
         f"{_tailscale_status_check(platform, vm_name)} If the node is logged out and this rekey's key ({key_option}) "
         f"is for another tailnet, run 'agw vm rekey {vm_name}' again with a key for that tailnet ({key_option} with "
-        "the same key only if it is reusable: a single-use key is spent) and every other option you gave. Otherwise "
-        f"run 'agw vm recover {vm_name}', which records the node's address and rejoins it with the template's auth "
-        f"key only if it needs a login, then '{reinit}', which applies the route setting."
+        f"the same key only if it is reusable: a single-use key is spent) and every other option you gave. Otherwise "
+        f"{recover}"
     )
 
 

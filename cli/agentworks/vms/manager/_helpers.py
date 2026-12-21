@@ -239,14 +239,24 @@ def operation_log(
     (backup keeps its log beside the archive). Each write holds the log's
     lock, so threads of one command may share one log. Typed by the ``InitLog``
     protocol, which test doubles implement too.
+
+    A close that fails while an error unwinds leaves that error in flight,
+    with a note naming the log failure: the operation's own error, and the
+    guidance it carries, are what the operator needs. A close that fails
+    after the operation completed raises as any write failure does.
     """
     from agentworks.execution.oplog import OperationLogFile
 
     log = OperationLogFile(vm_name, command_stem, redactions=redactions, path=path)
     try:
         yield log
-    finally:
-        log.close()
+    except BaseException as error:
+        try:
+            log.close()
+        except OSError as close_error:
+            error.add_note(f"The operation log {log.display_path} could not be finished: {close_error}")
+        raise
+    log.close()
 
 
 def _require_known_power_state(status: VMStatus, name: str) -> None:
