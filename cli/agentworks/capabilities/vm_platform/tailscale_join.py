@@ -232,15 +232,10 @@ def settle_tailnet_address(
     try:
         status = log_out(run_as_root, log=log).status
     except ChannelUnreachable as error:
-        # Still a ChannelUnreachable, as callers expect, but naming the reads that ran out first.
-        unreachable = ChannelUnreachable(
-            f"{failure}, and the logout could not reach the VM: {error}",
-            entity_kind=error.entity_kind,
-            entity_name=error.entity_name,
-            hint=error.hint,
-        )
-        unreachable.add_hint(rerun_hint)
-        raise unreachable from error
+        # Never sent, so nothing is pending. The error stays itself, its own hint first, naming the reads too.
+        error.args = (f"{failure}, and the logout could not reach the VM: {error}",)
+        error.add_hint(rerun_hint)
+        raise
     except ConnectivityError:
         status = None
     except AgentworksError as error:

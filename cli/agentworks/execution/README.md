@@ -126,13 +126,14 @@ second layer. `LoginShell` and `TerminalCommand` have no such option, so an atta
 
 `reachability.wait(access, wording=)` is the one retry loop: it polls a fixed `true` probe (up to 16
 attempts, 10 seconds each, 5 seconds apart, a second probe confirming an answer that followed a
-failure) and returns whether the VM answered. It is bounded by time as well: a window of 235 seconds
-(16 probes that each run to their deadline) plus the network-latency allowance once. Each probe's 10
-seconds take the allowance like any request's deadline and are cut to what the window has left, so a
-slow link gets fewer, longer probes rather than a longer wait. It polls only `CONNECTION`,
-`TRUNCATED` and `DEADLINE` and raises every other outcome at once, so a changed host key or a
-refused key is neither waited out nor repeated against the VM's sshd. The caller decides what an
-exhausted wait means.
+failure) and returns whether the VM answered. It is bounded by time as well: a window of 251 seconds
+(16 probes that each run a second past their deadline, so real overruns never cost the last one)
+plus the network-latency allowance once. Each attempt's 10 seconds take the allowance like any
+request's deadline and are cut to what the window has left, so a slow link gets fewer, longer probes
+rather than a longer wait; a confirmation always runs at full length, and may end past the window.
+It polls only `CONNECTION`, `TRUNCATED` and `DEADLINE` and raises every other outcome at once, so a
+changed host key or a refused key is neither waited out nor repeated against the VM's sshd. The
+caller decides what an exhausted wait means.
 
 `execution.enrollment_access(vm, config, log=)` is the admin's access in Enroll mode, which may
 record a new host key. Create's first contact is its only caller; every other access verifies

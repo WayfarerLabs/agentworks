@@ -24,16 +24,22 @@ from agentworks.execution.results import Unknown, UnknownReason
 if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
 
-# A cold tailnet path can need minutes, and a longer bound only lengthens a failure.
+# A cold tailnet path can need minutes, and a longer bound only lengthens a failure. The count bounds
+# fast failures, such as refused connections, to 16 probes over about 75 seconds, where the window alone
+# would allow about 50 over its 251; the window bounds slow ones, whose probes take the allowance.
 ATTEMPTS = 16
 PROBE_DEADLINE = 10
 PAUSE_SECONDS = 5
 CONFIRM_PAUSE_SECONDS = 2
-WAIT_SECONDS = ATTEMPTS * PROBE_DEADLINE + (ATTEMPTS - 1) * PAUSE_SECONDS
-"""The window at no allowance, 235 seconds: exactly :data:`ATTEMPTS` probes that each run to their deadline.
+PROBE_OVERRUN_SECONDS = 1
+"""What a real probe may take beyond its deadline: starting and reaping ssh, and scheduling."""
+WAIT_SECONDS = ATTEMPTS * (PROBE_DEADLINE + PROBE_OVERRUN_SECONDS) + (ATTEMPTS - 1) * PAUSE_SECONDS
+"""The window at no allowance, 251 seconds: :data:`ATTEMPTS` probes that each run past their deadline.
 
-The window takes the network-latency allowance once, so the last full-length probe still fits; each probe
-takes it too, in ``VMAccess.run``, so a slow link gets fewer, longer probes rather than a longer wait."""
+With no allowance the count ends the wait first, after the same 16 probes as ever; the overrun margin
+keeps real per-probe overruns from costing the last of them. The window takes the network-latency
+allowance once, so the last full-length probe still fits; each probe takes it too, in ``VMAccess.run``,
+so a slow link gets fewer, longer probes rather than a longer wait."""
 PROBE_MIN_SECONDS = 1.0
 """The least deadline a probe is sent with, before the allowance: a wait with less room ends instead."""
 
@@ -77,11 +83,14 @@ def wait(access: VMAccess, *, wording: Wording) -> bool:
     path that just came up can flap; a failed confirmation is one more failed
     attempt. Failed attempts are :data:`PAUSE_SECONDS` apart. Returns ``False``
     when the attempts run out, or the window plus one network-latency allowance
-    has no room for a pause and another probe. Each probe's deadline is cut to
-    the window's remainder, never below :data:`PROBE_MIN_SECONDS`, so only a
-    confirmation (its pause and a probe at that floor) can outlast the window. Errors raised before dispatch
-    (``TrustMissing``, ``ClientUnsupported``) propagate from the first attempt,
-    and so does every outcome outside :data:`POLLED`, with its typed error.
+    has no room for a pause and another probe. Each attempt's deadline is cut
+    to the window's remainder, never below :data:`PROBE_MIN_SECONDS`. A
+    confirmation always gets the full :data:`PROBE`, since cutting it would
+    fail a VM that answered: the wait can outlast its window by that much,
+    :data:`CONFIRM_PAUSE_SECONDS` plus :data:`PROBE_DEADLINE` plus the
+    allowance. Errors raised before dispatch (``TrustMissing``,
+    ``ClientUnsupported``) propagate from the first attempt, and so does every
+    outcome outside :data:`POLLED`, with its typed error.
     """
     output.detail(wording.waiting_message)
     window = Deadline.after(network_latency.with_allowance(WAIT_SECONDS))
@@ -90,11 +99,11 @@ def wait(access: VMAccess, *, wording: Wording) -> bool:
             if _room(window) < PAUSE_SECONDS + PROBE_MIN_SECONDS:
                 break
             time.sleep(PAUSE_SECONDS)
-        if not _answered(access, window):
+        if not _answered(access, _within(window)):
             continue
         if attempt:
             time.sleep(CONFIRM_PAUSE_SECONDS)
-            if not _answered(access, window):
+            if not _answered(access, PROBE):
                 continue
         output.detail(wording.success_message)
         return True
@@ -106,13 +115,14 @@ def _room(window: Deadline) -> float:
     return (window.remaining() or 0.0) - network_latency.allowance()
 
 
-def _answered(access: VMAccess, window: Deadline) -> bool:
-    """One probe, cut to the window: ``True`` when it completed with 0, ``False`` for a polled outcome.
-
-    Anything else raises.
-    """
+def _within(window: Deadline) -> Command:
+    """:data:`PROBE`, cut to what the window has left but never below :data:`PROBE_MIN_SECONDS`."""
     room = _room(window)
-    probe = PROBE if room >= PROBE_DEADLINE else Command(("true",), deadline=max(PROBE_MIN_SECONDS, room))
+    return PROBE if room >= PROBE_DEADLINE else Command(("true",), deadline=max(PROBE_MIN_SECONDS, room))
+
+
+def _answered(access: VMAccess, probe: Command) -> bool:
+    """One probe: ``True`` when it completed with 0, ``False`` for a polled outcome; anything else raises."""
     try:
         access.run(probe, check=True)
     except ExecutionIncomplete as error:

@@ -254,14 +254,15 @@ def test_a_logout_that_failed_another_way_once_it_may_have_started_says_to_wait_
 def test_a_logout_whose_channel_could_not_reach_the_vm_is_not_pending() -> None:
     """Nothing was dispatched, so there is no logout to wait for."""
     unreachable = ChannelUnreachable("VM 'vm1' did not answer", hint="Restart the VM.")
+    channel = str(unreachable)
     guest = reads_failing(Answer(status=1), logout=Answer(raises=unreachable))
 
     with pytest.raises(ChannelUnreachable) as caught:
         settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=None)
 
-    # The reads that ran out are named, chained from the channel's own error, whose hint still leads.
-    assert caught.value.__cause__ is unreachable
-    assert NODE in str(caught.value) and str(unreachable) in str(caught.value)
+    # The reads that ran out are named beside the channel's own error, whose hint still leads.
+    assert caught.value is unreachable
+    assert NODE in str(caught.value) and channel in str(caught.value)
     assert caught.value.hint == f"Restart the VM. {HINT}"
 
 
