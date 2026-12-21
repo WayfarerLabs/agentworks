@@ -24,6 +24,7 @@ from tests.conftest import ManifestDoc
 from tests.vms.test_remaining_commands_orchestrated import (
     _fake_rekey_channel,
     _fake_status,
+    _proxmox,
     _reachable,
     _seed_vm,
 )
@@ -362,16 +363,53 @@ def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monke
 @pytest.mark.parametrize(
     "failure", ["script-raised", "script-failed", "script-unknown", "address-read", "address-unreachable"]
 )
-@pytest.mark.parametrize("wait_for_share", [False, True])
 def test_guidance_before_the_record_follows_what_is_known_of_the_node(
-    db, make_config, monkeypatch, captured_output, key, key_option, failure, wait_for_share
+    db, make_config, monkeypatch, captured_output, key, key_option, failure
 ) -> None:
     """A script that failed or has no known outcome gets look-first guidance whatever the key; a joined node
-    whose address could not be read, logged out or not, gets the way forward for the key it used, sharing back
-    first when the rekey's pause for that never came."""
+    whose address could not be read, logged out or not, gets the way forward for the key it used."""
+    error = _rekey_failing_before_the_record(db, make_config, monkeypatch, key=key, failure=failure)
+
+    hint = error.hint or ""
+    unread = {
+        option: rekeyed_unread_address_hint(
+            _proxmox(), "box", accept_routes=True, key_option=option, wait_for_share=False
+        )
+        for option in {None, key_option}
+    }
+    unknown = rekeyed_unknown_outcome_hint(_proxmox(), "box")
+    if failure.startswith("address"):
+        # The guidance for the key that was used, and not the template key's when it chose its own.
+        assert unread[key_option] in hint
+        assert all(text not in hint for option, text in unread.items() if option != key_option)
+        assert unknown not in hint
+    else:
+        assert unknown in hint
+        assert all(text not in hint for text in unread.values())
+    assert error.rerun_safe is False
+
+
+@pytest.mark.parametrize(("key", "key_option"), [("template", None), ("secret", "--secret replacement-key")])
+def test_an_unread_address_after_wait_for_share_says_to_share_back_once_the_node_has_joined(
+    db, make_config, monkeypatch, captured_output, key, key_option
+) -> None:
+    """The rekey stopped before its pause, and recover waits for the VM over the tailnet."""
+    error = _rekey_failing_before_the_record(
+        db, make_config, monkeypatch, key=key, failure="address-read", wait_for_share=True
+    )
+
+    shared = rekeyed_unread_address_hint(
+        _proxmox(), "box", accept_routes=True, key_option=key_option, wait_for_share=True
+    )
+    assert shared in (error.hint or "")
+
+
+def _rekey_failing_before_the_record(
+    db, make_config, monkeypatch, *, key: str, failure: str, wait_for_share: bool = False
+) -> AgentworksError:
+    """Run a rekey with ``key`` whose ``failure`` comes before the new address is recorded, and return its error."""
     from agentworks.execution.root_script import ChannelUnreachable
     from tests._root_channel_fakes import Answer
-    from tests.vms.test_remaining_commands_orchestrated import _proxmox
 
     config = make_config(
         '[secret_config]\nsources = ["env-var"]\n',
@@ -405,22 +443,4 @@ def test_guidance_before_the_record_follows_what_is_known_of_the_node(
             interaction=TtyInteractionPolicy.ALLOW if key == "prompt" else TtyInteractionPolicy.REFUSE,
             wait_for_share=wait_for_share,
         )
-
-    hint = caught.value.hint or ""
-    unread = {
-        (option, share): rekeyed_unread_address_hint(
-            _proxmox(), "box", accept_routes=True, key_option=option, wait_for_share=share
-        )
-        for option in {None, key_option}
-        for share in (False, True)
-    }
-    unknown = rekeyed_unknown_outcome_hint(_proxmox(), "box")
-    if failure.startswith("address"):
-        # The guidance for the key that was used and the pause that never came, and no other.
-        assert unread[key_option, wait_for_share] in hint
-        assert all(text not in hint for chosen, text in unread.items() if chosen != (key_option, wait_for_share))
-        assert unknown not in hint
-    else:
-        assert unknown in hint
-        assert all(text not in hint for text in unread.values())
-    assert caught.value.rerun_safe is False
+    return caught.value

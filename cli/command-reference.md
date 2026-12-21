@@ -963,10 +963,11 @@ what gets the VM answering again (on a cloud, a restart with `agw vm stop` and `
 the provider's serial console) and to run the rekey again after that.
 
 Once the script may have run, the auth key may be spent, so no later failure suggests running the
-rekey again with the same key or a debug rerun, a local one included: a state database or operation
-log that fails is reported with its own reason (a locked database, a full disk) and the guidance of
-the state below that the rekey had reached. What the error's hint advises depends on how far the
-rekey got, and the hint names the exact commands:
+rekey again with the same key or a debug rerun. That includes a failure outside the VM, such as a
+state database or operation log that fails or a dropped connection: it is reported with its own
+reason (a locked database, a full disk) and the guidance of the state below that the rekey had
+reached, or as a failure after the rekey completed. What the error's hint advises depends on how far
+the rekey got, and the hint names the exact commands:
 
 - **Outcome unknown.** The script failed, gave no outcome, or its call broke off. The node may be on
   its old tailnet, logged out, or joined, and the script may still be running, so the hint
@@ -980,7 +981,9 @@ rekey got, and the hint names the exact commands:
   so the hint is to check `tailscale status` first and run the rekey again with a key for that
   tailnet only for a logged-out node. When that logout reached no outcome, it may still be pending,
   so the hint first says to wait for it before checking or running anything. A rekey with
-  `--wait-for-share` stopped before its pause, so the hint says to share the VM back before recover.
+  `--wait-for-share` stopped before its pause, and recover waits for the VM over the tailnet, so the
+  hint says to share the VM back as soon as it has joined: a logged-out node's rejoin is a new
+  login, which a share made before it does not cover.
 - **Address unwritten.** The address was read but the state database could not record it. The error
   names the address and the database's own reason; the hint is recover, which reads and records the
   address (after sharing the VM back, with `--wait-for-share`), then reinit.

@@ -23,7 +23,7 @@ from agentworks.capabilities.vm_platform.tailscale_join import (
     read_tailnet_address,
     settle_tailnet_address,
 )
-from agentworks.errors import ConnectivityError, ProvisioningError
+from agentworks.errors import ConnectivityError, ProvisioningError, TokenRejectedError
 from agentworks.execution.errors import TrustMismatch
 from agentworks.execution.requests import Script
 from agentworks.execution.root_script import ChannelUnreachable, RawRun
@@ -233,6 +233,30 @@ def test_a_logout_that_did_not_run_to_an_outcome_does_not_advise_removing_the_no
 
     assert guest.count(LOGOUT) == 1
     assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
+
+
+def test_a_logout_that_failed_another_way_once_it_may_have_started_says_to_wait_for_it() -> None:
+    """A refused token while polling leaves the logout possibly running, as a lost reply does."""
+    refused = TokenRejectedError("Proxmox rejected the API token while polling a root script")
+    guest = reads_failing(Answer(status=1), logout=Answer(raises=refused))
+
+    with pytest.raises(TokenRejectedError) as caught:
+        settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=None)
+
+    assert caught.value is refused
+    assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
+
+
+def test_a_logout_whose_channel_could_not_reach_the_vm_is_not_pending() -> None:
+    """Nothing was dispatched, so there is no logout to wait for."""
+    unreachable = ChannelUnreachable("VM 'vm1' did not answer")
+    guest = reads_failing(Answer(status=1), logout=Answer(raises=unreachable))
+
+    with pytest.raises(ChannelUnreachable) as caught:
+        settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=None)
+
+    assert caught.value is unreachable
+    assert caught.value.hint == HINT
 
 
 def test_an_unreachable_channel_ends_the_reads_at_once() -> None:

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from agentworks import output
 from agentworks.capabilities.vm_platform.base import parse_tailnet_address
 from agentworks.capabilities.vm_platform.public_ssh import SudoRefused
-from agentworks.errors import ConnectivityError, ProvisioningError
+from agentworks.errors import AgentworksError, ConnectivityError, ProvisioningError
 from agentworks.execution import root_script, ssh_process
 from agentworks.execution.root_script import ChannelUnreachable
 
@@ -201,7 +201,7 @@ def settle_tailnet_address(
     run_as_root: Callable[[bytes, float], RawRun],
     *,
     node: str,
-    rerun_hint: str,
+    rerun_hint: str | None,
     log: Callable[[RunRequest, Result], None] | None,
 ) -> str:
     """The joined node's address, or the node logged out and ``ConnectivityError``.
@@ -209,16 +209,18 @@ def settle_tailnet_address(
     A node whose address cannot be read is unusable, and nothing else would
     log it out (after a create, core has not even enrolled its host key), so
     when the reads are exhausted :func:`log_out` runs once over the same
-    channel. The error's hint is ``rerun_hint``, the caller's way forward
-    from every exit, logout or not (after a rekey: look, then recover or a
-    rekey with a key for the intended tailnet; after a recover: ``agw vm
-    recover`` again; before a create runs again: a fresh key); when the
-    logout ran and failed, it first names ``node`` for removal in the
-    Tailscale admin console, and when the logout reached no outcome, it first
-    says to wait for it (:data:`LOGOUT_PENDING_HINT`). A :class:`ChannelUnreachable` read propagates at
-    once with ``rerun_hint`` and no logout: nothing reaches the VM, so the
-    node may well be healthy. ``log`` records the reads and the logout in the
-    caller's operation log.
+    channel. Every error settle raises or annotates ends with ``rerun_hint``,
+    the caller's way forward (after a recover: ``agw vm recover`` again;
+    before a create runs again: a fresh key), or with nothing when it is
+    ``None`` for a caller that adds its own, as rekey does. Ahead of it, a
+    logout that ran and failed names ``node`` for removal in the Tailscale
+    admin console, and one that may still be pending (no outcome, or an
+    error of another kind once it may have started) says to wait for it
+    (:data:`LOGOUT_PENDING_HINT`). A :class:`ChannelUnreachable`, from a read
+    or the logout, propagates with ``rerun_hint`` alone: nothing reached the
+    VM, so no logout is pending and the node may well be healthy. Any other
+    error from a read passes through untouched, since no logout ran. ``log``
+    records the reads and the logout in the caller's operation log.
     """
     try:
         return read_tailnet_address(run_as_root, node=node, log=log)
@@ -229,18 +231,30 @@ def settle_tailnet_address(
         failure = error
     try:
         status = log_out(run_as_root, log=log).status
+    except ChannelUnreachable as error:
+        error.add_hint(rerun_hint)
+        raise
     except ConnectivityError:
         status = None
+    except AgentworksError as error:
+        # A refused token while polling, say: the logout may have started and may still be running.
+        error.add_hint(_after(LOGOUT_PENDING_HINT, rerun_hint))
+        raise
     if status == 0:
         raise ConnectivityError(f"{failure}; the node was logged out of the tailnet", hint=rerun_hint) from failure
     if status is None:
         raise ConnectivityError(
-            f"{failure}, and the logout did not run to an outcome", hint=f"{LOGOUT_PENDING_HINT} {rerun_hint}"
+            f"{failure}, and the logout did not run to an outcome", hint=_after(LOGOUT_PENDING_HINT, rerun_hint)
         ) from failure
     raise ConnectivityError(
         f"{failure}, and its logout exited with status {status}",
-        hint=f"{_node_removal_hint(node)} {rerun_hint}",
+        hint=_after(_node_removal_hint(node), rerun_hint),
     ) from failure
+
+
+def _after(lead: str, rerun_hint: str | None) -> str:
+    """``lead``, then the caller's ``rerun_hint`` when it gave one."""
+    return f"{lead} {rerun_hint}" if rerun_hint else lead
 
 
 def log_out(

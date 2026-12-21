@@ -188,31 +188,35 @@ def rekeyed_unread_address_hint(
 ) -> str:
     """The way forward from a rekey whose script succeeded but whose new address could not be read.
 
-    ``settle_tailnet_address`` raises with this hint on every exit: reads
-    that ran out followed by a logout that succeeded, failed or has no
-    outcome, and a read whose channel could not reach the VM, with no logout
-    at all. So the node may be logged out or healthy, and running the rekey
-    with the same key again would spend another auth key. ``key_option`` is
-    the rekey's own key choice (``--secret NAME`` or ``--prompt``), or
-    ``None`` for the template's key. ``vm recover`` records the address of a
-    node that has one and rejoins only one that needs a login, with the
-    template's key, so after the template's key it is safe either way; ``vm
-    reinit`` then applies the route setting, which recover does not. A chosen
-    key may be for another tailnet, where recover's rejoin would be wrong, so
-    that branch looks first and rekeys only a logged-out node. Recover waits
-    for the VM over the tailnet, and the rekey stopped before
-    ``--wait-for-share``'s pause, so with that option sharing back comes
-    before recover.
+    The rekey gives it to every failure between the two: reads that ran out
+    followed by a logout that succeeded, failed or has no outcome, a read
+    whose channel could not reach the VM, with no logout at all, and a
+    provider's own error at a read. So the node may be logged out or
+    healthy, and running the rekey with the same key again would spend
+    another auth key. ``key_option`` is the rekey's own key choice
+    (``--secret NAME`` or ``--prompt``), or ``None`` for the template's key.
+    ``vm recover`` records the address of a node that has one and rejoins
+    only one that needs a login, with the template's key, so after the
+    template's key it is safe either way; ``vm reinit`` then applies the
+    route setting, which recover does not. A chosen key may be for another
+    tailnet, where recover's rejoin would be wrong, so that branch looks
+    first and rekeys only a logged-out node. Recover waits for the VM over
+    the tailnet, and the rekey stopped before ``--wait-for-share``'s pause;
+    a logged-out node's rejoin is a new login that an earlier share does not
+    cover, so with that option the share comes as soon as the node has
+    joined, whether it already had or recover joins it.
     """
     reinit = f"agw vm reinit {vm_name}" + ("" if accept_routes else " --no-accept-routes")
-    recover = (
-        f"'agw vm recover {vm_name}', which records the node's address and rejoins it with the template's auth key "
-        f"only if it needs a login, then '{reinit}', which applies the route setting."
+    share = (
+        " Share the VM back to your tailnet as soon as it has joined (recover waits for it there; the rekey "
+        "stopped before its pause)."
+        if wait_for_share
+        else ""
     )
-    if wait_for_share:
-        recover = f"share the VM back to your tailnet (the rekey stopped before its pause), then run {recover}"
-    else:
-        recover = f"run {recover}"
+    recover = (
+        f"run 'agw vm recover {vm_name}', which records the node's address and rejoins it with the template's auth "
+        f"key only if it needs a login, then '{reinit}', which applies the route setting.{share}"
+    )
     if key_option is None:
         return f"Do not run the rekey again, which would spend another auth key: {recover}"
     return (

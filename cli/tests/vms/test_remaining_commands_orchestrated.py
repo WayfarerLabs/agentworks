@@ -776,6 +776,35 @@ def test_a_providers_own_error_at_the_address_read_keeps_its_hint_and_adds_the_u
     assert caught.value.rerun_safe is False
 
 
+def test_an_operation_log_write_that_fails_before_the_script_was_dispatched_stays_safe_to_rerun(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """Nothing is spent yet, so the failure keeps the CLI's own handling and its rerun advice."""
+    from agentworks.execution.oplog import OperationLogFile
+
+    full = OSError(28, "No space left on device")
+
+    def failing_step(self: OperationLogFile, name: str) -> None:
+        raise full
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    guest = _fake_rekey_channel(monkeypatch)
+    monkeypatch.setattr(OperationLogFile, "step", failing_step)
+
+    with pytest.raises(OSError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value is full
+    assert guest.scripts == []
+
+
 @pytest.mark.parametrize("failing_record", [1, 2], ids=["script-result", "address-read"])
 def test_an_operation_log_write_that_fails_after_the_script_was_dispatched_raises_typed_with_the_states_guidance(
     db: Database,
