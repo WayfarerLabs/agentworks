@@ -1127,9 +1127,10 @@ place, and unrelated destination entries remain.
 Source symbolic links are followed, including during recursion; broken or cyclic links fail. Only
 regular files and directories are copied. A regular file whose readable length differs from its
 advertised size is refused during packing, including pseudo-files that report zero size but return
-content. The explicit destination path follows normal filesystem resolution. Incoming archives cannot supply links or traversal names. Distinct source entries that
-resolve to the same destination object are refused before overwriting an earlier entry. This is an
-archive boundary restriction, not complete OpenSSH scp compatibility.
+content. The explicit destination path follows normal filesystem resolution. Incoming archives
+cannot supply links or traversal names. Distinct source entries that resolve to the same destination
+object are refused before overwriting an earlier entry. This is an archive boundary restriction, not
+complete OpenSSH scp compatibility.
 
 Uploads check the local source root before activation or secret preparation: missing or broken-link
 roots, unsupported types and directories without recursive mode fail early. This check does not walk
