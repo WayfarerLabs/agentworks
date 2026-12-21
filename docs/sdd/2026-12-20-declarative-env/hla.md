@@ -22,10 +22,12 @@ operator's rulings of 2026-12-21. "Today" below describes the code at `44da527f7
   (`harness_setup/inputs.py:94-100`). Harness readiness, artifact routing and artifact inspection
   read the same live tables, and `env show` merges them without composing (`env/show.py:122`).
 - **Secrets.** A command collects the secret names its targets need
-  (`secrets/orchestration.py:163`), resolves them once before its lock, re-checks under the lock
-  (`orchestration.py:135`), and sends the values inside the request on SSH stdin (ADR 0013, ADR
-  0026). `compose_env` raises if a secret it meets was not pre-resolved (`env/compose.py:68-74`),
-  which keeps the collected set and the composed set from drifting apart.
+  (`secrets/orchestration.py:163`), resolves them once, before its lock except in the runtime
+  families, which resolve under final sets sanctioned to prompt
+  (`runtime_state/_families.py:122-136`), re-checks under the lock (`orchestration.py:135`), and
+  sends the values inside the request on SSH stdin (ADR 0013, ADR 0026). `compose_env` raises if a
+  secret it meets was not pre-resolved (`env/compose.py:68-74`), which keeps the collected set and
+  the composed set from drifting apart.
 - **Records.** No record of applied `env` exists. The nearest is harness native setup's declaration,
   which keeps each scope's `env` as `{secret: NAME}` or the sha256 of the authored plaintext
   (`harness_setup/inputs.py:102-129`) and reports setup stale when it changes
@@ -72,9 +74,10 @@ instance spec's `env` rested verbatim and harness setup deliberately kept a dige
 (`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3); the new ADR records it.
 On a host that cannot give a backup private file permissions, `vm backup` already refuses when any
 instance overlay is present, since overlays carry instance-spec text. It refuses the same way for an
-`env` record holding plaintext an instance spec declared, and fails closed on one it cannot read.
-Template-authored plaintext does not refuse there: it already rests in the operator's config on that
-host, and refusing it would refuse nearly every Windows backup.
+`env` record holding plaintext an instance spec declared, treating any layer it does not recognize
+as a template as an instance spec, and fails closed on one it cannot read. Each refusal names the
+owner and a true remedy. Template-authored plaintext does not refuse there: it already rests in the
+operator's config on that host, and refusing it would refuse nearly every Windows backup.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
@@ -95,12 +98,12 @@ setup and under the same lock set, which adds no lock entities (R9; its clause o
 lock awaits the operator's ruling, since runtime orchestration prompts under its sanctioned sets
 today and this design keeps that):
 
-| Verb                                   | Writes               | Lock set (unchanged)           |
-| -------------------------------------- | -------------------- | ------------------------------ |
-| `vm create`, `vm reinit`               | `vm` and `admin`     | the VM, exclusive              |
-| `agent create`, `agent reinit` (batch) | the agent            | the agent's account, exclusive |
-| `workspace create`, `repair`, `copy`   | the workspace        | the workspace, exclusive       |
-| every session launch                   | the session's launch | the session, exclusive         |
+| Verb                                   | Writes                        | Lock set (unchanged)           |
+| -------------------------------------- | ----------------------------- | ------------------------------ |
+| `vm create`, `vm reinit`               | `vm` and `admin`              | the VM, exclusive              |
+| `agent create`, `agent reinit` (batch) | the agent                     | the agent's account, exclusive |
+| `workspace create`, `repair`, `copy`   | the workspace                 | the workspace, exclusive       |
+| every session launch                   | the session and its ancestors | the session, exclusive         |
 
 - **When in the operation.** Harness setup's inputs are prepared before the lock, from the same
   declarations the operation records, so setup is declared against the `env` the operation applies,
@@ -170,9 +173,9 @@ won with, with its scope, declaring layer and content. Each comparison reads one
   recomposes from the ancestors' current applied records plus the session's component, connecting to
   nothing and resolving no secret. If the ancestors' winners differ from the recorded ones, the
   running session is stale, naming each variable, with `agw session restart` as the remedy. A
-  stopped session is not reported stale: its next start applies everything. Nor is one whose
-  ancestor has no record: that reads as not recorded, with the ancestor's apply command as the
-  remedy, never as drift.
+  stopped session is not reported stale: its next start applies everything. Nor is one with an
+  ancestor that has no record: that reads as not recorded, naming each such ancestor's apply command
+  as the remedy, never as drift.
 
 The two words stay distinct in every output.
 
@@ -217,12 +220,12 @@ the applied-state rules forbid a synthesized record (`db/README.md`). R8 is met 
 fallback with a fixed end:
 
 - **A scope with no `env` record composes from its live declarations,** exactly as today, each site
-  keeping its own tolerance of a workspace binding that does not resolve. It shows no declaring
-  layer and is never pending (there is nothing to compare), and describe and `env show` label it
-  "env never applied" with its remedy. `agw doctor` lists such VMs, workspaces and agents; a
-  session's scope is applied at every launch, so sessions are not listed. A session launched over
-  such a scope records those variables with no declaring layer, so its launch record stays whole
-  through the upgrade.
+  keeping its own tolerance of a workspace binding that does not resolve. It keeps each variable's
+  declaring layer, from the live resolution's provenance, and is never pending (there is nothing to
+  compare), and describe and `env show` label it "env never applied" with its remedy. `agw doctor`
+  lists such VMs, workspaces and agents; a session's scope is applied at every launch, so sessions
+  are not listed. A session launched over such a scope records those variables with those layers, so
+  its record stays whole through the upgrade.
 - **Any apply records it,** after which the scope is declarative for good.
 - **The fallback is removed in 0.23.0** (the operator's 2026-12-20 ruling), after which an
   unrecorded scope refuses to compose, naming its remedy. Until then this is a known half-migrated
