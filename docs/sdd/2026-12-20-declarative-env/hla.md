@@ -74,8 +74,9 @@ instance spec's `env` rested verbatim and harness setup deliberately kept a dige
 (`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3), and ruled the same day
 that plaintext `env` is not sensitive: a value that is belongs in `{secret: ...}`, which a record
 holds by name only. So an `env` record adds no refusal to `vm backup` on a host that cannot give a
-backup private file permissions; that host's existing refusal for instance overlays is unchanged.
-The new ADR records both.
+backup private file permissions. That host's refusal for instance overlays stays, its reason
+restated as the other plaintext an overlay can hold, such as inline file `text` (the lead's
+assumption, put to the operator on 2026-12-21). The new ADR records both.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
@@ -134,19 +135,31 @@ named `copied` therefore binds every copy, and without one the strict resolvers 
 
 - **Representation.** A workspace's `template` is a template name, or NULL for no template, and
   `workspace copy` stores NULL. `workspace create` already stores a concrete name, `default`
-  included (`workspaces/realize.py:192-198`), so NULL is free to carry this meaning. VMs and agents
-  keep reading NULL as `default`: neither kind has an instance without a template.
-- **Resolution.** The persisted-workspace resolvers (`workspaces/templates.py:121-183`) resolve NULL
-  as no template layer: the stored overlay alone, or nothing. Every reader of a persisted
-  workspace's template goes through them, so the per-site readings of a workspace row's NULL as
-  `default` go, and so does the marker's tolerance at `vm shell` and `env show`. `env`, `files`, Git
-  identity, harness readiness and artifact routing then all give a copy what its overlay declares.
+  included (`workspaces/realize.py:192-198`), so NULL is free to carry this meaning. It differs from
+  `vms.admin_template`, whose NULL deliberately means `default`, because a workspace can be made
+  from copied content while every other instance is made from a template.
+- **Why NULL.** #1048 also offers snapshotting the source's resolved template as the copy's instance
+  spec. That changes what a copy gets (repair would start applying the source template's files and
+  Git identity), fails when the source's template has left config, and still sits on some template,
+  so it needs "no template" anyway. A provenance column beside a marker adds a second field every
+  reader must check without settling what the template column holds.
+- **Resolution.** Every reader of a persisted workspace's template reads NULL as no template layer:
+  the persisted resolvers (`workspaces/templates.py:121-183`) resolve the stored overlay alone, or
+  nothing, and the sites that read the column themselves (describe, `workspace list` and live
+  publication) follow. `env`, `files`, Git identity, harness readiness and artifact routing then all
+  give a copy what its overlay declares. Because the create-time resolvers keep reading `None` as
+  `default`, a site that misses this binds a copy to `default` silently, so the test that guards the
+  split declares a `default` workspace template and checks that no copy takes anything from it.
 - **Migration.** One migration, in order: legacy NULL rows become `default`, which is what they
   resolve to today, then `copied` rows become NULL. Nothing in the state database tells a copy from
-  a workspace created from a real template named `copied`, so the second step treats each as a copy
-  (the lead's assumption, put to the operator on 2026-12-21).
-- **Delivery.** It ships first, as its own PR, and closes issues #946 and #1048; `env` then reads a
-  durable binding.
+  a workspace created from a real template named `copied`, so the second step treats each as a copy:
+  a workspace really bound to such a template, or a copy that picked one up, loses that template's
+  `env` and `files` at upgrade, a departure from R8 limited to a template literally named `copied`.
+  That, and showing a copy's template as none in describe, are the lead's assumptions, put to the
+  operator on 2026-12-21.
+- **Delivery.** It ships first, as its own PR, and closes issue #1048 and #946's copy case; `env`
+  then reads a durable binding. #946's other case, a named template gone from config, is not this
+  design's and stays with that issue.
 
 ## Composing
 
@@ -264,6 +277,9 @@ instance at upgrade.
   for composition.
 - The sample config's `env` comments.
 - `docs/guides/idempotency.md`, beside its declared-files section.
+- For the first PR, `cli/command-reference.md`'s `workspace copy` text (`:1131-1137`) and its
+  `workspace list` and `describe` JSON contract (`:394-399`), where a null `template` now means no
+  template, and an upgrade guide entry: existing copies show no template, in JSON as null.
 - An ADR recording that operations compose `env` from applied records, so the slice is authority
   rather than evidence alone, and that authored plaintext rests in the state database because
   plaintext `env` is not sensitive; ADR 0013's amendment already says it holds for `env`.

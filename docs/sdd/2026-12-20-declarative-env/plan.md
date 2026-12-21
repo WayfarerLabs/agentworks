@@ -22,8 +22,9 @@ LLD are in review. Tracks [#1054](https://github.com/WayfarerLabs/agentworks/iss
       update the copy rule in the HLA and LLD to match.
 - [x] Record the operator's ruling that plaintext `env` is not sensitive, and drop the Windows
       backup refusal for `env` records from the HLA and LLD.
-- [ ] Record the operator's ruling on how the #1048 migration treats existing `copied` rows, and on
-      whether describe keeps saying a workspace was copied, and update the HLA and LLD to match.
+- [ ] Record the operator's rulings on how the #1048 migration treats existing `copied` rows (an R8
+      departure), on what describe shows for a copy, and on keeping Windows backup's refusal for
+      instance overlays, and update the HLA and LLD to match.
 - [ ] Merge the design PR.
 
 Done when the FRD is accepted, the HLA and LLD agree with each other and with the code at HEAD, no

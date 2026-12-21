@@ -154,11 +154,13 @@ as its hint ([section 7](#7-pending-changes), Remedies).
 no refusal on a host without private file permissions: the operator ruled on 2026-12-21 that
 plaintext `env` is not sensitive, a value that is belongs in `{secret: ...}`, and a record holds a
 secret by name only. Backup's refusal there for any desired overlay in the VM's owner tree
-(`:76-77`, `:124-125`, `db/instance_state.py:497-499`) is unchanged. `doctor_state.py`'s
-`_report_instance_state` gains an `ENV` branch beside `FILES` (`:469-477`): `decode_env`, `OK` "env
-recorded", coverage fact, and `UnsupportedEnvVersionError` joins the unsupported tuple (`:493-498`).
-`db/README.md` lists the key and, since this slice is what launches compose from rather than
-evidence alone, says so beside the evidence wording (`:57-68`).
+(`:76-77`, `:124-125`, `db/instance_state.py:497-499`) stays, its hint (`vms/backup.py:485-494`)
+restated: an overlay can hold other plaintext, such as inline file `text` (the lead's assumption,
+put to the operator on 2026-12-21). `doctor_state.py`'s `_report_instance_state` gains an `ENV`
+branch beside `FILES` (`:469-477`): `decode_env`, `OK` "env recorded", coverage fact, and
+`UnsupportedEnvVersionError` joins the unsupported tuple (`:493-498`). `db/README.md` lists the key
+and, since this slice is what launches compose from rather than evidence alone, says so beside the
+evidence wording (`:57-68`).
 
 ## 3. Planned components
 
@@ -190,25 +192,48 @@ The first implementation PR, before any `env` code, carries the HLA's
 - **Writer.** `copy_workspace` inserts `template=None` (`workspaces/manager/copy.py:320-326`), and
   `WorkspaceRow.template` (`db/models.py:145`) documents NULL as no template. `workspace create`
   already inserts the concrete name it resolved (`workspaces/realize.py:192-198`).
+  `Database.insert_workspace`'s `template` (`db/database.py:670`) becomes a required keyword: its
+  default of `None` meant `default` and would now silently mean no template, so the test fixtures
+  that leave it out (most of them) pass it.
 - **Resolvers.** `resolve_live_template_with_provenance` and
   `resolve_strict_template_with_provenance` (`workspaces/templates.py:131-181`) resolve a NULL
-  template as no template layer: the stored overlay over an empty chain, as `:153-158` already does
-  for a selection that does not resolve, with no template layer in the provenance, or an empty
-  template without an overlay. The create-time resolvers keep reading `None` as a request for
-  `default` (`:64-85`), since `workspace create` resolves its selection before it inserts.
-- **Readers.** Describe's `Template:` line shows `none` for NULL
-  (`workspaces/manager/create.py:458`), and its instance-state selection (`:430-433`) is absent for
-  a workspace with no template. Repair's Git identity step (`workspaces/manager/repair.py:510-517`)
-  resolves a copy to no identity fields, and its catch keeps only a named template gone from config;
-  `resolve_ws_template_env_or_empty`'s docstring (`workspaces/templates.py:184-197`) drops the
-  marker the same way. The files step's `UnresolvedBinding` (`workspaces/files_step.py:92`) names
-  the stored template, which is never NULL there. The strict sites issue #946 lists
-  (`agents/manager/_common.py:168`, `sessions/manager/_env.py:160`, `:260`,
-  `sessions/multi_console/secrets_env.py:94`, `:314`, `artifacts/inspection.py:195`,
-  `artifacts/routing.py:653`, `harness_setup/readiness.py:168`) call the resolvers above and need no
-  change of their own.
+  template as no template layer: the stored overlay folded over the built-in defaults, or those
+  defaults alone, with no template layer in the provenance. The fold's default source is its own
+  `built-in` (`resources/inheritance.py:79`), and `ResolvedTemplate.name` (`:32`) becomes
+  `str | None`, `None` for no template, so the type checker finds every reader of the name. The live
+  resolver's fallback for an undeclared selection (`:153-158`) loses its `None` branch, which never
+  runs once NULL resolves. The create-time resolvers keep reading `None` as a request for `default`
+  (`:64-85`), since `workspace create` resolves its selection before it inserts.
+- **Readers of the column.** Each site that reads a workspace row's NULL as `default` reads it as no
+  template:
+  - describe: its selection (`workspaces/manager/create.py:430-433`) is absent, and its current
+    declaration (`:439-447`) resolves by the persisted rule rather than the create-time resolver;
+  - the selection is optional in the shared types: `DeclarationSlot.selection`
+    (`instance_description.py:64`), `single_declaration_instance_state` (`:237`), `UnresolvedSpec`
+    and `project_resolved_spec` (`resources/resolved_spec.py:65`, `:87`, `:159-167`); the JSON
+    projection (`instance_description.py:400-404`) gives a null `selection` and the human render
+    (`:472`) shows `<none>`, as do describe's `Template:` line (`workspaces/manager/create.py:458`)
+    and `workspace list` (`_tpl_name`, `:536-539`), matching the session prompt
+    (`sessions/manager/_prompts.py:48`);
+  - live publication (`resources/live_publish.py:316`): a NULL row publishes no selected template
+    and no template references, as an unpublished selection does today (`:318-324`);
+  - `resolve_ws_template_env_or_empty` (`workspaces/templates.py:184-197`) gives no template's empty
+    table for `None`; its callers' catches at `vm shell` and `env show`
+    (`vms/manager/_helpers.py:85`, `:91`, `env/show.py:322`, `:328`) stay for a named template gone
+    from config, and their comments (`_helpers.py:71-73`, `show.py:303-305`) drop the
+    copied-workspace rationale;
+  - repair's Git identity step (`workspaces/manager/repair.py:510-517`) resolves a copy to no
+    identity fields, and its catch keeps only a named template gone from config;
+  - the files step's `UnresolvedBinding` (`workspaces/files_step.py:92`) names the stored template
+    directly, since NULL never reaches it.
+
+  The `resolve_live_template` sites that #946 lists (`agents/manager/_common.py:169`,
+  `sessions/manager/_env.py:165`, `:280`, `sessions/multi_console/secrets_env.py:86`, `:301`,
+  `artifacts/inspection.py:195`, `artifacts/routing.py:653`, `harness_setup/readiness.py:167`) need
+  no change of their own.
+
 - **Migration.** One SQL migration at the next schema version, in `db/migrations.py`'s `MIGRATIONS`,
-  in this order:
+  in this order, as migration 9 already does for `(built-in)` (`:546-548`):
 
   ```sql
   UPDATE workspaces SET template = 'default' WHERE template IS NULL;
@@ -217,15 +242,16 @@ The first implementation PR, before any `env` code, carries the HLA's
 
   The first keeps a legacy NULL row resolving to `default`, as it does today; the second makes each
   `copied` row a workspace with no template, including one created from a real template named
-  `copied` (the lead's assumption, put to the operator on 2026-12-21). The column's type and
-  nullability are unchanged, so no table rebuild and no schema sentinel changes.
+  `copied`, a departure from R8 the HLA states (the lead's assumption, put to the operator on
+  2026-12-21, as is showing a copy's template as `<none>`). The column's type and nullability are
+  unchanged, so no table rebuild and no schema sentinel changes.
 
 ## 4. Applying
 
 Each verb writes its scope's record under the lock set it already holds, adding no lock entity and
 changing no command's secret-resolution ordering (R9): every write follows the command's resolve,
-wherever that command resolves today, the runtime families still under their final sets sanctioned
-to prompt ([section 5](#5-composing), Secrets).
+wherever that command resolves today, and the runtime families still resolve under their final sets
+sanctioned to prompt ([section 5](#5-composing), Secrets).
 
 | Verb                                   | Planned beside                                                                                       | Written                                                                                                                    | Under                                          |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -615,7 +641,7 @@ Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | R1          | each verb in [section 4](#4-applying) writes its owner's complete record once, at its row: a fresh agent's, workspace's and VM's in the insert transaction, so a rolled-back create leaves none; `vm reinit` refused by its contract check writes none, and one whose Phase B fails keeps the new record; each batch agent worker writes only its agent; a `session create --new-workspace --new-agent` records both before the session composes; a session's record is written in `before_spawn` by `session create`, `start`, `restart` and `reconcile` and by `vm reconcile` starting a child, so a spawn that fails after the checkpoint leaves that attempt's record; `workspace copy` records its overlay's `env`, empty without one, and `workspace repair` of a copied workspace records it too; editing a template and running `vm shell`, `agent exec` or a console pane writes no record; a startup recovery that finalizes an attempt without spawning again leaves that attempt's record matching, and an injected failure between spawn and acknowledgement leaves the record naming the spawned env; the batch reinit coordinator accepting an unchanged target keeps its `env` element, so the worker proceeds |
 | R2          | with a template edited after apply, `vm exec`, `agent exec`, a session start, a console pane and agent setup each send the recorded values in the request; `target` and `compose` of one `EnvScopes` never trip `compose_env`'s drift check; readiness after an unapplied `env` edit reports setup current, and after an ancestor's apply reports it stale; `${agw:session_name}` in a recorded entry renders per session                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| R3          | no encoded record, operation log, describe output or `env show` without `--resolve` holds a resolved value (asserted against the fake's values); the payload holds no source name; decode refuses a value-shaped field, both arms, an unknown field, a missing or extra component, `ancestors` off a session, a `session` ancestor, and ancestors with both user scopes, raising errors that echo no payload value; on a host without private file permissions, `vm backup` proceeds over `env` records holding plaintext from any declaring layer, and refuses only as it does today, for an overlay                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| R3          | no encoded record, operation log, describe output or `env show` without `--resolve` holds a resolved value (asserted against the fake's values); the payload holds no source name; decode refuses a value-shaped field, both arms, an unknown field, a missing or extra component, `ancestors` off a session, a `session` ancestor, and ancestors with both user scopes, raising errors that echo no payload value; on a host without private file permissions, `vm backup` includes `env` records holding plaintext                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | R4          | a secret's value rotated under its name reaches the next launch with no record write (`recorded_at` and `operation` unchanged) and no pending warning; a changed source chain is not pending; a variable moved between plaintext and secret, a renamed secret, an added, removed or edited variable each are                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | R5          | the added comparisons and the warning resolve nothing and connect to nothing; a console `add-shell` over a pending scope warns before it resolves; one composition warns once per scope and kind, and two compositions of one scope warn once; a batch `session start` and a batch `agent reinit` over a pending VM warn once, from the coordinator; agent create over a VM with pending `env` and setup inputs warns once, and without setup inputs does not; projection parity: a committed fixture of a setup declaration persisted by the pre-change `SetupInputs.declaration` decodes, re-encodes byte for byte from the new code's inputs, and reads as current to readiness; a first declared file on an owner with no `files` record still warns; an owner with no `env` record draws no `env` warning                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | R6          | for a running session, re-applying an ancestor with a changed value makes `launch-env` drift with the restart remedy, an unchanged re-apply does not, and a changed interpolation context does not; a stopped session reports no `launch-env`; a session declaration edit drifts `env` and leaves `launch-env` matching; restart brings both to `match`; a session declaring an ignored `AGENTWORKS_SESSION` key reads `launch-env` `match` and artifact inspection current right after launch; over an unrecorded workspace, an admin re-applied with a changed key reads `drift` for that key and an edit to the workspace's template reads `drift` too, while an unchanged one reads `match`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -623,7 +649,7 @@ Behavior at boundaries, no prose assertions; fakes follow `tests/phase_b_support
 | R8          | over a state with no `env` records, every site of [section 5](#5-composing) composes exactly the env it composed before this change, from shared fixtures, a workspace whose binding does not resolve included at a tolerant and a strict site; a session launched there records its ancestors with their live declaring layers, and that record decodes and reads `match` while those scopes stay unchanged, on the fallback or after an unchanged apply; describe is `not-recorded` and never `drift`; no warning is issued; doctor lists each VM, workspace and agent once and no session; the schema version is unchanged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | R9          | every command's lock request is unchanged; a VM record rewritten between preparation and the set refuses agent create, agent reinit, workspace create, session create and session start with `StateConflictError` and no record written; agent reinit's completion check passes over its own write; no record write precedes the command's resolve                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Codec       | round trip and canonical form, an empty component kept; a missing `declared_by` and a key in both a session's component and `ancestors` are refused; `canonicalize_env` keeps a future version as it is; doctor reports a malformed record `FAIL` and a future one `INFO`; an apply over a malformed record succeeds without reading it; composing from a malformed record refuses                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| No template | (first PR) `workspace copy` inserts NULL; with a workspace template named `copied` declared, a copy's `env`, `files`, Git identity and readiness take nothing from it; `session create`, `agent exec` and a console pane on a copy succeed with no workspace template `env` (issue #946); describe shows `Template: none`; a workspace created from a missing named template still fails strict selection as today; the migration turns a NULL row into `default` and a `copied` row into NULL, in that order, and leaves every other row as it was                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| No template | (first PR) `workspace copy` inserts NULL; with a workspace template named `default` declared (an `env` key, a file, Git identity and a secret reference), a copy's `env`, `files`, Git identity, readiness, live publication, `workspace list` and describe JSON (`template` and `selection` null) take nothing from it; `session create`, `agent exec` and a console pane on a copy succeed (issue #946); a workspace bound to a named template gone from config fails strict selection as today; the migration turns a NULL row into `default` and a `copied` row into NULL, in that order, and leaves every other row as it was                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 R10 adds no command, so it has no test of its own.
 
@@ -655,12 +681,16 @@ R10 adds no command, so it has no test of its own.
   (`secrets/orchestration.py:70-98`), `SetupInputs.declaration` (`harness_setup/inputs.py:102-103`),
   `recheck.layer_inputs` (`:131-142`), and the composition roots' "warns ... files" sentences.
 - `cli/commands/env.py`: `--declared` and the command's docstring.
+- `cli/command-reference.md:994-998` and the backup refusal's hint: the reason an overlay still
+  refuses on Windows is its other plaintext, not its `env`.
 - `docs/adrs/0024-database-backed-live-resources-are-registry-publishers.md`: its parity promise
   (`:119-121`) is qualified, since a launch resolves a recorded secret even after its last desired
   reference has moved on; inspection users are pointed at `env show`. No registry scan is added.
 - Completions: none; a flag flows from Typer (`completions/README.md:10-14`).
-- The first PR's: `cli/README.md`'s `workspace copy` and describe text, that a copy has no template;
-  the upgrade guide entry, that existing copies show `Template: none` after upgrading.
+- The first PR's: `cli/command-reference.md`'s `workspace copy` text (`:1131-1137`) and the
+  `workspace list` and `describe` JSON contract (`:394-399`), where a null `template` now means no
+  template; an upgrade guide entry, that existing copies show no template, in JSON as null, and that
+  legacy rows with a null template now show `default`.
 
 ## Left open
 
