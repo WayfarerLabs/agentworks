@@ -353,7 +353,7 @@ def _rehome_vm(
                     output.detail("Old directory removed")
                 else:
                     output.info(f"Old directory left in place at {old_path}")
-                    output.detail("Remove it manually when ready, or re-run with --remove-old")
+                    output.detail("Remove it manually when ready")
 
             except KeyboardInterrupt:
                 output.warn(
