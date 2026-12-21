@@ -175,3 +175,6 @@ session launch", the operator chose "Change it" and wrote:]
 [The lead's reading: yes to both. R1 now names each verb that launches a session. `vm reconcile`
 starts a child session whose stored target is running through the same launch path, so R1 names it
 too.]
+
+[Asked whether R1 should also name `vm reconcile`, when it starts a child session, as applying that
+session's `env`, the operator chose "OK".]
