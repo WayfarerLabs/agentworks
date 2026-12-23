@@ -213,10 +213,10 @@ won with, with its scope, declaring layer and content. Each comparison reads one
   recomposes from the ancestors' current applied records plus the session's component, connecting to
   nothing and resolving no secret. If the ancestors' winners differ from the recorded ones, the
   running session is stale, naming each variable, with `agw session restart` as the remedy. A
-  stopped session is not reported stale: its next start applies everything. An ancestor with no
-  record enters the comparison as the live declarations a restart would compose, so it is compared
-  like any other until the fallback's removal in 0.23.0, from which such a session reads as not
-  recorded, naming each ancestor's apply command.
+  stopped session is not reported stale: its next start applies everything. A session with an
+  ancestor that has no record reads as not recorded, naming each such ancestor's apply command,
+  before and after the fallback's removal in 0.23.0 alike: a change to a scope never applied is not
+  reported as stale until it is applied, and since nothing reports staleness today, nothing is lost.
 
 The two words stay distinct in every output.
 
