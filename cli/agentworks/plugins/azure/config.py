@@ -8,7 +8,7 @@ from pydantic import Field
 
 from agentworks.debian import DebianRelease
 from agentworks.errors import ConfigError
-from agentworks.schema import AgwModel, NonBlankStr, PositiveInt, SecretRef
+from agentworks.schema import AgwModel, NonBlankStr, NonEmptyStr, PositiveInt, SecretRef
 
 
 class AzureAmbientAuth(AgwModel):
@@ -37,7 +37,7 @@ class AzureServicePrincipalAuth(AgwModel):
     """The principal's application (client) id."""
 
     secret: Annotated[
-        str,
+        NonEmptyStr,
         SecretRef(usage="the Azure service-principal client secret", default_template="azure-client-secret"),
     ]
     """The secret containing the principal's client secret. The default

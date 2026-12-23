@@ -166,9 +166,7 @@ def test_a_widened_field_keeps_its_hover_text_and_its_marker() -> None:
     assert token["title"] == "Token"
     constrained, null = token["anyOf"]
     assert null == {"type": "null"}
-    # The secret marker's empty-name floor constrains the string shape, so
-    # it rides inside with the type.
-    assert constrained == {"type": "string", "minLength": 1}
+    assert constrained == {"type": "string"}
     marker = ref_extension(token)
     assert marker is not None
     assert marker["default_template"] == "git-token-{owner_name}"

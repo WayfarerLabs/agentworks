@@ -36,16 +36,19 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 from agentworks.errors import StateError
 from agentworks.schema._shape import (
+    constraints_in,
+    element_metadata,
     marker_of,
     markers_in,
     model_fields_of,
     models_in,
     shape_of,
+    spine_metadata,
     structurally_addressable_arms,
     table_addresses_block,
 )
 from agentworks.schema.interpolation import field_interpolation, interpolation_marker_error
-from agentworks.schema.markers import INTERPOLATION_SCHEMA_KEY, REF_SCHEMA_KEY
+from agentworks.schema.markers import INTERPOLATION_SCHEMA_KEY, REF_SCHEMA_KEY, SecretRef
 from agentworks.schema.shorthand import ScalarShorthand, scalar_shorthand_of, shorthand_field_error
 
 if TYPE_CHECKING:
@@ -442,6 +445,16 @@ def reference_marker_error(model_cls: type[BaseModel]) -> str | None:
     without anyone having to predict it. A model that cannot be built
     reports nothing: it has no fields to judge, and its own check
     (:func:`~agentworks.schema.model_is_complete`) already refuses it.
+
+    One refusal is about the value rather than the placement: a
+    :class:`~agentworks.schema.SecretRef` whose value may be empty. No
+    secret is named ``""``, and an empty name that loads yields no graph
+    edge (extraction omits it), so the operator would meet it only when
+    the secret is resolved. The floor is the field's own declared
+    ``min_length`` of at least 1 (``NonEmptyStr``, ``NonBlankStr``, or
+    ``Field(min_length=1)``), read from the carrier the marker sits on:
+    the field's spine for a field marker, the element for an element
+    marker.
     """
     return _marker_error(model_cls, ())
 
@@ -515,6 +528,13 @@ def _marker_error(model_cls: type[BaseModel], visiting: tuple[type[BaseModel], .
                 f"the field's own value or on one element of a list, a set, or a table, so spell "
                 f"the field as one of those (a nested collection needs a model for the inner one)"
             )
+        unfloored = _unfloored_secret_carrier(field, shape)
+        if unfloored is not None:
+            return (
+                f"{model_cls.__name__}.{name} names a secret on {unfloored} that accepts an empty "
+                f"string, so an empty name would load and fail only when resolved; declare it "
+                f"Annotated[NonEmptyStr, SecretRef(...)]"
+            )
         if shape.item_marker is not None and shape.item_marker.default_template is not None:
             return (
                 f"{model_cls.__name__}.{name} declares a default template on a collection's "
@@ -542,6 +562,21 @@ def _marker_error(model_cls: type[BaseModel], visiting: tuple[type[BaseModel], .
             reason = _marker_error(model, visiting)
             if reason is not None:
                 return reason
+    return None
+
+
+def _unfloored_secret_carrier(field: FieldInfo, shape: FieldShape) -> str | None:
+    """Which value of ``field`` carries a :class:`SecretRef` without a
+    ``min_length`` floor of at least 1, or ``None`` when none does."""
+    carriers = (
+        ("the field", shape.marker, spine_metadata),
+        ("each collection element", shape.item_marker, element_metadata),
+    )
+    for label, marker, metadata_of in carriers:
+        if isinstance(marker, SecretRef):
+            floor = constraints_in(metadata_of(field)).get("min_length")
+            if not (isinstance(floor, int) and floor >= 1):
+                return label
     return None
 
 

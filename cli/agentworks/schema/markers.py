@@ -18,13 +18,6 @@ field-reference stream carries it verbatim, and
 ``__get_pydantic_json_schema__`` puts it into emitted JSON Schema under
 a single ``x-agw-ref`` key. There is no second place to keep in sync.
 
-A :class:`SecretRef` also carries the one constraint every secret name
-shares: it is never empty. The marker applies that floor itself
-(``__get_pydantic_core_schema__``), so validation refuses ``""`` at load
-with the field's own location, emitted JSON Schema gains ``minLength``,
-and field documentation reports it, all without the field's author
-spelling a constraint.
-
 The owner-template vocabulary (``{owner_name}``, ``{owner_kind}``) is
 closed and is checked when the MARKER is constructed, so an author's
 mistake fails at import of the module declaring the model. That check is
@@ -36,15 +29,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from string import Formatter
-from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Union
-
-from pydantic import Field
+from typing import TYPE_CHECKING, Final
 
 from agentworks.errors import StateError
 from agentworks.schema.reference import RefRelationship
 
 if TYPE_CHECKING:
-    from pydantic import GetCoreSchemaHandler, GetJsonSchemaHandler
+    from pydantic import GetJsonSchemaHandler
     from pydantic.json_schema import JsonSchemaValue
     from pydantic_core import CoreSchema
 
@@ -192,54 +183,6 @@ class SecretRef(RefMarker):
     default name (``"git-token-{owner_name}"``)."""
 
     kind: str = "secret"
-
-    min_length: ClassVar[int] = 1
-    """The floor on every secret name: no secret is named ``""``."""
-
-    def __get_pydantic_core_schema__(self, source_type: object, handler: GetCoreSchemaHandler) -> CoreSchema:
-        """pydantic's native hook for ``Annotated`` metadata: validate the
-        marked string with this marker's floor on it.
-
-        A type with no string core passes through untouched. On a
-        collection or a block that is a misplaced marker, which
-        :func:`~agentworks.schema.reference_marker_error` refuses with the
-        fix."""
-        floored = _floored(source_type, self.min_length)
-        return handler(source_type if floored is None else floored)
-
-    def floors(self, annotation: object) -> bool:
-        """Whether this marker, placed on ``annotation``, applies its floor.
-
-        Field documentation asks this before reporting ``min_length``. It
-        follows the wrappers ``_floored`` rebuilds (``Annotated`` metadata
-        and optionals); a ``PlainValidator`` replacing the string schema
-        would discard the floor, which no secret field has reason to do."""
-        return _floored(annotation, self.min_length) is not None
-
-
-def _floored(annotation: object, min_length: int) -> object | None:
-    """``annotation`` with ``Field(min_length=...)`` on its ``str`` core, or
-    ``None`` when its core is not a string.
-
-    The core is reached by peeling interleaved ``Annotated`` and optional
-    wrappers, as ``_shape._unwrapped_annotation`` does, and each wrapper
-    is rebuilt around the floored core. Putting the floor on the string
-    itself, rather than around a validator-wrapped one, is what keeps the
-    error ``string_too_short``.
-    """
-    from agentworks.schema._shape import split_annotated, unwrap_optional
-
-    if annotation is str:
-        return Annotated[str, Field(min_length=min_length)]
-    base, metadata = split_annotated(annotation)
-    if metadata:
-        inner = _floored(base, min_length)
-        return None if inner is None else Annotated[(inner, *metadata)]
-    present, optional = unwrap_optional(annotation)
-    if optional:
-        inner = _floored(present, min_length)
-        return None if inner is None else Union[inner, None]  # noqa: UP007
-    return None
 
 
 def _check_owner_template(template: str) -> None:

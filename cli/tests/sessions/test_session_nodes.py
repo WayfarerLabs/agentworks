@@ -13,7 +13,7 @@ import pytest
 from agentworks.capabilities.base import OperationScope, RunContext, ScopeLevel
 from agentworks.capabilities.harness_integration import HarnessIntegration, HarnessLaunchIntent, HarnessStart
 from agentworks.errors import ConfigError, StateError
-from agentworks.schema import AgwModel, SecretRef
+from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.nodes import pending_session_node
 from agentworks.sessions.templates import ResolvedSessionTemplate
@@ -299,7 +299,7 @@ class _ScannerConfig(AgwModel):
     """A harness config that NAMES a secret, with a constant default."""
 
     api_key: Annotated[
-        str,
+        NonEmptyStr,
         SecretRef(usage="the scanner API key", default_template="scanner-api-key"),
     ]
 

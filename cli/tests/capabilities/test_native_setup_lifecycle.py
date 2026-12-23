@@ -343,14 +343,14 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
     from agentworks.capabilities.descriptor import Facet
     from agentworks.harness_setup.lifecycle import apply_agent_setup
     from agentworks.plugins import Plugin, seated_plugin
-    from agentworks.schema import AgwModel, SecretRef
+    from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
     from agentworks.secrets.base import SecretDecl
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.secrets.resolver import Resolver
     from tests.plugins._fixtures import ConformingHarnessIntegration
 
     class Config(AgwModel):
-        token: Annotated[str, SecretRef(usage="fixture credential")]
+        token: Annotated[NonEmptyStr, SecretRef(usage="fixture credential")]
 
     observed = []
 

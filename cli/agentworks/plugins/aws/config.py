@@ -8,7 +8,7 @@ import yaml
 from pydantic import Field
 
 from agentworks.errors import ConfigError
-from agentworks.schema import AgwModel, NonBlankStr, PositiveInt, SecretRef
+from agentworks.schema import AgwModel, NonBlankStr, NonEmptyStr, PositiveInt, SecretRef
 
 
 class AwsAmbientAuth(AgwModel):
@@ -33,7 +33,7 @@ class AwsAccessKeyAuth(AgwModel):
     """The access key id, plain config."""
 
     access_key_secret: Annotated[
-        str,
+        NonEmptyStr,
         SecretRef(usage="the AWS secret access key", default_template="aws-secret-access-key"),
     ]
     """The secret containing the secret access key. The default maps to

@@ -11,17 +11,18 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 import pytest
-from pydantic import AfterValidator, Discriminator, Field
-from pydantic import ValidationError as PydanticValidationError
+from pydantic import Discriminator, Field, create_model
 
 from agentworks.errors import StateError
 from agentworks.schema import (
     REF_SCHEMA_KEY,
     AgwModel,
+    NonBlankStr,
+    NonEmptyStr,
     RefOwner,
     ResourceRef,
     SecretRef,
-    iter_field_docs,
+    reference_marker_error,
 )
 from agentworks.schema.reference import RefRelationship
 from tests._emitted_schema import ref_extension
@@ -198,66 +199,44 @@ def test_the_extension_key_is_ignored_by_conforming_validators() -> None:
     assert REF_SCHEMA_KEY.startswith("x-")
 
 
-# --- the empty-name floor ---------------------------------------------
+# --- a secret name must refuse the empty string -----------------------
+
+_SECRET = SecretRef(usage="a probe secret")
 
 
-def _unchanged(value: str) -> str:
-    return value
-
-
-class SecretShapes(AgwModel):
-    """Every position a secret name can take, each spelled with plain ``str``."""
-
-    required: Annotated[str, SecretRef(usage="a required secret")]
-    optional: Annotated[str, SecretRef(usage="an optional secret")] | None = None
-    lifted: Annotated[str | None, SecretRef(usage="a secret pydantic lifts onto the field")] = None
-    validated: Annotated[
-        Annotated[str, AfterValidator(_unchanged)] | None, SecretRef(usage="a secret under its own validator")
-    ] = None
-    """The floor has to reach the string under a wrapper that sits inside
-    the optional, not just one ``| None`` deep."""
-    authored: Annotated[str, Field(min_length=5), SecretRef(usage="a secret with a longer floor")] = "abcde"
-
-
-_NAMED = {"required": "a-secret"}
+def _holding(annotation: object, default: object = ...) -> type[AgwModel]:
+    """A model whose one field ``secret`` is declared as ``annotation``."""
+    return create_model("Probe", __base__=AgwModel, secret=(annotation, default))
 
 
 @pytest.mark.parametrize(
-    ("blob", "loc"),
+    "model",
     [
-        pytest.param({"required": ""}, ("required",), id="required"),
-        pytest.param({**_NAMED, "optional": ""}, ("optional",), id="optional"),
-        pytest.param({**_NAMED, "lifted": ""}, ("lifted",), id="lifted"),
-        pytest.param({**_NAMED, "validated": ""}, ("validated",), id="validated"),
+        pytest.param(_holding(Annotated[NonEmptyStr, _SECRET]), id="non-empty"),
+        pytest.param(_holding(Annotated[NonBlankStr, _SECRET]), id="non-blank"),
+        pytest.param(_holding(Annotated[str, Field(min_length=1), _SECRET]), id="field-min-length"),
+        pytest.param(_holding(Annotated[NonEmptyStr, _SECRET] | None, None), id="optional"),
+        pytest.param(_holding(Annotated[NonEmptyStr | None, _SECRET], None), id="lifted-optional"),
+        pytest.param(_holding(list[Annotated[NonEmptyStr, _SECRET]], []), id="element"),
     ],
 )
-def test_a_secret_name_is_never_empty(blob: dict[str, object], loc: tuple[str, ...]) -> None:
-    with pytest.raises(PydanticValidationError) as caught:
-        SecretShapes.model_validate(blob)
-    assert [(error["type"], error["loc"]) for error in caught.value.errors()] == [("string_too_short", loc)]
+def test_a_floored_secret_name_is_accepted(model: type[AgwModel]) -> None:
+    assert reference_marker_error(model) is None
 
 
-def test_the_floor_leaves_every_other_value_alone() -> None:
-    accepted = SecretShapes.model_validate({**_NAMED, "optional": None, "lifted": None, "validated": "s"})
-    assert accepted.required == "a-secret"
-
-
-def test_the_floor_reaches_emitted_schema_and_field_docs() -> None:
-    """Both derivations state the floor the validator enforces, so an editor
-    and ``agw resource explain`` refuse and document exactly what load does.
-    An authored floor above the marker's is the one documented."""
-    (string,) = (
-        branch
-        for branch in SecretShapes.model_json_schema()["properties"]["lifted"]["anyOf"]
-        if branch.get("type") == "string"
-    )
-    assert string["minLength"] == 1
-
-    constraints = {doc.path: dict(doc.constraints) for doc in iter_field_docs(SecretShapes)}
-    assert constraints == {
-        ("required",): {"min_length": 1},
-        ("optional",): {"min_length": 1},
-        ("lifted",): {"min_length": 1},
-        ("validated",): {"min_length": 1},
-        ("authored",): {"min_length": 5},
-    }
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param(_holding(Annotated[str, _SECRET]), id="plain"),
+        pytest.param(_holding(Annotated[str, _SECRET] | None, None), id="optional"),
+        pytest.param(_holding(Annotated[str | None, _SECRET], None), id="lifted-optional"),
+        pytest.param(_holding(list[Annotated[str, _SECRET]], []), id="element"),
+        pytest.param(
+            _holding(list[Annotated[str, _SECRET]], Field(default_factory=list, min_length=1)), id="list-floor"
+        ),
+    ],
+)
+def test_a_secret_name_that_may_be_empty_is_refused(model: type[AgwModel]) -> None:
+    """The last case floors the LIST, which bounds how many names it holds,
+    not how long one name is, so it does not count."""
+    assert reference_marker_error(model) is not None

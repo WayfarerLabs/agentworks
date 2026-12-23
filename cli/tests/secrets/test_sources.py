@@ -24,7 +24,7 @@ from agentworks.errors import ConfigError, StateError, UserAbort
 from agentworks.manifests import ManifestSet, load_manifests
 from agentworks.origin import Origin
 from agentworks.plugins import Plugin, seated_plugin
-from agentworks.schema import AgwRootModel, CapabilityBlock, RefOwner, SecretRef
+from agentworks.schema import AgwRootModel, CapabilityBlock, NonEmptyStr, RefOwner, SecretRef
 from agentworks.secrets.base import SecretDecl
 from agentworks.secrets.sources import (
     SecretSourceDecl,
@@ -364,7 +364,7 @@ class _NullBackend(ConformingSecretBackend):
 class _ReferenceBackend(ConformingSecretBackend):
     name = "reference-mapping"
     description = "accepts a mapping that names another secret"
-    mapping_model = AgwRootModel[Annotated[str, SecretRef(usage="a fixture backend credential")]]
+    mapping_model = AgwRootModel[Annotated[NonEmptyStr, SecretRef(usage="a fixture backend credential")]]
 
 
 class _FalseBackend(ConformingSecretBackend):

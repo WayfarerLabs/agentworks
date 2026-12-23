@@ -15,7 +15,7 @@ from agentworks.capabilities.git_credential.base import (
     require_line_safe_credential_input,
 )
 from agentworks.command_checks import check_required_commands, run_user_shell_command
-from agentworks.schema import AgwModel, SecretRef
+from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
 from agentworks.topics import TopicProse
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ class AzDOSecretSource(AgwModel):
     mode: Literal["secret"]
     """Resolve provider input through Agentworks' declared secret system."""
     secret: Annotated[
-        str,
+        NonEmptyStr,
         SecretRef(usage="the Azure DevOps credential input", default_template="git-token-{owner_name}"),
     ]
     """The secret input this provider reads; defaults to `git-token-<credential-name>`."""

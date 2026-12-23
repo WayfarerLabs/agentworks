@@ -196,11 +196,12 @@ class VMTemplate(DeclaredResource):
     # base enforces that: this kind composes along an ``inherits`` chain, so
     # filling an absent value would make ``None`` stop meaning "inherit".
     #
-    # The marker's empty-name floor matters more here than on most fields,
-    # for a reason ``None``-means-inherit creates: the merge overrides on
-    # ``is not None``, so an empty string would be a VALUE replacing the
-    # resolved default with the name of no secret at all.
-    tailscale_auth_key: Annotated[str, SecretRef(usage="the Tailscale auth key")] | None = None
+    # ``NonEmptyStr`` is load-bearing rather than tidy, and for a reason
+    # ``None``-means-inherit creates: the merge overrides on ``is not
+    # None``, so an empty string is a VALUE and would replace the resolved
+    # default with the name of no secret at all. That auto-declares a
+    # secret called ``''`` and sends ``vm create`` to resolve it.
+    tailscale_auth_key: Annotated[NonEmptyStr, SecretRef(usage="the Tailscale auth key")] | None = None
     """The secret containing this VM's Tailscale auth key. Omit to inherit;
     the resolved default is ``tailscale-auth-key``."""
 
