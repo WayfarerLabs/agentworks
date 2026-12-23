@@ -218,6 +218,7 @@ def _holding(annotation: object, default: object = ...) -> type[AgwModel]:
         pytest.param(_holding(Annotated[NonEmptyStr, _SECRET] | None, None), id="optional"),
         pytest.param(_holding(Annotated[NonEmptyStr | None, _SECRET], None), id="lifted-optional"),
         pytest.param(_holding(list[Annotated[NonEmptyStr, _SECRET]], []), id="element"),
+        pytest.param(_holding(dict[Annotated[NonEmptyStr, _SECRET], str], {}), id="mapping-key"),
     ],
 )
 def test_a_floored_secret_name_is_accepted(model: type[AgwModel]) -> None:
@@ -231,6 +232,7 @@ def test_a_floored_secret_name_is_accepted(model: type[AgwModel]) -> None:
         pytest.param(_holding(Annotated[str, _SECRET] | None, None), id="optional"),
         pytest.param(_holding(Annotated[str | None, _SECRET], None), id="lifted-optional"),
         pytest.param(_holding(list[Annotated[str, _SECRET]], []), id="element"),
+        pytest.param(_holding(dict[Annotated[str, _SECRET], str], {}), id="mapping-key"),
         pytest.param(
             _holding(list[Annotated[str, _SECRET]], Field(default_factory=list, min_length=1)), id="list-floor"
         ),

@@ -38,6 +38,7 @@ from agentworks.errors import StateError
 from agentworks.schema._shape import (
     constraints_in,
     element_metadata,
+    mapping_key_metadata,
     marker_of,
     markers_in,
     model_fields_of,
@@ -454,7 +455,7 @@ def reference_marker_error(model_cls: type[BaseModel]) -> str | None:
     ``min_length`` of at least 1 (``NonEmptyStr``, ``NonBlankStr``, or
     ``Field(min_length=1)``), read from the carrier the marker sits on:
     the field's spine for a field marker, the element for an element
-    marker.
+    marker, the key for a mapping-key marker.
     """
     return _marker_error(model_cls, ())
 
@@ -571,6 +572,7 @@ def _unfloored_secret_carrier(field: FieldInfo, shape: FieldShape) -> str | None
     carriers = (
         ("the field", shape.marker, spine_metadata),
         ("each collection element", shape.item_marker, element_metadata),
+        ("each mapping key", shape.mapping_key_marker, mapping_key_metadata),
     )
     for label, marker, metadata_of in carriers:
         if isinstance(marker, SecretRef):

@@ -326,6 +326,13 @@ def element_metadata(field: FieldInfo) -> list[object]:
     return metadata
 
 
+def mapping_key_metadata(field: FieldInfo) -> list[object]:
+    """Every ``Annotated`` metadata item on the keys of a mapping field, or
+    nothing when the field is not a mapping."""
+    inner, _optional, _metadata = _unwrapped_annotation(field.annotation)
+    return _mapping_key_metadata(inner)
+
+
 def marker_of(field: FieldInfo) -> RefMarker | None:
     """The reference marker on the field ITSELF, if any. Cheaper than a
     whole :func:`shape_of` for the callers that only want the marker."""
