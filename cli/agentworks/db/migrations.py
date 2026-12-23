@@ -436,8 +436,8 @@ def _remove_workspace_tmuxinator(conn: sqlite3.Connection, _context: MigrationCo
             continue
         try:
             _, name, payload, _ = _decode_common(row)
-        except StateError:
-            # Existing per-row diagnostics still own unreadable layers.
+        except (StateError, ValueError):
+            # Keep unreadable layers per-row, including JSON integer-limit refusals.
             continue
         if "tmuxinator" in payload.value:
             value = {key: item for key, item in payload.value.items() if key != "tmuxinator"}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from contextlib import closing
 from typing import TYPE_CHECKING
 
@@ -140,3 +141,27 @@ def test_version_checkpoint_failure_rolls_back_the_rewritten_payload(tmp_path: P
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT MAX(version) FROM schema_version").fetchone() == (42,)
         assert connection.execute("SELECT value_json FROM instance_records").fetchone() == (original,)
+
+
+@pytest.mark.windows
+def test_oversized_json_integer_stays_per_row_while_healthy_layer_migrates(tmp_path: Path) -> None:
+    limit = sys.get_int_max_str_digits()
+    if limit == 0:
+        pytest.skip("requires the interpreter's integer conversion limit")
+    path = tmp_path / "oversized.db"
+    build_schema(path, 42)
+    oversized = '{"tmuxinator":true,"value":' + "1" * (limit + 1) + "}"
+    with sqlite3.connect(path) as connection:
+        _put(connection, "first", '{"git_user_name":"José","tmuxinator":true}')
+        _put(connection, "last", oversized)
+    for _ in range(2):
+        with closing(Database(path)) as database:
+            overlay = get_instance_overlay(database, "workspace", "first")
+            assert overlay is not None and overlay.payload.value == {"git_user_name": "José"}
+            row = database._conn.execute(
+                "SELECT value_json,payload_version,recorded_at FROM instance_records WHERE instance_name='last'"
+            ).fetchone()
+            assert tuple(row) == (oversized, 1, "2026-12-23T00:00:00Z")
+            with pytest.raises(ValueError):
+                get_instance_overlay(database, "workspace", "last")
+            assert database._conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 43
