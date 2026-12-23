@@ -210,8 +210,10 @@ class SecretRef(RefMarker):
     def floors(self, annotation: object) -> bool:
         """Whether this marker, placed on ``annotation``, applies its floor.
 
-        Field documentation asks this before reporting ``min_length``, so
-        it never documents a floor validation does not enforce."""
+        Field documentation asks this before reporting ``min_length``. It
+        follows the wrappers ``_floored`` rebuilds (``Annotated`` metadata
+        and optionals); a ``PlainValidator`` replacing the string schema
+        would discard the floor, which no secret field has reason to do."""
         return _floored(annotation, self.min_length) is not None
 
 

@@ -484,7 +484,9 @@ def _constraints_of(field: FieldInfo) -> Mapping[str, object]:
     A field marked :class:`~agentworks.schema.SecretRef` reports the floor
     the marker enforces on its spine, raising an authored ``min_length``
     but never lowering one, and only where
-    :meth:`~agentworks.schema.SecretRef.floors` says the floor applies.
+    :meth:`~agentworks.schema.SecretRef.floors` says the floor applies. A
+    marker on a collection's elements or on one arm of a union is not
+    reported here; validation and emitted JSON Schema still carry its floor.
     """
     spine = _constraints_in(spine_metadata(field))
     marker = marker_of(field)
