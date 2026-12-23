@@ -31,7 +31,7 @@ from agentworks.execution.results import (
 from agentworks.git_credentials import CredentialRequest, materialize_credential_state
 from agentworks.orchestration.secrets import ScopedSecrets
 from agentworks.plugins.azure.azdo import _AZ_AUTH_CHECK, AzDOCredentialProvider
-from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
+from agentworks.schema import AgwModel, SecretRef
 from tests.conftest import requires_posix_shell
 from tests.vm_access_support import (
     Admin,
@@ -389,8 +389,8 @@ def test_scoped_delivery_refuses_undeclared_provider_reads() -> None:
 
 class _ExchangeConfig(AgwModel):
     name: Literal["exchange"]
-    first: Annotated[NonEmptyStr, SecretRef(usage="the first exchange input")]
-    second: Annotated[NonEmptyStr, SecretRef(usage="the second exchange input")]
+    first: Annotated[str, SecretRef(usage="the first exchange input")]
+    second: Annotated[str, SecretRef(usage="the second exchange input")]
     output: Literal["stored", "helper"]
 
 

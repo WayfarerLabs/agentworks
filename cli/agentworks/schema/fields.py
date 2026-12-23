@@ -37,6 +37,7 @@ from agentworks.schema._shape import (
     Collection,
     element_metadata,
     is_hidden,
+    marker_of,
     model_fields_of,
     shape_of,
     spine_metadata,
@@ -45,7 +46,7 @@ from agentworks.schema._shape import (
     unwrap_optional,
 )
 from agentworks.schema.interpolation import InterpolationTarget, field_interpolation
-from agentworks.schema.markers import RefMarker
+from agentworks.schema.markers import RefMarker, SecretRef
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -479,8 +480,17 @@ def _constraints_of(field: FieldInfo) -> Mapping[str, object]:
     ``explain``/``sample`` spelled identically and an operator reads a
     limit on the wrong thing. Reporting one carrier's facts can omit
     something; merging them states something false.
+
+    A field marked :class:`~agentworks.schema.SecretRef` reports the floor
+    the marker enforces on its spine, raising an authored ``min_length``
+    but never lowering one, and only where
+    :meth:`~agentworks.schema.SecretRef.floors` says the floor applies.
     """
     spine = _constraints_in(spine_metadata(field))
+    marker = marker_of(field)
+    if isinstance(marker, SecretRef) and marker.floors(field.annotation):
+        authored = spine.get("min_length")
+        spine["min_length"] = max(authored, marker.min_length) if isinstance(authored, int) else marker.min_length
     return MappingProxyType(spine or _constraints_in(element_metadata(field)))
 
 

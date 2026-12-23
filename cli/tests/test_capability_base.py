@@ -16,7 +16,7 @@ import pytest
 from agentworks.capabilities import Capability, idempotent_op, is_idempotent_op
 from agentworks.capabilities.base import RunContext
 from agentworks.errors import ConfigError
-from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
+from agentworks.schema import AgwModel, SecretRef
 
 
 class _NoConfig(AgwModel):
@@ -27,7 +27,7 @@ class _NoConfig(AgwModel):
 class _SecretfulConfig(AgwModel):
     """A config that names one secret, with a constant default."""
 
-    token: Annotated[NonEmptyStr, SecretRef(usage="the API token", default_template="the-token")]
+    token: Annotated[str, SecretRef(usage="the API token", default_template="the-token")]
 
 
 class _SecretlessCap(Capability):

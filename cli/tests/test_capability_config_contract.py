@@ -26,7 +26,7 @@ from agentworks.capabilities.git_credential.base import (
 from agentworks.config import load_config
 from agentworks.errors import ConfigError
 from agentworks.plugins import SYSTEM_PLUGINS, Plugin, seated_plugin
-from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
+from agentworks.schema import AgwModel, SecretRef
 from tests.conftest import ManifestDoc, write_manifests
 
 if TYPE_CHECKING:
@@ -286,7 +286,7 @@ class _SigningConfig(AgwModel):
     of what used to be a hand-rolled ``dependencies`` plus its guard."""
 
     name: Literal["test-signing"]
-    signing_key: Annotated[NonEmptyStr, SecretRef(usage="the signing key", default_template="code-signing-key")]
+    signing_key: Annotated[str, SecretRef(usage="the signing key", default_template="code-signing-key")]
 
 
 class _SigningCredentialProvider(GitCredentialProvider):

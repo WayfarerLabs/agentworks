@@ -64,7 +64,7 @@ class DeclareOnceConfig(AgwModel):
     """Where this fixture platform creates its VMs."""
 
     token: Annotated[
-        NonEmptyStr,
+        str,
         SecretRef(usage="the fixture token", default_template="declare-once-{owner_name}"),
     ]
     """The secret holding this platform's API token."""

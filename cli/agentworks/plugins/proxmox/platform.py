@@ -83,7 +83,7 @@ class ProxmoxConfig(AgwModel):
     """Legacy Bookworm-only template scalar. Use ``template_vmids`` for creation."""
 
     token_secret: Annotated[
-        NonEmptyStr,
+        str,
         SecretRef(usage="the Proxmox API token", default_template="proxmox-token"),
     ]
     """The secret containing the API token. The default maps to

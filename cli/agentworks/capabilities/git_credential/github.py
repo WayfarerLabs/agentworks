@@ -16,7 +16,7 @@ from agentworks.capabilities.git_credential.base import (
     require_line_safe_credential_input,
 )
 from agentworks.command_checks import check_required_commands, run_user_shell_command
-from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
+from agentworks.schema import AgwModel, SecretRef
 from agentworks.topics import TopicProse
 
 _NAME = r"[A-Za-z0-9._-]+"
@@ -34,7 +34,7 @@ class GitHubSecretSource(AgwModel):
     mode: Literal["secret"]
     """Resolve provider input through Agentworks' declared secret system."""
     secret: Annotated[
-        NonEmptyStr,
+        str,
         SecretRef(usage="the GitHub credential input", default_template="git-token-{owner_name}"),
     ]
     """The secret input this provider reads; defaults to `git-token-<credential-name>`."""

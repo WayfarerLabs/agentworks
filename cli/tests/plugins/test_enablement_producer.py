@@ -50,7 +50,7 @@ from agentworks.resources.graph import (
     compose_enablement,
 )
 from agentworks.resources.registry import Registry
-from agentworks.schema import AgwModel, AgwRootModel, CapabilityBlock, NonEmptyStr, SecretRef
+from agentworks.schema import AgwModel, AgwRootModel, CapabilityBlock, SecretRef
 from agentworks.secrets.base import SecretDecl
 from agentworks.secrets.resolve import active_sources
 from agentworks.secrets.sources import SecretSourceDecl
@@ -90,7 +90,7 @@ class _FixturePlatformConfig(AgwModel):
     referrer."""
 
     name: Literal["fixture-platform"]
-    token_secret: Annotated[NonEmptyStr, SecretRef(usage="the fixture API token")] | None = None
+    token_secret: Annotated[str, SecretRef(usage="the fixture API token")] | None = None
 
 
 class _FixtureVMPlatform(ConformingVMPlatform):
