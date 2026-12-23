@@ -421,6 +421,30 @@ def _anchor_relative_workspace_paths(conn: sqlite3.Connection, _context: Migrati
         conn.execute("UPDATE workspaces SET workspace_path = ? WHERE name = ?", (anchored, name))
 
 
+def _remove_workspace_tmuxinator(conn: sqlite3.Connection, _context: MigrationContext) -> None:
+    """Retire the inert key from persisted workspace final layers, without rewriting other records."""
+    conn.execute("BEGIN IMMEDIATE")
+    rows = conn.execute(
+        "SELECT instance_name, payload_version, value_json FROM instance_records "
+        "WHERE instance_kind = 'workspace' AND record_type = 'desired-overlay' AND record_key = 'spec'"
+    ).fetchall()
+    for name, version, encoded in rows:
+        try:
+            value = json.loads(encoded)
+        except (ValueError, TypeError) as exc:
+            raise MigrationBlockedError("workspace settings migration found malformed stored JSON") from exc
+        if version != 1 or not isinstance(value, dict):
+            raise MigrationBlockedError("workspace settings migration found an unsupported stored layer")
+        if "tmuxinator" in value:
+            del value["tmuxinator"]
+            conn.execute(
+                "UPDATE instance_records SET value_json = ? "
+                "WHERE instance_kind = 'workspace' AND instance_name = ? "
+                "AND record_type = 'desired-overlay' AND record_key = 'spec'",
+                (json.dumps(value, sort_keys=True, separators=(",", ":")), name),
+            )
+
+
 MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], None]] = {
     1: """
         CREATE TABLE vm_hosts (
@@ -900,6 +924,7 @@ MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], Non
             ON agent_workspace_grants (agent_name, workspace_name, grant_type, session_name)
             WHERE session_name IS NOT NULL;
     """,
+    43: _remove_workspace_tmuxinator,
 }
 
 LATEST_VERSION = max(MIGRATIONS)

@@ -20,7 +20,6 @@ from ._specs import WHERE, decode, decode_issues, rejection
 _FULL = {
     "inherits": ["base"],
     "repo": "git@example.test:me/thing.git",
-    "tmuxinator": False,
     "git_user_name": "Bot",
     "git_user_email": "bot@example.test",
     "env": {"EDITOR": "nvim", "TOKEN": {"secret": "my-token"}},
@@ -36,7 +35,6 @@ def test_every_field_round_trips() -> None:
         declared_at=WHERE,
         inherits=["base"],
         repo="git@example.test:me/thing.git",
-        tmuxinator=False,
         git_user_name="Bot",
         git_user_email="bot@example.test",
         env={"EDITOR": EnvEntry({"value": "nvim"}), "TOKEN": EnvEntry({"secret": "my-token"})},
@@ -49,7 +47,7 @@ def test_an_unset_field_stays_none_so_it_can_inherit() -> None:
     parent."""
     row = decode("workspace-template", "web", {})
 
-    assert (row.repo, row.tmuxinator, row.git_user_name, row.git_user_email) == (None, None, None, None)
+    assert (row.repo, row.git_user_name, row.git_user_email) == (None, None, None)
     assert (row.inherits, row.env) == ([], {})
 
 

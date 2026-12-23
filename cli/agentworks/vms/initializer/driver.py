@@ -312,46 +312,6 @@ def run_initialization(
             )
 
 
-def _retire_workspace_tmuxinator_projects(db: Database, vm_name: str, files: Files, log: InitLog) -> None:
-    """Remove the workspace tmuxinator projects and admin discovery links earlier
-    releases generated, for every workspace on this VM. Non-fatal: a failure
-    warns once and reinit continues.
-
-    A workspace whose ``files`` record holds the project file is left out, since
-    that file is a declared file's now; so is one whose record does not decode,
-    with a warning, since it may hold it.
-    """
-    from agentworks.declared_files.record import read_files
-    from agentworks.errors import StateError
-    from agentworks.workspaces.retired_tmuxinator import PROJECT_NAME, retire_tmuxinator_projects
-
-    log.step("Remove leftover workspace tmuxinator projects")
-    paths: list[str] = []
-    for workspace in db.list_workspaces(vm_name=vm_name):
-        try:
-            declared = PROJECT_NAME in read_files(db, "workspace", workspace.name).get("workspace", {})
-        except StateError:
-            warn(
-                log,
-                f"The declared files record of workspace '{workspace.name}' could not be read, so a leftover "
-                f"tmuxinator project in it was left in place. Inspect it with 'agw workspace describe "
-                f"{workspace.name}'.",
-            )
-            continue
-        except ValueError:
-            # The state tables refuse a name a damaged row can carry, so no record can hold its project.
-            declared = False
-        if not declared:
-            paths.append(workspace.workspace_path)
-    failures = retire_tmuxinator_projects(files.access, paths)
-    if failures:
-        warn(
-            log,
-            f"Leftover workspace tmuxinator projects were not all removed ({'; '.join(failures)}); what "
-            f"could not be checked or removed stays in place. Inspect it, then rerun 'agw vm reinit {vm_name}'.",
-        )
-
-
 def _converge_agent_sockets(files: Files, linux_users: list[str], log: InitLog, *, warn_if_missing: bool) -> None:
     """Repair the agent socket root and each of ``linux_users``' directories, then retire the shared group if all were.
 
@@ -824,11 +784,6 @@ def _phase_b_setup(
         if failed_user:
             # A failed install command keeps no PATH entry in the profile.
             _write_agentworks_profile(files, profile_paths(failed_user), logger, home=home, shell=admin_shell)
-
-        # Non-fatal, reinit only (a new VM has none): runs after dotfiles and the
-        # install commands so nothing installed above can restore a link.
-        if operation is VMInitializationOperation.VM_REINIT:
-            _retire_workspace_tmuxinator_projects(db, vm_name, files, logger)
 
         # An install command can replace an rc file too.
         _ensure_agentworks_files_sourced(files, logger, home=home, shell=admin_shell)
