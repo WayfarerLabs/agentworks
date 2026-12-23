@@ -153,14 +153,17 @@ as its hint ([section 7](#7-pending-changes), Remedies).
 `canonicalize_env` joins backup's per-key dispatch (`vms/backup.py:192-196`). An `env` record adds
 no refusal on a host without private file permissions: the operator ruled on 2026-12-21 that
 plaintext `env` is not sensitive, a value that is belongs in `{secret: ...}`, and a record holds a
-secret by name only. Backup's refusal there for any desired overlay in the VM's owner tree
-(`:76-77`, `:124-125`, `db/instance_state.py:497-499`) stays, its hint (`vms/backup.py:485-494`)
-restated: an overlay can hold other plaintext, such as inline file `text` (the lead's assumption,
-put to the operator on 2026-12-21). `doctor_state.py`'s `_report_instance_state` gains an `ENV`
-branch beside `FILES` (`:469-477`): `decode_env`, `OK` "env recorded", coverage fact, and
-`UnsupportedEnvVersionError` joins the unsupported tuple (`:493-498`). `db/README.md` lists the key
-and, since this slice is what launches compose from rather than evidence alone, says so beside the
-evidence wording (`:57-68`).
+secret by name only. Backup's refusal there for any desired overlay in the VM's owner tree is
+retired too, by the operator's 2026-12-23 ruling, since an overlay holds the same plaintext and
+secret names: both checks (`:76-77`, `:124-125`), `_host_supports_private_backup_permissions` and
+`_raise_windows_overlay_backup_error` (`vms/backup.py:481-494`) go, with their two tests
+(`tests/vms/test_backup_vm.py:380`, `:409`), and so does `has_vm_owner_tree_desired_overlay`
+(`db/instance_state.py:497-499`), whose only caller was the first check, with its assertion
+(`tests/db/test_instance_state.py:940`) and its `db/README.md:35` mention. `doctor_state.py`'s
+`_report_instance_state` gains an `ENV` branch beside `FILES` (`:469-477`): `decode_env`, `OK` "env
+recorded", coverage fact, and `UnsupportedEnvVersionError` joins the unsupported tuple (`:493-498`).
+`db/README.md` lists the key and, since this slice is what launches compose from rather than
+evidence alone, says so beside the evidence wording (`:57-68`).
 
 ## 3. Planned components
 
@@ -705,8 +708,8 @@ R10 adds no command, so it has no test of its own.
   (`secrets/orchestration.py:70-98`), `SetupInputs.declaration` (`harness_setup/inputs.py:102-103`),
   `recheck.layer_inputs` (`:131-142`), and the composition roots' "warns ... files" sentences.
 - `cli/commands/env.py`: `--declared` and the command's docstring.
-- `cli/command-reference.md:994-998` and the backup refusal's hint: the reason an overlay still
-  refuses on Windows is its other plaintext, not its `env`.
+- `cli/command-reference.md:995-998`: native Windows no longer refuses a backup containing instance
+  specs, and the sentence giving that refusal's reason goes with it.
 - `docs/adrs/0024-database-backed-live-resources-are-registry-publishers.md`: its parity promise
   (`:119-121`) is qualified, since a launch resolves a recorded secret even after its last desired
   reference has moved on; inspection users are pointed at `env show`. No registry scan is added.

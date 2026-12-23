@@ -74,9 +74,9 @@ instance spec's `env` rested verbatim and harness setup deliberately kept a dige
 (`db/README.md:123`). The operator accepted that trade on 2026-12-21 (R3), and ruled the same day
 that plaintext `env` is not sensitive: a value that is belongs in `{secret: ...}`, which a record
 holds by name only. So an `env` record adds no refusal to `vm backup` on a host that cannot give a
-backup private file permissions. That host's refusal for instance overlays stays, its reason
-restated as the other plaintext an overlay can hold, such as inline file `text` (the lead's
-assumption, put to the operator on 2026-12-21). The new ADR records both.
+backup private file permissions, and on 2026-12-23 the operator retired that host's refusal for
+instance overlays too: an overlay holds the same plaintext and secret names. The new ADR records
+both.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a

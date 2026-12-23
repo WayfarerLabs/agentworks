@@ -187,3 +187,14 @@ whether, on Windows, `vm backup` should refuse only for instance-spec or unknown
 `env` records, the operator wrote:]
 
 > We need to simplify here. plaintext env should not be considered sensitive
+
+### 2026-12-23
+
+[Asked whether to file an issue to refuse an empty secret name (`{secret: ""}`) at config load,
+rather than at resolve as today, the operator chose "File it" and wrote:]
+
+> And then immediately create the PR
+
+[Filed as #1072. Asked whether to keep Windows `vm backup`'s refusal for instance overlays,
+restating its reason as other overlay plaintext such as file text, or to retire it too, the operator
+chose "Retire it".]
