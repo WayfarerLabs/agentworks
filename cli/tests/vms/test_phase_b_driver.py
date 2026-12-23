@@ -96,10 +96,9 @@ ABSENT = Result(Completed(0), json.dumps({"kind": "absent", "mode": None, "diges
 
 
 class Guest(StepGuest):
-    """A steady guest: a hardened ``/etc/fstab``, a private admin group, empty files, no retired sshd fragment
-    .
+    """A steady guest: hardened fstab, a private admin group, empty files and no retired sshd fragment.
 
-     All else succeeds.
+    All else succeeds.
     """
 
     def __init__(self) -> None:

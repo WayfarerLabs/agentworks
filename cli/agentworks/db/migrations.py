@@ -432,9 +432,19 @@ def _remove_workspace_tmuxinator(conn: sqlite3.Connection, _context: MigrationCo
         try:
             value = json.loads(encoded)
         except (ValueError, TypeError) as exc:
-            raise MigrationBlockedError("workspace settings migration found malformed stored JSON") from exc
+            raise MigrationBlockedError(
+                "workspace settings migration found malformed stored JSON",
+                entity_kind="workspace",
+                entity_name=name,
+                hint="Restore a compatible backup or repair the stored workspace settings, then retry.",
+            ) from exc
         if version != 1 or not isinstance(value, dict):
-            raise MigrationBlockedError("workspace settings migration found an unsupported stored layer")
+            raise MigrationBlockedError(
+                "workspace settings migration found an unsupported stored layer",
+                entity_kind="workspace",
+                entity_name=name,
+                hint="Restore a compatible backup or repair the stored workspace settings, then retry.",
+            )
         if "tmuxinator" in value:
             del value["tmuxinator"]
             conn.execute(
