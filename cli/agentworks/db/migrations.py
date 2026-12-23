@@ -423,35 +423,29 @@ def _anchor_relative_workspace_paths(conn: sqlite3.Connection, _context: Migrati
 
 def _remove_workspace_tmuxinator(conn: sqlite3.Connection, _context: MigrationContext) -> None:
     """Retire the inert key from persisted workspace final layers, without rewriting other records."""
+    from agentworks.db.instance_state import VersionedPayload, _decode_common, _encode_payload
+    from agentworks.errors import StateError
+
     conn.execute("BEGIN IMMEDIATE")
     rows = conn.execute(
-        "SELECT instance_name, payload_version, value_json FROM instance_records "
+        "SELECT * FROM instance_records "
         "WHERE instance_kind = 'workspace' AND record_type = 'desired-overlay' AND record_key = 'spec'"
     ).fetchall()
-    for name, version, encoded in rows:
+    for row in rows:
+        if row["payload_version"] != 1:
+            continue
         try:
-            value = json.loads(encoded)
-        except (ValueError, TypeError) as exc:
-            raise MigrationBlockedError(
-                "workspace settings migration found malformed stored JSON",
-                entity_kind="workspace",
-                entity_name=name,
-                hint="Restore a compatible backup or repair the stored workspace settings, then retry.",
-            ) from exc
-        if version != 1 or not isinstance(value, dict):
-            raise MigrationBlockedError(
-                "workspace settings migration found an unsupported stored layer",
-                entity_kind="workspace",
-                entity_name=name,
-                hint="Restore a compatible backup or repair the stored workspace settings, then retry.",
-            )
-        if "tmuxinator" in value:
-            del value["tmuxinator"]
+            _, name, payload, _ = _decode_common(row)
+        except StateError:
+            # Existing per-row diagnostics still own unreadable layers.
+            continue
+        if "tmuxinator" in payload.value:
+            value = {key: item for key, item in payload.value.items() if key != "tmuxinator"}
             conn.execute(
                 "UPDATE instance_records SET value_json = ? "
                 "WHERE instance_kind = 'workspace' AND instance_name = ? "
                 "AND record_type = 'desired-overlay' AND record_key = 'spec'",
-                (json.dumps(value, sort_keys=True, separators=(",", ":")), name),
+                (_encode_payload(VersionedPayload(1, value)), name),
             )
 
 
