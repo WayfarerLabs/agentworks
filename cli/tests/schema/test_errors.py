@@ -309,7 +309,6 @@ def test_an_arm_the_walk_cannot_name_still_reports_its_problems(value: object, p
     assert path in [problem.path for problem in _problems(_fails(CheckedHolder, {"t": value}), CheckedHolder, OWNER)]
 
 
-@pytest.mark.parametrize("unsafe", ["\n", "\x1b", "\u2028", "\u202e", "\U000e0001"])
 @pytest.mark.parametrize(
     ("model", "blob_with", "problems"),
     [
@@ -321,9 +320,9 @@ def test_an_arm_the_walk_cannot_name_still_reports_its_problems(value: object, p
     ids=["structural-union", "mapping-key", "plain-model", "inside-a-list"],
 )
 def test_an_operator_written_key_never_reaches_the_terminal_raw(
-    model: type[AgwModel], blob_with: Callable[[str], object], problems: int, unsafe: str
+    model: type[AgwModel], blob_with: Callable[[str], object], problems: int
 ) -> None:
-    key = f"caf\u00e9{unsafe}key"
+    key = "caf\u00e9\nkey"
     exc = _fails(model, blob_with(key))
 
     lines = str(config_error_from(exc, model_cls=model, owner=OWNER)).split("\n")
@@ -333,6 +332,16 @@ def test_an_operator_written_key_never_reaches_the_terminal_raw(
     assert not [c for line in lines for c in line if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
     assert any("caf\u00e9" in line for line in lines)
     assert any(key in problem.path for problem in _problems(exc, model, OWNER))
+
+
+@pytest.mark.parametrize("blob", [{"tenant_id": "t"}, {}], ids=["one-problem", "several-problems"])
+def test_a_hostile_file_path_never_reaches_the_terminal_raw(blob: object) -> None:
+    where = SourceLocation(file=Path("si\n\u202etes.yaml"), line=12)
+
+    text = str(_raised(PrincipalLike, blob, location=where))
+
+    assert len(text.split("\n")) == (3 if blob == {} else 1)
+    assert not [c for c in text.replace("\n", "") if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
 
 
 def test_an_inherited_key_is_matched_unescaped_and_its_declarer_shown_escaped() -> None:

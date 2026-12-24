@@ -34,6 +34,7 @@ from agentworks.errors import ConfigError, StateError
 from agentworks.resources import KIND_REGISTRY
 from agentworks.schema import RefOwner, config_error_from, extract_references, filled_defaults, located
 from agentworks.schema._shape import Collection, shape_of
+from agentworks.terminal import escape_terminal_unsafe
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -187,7 +188,7 @@ def _check_declared_name(doc: Document, owner: RefOwner, model: type[DeclaredRes
     try:
         validate_name(doc.name, max_length=model.NAME_MAX_LENGTH)
     except ValidationError as exc:
-        raise ConfigError(located(doc.location, f"{owner.display}: {exc}")) from None
+        raise ConfigError(escape_terminal_unsafe(located(doc.location, f"{owner.display}: {exc}"))) from None
 
 
 def _check_declared_description(doc: Document, owner: RefOwner, model: type[DeclaredResource]) -> None:

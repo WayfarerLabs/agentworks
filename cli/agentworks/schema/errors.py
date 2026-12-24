@@ -523,17 +523,18 @@ def _framed_batch(
 ) -> str:
     """The batch as text, one line per problem.
 
-    A path, a message, or a declarer can carry operator-written text, so
-    each line is escaped here, where it is displayed. The problems keep the
-    original keys, which is what matching and attribution read.
+    A location, a path, a message, or a declarer can carry operator-written
+    text, so each line is escaped here, where it is displayed. The problems
+    keep the original keys, which is what matching and attribution read.
     """
     if len(problems) == 1:
-        return located(location, escape_terminal_unsafe(_owner_framed(owner, problems[0])))
-    lines = [located(location, escape_terminal_unsafe(f"{owner.display}: {len(problems)} problems"))]
-    lines.extend(f"  {escape_terminal_unsafe(problem.render())}" for problem in problems[:MAX_ERROR_LINES])
-    if len(problems) > MAX_ERROR_LINES:
-        lines.append(f"  ... and {len(problems) - MAX_ERROR_LINES} more")
-    return "\n".join(lines)
+        lines = [located(location, _owner_framed(owner, problems[0]))]
+    else:
+        lines = [located(location, f"{owner.display}: {len(problems)} problems")]
+        lines.extend(f"  {problem.render()}" for problem in problems[:MAX_ERROR_LINES])
+        if len(problems) > MAX_ERROR_LINES:
+            lines.append(f"  ... and {len(problems) - MAX_ERROR_LINES} more")
+    return "\n".join(escape_terminal_unsafe(line) for line in lines)
 
 
 def location_text(location: SourceLocation | None) -> str | None:
