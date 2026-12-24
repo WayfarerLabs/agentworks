@@ -32,7 +32,12 @@ _OTHER_TENANT = "33333333-3333-3333-3333-333333333333"
 
 
 def _config(client: str = _CLIENT, tenant: str = _TENANT, **extra: Any) -> dict[str, Any]:
-    auth = {"method": "service-principal", "tenant": tenant, "client_id": client, "client_secret": "sp-secret"}
+    auth = {"method": "client-secret", "tenant": tenant, "client_id": client, "client_secret": "sp-secret"}
+    return {"auth": auth, **extra}
+
+
+def _certificate_config(client: str = _CLIENT, **extra: Any) -> dict[str, Any]:
+    auth = {"method": "client-certificate", "tenant": _TENANT, "client_id": client, "certificate": "sp-certificate"}
     return {"auth": auth, **extra}
 
 
@@ -128,7 +133,7 @@ class Guest:
     def init(self, db: Any, config: dict[str, Any], *, prior: dict[str, Any] | None = None) -> FeatureEmission:
         invocation = UserFeatureInvocation(
             **self._common(db),
-            secrets={"sp-secret": _SECRET},
+            secrets={"sp-secret": _SECRET, "sp-certificate": _SECRET},
             prior_config=None if prior is None else AzureUserConfig.model_validate(prior),
         )
         return AzureFeature("dev", config, facet="user", owner_kind="agent").user_init(invocation)
@@ -197,6 +202,41 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
         assert _SECRET not in script.source and _SECRET not in script.env.values()
         assert script.env == {"SCOPE": "scope-value"}
     assert guest.az.active == (_CLIENT, _TENANT)
+
+
+def test_a_certificate_is_kept_as_a_file_and_signs_in_by_its_path_alone(db, guest) -> None:
+    feature = AzureFeature("dev", _certificate_config(), facet="user", owner_kind="agent")
+    assert feature.secret_names() == ("sp-certificate",)
+    ((key, entry),) = feature.scope_files().items()
+    assert entry.model_dump() == {"secret": "sp-certificate", "mode": "0600"}
+    path = f"/home/agt-dev/{key}"
+
+    emission = guest.init(db, _certificate_config())
+
+    login, show = guest.az.commands
+    assert _option(login, "certificate") == path and show[:2] == ["account", "show"]
+    assert _option(login, "username") == _CLIENT and _option(login, "tenant") == _TENANT
+    assert not any(word.startswith("--password") for word in login)
+    assert guest.az.scripts[0].log_streams is False
+    assert all(script.stdin == NoInput() and _SECRET not in script.source for script in guest.az.scripts)
+    assert emission.env == {
+        "AZURE_TENANT_ID": _TENANT,
+        "AZURE_CLIENT_ID": _CLIENT,
+        "AZURE_CLIENT_CERTIFICATE_PATH": path,
+    }
+    assert accepted_emission(emission, Redactor((_SECRET,))).env == emission.env
+
+
+def test_the_client_secret_method_keeps_no_file() -> None:
+    assert AzureFeature("dev", _config(), facet="user", owner_kind="agent").scope_files() == {}
+
+
+@pytest.mark.parametrize("auth", [{"method": "service-principal"}, {"method": "client-certificate"}])
+def test_a_method_takes_its_own_credential_field(auth: dict[str, str]) -> None:
+    config = _config()
+    config["auth"].update(auth)
+    with pytest.raises(ConfigError):
+        AzureFeature("dev", config, facet="user", owner_kind="agent")
 
 
 def test_shell_startup_output_does_not_reach_what_az_printed(db, guest) -> None:
@@ -330,9 +370,10 @@ def test_an_unchanged_identity_signs_nothing_out(db, guest) -> None:
     assert guest.az.accounts == [(_CLIENT, _TENANT)]
 
 
-def test_retirement_signs_the_recorded_client_out(db, guest) -> None:
+@pytest.mark.parametrize("config", [_config(), _certificate_config()], ids=["client-secret", "client-certificate"])
+def test_retirement_signs_the_recorded_client_out(db, guest, config) -> None:
     guest.az.accounts = [(_CLIENT, _TENANT), (_OTHER, _TENANT)]
-    guest.retire(db, _config())
+    guest.retire(db, config)
     assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.incomplete == []
     assert all(script.stdin == NoInput() for script in guest.az.scripts)
 

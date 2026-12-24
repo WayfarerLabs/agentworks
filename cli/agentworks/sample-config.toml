@@ -111,7 +111,8 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `antigravity` (the Antigravity CLI harness integration and user installer), `proxmox`
 # (the Proxmox VE VM platform), `azure` (the Azure VM platform, the Azure
 # DevOps git-credential provider, the Azure Key Vault secret backend, the
-# `azure` feature that signs the Azure CLI in for a user, and the `az-cli`
+# `azure` feature that signs the Azure CLI in for a user with a client secret
+# or a client certificate, and the `az-cli`
 # install-command), `aws`
 # (the EC2 VM platform), and `gcp`
 # (the Google Compute Engine VM platform and optional guest `gcloud-cli` apt
