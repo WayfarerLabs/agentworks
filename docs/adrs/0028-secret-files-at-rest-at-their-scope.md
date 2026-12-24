@@ -14,6 +14,9 @@ A lookup like that can select a different item after a rotation while the declar
 same, so the name shows which one the file on the VM came from. It is the item's name, not its value
 or a digest of it, so the decision stands; the description below includes it.
 
+Amended: the command that copied a workspace is gone, so `vm backup` is the only command that
+archives workspaces. The description below reflects that; the decision stands.
+
 ## Context
 
 Under ADR 0013, a secret reaches a VM only through `env`: the workstation resolves it at each
@@ -40,12 +43,12 @@ secret file is bounded as follows.
 - **Only at the VM, admin and agent scopes.** A workspace's files hold literal text or a source,
   never a secret: a `secret` entry there is refused when the declaration loads, pointing to `env` or
   an admin or agent file instead.
-- **No archive reaches one.** `vm backup` and `workspace copy` archive only workspaces. A VM file is
-  kept out of every workspace by the containment check where it lands, which recognizes each
-  workspace by path and by device and inode. An account file is kept out by spelling: homes lie
-  under `/home`, and the workspaces root may not (`paths.vm_workspaces`). The claim holds within
-  that check's bounds: a workspace that `workspace rehome` places inside a home (issue #1022) and a
-  directory bind-mounted elsewhere from beneath another scope's place are not detected.
+- **No archive reaches one.** `vm backup` archives only workspaces. A VM file is kept out of every
+  workspace by the containment check where it lands, which recognizes each workspace by path and by
+  device and inode. An account file is kept out by spelling: homes lie under `/home`, and the
+  workspaces root may not (`paths.vm_workspaces`). The claim holds within that check's bounds: a
+  workspace that `workspace rehome` places inside a home (issue #1022) and a directory bind-mounted
+  elsewhere from beneath another scope's place are not detected.
 - **Never beneath a skeleton source.** A VM secret file in `/etc/skel` or `/usr/etc/skel`, which
   every new account copies, is refused when the declaration loads.
 - **No value outside the file.** The value is resolved on the workstation with the scope's other
@@ -74,7 +77,7 @@ other existing file at a declared path is refused, and nothing is changed.
   redaction and cleanup as `env`, rather than through a hand-written file nothing tracks.
 - The exception is explicit and visible: a secret rests on the VM only where a declaration names a
   secret file, and inspection shows it by path and secret name, never by value.
-- Backups and workspace copies stay free of secret material, as they were under ADR 0013.
+- Backups stay free of secret material, as they were under ADR 0013.
 
 ## Negatives
 
@@ -100,10 +103,10 @@ other existing file at a declared path is refused, and nothing is changed.
   keeps ADR 0013's non-persistence. Not chosen: a file applies at the scope that declares it, with
   no deferral, so a tool that setup installs or runs finds it; per-launch delivery belongs to
   session-scope files, which this decision leaves out.
-- **Secret files at workspace scope.** Rejected: a workspace is what `vm backup` and
-  `workspace copy` archive and `workspace rehome` moves, and its tree is usually a Git clone.
-  Keeping a secret out of all of those needs exclusion machinery that would be fragile, while `env`
-  already serves a workspace's secrets.
+- **Secret files at workspace scope.** Rejected: a workspace is what `vm backup` archives and
+  `workspace rehome` moves, and its tree is usually a Git clone. Keeping a secret out of all of
+  those needs exclusion machinery that would be fragile, while `env` already serves a workspace's
+  secrets.
 - **Letting archives carry secret files**, and saying so here. Rejected: an archive leaves the VM
   and outlives the scope, which widens the exception beyond the scope it was declared for.
 - **Recording a digest of the secret** to decide removal, as plaintext files do. Rejected: the

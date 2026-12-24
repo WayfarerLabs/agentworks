@@ -129,8 +129,8 @@ def workspace_rehome_request(workspace: WorkspaceRow, new_path: str) -> LockRequ
     )
 
 
-def workspace_copy_source_request(workspace: WorkspaceRow) -> LockRequest:
-    """A bounded copy using ``workspace``: its tree exclusive, workspace and lookup directories shared.
+def workspace_scp_request(workspace: WorkspaceRow) -> LockRequest:
+    """``vm scp`` or ``agent scp`` using ``workspace``: its tree exclusive, workspace and lookup directories shared.
 
     The workspace hold excludes repair, rehome and delete of this named
     workspace. The tree hold excludes overlapping path-holding copy,
@@ -141,29 +141,3 @@ def workspace_copy_source_request(workspace: WorkspaceRow) -> LockRequest:
         exclusive=(tree_entity(workspace.vm_name, workspace.workspace_path),),
         shared=(workspace_entity_for(workspace), *lookup_entities(workspace.vm_name, workspace.workspace_path)),
     )
-
-
-def workspace_copy_requests(
-    config: Config, source: WorkspaceRow, destination_vm: VMRow, name: str
-) -> dict[str, LockRequest]:
-    """Copying ``source`` to a new workspace ``name`` on ``destination_vm``: one request per VM.
-
-    The destination takes what workspace create takes. The source tree is
-    read whole, so it is held exclusive, and the source workspace shared,
-    so it cannot be deleted, rehomed or repaired mid-copy while its sessions
-    keep running; the directories the source's lookup climbs out of are
-    held shared too (:func:`lookup_entities`). Both on one VM make one
-    request.
-    """
-    created = workspace_create_request(config, destination_vm, name)
-    source_request = workspace_copy_source_request(source)
-    if source.vm_name == destination_vm.name:
-        return {
-            source.vm_name: LockRequest(
-                exclusive=(*created.exclusive, *source_request.exclusive), shared=source_request.shared
-            )
-        }
-    return {
-        source.vm_name: source_request,
-        destination_vm.name: created,
-    }

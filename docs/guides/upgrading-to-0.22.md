@@ -15,3 +15,27 @@
   reason appears in the JSON output of `agw secret describe` and `agw doctor`, and in human output.
   A script that matches `unexpected` for a `onepassword` source should match the new reasons as
   well.
+
+## `agw workspace copy` is removed
+
+Create workspaces from templates, which give them their repository, Git identity, `env` and files.
+
+To duplicate an existing working tree:
+
+- **For a repository, use Git.** Commit what you want to carry over, push the branch, and check it
+  out in the new workspace.
+- **For anything else, or for uncommitted changes, use `scp`.** Create the new workspace, then move
+  the tree through the workstation:
+
+  ```bash
+  mkdir ./tree
+  agw vm scp -r --workspace old-workspace my-vm:. ./tree
+  agw vm scp -r --workspace new-workspace ./tree/. my-other-vm:.
+  ```
+
+  `agw agent scp -r --workspace` does the same between two workspaces on one VM, as an agent granted
+  both. Unlike the removed command, `scp` follows symbolic links instead of keeping them, refuses
+  broken ones, and overwrites files already in the new workspace. A tree that depends on its links
+  or exact modes is better moved with Git or an archive.
+
+Workspaces already made by copying are unchanged and need no action.

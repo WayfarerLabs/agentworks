@@ -195,24 +195,3 @@ def workspace_delete(
         yes=yes,
         interaction=interaction,
     )
-
-
-@workspace_app.command("copy")
-def workspace_copy(
-    source: Annotated[str, typer.Argument(help="Source workspace name")],
-    name: Annotated[str, typer.Argument(help="New workspace name")],
-    vm: Annotated[str | None, typer.Option("--vm", help="Target VM")] = None,
-) -> None:
-    """Copy a workspace to a new VM workspace."""
-    interaction = ordinary_tty_interaction_policy()
-    from agentworks.config import load_config
-    from agentworks.workspaces.manager import copy_workspace
-
-    copy_workspace(
-        get_db(),
-        load_config(),
-        source,
-        dest_name=name,
-        vm_name=vm,
-        interaction=interaction,
-    )

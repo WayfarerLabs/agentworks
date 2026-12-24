@@ -14,7 +14,7 @@ from agentworks.native_locks import probe_locks
 from agentworks.recheck import require_unchanged, workspace_fields
 from agentworks.scp import parse_operands
 from agentworks.vms.manager import gated_vm_boundary
-from agentworks.workspaces.locks import workspace_copy_source_request
+from agentworks.workspaces.locks import workspace_scp_request
 
 from ._common import _require_vm, _resolve_workspace_for_agent, agent_scope
 from .access import _assert_agent_access_works, _require_access_preparation_unchanged
@@ -43,7 +43,7 @@ def scp_agent(
         raise NotFoundError(f"agent '{operands.name}' not found", entity_kind="agent", entity_name=operands.name)
     vm = _require_vm(db, agent.vm_name)
     ws = _resolve_workspace_for_agent(db, vm, agent, workspace_name)
-    request = workspace_copy_source_request(ws) if ws is not None else None
+    request = workspace_scp_request(ws) if ws is not None else None
     if request is not None:
         probe_locks(db.path, request)
     check_local_copy(operands, recursive=recursive)

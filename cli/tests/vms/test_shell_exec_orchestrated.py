@@ -121,7 +121,7 @@ def test_graph_derives_from_row_and_env_joins_via_targets(
 
 # A real, resolvable workspace template whose env must flow into the
 # workspace scope of vm-level ``--workspace`` commands: the positive
-# control against the ``copied``-marker case, which resolves to nothing.
+# control against a template that is not in config, which resolves to nothing.
 WORKSPACE_ENV_TEMPLATE = ManifestDoc(
     "workspace-template",
     "proj",
@@ -129,36 +129,35 @@ WORKSPACE_ENV_TEMPLATE = ManifestDoc(
 )
 
 
-def test_copied_workspace_pin_resolves_env_scopes_without_a_template(
+def test_workspace_pin_resolves_env_scopes_without_its_template_in_config(
     db: Database,
     make_config,  # noqa: ANN001
 ) -> None:
-    """A copied workspace records the synthetic ``template="copied"``
-    marker, which is not a real template. Resolving vm-level env scopes
-    for such a pinned workspace must NOT raise ``unknown_template_error``
-    (issue #285): the workspace contributes an empty template scope while
-    the vm and admin scopes stay intact. Mirrors how ``repair`` tolerates
-    the same marker as a quiet no-op. A real workspace template still
+    """A workspace's stored template may not be in config. Resolving
+    vm-level env scopes for such a pinned workspace must NOT raise
+    ``unknown_template_error`` (issue #285): the workspace contributes an
+    empty template scope while the vm and admin scopes stay intact.
+    Mirrors how ``repair`` tolerates the same template as a quiet no-op. A real workspace template still
     contributes its env, proving the tolerance is scoped to the failure."""
     from agentworks.bootstrap import build_registry
 
     config = make_config(manifests=[VM_ENV_TEMPLATE, WORKSPACE_ENV_TEMPLATE])
     _seed_vm(db)
-    _seed_workspace(db, name="copied-ws", template="copied")
+    _seed_workspace(db, name="missing-ws", template="missing")
     _seed_workspace(db, name="proj-ws", template="proj")
     vm = db.get_vm("box")
     assert vm is not None
     registry = build_registry(config)
 
-    copied = db.get_workspace("copied-ws")
+    missing = db.get_workspace("missing-ws")
     proj = db.get_workspace("proj-ws")
-    assert copied is not None and proj is not None
+    assert missing is not None and proj is not None
 
-    # The copied marker resolves cleanly to an empty workspace scope; the
+    # The missing template resolves cleanly to an empty workspace scope; the
     # vm scope (its env-block secret ref) is untouched.
-    copied_scopes = vm_manager._resolve_vm_admin_env_scopes(db, registry, vm, ws=copied)
-    assert copied_scopes.workspace == {}
-    assert "API_KEY" in copied_scopes.vm
+    missing_scopes = vm_manager._resolve_vm_admin_env_scopes(db, registry, vm, ws=missing)
+    assert missing_scopes.workspace == {}
+    assert "API_KEY" in missing_scopes.vm
 
     # A real template still contributes its env: the fix does not swallow
     # resolvable templates.
@@ -227,23 +226,23 @@ def test_exec_copied_workspace_pin_no_longer_crashes(
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
 ) -> None:
-    """End to end: ``vm exec --workspace <copied-ws>`` ran the command in
-    the workspace dir but crashed on the synthetic template before this
-    fix (issue #285). It now runs, contributing no workspace-template env."""
+    """End to end: ``vm exec --workspace`` on a workspace whose template
+    is not in config runs the command in the workspace dir, contributing no
+    workspace-template env (issue #285)."""
     config = make_config(manifests=[VM_ENV_TEMPLATE])
     _seed_vm(db)
-    _seed_workspace(db, name="copied-ws", template="copied")
+    _seed_workspace(db, name="missing-ws", template="missing")
     _reachable(monkeypatch, True)
 
     rc = vm_manager.exec_vm(
-        db, config, "box", ["echo", "hi"], workspace_name="copied-ws", interaction=TtyInteractionPolicy.REFUSE
+        db, config, "box", ["echo", "hi"], workspace_name="missing-ws", interaction=TtyInteractionPolicy.REFUSE
     )
 
     assert rc == 0
     (request,) = vm_access_recorder.requests("stream")
     # Still runs in the workspace dir, just without any template-derived env.
-    assert (request.source, request.cwd) == ("echo hi", "/srv/copied-ws")
-    # The vm-template env still flows; the copied workspace adds nothing.
+    assert (request.source, request.cwd) == ("echo hi", "/srv/missing-ws")
+    # The vm-template env still flows; the workspace adds nothing.
     assert request.env.get("API_KEY") == "env-val"
 
 
