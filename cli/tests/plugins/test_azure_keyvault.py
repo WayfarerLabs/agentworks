@@ -16,8 +16,6 @@ from pydantic import ValidationError
 from agentworks.capabilities.secret_backend import (
     BackendFailed,
     BackendResolved,
-    EnvVarBackend,
-    EnvVarSourceConfig,
     FailureReason,
     IndeterminateReason,
     OperatorImpact,
@@ -35,11 +33,9 @@ from agentworks.plugins.azure.keyvault_config import (
     AzureKeyVaultSourceConfig,
     vault_authority,
 )
-from agentworks.resources.graph import Readiness
-from agentworks.schema import CapabilityBlock
-from agentworks.secrets import SecretDecl, SecretSourceDecl
+from agentworks.secrets import SecretDecl
 from agentworks.secrets.outcomes import ResolutionStatus
-from agentworks.secrets.resolve import ActiveSource, resolve_batch
+from agentworks.secrets.resolve import resolve_batch
 from tests.plugins._keyvault_sdk_support import (
     _CHALLENGE,
     _SDK,
@@ -48,6 +44,7 @@ from tests.plugins._keyvault_sdk_support import (
     _context,
     _Credential,
     _request,
+    _resolve_with_fallback,
     _source,
 )
 
@@ -125,25 +122,7 @@ def test_invalid_or_reserved_bootstrap_variables_fail_configuration(variable: st
 
 def test_missing_principal_bootstrap_stops_the_source_chain(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AZURE_CLIENT_SECRET", raising=False)
-    monkeypatch.setenv("AGW_KEYVAULT_FALLBACK", "must-not-be-used")
-    fallback = ActiveSource(
-        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
-        backend_class=EnvVarBackend,
-        config=EnvVarSourceConfig(name="env-var"),
-        readiness=Readiness.ready(),
-    )
-    batch = resolve_batch(
-        [
-            SecretDecl(
-                name="token",
-                description="test",
-                backend_mappings={"work-kv": "npm-token", "env-var": "AGW_KEYVAULT_FALLBACK"},
-            )
-        ],
-        [_source(_principal_config()), fallback],
-        tty_access=TtyInteractionAccess.DISABLED,
-        interaction_broker=None,
-    )
+    batch = _resolve_with_fallback(monkeypatch, "npm-token", config=_principal_config())
     assert batch.outcomes[0].status is ResolutionStatus.FAILED
     assert batch.outcomes[0].reason is FailureReason.AUTHENTICATION
     assert batch.outcomes[0].source == "work-kv"
@@ -183,25 +162,7 @@ def test_only_proven_secret_absence_falls_through(
     monkeypatch: pytest.MonkeyPatch, status: int, code: str, falls_through: bool
 ) -> None:
     _SDK(monkeypatch, [(status, {}, {"error": {"code": code, "message": "sensitive-provider-text"}})])
-    monkeypatch.setenv("AGW_KEYVAULT_FALLBACK", "fallback-value")
-    fallback = ActiveSource(
-        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
-        backend_class=EnvVarBackend,
-        config=EnvVarSourceConfig(name="env-var"),
-        readiness=Readiness.ready(),
-    )
-    batch = resolve_batch(
-        [
-            SecretDecl(
-                name="token",
-                description="test",
-                backend_mappings={"work-kv": "npm-token", "env-var": "AGW_KEYVAULT_FALLBACK"},
-            )
-        ],
-        [_source(), fallback],
-        tty_access=TtyInteractionAccess.DISABLED,
-        interaction_broker=None,
-    )
+    batch = _resolve_with_fallback(monkeypatch, "npm-token")
     if falls_through:
         assert batch.complete_or_raise() == {"token": "fallback-value"}
         assert batch.outcomes[0].source == "env-var"
@@ -248,6 +209,8 @@ def test_construction_readiness_and_description_do_not_start_provider(monkeypatc
     assert AzureKeyVaultBackend.describe_lookup("token", None).identifier is None
     described = AzureKeyVaultBackend.describe_lookup("token", _request({"name": "pinned", "version": _VERSION}).mapping)
     assert described.identifier == f"pinned/{_VERSION}"
+    tagged = _request({"tags": {"sponsor": "jane doe", "agent": "build-bot"}}).mapping
+    assert AzureKeyVaultBackend.describe_lookup("token", tagged).identifier == "tags agent=build-bot,sponsor=jane doe"
 
 
 def test_provider_logs_are_contained_and_logging_is_restored(monkeypatch: pytest.MonkeyPatch) -> None:

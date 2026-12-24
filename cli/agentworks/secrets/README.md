@@ -141,13 +141,14 @@ backend_mappings:
 ```
 
 A tag lookup lists the vault's secret metadata and reads the latest version of the newest secret
-that carries every given tag with exactly that value, is enabled, and is inside its activation and
-expiry window. Certificate-backed (managed) secrets are included. `tags` cannot be combined with
-`name` or `version`. Two matching secrets created at the same time are refused as a rejected lookup
-rather than guessed between; no match is ordinary absence. `agw secret describe` shows the selector,
-not the selected name. Listing needs metadata permission on the vault (`secrets/readMetadata` under
-Azure RBAC, or `list` under an access policy) in addition to read; a denied listing is a rejected
-lookup, never absence.
+that carries every given tag with exactly that value (matching is exact, case included), is enabled,
+and is inside its activation and expiry window. Certificate-backed (managed) secrets are included.
+`tags` cannot be combined with `name` or `version`. Two matching secrets created at the same time
+are refused as a rejected lookup rather than guessed between. Only the absence of any match is
+ordinary absence; a denied or not-found listing, or a not-found read of the selected secret, is a
+rejected lookup. `agw secret describe` shows the selector, not the selected name. Listing needs
+metadata permission on the vault (`secrets/readMetadata` under Azure RBAC, or `list` under an access
+policy) in addition to read.
 
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
 backend reads secret values and, for tag lookups only, lists secret metadata; it does not create

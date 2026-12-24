@@ -13,6 +13,8 @@ from azure.core.credentials import AccessToken
 from azure.core.pipeline.transport import RequestsTransport
 
 from agentworks.capabilities.secret_backend import (
+    EnvVarBackend,
+    EnvVarSourceConfig,
     PreviewIntent,
     ResolutionIntent,
     SecretLookupRequest,
@@ -23,8 +25,8 @@ from agentworks.plugins.azure.keyvault import AzureKeyVaultBackend
 from agentworks.plugins.azure.keyvault_config import AzureKeyVaultMapping, AzureKeyVaultSourceConfig
 from agentworks.resources.graph import Readiness
 from agentworks.schema import CapabilityBlock
-from agentworks.secrets import SecretSourceDecl
-from agentworks.secrets.resolve import ActiveSource
+from agentworks.secrets import SecretDecl, SecretSourceDecl
+from agentworks.secrets.resolve import ActiveSource, ResolutionBatch, resolve_batch
 from tests._azure_scripted_transport import _Answer, _ScriptedAdapter
 
 _VAULT = "https://agw-test-kv.vault.azure.net"
@@ -129,4 +131,25 @@ def _source(config: AzureKeyVaultSourceConfig | None = None) -> ActiveSource:
         backend_class=AzureKeyVaultBackend,
         config=config,
         readiness=Readiness.ready(),
+    )
+
+
+def _resolve_with_fallback(
+    monkeypatch: pytest.MonkeyPatch, mapping: str | dict[str, Any], *, config: AzureKeyVaultSourceConfig | None = None
+) -> ResolutionBatch:
+    """Resolve one secret mapped to the Key Vault source, then to an env-var source holding ``fallback-value``."""
+    monkeypatch.setenv("AGW_KEYVAULT_FALLBACK", "fallback-value")
+    fallback = ActiveSource(
+        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
+        backend_class=EnvVarBackend,
+        config=EnvVarSourceConfig(name="env-var"),
+        readiness=Readiness.ready(),
+    )
+    secret = SecretDecl(
+        name="token",
+        description="test",
+        backend_mappings={"work-kv": mapping, "env-var": "AGW_KEYVAULT_FALLBACK"},
+    )
+    return resolve_batch(
+        [secret], [_source(config), fallback], tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None
     )

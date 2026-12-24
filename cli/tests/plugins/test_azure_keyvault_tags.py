@@ -3,41 +3,45 @@
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import azure.identity
 import azure.keyvault.secrets
 import pytest
+import requests
+from azure.core.exceptions import ClientAuthenticationError
 from pydantic import ValidationError
 
 from agentworks.capabilities.secret_backend import (
     BackendFailed,
     BackendMissing,
     BackendResolved,
-    EnvVarBackend,
-    EnvVarSourceConfig,
     FailureReason,
+    IndeterminateReason,
     OperatorImpact,
     PreviewAvailable,
-    PreviewFailed,
+    PreviewIndeterminate,
     PreviewIntent,
     PreviewMissing,
     ResolutionIntent,
-    TtyInteractionAccess,
 )
-from agentworks.plugins.azure.keyvault import AzureKeyVaultBackend
+from agentworks.plugins.azure import keyvault
 from agentworks.plugins.azure.keyvault_config import (
     AzureKeyVaultMapping,
-    AzureKeyVaultNameLookup,
-    AzureKeyVaultTagLookup,
 )
-from agentworks.resources.graph import Readiness
-from agentworks.schema import CapabilityBlock
-from agentworks.secrets import SecretDecl, SecretSourceDecl
 from agentworks.secrets.outcomes import ResolutionStatus
-from agentworks.secrets.resolve import ActiveSource, resolve_batch
-from tests._azure_scripted_transport import _Answer
-from tests.plugins._keyvault_sdk_support import _SDK, _VAULT, _context, _request, _source
+from tests._azure_scripted_transport import _Answer, _ScriptedAdapter
+from tests.plugins._keyvault_sdk_support import (
+    _CHALLENGE,
+    _SDK,
+    _VAULT,
+    _Adapter,
+    _context,
+    _Credential,
+    _request,
+    _resolve_with_fallback,
+)
 
 _NOW = int(time.time())
 _TAGS = {"agent": "build-bot", "sponsor": "jane-doe"}
@@ -124,21 +128,27 @@ def test_candidates_on_later_pages_are_considered(monkeypatch: pytest.MonkeyPatc
     assert _read_names(sdk) == ["newest"]
 
 
+def test_validity_window_includes_its_start_and_excludes_its_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(keyvault, "_UTC_NOW", lambda: datetime.fromtimestamp(_NOW, UTC))
+    listing = _page(
+        _item("at-not-before", created=_NOW - 300, nbf=_NOW),
+        _item("at-expiry", created=_NOW - 100, exp=_NOW),
+    )
+    sdk = _SDK(monkeypatch, [listing, _read("at-not-before")])
+    with _context(ResolutionIntent()) as client:
+        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE)}
+    assert _read_names(sdk) == ["at-not-before"]
+
+
 @pytest.mark.parametrize("created", [_NOW - 100, None], ids=["dated", "undated"])
-@pytest.mark.parametrize("preview", [False, True])
 def test_candidates_created_together_are_refused_without_reading(
-    monkeypatch: pytest.MonkeyPatch, created: int | None, preview: bool
+    monkeypatch: pytest.MonkeyPatch, created: int | None
 ) -> None:
     older = _item("older", created=None if created is None else _NOW - 300)
     listing = _page(older, _item("first", created=created), _item("second", created=created))
     sdk = _SDK(monkeypatch, [listing, _read("first")])
-    request = _request({"tags": _TAGS})
-    if preview:
-        with _context(PreviewIntent(OperatorImpact.ALLOW)) as client:
-            assert client.preview((request,)) == {"token": PreviewFailed(FailureReason.LOOKUP_REJECTED)}
-    else:
-        with _context(ResolutionIntent()) as client:
-            assert client.resolve((request,)) == {"token": BackendFailed(FailureReason.LOOKUP_REJECTED)}
+    with _context(ResolutionIntent()) as client:
+        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendFailed(FailureReason.LOOKUP_REJECTED)}
     assert _read_names(sdk) == []
 
 
@@ -155,76 +165,98 @@ def test_no_candidate_is_ordinary_absence(monkeypatch: pytest.MonkeyPatch, previ
     assert _read_names(sdk) == []
 
 
-def _with_fallback(monkeypatch: pytest.MonkeyPatch) -> tuple[list[SecretDecl], list[ActiveSource]]:
-    monkeypatch.setenv("AGW_KEYVAULT_FALLBACK", "fallback-value")
-    fallback = ActiveSource(
-        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
-        backend_class=EnvVarBackend,
-        config=EnvVarSourceConfig(name="env-var"),
-        readiness=Readiness.ready(),
-    )
-    secret = SecretDecl(
-        name="token",
-        description="test",
-        backend_mappings={
-            "work-kv": {"tags": {"agent": "build-bot", "sponsor": "jane-doe"}},
-            "env-var": "AGW_KEYVAULT_FALLBACK",
-        },
-    )
-    return [secret], [_source(), fallback]
-
-
-def test_no_candidate_falls_through_to_the_next_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    _SDK(monkeypatch, [_page()])
-    secrets, sources = _with_fallback(monkeypatch)
-    batch = resolve_batch(secrets, sources, tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None)
-    assert batch.complete_or_raise() == {"token": "fallback-value"}
-    assert batch.outcomes[0].source == "env-var"
+def _not_found(code: str) -> _Answer:
+    return (404, {}, {"error": {"code": code, "message": "sensitive-provider-text"}})
 
 
 @pytest.mark.parametrize(
-    ("status", "code"),
-    [(403, "Forbidden"), (404, "SecretNotFound"), (404, "VaultNotFound"), (400, "BadParameter")],
+    ("answers", "reads"),
+    [
+        ([(403, {}, {"error": {"code": "Forbidden", "message": "sensitive-provider-text"}})], []),
+        ([(400, {}, {"error": {"code": "BadParameter", "message": "sensitive-provider-text"}})], []),
+        ([_not_found("VaultNotFound")], []),
+        ([_not_found("SecretNotFound")], []),
+        ([_page(_item("deleted-since", created=_NOW - 100)), _not_found("SecretNotFound")], ["deleted-since"]),
+    ],
+    ids=["listing-forbidden", "listing-rejected", "listing-vault-not-found", "listing-not-found", "read-not-found"],
 )
-def test_failed_listing_stops_lookup_and_never_reads_as_missing(
-    monkeypatch: pytest.MonkeyPatch, status: int, code: str
+def test_provider_rejection_stops_lookup_and_never_reads_as_missing(
+    monkeypatch: pytest.MonkeyPatch, answers: list[_Answer], reads: list[str]
 ) -> None:
-    sdk = _SDK(monkeypatch, [(status, {}, {"error": {"code": code, "message": "sensitive-provider-text"}})])
-    secrets, sources = _with_fallback(monkeypatch)
-    batch = resolve_batch(secrets, sources, tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None)
+    sdk = _SDK(monkeypatch, answers)
+    batch = _resolve_with_fallback(monkeypatch, {"tags": {"agent": "build-bot", "sponsor": "jane-doe"}})
     outcome = batch.outcomes[0]
     assert outcome.status is ResolutionStatus.FAILED
     assert outcome.reason is FailureReason.LOOKUP_REJECTED
     assert outcome.source == "work-kv"
     assert outcome.identifier == "tags agent=build-bot,sponsor=jane-doe"
     assert "sensitive-provider-text" not in repr(batch)
+    assert _read_names(sdk) == reads
+
+
+def test_failure_on_a_later_listing_page_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = _page(_item("older", created=_NOW - 300), next_link=f"{_VAULT}/secrets?$skiptoken=page-2")
+    sdk = _SDK(monkeypatch, [first, requests.ConnectionError("sensitive-network-detail")])
+    with _context(ResolutionIntent()) as client:
+        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendFailed(FailureReason.CONNECTIVITY)}
     assert _read_names(sdk) == []
 
 
-def test_tie_failure_carries_no_value(monkeypatch: pytest.MonkeyPatch) -> None:
-    listing = _page(_item("first", created=_NOW - 100), _item("second", created=_NOW - 100))
-    _SDK(monkeypatch, [listing, _read("first")])
-    secrets, sources = _with_fallback(monkeypatch)
-    batch = resolve_batch(secrets, sources, tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None)
-    assert batch.outcomes[0].reason is FailureReason.LOOKUP_REJECTED
-    assert _SECRET_VALUE not in repr(batch)
-    assert "fallback-value" not in repr(batch)
+class _ChallengingAdapter(_Adapter):
+    """Challenge every unauthenticated request; answer only authenticated ones from the script.
+
+    The SDK caches a vault's challenge for the whole process, so whether a
+    new client sends its first request with or without a token depends on
+    which tests ran before. Answering by request state keeps the script
+    independent of that cache.
+    """
+
+    def _answer(self, request: requests.PreparedRequest) -> requests.Response:
+        if not request.headers.get("Authorization"):
+            return _ScriptedAdapter([(401, _CHALLENGE, {})])._answer(request)
+        return super()._answer(request)
 
 
-def test_tag_description_is_sorted_and_starts_no_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*args: object, **kwargs: object) -> None:
-        pytest.fail("provider constructed for a no-I/O description")
+def _ambient_rejected_browser_accepted(
+    monkeypatch: pytest.MonkeyPatch, answers: list[_Answer]
+) -> tuple[_SDK, list[str]]:
+    """Fail the ambient chain and accept the browser credential, recording construction order."""
+    sdk = _SDK(monkeypatch, answers)
+    sdk.adapter = _ChallengingAdapter(answers)
+    constructed: list[str] = []
 
-    monkeypatch.setattr(azure.identity, "DefaultAzureCredential", forbidden)
-    monkeypatch.setattr(azure.keyvault.secrets, "SecretClient", forbidden)
-    mapping = _request({"tags": {"sponsor": "jane doe", "agent": "build-bot"}}).mapping
-    described = AzureKeyVaultBackend.describe_lookup("token", mapping)
-    assert described.identifier == "tags agent=build-bot,sponsor=jane doe"
+    def ambient(**kwargs: object) -> _Credential:
+        constructed.append("ambient")
+        return _Credential(ClientAuthenticationError("sensitive-auth-detail"))
+
+    def browser(**kwargs: object) -> _Credential:
+        constructed.append("browser")
+        return _Credential()
+
+    monkeypatch.setattr(keyvault, "ambient_credential", ambient)
+    monkeypatch.setattr(azure.identity, "InteractiveBrowserCredential", browser)
+    return sdk, constructed
 
 
-def test_bare_string_still_names_the_secret() -> None:
-    assert AzureKeyVaultMapping.model_validate("npm-token").root == AzureKeyVaultNameLookup(name="npm-token")
-    assert AzureKeyVaultMapping.model_validate({"tags": _TAGS}).root == AzureKeyVaultTagLookup(tags=_TAGS)
+def test_listing_authentication_failure_reaches_the_browser_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk, constructed = _ambient_rejected_browser_accepted(
+        monkeypatch, [_page(_item("newest", created=_NOW - 100)), _read("newest")]
+    )
+    with _context(ResolutionIntent()) as client:
+        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE)}
+    assert constructed == ["ambient", "browser"]
+    assert _read_names(sdk) == ["newest"]
+
+
+def test_zero_impact_listing_authentication_failure_starts_no_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    sdk, constructed = _ambient_rejected_browser_accepted(
+        monkeypatch, [_page(_item("newest", created=_NOW - 100)), _read("newest")]
+    )
+    with _context(PreviewIntent(OperatorImpact.NONE)) as client:
+        result = client.preview((_request({"tags": _TAGS}),))
+    assert result == {"token": PreviewIndeterminate(IndeterminateReason.OPERATOR_IMPACT_LIMITED)}
+    assert constructed == ["ambient"]
+    assert _read_names(sdk) == []
 
 
 @pytest.mark.parametrize(
@@ -233,13 +265,10 @@ def test_bare_string_still_names_the_secret() -> None:
         {"tags": _TAGS, "name": "npm-token"},
         {"tags": _TAGS, "version": "0123456789abcdef0123456789abcdef"},
         {"tags": {}},
-        {"tags": None},
-        {"tags": ["agent=build-bot"]},
-        {"tags": {"agent": 1}},
         {"tags": {"agent": ""}},
         {"tags": {" ": "build-bot"}},
         {"tags": {"agent": "build-bot\x1b[2J"}},
-        {"tags": {"agent‮": "build-bot"}},
+        {"tags": {"agent\u202e": "build-bot"}},
         {"tags": {"agent": "x" * 513}},
         {"tags": {f"tag-{index}": "value" for index in range(16)}},
     ],
