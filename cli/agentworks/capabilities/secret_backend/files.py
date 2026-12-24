@@ -27,6 +27,7 @@ def read_regular_file(path: str) -> bytes:
     read or close failures become opaque OSError instances; genuine absence keeps
     FileNotFoundError so native credential chains can retain their absence rules.
     """
+    acquired = False
     try:
         configured = Path(path).absolute()
         if _descriptor_alias(configured):
@@ -38,6 +39,7 @@ def read_regular_file(path: str) -> bytes:
         for name in ("O_NONBLOCK", "O_NOCTTY", "O_CLOEXEC", "O_BINARY", "O_NOFOLLOW"):
             flags |= getattr(os, name, 0)
         descriptor = os.open(resolved, flags)
+        acquired = True
         primary_failed = False
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
@@ -54,6 +56,8 @@ def read_regular_file(path: str) -> bytes:
                 if not primary_failed:
                     raise
     except FileNotFoundError:
+        if acquired:
+            raise OSError("credential file could not be read") from None
         raise FileNotFoundError("credential file was not found") from None
     except (OSError, ValueError, RuntimeError):
         raise OSError("credential file could not be read") from None
