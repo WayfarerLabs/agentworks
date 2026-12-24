@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 import io
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -326,3 +328,64 @@ def test_resolver_encoding_and_file_consumer_share_whole_text(monkeypatch: pytes
     prepared = PreparedFiles(plan("agent", {"a": {"secret": "token"}, "b": {"secret": "token"}}), {})
     assert prepared.contents(values) == {"a": b"d2hvbGUNCnZhbHVl", "b": b"d2hvbGUNCnZhbHVl"}
     assert sdk.calls == [("list", {"IncludePlannedDeletion": False}), ("get", {"SecretId": ARN})]
+
+
+@pytest.mark.parametrize("encoding", [None, "base64"])
+@pytest.mark.parametrize("tagged", [False, True])
+def test_manifest_resolver_shares_rotating_aws_secret_with_env_and_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, encoding: str | None, tagged: bool
+) -> None:
+    from agentworks.bootstrap import build_registry
+    from agentworks.config import load_config
+    from agentworks.declared_files.prepare import PreparedFiles
+    from agentworks.env import EnvEntry, ResourceContext, compose_env
+    from agentworks.secrets import SecretTarget
+    from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.secrets.resolver import Resolver
+    from tests.conftest import ManifestDoc, write_cfg
+    from tests.declared_files._apply_support import plan
+
+    secret_spec: dict[str, object] = {"backend_mappings": {"work-aws": {"tags": {"app": ""}} if tagged else ARN}}
+    if encoding is not None:
+        secret_spec["encoding"] = encoding
+    path = write_cfg(
+        tmp_path,
+        ManifestDoc("secret-source", "work-aws", {"backend": {"name": "aws-secrets-manager", "region": "us-east-1"}}),
+        ManifestDoc("secret", "token", secret_spec, description="shared credential"),
+        settings='[plugins]\nsystem = ["aws"]\n[secret_config]\nsources = ["work-aws"]\n',
+    )
+    sdk = SDK(
+        monkeypatch,
+        [
+            {"SecretList": [item()]},
+            {"SecretList": [item(), item(OTHER, NOW + timedelta(seconds=1))]},
+        ],
+    )
+    config = load_config(path, warn_issues=False, warn_deprecations=False)
+    registry = build_registry(config)
+    entries = {"API_KEY": EnvEntry({"secret": "token"})}
+    prepared = PreparedFiles(plan("agent", {".config/token": {"secret": "token"}}), {})
+    ctx = ResourceContext(vm_name="vm-1", platform="aws-ec2", site="aws-dev", user="agentworks")
+    assert sdk.opened == 0
+
+    for operation, (selected, text) in enumerate(
+        ((ARN, "clé α\r\nline two\n"), (OTHER, "clé β\nrotated\r\n")), start=1
+    ):
+        sdk.value = {"SecretString": text}
+        before = len(sdk.calls)
+        resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)
+        try:
+            resolver.register_targets([SecretTarget(vm={}, agent=entries)])
+            prepared.plan.register_secrets(resolver)
+            resolver.resolve()
+            values = resolver.values
+            expected = base64.b64encode(text.encode("utf-8")).decode("ascii") if encoding else text
+            assert compose_env(values=values, ctx=ctx, vm={}, agent=entries)["API_KEY"] == expected
+            assert prepared.contents(values) == {".config/token": expected.encode("utf-8")}
+            assert resolver.selected_identifiers == ({"token": selected} if tagged else {})
+            calls: list[tuple[str, dict[str, object]]] = [("list", {"IncludePlannedDeletion": False})] if tagged else []
+            calls.append(("get", {"SecretId": selected if tagged else ARN}))
+            assert sdk.calls[before:] == calls
+            assert sdk.opened == sdk.closed == operation
+        finally:
+            resolver.close()
