@@ -41,7 +41,7 @@ backend-specific evidence rather than restating that procedure.
 - [x] Exercise one provider-backed name shared by environment and file references, exact multiline
       UTF-8 bytes, secret-level encoding, rotation on reapplication and unchanged version/address
       behavior. Reuse shared declared-files tests for lifecycle and selected-identifier persistence.
-- [ ] Confirm static inspection performs no provider work and records/logs contain no plaintext or
+- [x] Confirm static inspection performs no provider work and records/logs contain no plaintext or
       persisted secret digest. Selection evidence is historical, not a provider-drift query.
 - [ ] Receive backend-specific live evidence and disposition with explicit workstation, identity,
       provider/error coverage and remaining gaps. No mock-only live-success claim.
@@ -58,8 +58,10 @@ acceptance remains pending and no implementation has begun. The revised response
 proposed capabilities and records scope-cut suggestions for the operator rather than silently
 implementing a narrower backend.
 
-- [ ] Complete private project/complexity review and applicable documentation gates on the revised
-      proposal, then publish one coherent checkpoint and reapply `review-requested`.
+- [x] Complete the revised proposal's private project/complexity reviews and documentation gates,
+      and record the operator acceptance authorizing implementation.
+- [ ] Publish one coherent implementation handoff after the accepted scope, full gates and private
+      code reviews converge.
 
 Independent project and complexity lanes cleared the revised proposal at `4811ea51a` against main
 `54ba3adcd`. Their optional wording corrections are incorporated. File-quality, relative-link,
@@ -84,7 +86,7 @@ live macOS lookup. Full required lead gates and the independent private code-rev
 progress before a Ready handoff.
 
 Current main is `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081 and 1082. PR
-1080 remains unmerged at `5c122d2f2caa047688601d3a46afa7fc47345a6f`; the backend uses the actual
+1080 remains unmerged at `4e7271d6df2d46a30fa842b4cb07658816373a3c`; the backend uses the actual
 shared result types on main. The consumer tests exercise the existing shared resolver and
 `PreparedFiles` directly, including one lookup for environment/file references, exact UTF-8 bytes,
 base64 encoding once, rotation in a new operation and no dynamic selected identifier for this
@@ -107,7 +109,7 @@ deadline. The corrected code passes 111 focused tests, including shared-resolver
 worker failures and shrinking-budget regressions. Full gates and the private follow-up lanes remain
 open; this private correction is not a published feedback/fix round.
 
-The generic correctness lane then reproduced an unreaped detached worker after real SIGINT at
+The generic correctness lane then reproduced incomplete child cleanup after real SIGINT at
 `9d4981cd2`: three isolated synthetic runs propagated cancellation but left the killed child as a
 zombie until explicitly waited on. The separate repair `308325c0f` replaces `subprocess.run` with a
 small standard `Popen`/`communicate` helper that kills and waits on exceptional exits and closes the
@@ -115,3 +117,25 @@ private pipes. Launch time also reduces the remaining timeout. All 122 Keychain 
 locally, including actual SIGINT/reaping, real child timeout, protocol and cleanup regressions.
 Exact-head private follow-up and full validation remain open. The original implementation tree is
 unchanged while its separate full-suite baseline run completes.
+
+The same verified defect in AWS's native credential process justifies shared helper `5ef75a87d`.
+Keychain repair `7464edb1f` imports it and removes the duplicate local runner and lifecycle tests.
+The neutral helper has exactly the two real input shapes: private batch bytes and closed stdin. Its
+shared tests exercise EOF, actual SIGINT/reaping, timeout, launch budget and cleanup for both; 127
+combined Keychain/shared-process tests pass, with scoped typing and Ruff checks. This is a small
+shared lifetime, not a plugin process framework. Exact-head follow-up and full/live validation are
+still required before final disposition.
+
+The operator accepted the expanded scope before another proposal-checkpoint signal was needed; this
+round now ends with the complete implementation handoff. Portable consumer/privacy checks above
+record local contract evidence. Live provider evidence and operator working confirmation remain
+separate unchecked requirements.
+
+The full local non-integration baseline at `3aedcb68c` completed with 18,464 passes, 97 skips and
+three failures in unchanged log-name, Zsh-completion and database-concurrency tests. All three pass
+in isolation on main `54ba3adcd`; that does not make the full run green. The log-name fixture
+spanned two timestamp seconds, and the other failures hit existing startup/event timeouts. The
+website suite passes all 160 Python and 103 Node tests, both site bases build deterministically, and
+Rulesync/locked-SDD checks pass. Its file lint scanned local tool-cache contents; clean lead tree
+checks, rather than that contaminated scan, determine file quality. Exact final-head required CI
+remains a handoff gate.

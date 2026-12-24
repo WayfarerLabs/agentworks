@@ -24,14 +24,15 @@ Start the worker only inside the selected preview or resolution method, using th
 executable and packaged module. Use standard `Popen` and `communicate` with batch input, captured
 byte streams and a remaining-time timeout. An exceptional exit explicitly kills and waits for the
 child before propagating, then closes its pipes. Python's `subprocess.run` KeyboardInterrupt path
-can return before reaping a detached worker, so one small execution helper owns that lifetime. Its
-input pipe carries only the validated batch; no terminal input is inherited. Detach the controlling
-terminal where supported. Do not place values in arguments, files or logs. The parent owns
-cancellation, child reaping and pipe cleanup; never forward stderr or tracebacks. Use one
-source-turn budget across the batch, checking elapsed time around launch and cleanup. Native process
-creation cannot always be stopped on every platform, so do not promise an absolute wall deadline
-that includes an uninterruptible launch. No bespoke pipe controller is needed solely to wrap the
-standard subprocess lifecycle.
+can return before reaping a detached worker, so one small execution helper owns that lifetime. The
+same helper serves AWS's real credential-process consumer with closed stdin; its only two input
+shapes are private batch bytes and no input. Its input pipe carries only the validated batch; no
+terminal input is inherited. Detach the controlling terminal where supported. Do not place values in
+arguments, files or logs. The parent owns cancellation, child reaping and pipe cleanup; never
+forward stderr or tracebacks. Use one source-turn budget across the batch, checking elapsed time
+around launch and cleanup. Native process creation cannot always be stopped on every platform, so do
+not promise an absolute wall deadline that includes an uninterruptible launch. No bespoke pipe
+controller is needed solely to wrap the standard subprocess lifecycle.
 
 Use a small lazy `ctypes` binding to the macOS Security and CoreFoundation frameworks. Declare exact
 ABI signatures and ownership. Each child owns one intent and batch: set its native interaction
