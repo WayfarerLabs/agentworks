@@ -77,7 +77,7 @@ checkpoint records. Implementation is now authorized under the continuing goal.
 - [x] Complete provider-specific selector research and update architecture/acceptance evidence for
       metadata matching, newest-item selection, ambiguous ties, list permissions and consistency,
       selected-read races, and selected-identifier propagation into declared files.
-- [ ] Review the selector extension before delegating implementation and hand off the accepted
+- [x] Review the selector extension before delegating implementation and hand off the accepted
       requirements, current architecture and source-boundary tests to the implementation owner.
 
 The native metadata meaning is being clarified in Agention thread `#161`, message 6: Secret Manager
@@ -92,3 +92,8 @@ complete pagination and empty intermediate pages, newest matches across pages, t
 precision, repeated metadata/tokens, valid no-match versus failed listing, selected-read deletion
 races, separate list/access permissions, direct mappings without any listing, and selected item
 identity propagation into file records. Live evidence must qualify provider consistency limits.
+
+Both private design lanes cleared the selector extension at `0da8dffca`. The lead's implementation
+charter grants ownership of provider code, focused tests and permanent collateral in a separate
+implementation branch; the lead retains the architecture and all SDD artifacts. This is design
+clearance and delegation, not implemented behavior or live evidence.

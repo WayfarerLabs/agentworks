@@ -90,3 +90,7 @@ In the same authenticated thread, message 7, the operator selected:
 
 in answer to whether the metadata selector should use Secret Manager key/value labels or Google
 Resource Manager tags.
+
+For the historical proposal above, the original no-listing bullet is superseded by the operator's
+later accepted metadata-selector direction. Secret Manager metadata listing is needed for the
+accepted label lookup; this does not authorize provider writes or a different metadata API.
