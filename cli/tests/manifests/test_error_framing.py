@@ -22,6 +22,7 @@ the rest of the suite could not.
 from __future__ import annotations
 
 import os
+import unicodedata
 from pathlib import Path
 from textwrap import dedent
 
@@ -30,6 +31,7 @@ import pytest
 from agentworks.errors import ConfigError
 from agentworks.manifests import load_manifests
 from agentworks.path_rendering import format_host_path
+from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 # -- Fixtures: one manifest per refusing layer --------------------------------
 
@@ -226,3 +228,81 @@ def test_the_duplicate_error_frames_both_locations(home: Path) -> None:
     framed_a = format_host_path(root / "a.yaml")
     framed_b = format_host_path(root / "b.yaml")
     assert str(caught.value) == (f'{framed_b}:2: duplicate secret "dup" (also declared at {framed_a}:2)')
+
+
+# -- What an operator wrote never breaks a line -------------------------------
+
+
+def _unsafe(text: str) -> list[str]:
+    return [c for c in text if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a line feed")
+@pytest.mark.parametrize("separator", ["\n", "\u2028"], ids=["line-feed", "line-separator"])
+@pytest.mark.parametrize(
+    "files",
+    [files for label, files in REFUSALS if label != "invalid-yaml"],
+    ids=[label for label, _ in REFUSALS if label != "invalid-yaml"],
+)
+def test_a_separator_in_a_file_name_leaves_the_refusal_on_one_safe_line(
+    files: dict[str, str], separator: str, home: Path
+) -> None:
+    root = _resources(home, {f"x{separator}{name}": text for name, text in files.items()})
+
+    with pytest.raises(ConfigError) as caught:
+        load_manifests(root)
+
+    assert _unsafe(str(caught.value)) == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a line feed")
+def test_a_yaml_error_keeps_its_own_lines_and_escapes_each(home: Path) -> None:
+    text = 'a: 1\n"q\u202e": [\n'
+    plain = _yaml_refusal(_resources(home, {"plain.yaml": text}))
+    (home / ".config/agentworks/resources/plain.yaml").unlink()
+    hostile = _yaml_refusal(_resources(home, {"x\ny.yaml": text}))
+
+    assert len(plain) > 1
+    assert len(hostile) == len(plain)
+    assert [_unsafe(line) for line in [*plain, *hostile]] == [[]] * (2 * len(plain))
+
+
+def _yaml_refusal(root: Path) -> list[str]:
+    with pytest.raises(ConfigError) as caught:
+        load_manifests(root)
+    return str(caught.value).split("\n")
+
+
+@pytest.mark.parametrize("separator", ["\\n", "\\u2028"], ids=["line-feed", "line-separator"])
+def test_a_separator_in_a_duplicated_name_leaves_the_refusal_on_one_safe_line(separator: str, home: Path) -> None:
+    document = f'apiVersion: agentworks/v1\nkind: vm-template\nmetadata: {{name: "a{separator}b"}}\nspec: {{}}\n'
+    root = _resources(home, {"a.yaml": document})
+    declared = load_manifests(root).entries[0].name
+    _resources(home, {"b.yaml": document})
+
+    with pytest.raises(ConfigError) as caught:
+        load_manifests(root)
+
+    assert _unsafe(str(caught.value)) == []
+    assert _unsafe(declared), "the authored name itself must stay as written"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a line feed")
+def test_an_advisory_from_a_hostile_file_name_is_one_safe_line(home: Path) -> None:
+    root = _resources(
+        home,
+        {
+            "x\ny.yaml": """
+            apiVersion: agentworks/v1
+            kind: vm-template
+            metadata: {name: "a\\nb"}
+            spec: {env: {AGENTWORKS_VM: override}}
+            """
+        },
+    )
+
+    manifests = load_manifests(root)
+
+    assert manifests.issues
+    assert [_unsafe(issue) for issue in manifests.issues] == [[]] * len(manifests.issues)
+    assert manifests.entries[0].location.file == root / "x\ny.yaml"

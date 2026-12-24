@@ -523,18 +523,18 @@ def _framed_batch(
 ) -> str:
     """The batch as text, one line per problem.
 
-    A location, a path, a message, or a declarer can carry operator-written
-    text, so each line is escaped here, where it is displayed. The problems
-    keep the original keys, which is what matching and attribution read.
+    A path, a message, or a declarer can carry operator-written text, so
+    every line is escaped where it is displayed: :func:`located` escapes the
+    one it frames, and the lines under it are escaped here. The problems keep
+    the original keys, which is what matching and attribution read.
     """
     if len(problems) == 1:
-        lines = [located(location, _owner_framed(owner, problems[0]))]
-    else:
-        lines = [located(location, f"{owner.display}: {len(problems)} problems")]
-        lines.extend(f"  {problem.render()}" for problem in problems[:MAX_ERROR_LINES])
-        if len(problems) > MAX_ERROR_LINES:
-            lines.append(f"  ... and {len(problems) - MAX_ERROR_LINES} more")
-    return "\n".join(escape_terminal_unsafe(line) for line in lines)
+        return located(location, _owner_framed(owner, problems[0]))
+    lines = [located(location, f"{owner.display}: {len(problems)} problems")]
+    lines.extend(f"  {escape_terminal_unsafe(problem.render())}" for problem in problems[:MAX_ERROR_LINES])
+    if len(problems) > MAX_ERROR_LINES:
+        lines.append(f"  ... and {len(problems) - MAX_ERROR_LINES} more")
+    return "\n".join(lines)
 
 
 def location_text(location: SourceLocation | None) -> str | None:
@@ -553,11 +553,13 @@ def location_text(location: SourceLocation | None) -> str | None:
     nowhere to send anyone.
 
     The path renders home-relative, matching every other operator-facing
-    rendering of a config path.
+    rendering of a config path, and escaped, because a file name may hold a
+    line break or another character that must not reach a terminal raw. The
+    result is for display; ``location.file`` is what opens the file.
     """
     if location is None or location.file == SYNTHESIZED_PATH:
         return None
-    where = format_host_path(location.file)
+    where = escape_terminal_unsafe(format_host_path(location.file))
     return f"{where}:{location.line}" if location.line else where
 
 
@@ -574,9 +576,15 @@ def located(location: SourceLocation | None, text: str) -> str:
 
     A location an operator cannot navigate to is worse than no location,
     so :func:`location_text`'s ``None`` frames nothing at all.
+
+    ``text`` is ONE line, and the result is always one line: it may quote a
+    name or key an operator wrote, so anything unsafe on a terminal, a line
+    break included, is escaped. A caller whose message really spans lines
+    frames the first and escapes the rest itself.
     """
     where = location_text(location)
-    return text if where is None else f"{where}: {text}"
+    line = escape_terminal_unsafe(text)
+    return line if where is None else f"{where}: {line}"
 
 
 # -- Message normalization ----------------------------------------------------
