@@ -176,25 +176,26 @@ These operations retain their ordinary authorization and effects; inspection rem
 
 ## Decisions before implementation
 
-Accept the overall FRD and design before any implementation phase starts. The plan's working cut
-points let each increment run and validate on its own; they do not bypass that approval gate.
+The operator's [recorded rulings](frd.md#operator-rulings) accept self-contained imports and uniform
+file-relative paths. Imported Git content stays inside the same pinned repository, including sibling
+paths such as `../skills`; it cannot read workstation paths, introduce another repository, use
+workstation-registry inheritance or nest a second bundle-definition import. The local wrapper keeps
+ordinary registered inheritance and ordered composition. File-authored references retain their own
+declaring directory through inheritance; stored overrides without a declaring file require explicit
+absolute/home/Git addresses. There is no legacy cwd fallback.
 
-1. **Containment and imported inheritance.** The current recommendation, still awaiting operator
-   disposition, is normal file-relative local paths and Git-relative paths anywhere inside the
-   pinned repository, including `../skills` from `team/bundle.yaml`. Reject escape past that root;
-   do not add a definition-directory boundary. Agent Plugins retains its format's package boundary.
-   Also recommend rejecting imported workstation-registry `inherits` and nested definition imports
-   initially; the local wrapper can use ordinary registered inheritance/ordered bundle selection.
-   The operator can choose a different import contract before implementation. Also settle the
-   proposed prohibition on Git-imported workstation reads and the authority to add other
-   repositories, distinct from locally authored references. This defines the import contract, not a
-   new runtime approval prompt. Existing cwd-relative artifact strings need a documented migration
-   to shared file-relative interpretation.
-2. **Agent Plugins MCP profile.** Skill discovery can use the ordinary skill pipeline. MCP may
-   additionally require installed package files, a package working directory and persistent package
-   data. Current canonical MCP records do not carry that lifecycle. Recommend an initial profile
-   importing skills and compatible Streamable HTTP registrations while explicitly rejecting stdio.
-   This recommendation remains unanswered; full stdio support requires an explicit package/runtime
-   design and scope decision, not an accidental extension of ingestion. Do not drop `cwd` or use a
-   temporary workstation path as a native runtime location. This question does not reopen separate
-   OAuth work or authorize native plugin installation.
+The remaining decision is the Agent Plugins stdio profile. Existing ordinary MCP artifacts already
+support `npx` and `uvx` commands. Rejecting all stdio imports is not the operator's accepted scope.
+
+The package format also specifies a plugin-root working directory and root/persistent-data context
+for stdio servers. Preserving those semantics requires a target package lifecycle and canonical cwd
+support that the current model does not supply. A portable-command translation profile could instead
+use ordinary native MCP launch context and reject package-local execution features, but must
+explicitly disclose that it does not preserve the external runtime contract, including its implicit
+cwd default. The operator must choose that limitation or the broader package runtime before this
+profile is implemented. Neither choice removes ordinary explicit stdio support, adds hooks, or
+reopens OAuth automation.
+
+The plan's phases remain working cuts within this SDD, not independent approval gates or an
+automatic PR series. Complete the accepted overall scope on this feature PR unless a concrete
+reviewability reason warrants a separate cut.

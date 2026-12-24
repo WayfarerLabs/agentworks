@@ -2,9 +2,10 @@
 
 ## Status and boundaries
 
-Technical response to [R1-R6](frd.md). The import, migration and Agent Plugins profile clauses below
-remain proposals until the operator answers the existing held choices. This document does not claim
-implemented behavior or start an additional approval workflow.
+Technical response to [R1-R6](frd.md). The operator has accepted the self-contained import and
+uniform file-relative path contracts in the [recorded rulings](frd.md#operator-rulings). The Agent
+Plugins stdio execution profile remains open; the proposed HTTP-only restriction was not accepted.
+This document does not claim implemented behavior or start an additional approval workflow.
 
 Keep one acquisition operation and the existing normalized maps. Collection ingestion belongs to
 bundles. Direct owner declarations remain explicit maps. Integration facets receive ordinary
@@ -57,7 +58,7 @@ errors at this boundary into value-free diagnostics identifying the wrapper and 
 do not forward source excerpts, rejected values or underlying exception chains. This is an imported
 content boundary, not a redesign of the workstation manifest loader.
 
-Under the proposed initial import contract, imported content may contain the five maps and at most
+Under the accepted initial import contract, imported content may contain the five maps and at most
 one directory profile, including the accepted Agent Plugins directory profile. Empty inherited
 defaults have no effect; nonempty registry inheritance and a further bundle-definition import are
 refused. Composition of independent collections uses the existing ordered bundle selection rather
@@ -80,7 +81,7 @@ instruction text, MCP commands, arguments, environment values, headers or native
 - A Git definition supplies repository, requested ref and its document directory. Relative members
   are joined lexically, checked against the repository root and rendered through the ordinary Git
   address form. Reuse the requested-ref cache key whose commit the operation already resolved.
-- The proposed remote contract prohibits workstation absolute/home reads and additional
+- The accepted remote contract prohibits workstation absolute/home reads and additional
   repositories. Explicit same-origin references must remain within the same pinned source identity;
   unsupported independent references fail before any additional acquisition.
 - A source location used for diagnostics is not proof of a durable operator base. Synthesized and
@@ -89,7 +90,7 @@ instruction text, MCP commands, arguments, environment values, headers or native
   write-time cwd is stored today, so a historical base cannot be reconstructed from applied file
   placements.
 
-The proposed migration is uniform file-relative interpretation for file-authored declarations, and
+The accepted migration is uniform file-relative interpretation for file-authored declarations, and
 explicit absolute/home/Git references where a durable base is absent. Diagnose ambiguous stored
 relative sources with their owner and field, without clearing applied state. Keep authored spelling
 available through the original declaration and preserve ordinary contributor provenance. Do not
@@ -212,10 +213,14 @@ Changes and removals converge through existing owner capture, routing and applie
 
 ## Agent Plugins profile
 
-The proposed first profile imports portable skills and compatible Streamable HTTP registrations from
-[published Agent Plugins 1.0](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md).
-Read and validate the required root manifest before selecting fixed supported component locations.
-Recognize supported schema identifiers locally; loading must not retrieve schemas from their URLs.
+The initial execution profile is still open. The prior skills/HTTP-only proposal was not accepted;
+ordinary stdio commands such as `npx` and `uvx` remain required use cases. Published
+[Agent Plugins 1.1](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md) is
+now the current external release; 1.0 is an earlier version. Supporting skills and MCP does not
+include hook execution in this effort. Do not implement a blanket stdio rejection from the older
+proposal. Read and validate the required root manifest before selecting fixed supported component
+locations. Recognize supported schema identifiers locally; loading must not retrieve schemas from
+their URLs.
 
 Map supported portable data to the same skill and MCP models. Preserve literal HTTP values and
 reject unsupported transport or runtime semantics with safe diagnostics. Do not silently turn a

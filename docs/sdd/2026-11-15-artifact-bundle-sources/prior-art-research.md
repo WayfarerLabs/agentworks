@@ -1,6 +1,6 @@
 # Artifact bundle sources: prior art
 
-Research refreshed: 2026-11-25. These findings inform the draft; they do not authenticate
+Research refreshed: 2026-12-24. These findings inform the draft; they do not authenticate
 requirements.
 
 ## Findings and consequences
@@ -13,12 +13,14 @@ requirements.
   variables. Those are runtime semantics, not just acquisition paths. Preserve them or reject the
   unsupported import; a temporary source path cannot become a native server's durable location.
 - [Agent Plugins 1.1](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md) is
-  a working draft adding hooks. It is not the published compatibility baseline for this effort.
+  now published and adds hooks. The November claim that it was a working draft is superseded. This
+  effort still excludes hook execution; select the supported skills/MCP profile explicitly.
+  Published 1.0 remains available as an earlier version, not a claim of the latest release.
 - [Rulesync](https://github.com/dyoshikawa/rulesync) demonstrates a shared authoring model
   translated for multiple agents. Retain our normalized pipeline; directory ingestion does not
   require a Rulesync process or accepting its full schema.
 
-## Current repository, main fb0f3c43
+## Repository snapshot, main fb0f3c43 (2026-11-25)
 
 | Existing boundary                                | Evidence                                 | Design consequence                                                               |
 | ------------------------------------------------ | ---------------------------------------- | -------------------------------------------------------------------------------- |
@@ -73,3 +75,16 @@ alone cannot establish a durable operator file base.
 Current v4 winning-entry captures cannot express every empty or fully shadowed collection or retain
 all definition provenance. Preserve the normalized maps and keep additional evidence in the core
 capture envelope. The [LLD](source-ingestion-lld.md) records the implementation response.
+
+## December 24 resynchronization
+
+The retained implementation worktree is still at `2ec0c381`, with no source-ingestion code. Its
+ordinary `MCPStdioDefinition` already carries command, args and env, so standalone `npx` and `uvx`
+registrations do not require a new transport. It does not carry cwd or a durable plugin package.
+
+The external package contract defaults stdio cwd to the plugin root and supplies root/data paths. A
+portable-command translation profile must explicitly disclose that it uses ordinary native MCP
+launch context instead; it cannot claim to preserve implicit package-runtime semantics. The operator
+has not accepted that limitation or a package-runtime expansion yet. See the
+[recorded ruling](frd.md#operator-rulings). GitHub authentication prevented a current-main and PR
+feedback refresh during this check; these local findings are not claims about December main.

@@ -6,8 +6,8 @@ Draft for operator review. The operator requested directory discovery, local/Git
 remote bundle definitions and references resolved relative to their bundle. This proposal also
 contains the previously requested Agent Plugins import. It does not claim approval of the additional
 design choices below or shipped behavior. Direct owner declarations are already available. The
-remaining import, migration and external-profile contracts below still need operator disposition
-before ingestion implementation.
+recorded operator rulings accept self-contained imports and uniform declaring-file-relative paths.
+The initial external stdio profile still needs disposition before ingestion implementation.
 
 Operators should maintain an artifact collection in one place, reference it once and pick up newly
 added artifacts during ordinary supported setup without editing an inventory of artifact names. An
@@ -48,8 +48,9 @@ Relative artifact and directory references resolve against the bundle definition
 They do not change meaning with the command's working directory, importing wrapper or child bundle.
 A Git definition's relative references stay in its repository at the same resolved commit. They
 never accidentally select a workstation path. Workstation-authored declarations retain explicit
-independent Git sources. Whether Git-imported definitions may introduce additional repositories
-using workstation Git authentication remains part of the open import/trust contract.
+independent Git sources. Under the accepted self-contained-import contract, Git-imported definitions
+may not introduce another repository using workstation Git authentication or read workstation
+absolute/home paths.
 
 Artifact references in owner templates must use the same relative-path meaning as bundle entries.
 Collection ingestion remains a bundle facility; direct owner declarations remain explicit maps. The
@@ -111,6 +112,25 @@ This effort adds ingestion, not native plugin installation, a package registry, 
 automation, feature execution or session/workspace isolation. Existing native approval policy,
 artifact routing, optional-artifact warnings and cleanup rules remain authoritative.
 
-Two decisions are open in the [HLA](hla.md#decisions-before-implementation): the containment and
-inheritance contract for imported definitions, and the first Agent Plugins MCP profile. These are
-requirements questions for the operator; this draft does not silently settle them.
+The [operator rulings](#operator-rulings) settle import containment, imported inheritance and
+relative paths. The first Agent Plugins stdio profile remains open in the
+[HLA](hla.md#decisions-before-implementation); the proposed HTTP-only restriction was not accepted.
+
+## Operator rulings
+
+### 2026-11-30 — Agention thread #197, message 9
+
+The operator selected the following answers to the proposed import and path contracts:
+
+> Self-contained imports (recommended)
+>
+> Uniform file-relative paths (recommended)
+
+For the proposed skills/HTTP-only Agent Plugins importer, the operator instead answered:
+
+> Please elaborate on this. If this is rejecting stdio-based mcp servers, that's not really an
+> option. Two of the big ones that I use regularly are stdio-based using uvx and npx to launch in a
+> relatively-dependency-free manner.
+
+The first two choices are accepted. The initial Agent Plugins stdio profile still needs disposition;
+this ruling does not accept the proposed HTTP-only restriction.

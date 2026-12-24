@@ -17,7 +17,7 @@ checkpoint evidence lives in its handoffs.
 ## Design checkpoint
 
 - [ ] Review and accept the FRD, including an explicit initial Agent Plugins import profile.
-- [ ] Settle relative-reference containment, imported inheritance and ordinary local-path migration.
+- [x] Settle relative-reference containment, imported inheritance and ordinary local-path migration.
 - [ ] Complete the [source ingestion LLD](source-ingestion-lld.md): one whole-source selector, its
       inheritance/null clearing, candidate naming, explicit-map precedence, definition depth,
       invalid files and bounded expansion. Include parent-explicit/child-source precedence and all
@@ -95,3 +95,10 @@ checkpoint evidence lives in its handoffs.
       separate integration-test session. Record unreachable surfaces and resolve material findings.
 - [ ] Promote durable contracts, reconcile acceptance against R1-R6, retire owned fixtures and
       scratch, then lock only when all accepted requirements are complete or explicitly disposed.
+
+## Resumption notes — 2026-12-24
+
+The operator confirmed this SDD as the active effort. The first two
+[operator rulings](frd.md#operator-rulings) settle the import/path contracts; the external stdio
+execution profile remains open. Existing ordinary MCP stdio support must be retained. No runtime
+implementation or fresh current-main validation is claimed by this resynchronization.
