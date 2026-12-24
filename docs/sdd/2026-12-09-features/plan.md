@@ -151,8 +151,8 @@ activation removes the file and signs the client out.
 ## PR 9: Private files
 
 - [ ] `files` on `FeatureFacetConfig`; excluded from the record as `env` is
-- [ ] Placement and removal around each facet's operation, session facets included;
-      `invocation.private_files`
+- [ ] Placement and removal around each facet's operation, session facets included, and on agent
+      delete; `invocation.private_files`
 - [ ] Tests per the design; guide, README and the ADR 0028 amendment
 - [ ] Draft PR opened, review dispositions recorded in its description
 
@@ -163,7 +163,8 @@ success, failure and interruption.
 
 - [ ] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
 - [ ] Secret collection reads emitted names at every composition site; a record that changed in
-      between is a conflict; a retired secret never blocks its owner's reinit
+      between is a conflict, found before a setup command changes the VM; a retired secret never
+      blocks its owner's reinit, the admin's part of `vm reinit` included
 - [ ] `agw env show` redacts and attributes it
 - [ ] Tests per the design; guide and README
 - [ ] Draft PR opened, review dispositions recorded in its description
