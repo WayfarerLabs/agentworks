@@ -106,3 +106,12 @@ selection. The child clock remains because it prevents additional native lookups
 deadline. The corrected code passes 111 focused tests, including shared-resolver validation of
 worker failures and shrinking-budget regressions. Full gates and the private follow-up lanes remain
 open; this private correction is not a published feedback/fix round.
+
+The generic correctness lane then reproduced an unreaped detached worker after real SIGINT at
+`9d4981cd2`: three isolated synthetic runs propagated cancellation but left the killed child as a
+zombie until explicitly waited on. The separate repair `308325c0f` replaces `subprocess.run` with a
+small standard `Popen`/`communicate` helper that kills and waits on exceptional exits and closes the
+private pipes. Launch time also reduces the remaining timeout. All 122 Keychain tests now pass
+locally, including actual SIGINT/reaping, real child timeout, protocol and cleanup regressions.
+Exact-head private follow-up and full validation remain open. The original implementation tree is
+unchanged while its separate full-suite baseline run completes.
