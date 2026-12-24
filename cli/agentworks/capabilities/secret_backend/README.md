@@ -125,12 +125,13 @@ request.
 - `PreviewAvailable(selected_identifier=None)`: a valid value was proven to exist.
   `selected_identifier` optionally names the provider item the lookup selected at preview time, for
   a lookup whose static identifier is a selector rather than an address (an Azure Key Vault tag
-  lookup names the secret it chose). It must pass the same safe-identity check as a lookup
-  identifier, is never a value, and core re-validates it, rejecting an unsafe one as a
-  backend-protocol failure. Validate a selected identifier against the provider's own name grammar
-  before returning it, because the safe-identity check allows characters such as `;` and `=` that
-  human output uses as separators. Leave it `None` when the static identifier already names the
-  item;
+  lookup names the secret it chose). It is never a value and must pass the same safe-identity check
+  as a lookup identifier. Construction enforces that check, so an unsafe one raises inside the
+  backend's own preview call, which core records as an `UNEXPECTED` failure; core checks again, and
+  an object that skipped construction is a backend-protocol failure. Validate a selected identifier
+  against the provider's own name grammar before returning it, because the safe-identity check
+  allows characters such as `;` and `=` that human output uses as separators. Leave it `None` when
+  the static identifier already names the item;
 - `PreviewMissing()`: a valid lookup proved ordinary absence;
 - `PreviewIndeterminate(OPERATOR_INPUT_REQUIRED)`: usable terminal input will supply the value if
   resolution reaches this source;
