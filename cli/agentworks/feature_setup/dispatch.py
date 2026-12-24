@@ -90,8 +90,8 @@ def run_feature_setup(
     the invocation's: the scope env composed with what features emitted.
     ``ancestors`` is the env emitted at the scopes outside this one. At
     this scope an entry sees the env of the features declared before it,
-    this run's from one that succeeded and the recorded one from one that
-    failed, and never a later feature's from an earlier run, so two
+    this run's from one that succeeded and the one its record still holds
+    from one that failed, and never a later feature's from an earlier run, so two
     identical runs behave alike. A retirement sees every desired
     feature's. ``log_warning`` writes to the operation log, which records
     each failed feature's reason.
@@ -196,18 +196,23 @@ def run_feature_setup(
         for position, (name, feature) in enumerate(bound.items()):
             previous = prior.get(name)
             attempted = _applied_config(feature.config)
+            recorded = None if previous is None else _recorded_config(type(feature), inputs, previous)
             # Until this attempt completes, an existing record keeps the config and the emission it
             # holds. A failed init undoes what it added, so they still describe what is on the VM. An
             # init that succeeded and then returned an emission core refuses is recorded the same way,
             # although its own effect may be on the VM: the next successful run replaces both.
+            # Files a feature keeps at the scope are the exception: core has already placed the new
+            # config's, so an emission made from another config may name an identity or a path that is gone.
+            stale = previous is not None and _scope_files_changed(feature, attempted, recorded, inputs)
+            kept = None if stale else previous
             settle(
                 name,
                 FeatureRecord(
                     component=inputs.component,
                     feature=name,
                     config=attempted if previous is None else previous.config,
-                    emitted_env={} if previous is None else previous.emitted_env,
-                    emitted_hints={} if previous is None else previous.emitted_hints,
+                    emitted_env={} if kept is None else kept.emitted_env,
+                    emitted_hints={} if kept is None else kept.emitted_hints,
                 ),
             )
             call = replace(
@@ -216,7 +221,7 @@ def run_feature_setup(
                 report_incomplete=reporter(name),
                 secrets={secret: values[secret] for secret in feature.secret_names()},
                 private_environment=private[name],
-                prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
+                prior_config=recorded,
             )
             try:
                 if isinstance(call, VMFeatureInvocation):
@@ -318,6 +323,23 @@ def run_feature_setup(
 def _applied_config(config: BaseModel) -> dict[str, JsonValue]:
     """The facet config as recorded: without its private env, whose values are never stored."""
     return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
+
+
+def _scope_files_changed(
+    feature: Feature, attempted: dict[str, JsonValue], recorded: BaseModel | None, inputs: FeatureInputs
+) -> bool:
+    """Whether ``feature`` keeps scope files, now or as recorded, under a config other than the ``recorded`` one.
+
+    ``recorded`` is ``None`` when the recorded config no longer validates.
+    What it kept is then unknown, so a feature that can keep files counts.
+    """
+    if recorded is None:
+        return type(feature).overrides("scope_files")
+    former_config = _applied_config(recorded)
+    if former_config == attempted:
+        return False
+    former = type(feature)(inputs.name, former_config, facet=inputs.facet, owner_kind=inputs.kind)
+    return bool(feature.scope_files()) or bool(former.scope_files())
 
 
 def _shared_names(records: tuple[FeatureRecord, ...]) -> dict[str, tuple[str, ...]]:

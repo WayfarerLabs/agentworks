@@ -20,7 +20,7 @@ from agentworks.capabilities.harness_integration.kinds import HarnessIntegration
 from agentworks.env.entry import EnvEntry
 from agentworks.env.identity import ResourceContext
 from agentworks.env.merge import EmittedEnv
-from agentworks.errors import ConfigError, StateError
+from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import FeatureInputs
@@ -457,6 +457,62 @@ def test_an_emission_that_is_not_text_by_name_is_refused(env: Any) -> None:
 def test_a_value_that_only_contains_a_secret_is_the_authors_contract_not_refused(case: Case) -> None:
     case.run(_activations(double={"emit_env": {"NAME": "prefix-token-private"}}))
     assert case.records()[0].complete
+
+
+# -- Emission of a feature that keeps files at its owner's scope --------------
+
+_KEPT = {"kept.conf": {"text": "one\n"}}
+_MOVED = {"kept.conf": {"text": "two\n"}}
+
+
+@pytest.mark.parametrize("component", ["admin", "agent"])
+@pytest.mark.parametrize(
+    ("before", "after", "dropped"),
+    [
+        ({"keep": _KEPT}, {"keep": _KEPT}, False),
+        ({"keep": _KEPT}, {"keep": _MOVED}, True),
+        ({"keep": _KEPT}, {"keep": _KEPT, "label": "changed"}, True),
+        ({"keep": _KEPT}, {}, True),
+        ({}, {"keep": _KEPT}, True),
+        ({}, {"label": "changed"}, False),
+    ],
+    ids=["unchanged", "file-changed", "other-field-changed", "file-dropped", "file-added", "never-kept-files"],
+)
+def test_a_failed_attempt_drops_the_emission_only_when_a_file_keeping_config_changed(
+    case: Case, monkeypatch, before: dict[str, Any], after: dict[str, Any], dropped: bool
+) -> None:
+    emission: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note": "first"}}
+    case.run(_activations(double={**before, **emission}))
+    with monkeypatch.context() as patch:
+        # Failing from outside the config, as a rotated secret that is refused does.
+        patch.setattr(DoubleFeature, "_init", Mock(side_effect=ExternalError("refused")))
+        case.run(_activations(double={**after, **emission}))
+    (record,) = case.records()
+    assert not record.complete and len(case.failures) == 1
+    kept = ({}, {}) if dropped else ({"NAME": "first"}, {"note": "first"})
+    assert (record.emitted_env, record.emitted_hints) == kept
+
+    case.run(_activations(double={**after, **emission}))
+    (record,) = case.records()
+    assert record.complete and (record.emitted_env, record.emitted_hints) == ({"NAME": "first"}, {"note": "first"})
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_an_aborted_attempt_with_a_changed_file_leaves_no_earlier_emission(case: Case, monkeypatch) -> None:
+    case.run(_activations(double={"keep": _KEPT, "emit_env": {"NAME": "first"}}))
+    monkeypatch.setattr(DoubleFeature, "_init", Mock(side_effect=RuntimeError("aborted")))
+    with pytest.raises(RuntimeError):
+        case.run(_activations(double={"keep": _MOVED, "emit_env": {"NAME": "first"}}))
+    assert case.records()[0].emitted_env == {}
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_recorded_config_that_no_longer_validates_loses_its_emission_to_a_failure(case: Case) -> None:
+    # What it kept at the scope cannot be told, so its emission is not trusted.
+    stored = FeatureRecord(component="agent", feature="double", config={"gone": 1}, emitted_env={"NAME": "old"})
+    write_feature_setup(case.db, "agent", "owner", FeatureSetupState(records=(stored,)), operation="fixture")
+    case.run(_activations(double={"fail": "refused"}))
+    assert case.records()[0].emitted_env == {}
 
 
 # -- Retirement ---------------------------------------------------------------
