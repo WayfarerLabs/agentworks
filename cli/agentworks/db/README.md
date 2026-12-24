@@ -111,7 +111,7 @@ and a source its reference; a secret records its name and the written file's dev
 change time, never a digest of its value. A `workspace` component holds no secret. The decoder
 checks each key's form but not the paths a later release reserves, so such a record still decodes.
 
-A secret entry also records `selected_identifier`, the name of the provider item the last
+A secret entry also records `selected_identifier`, the name or ID of the provider item the last
 application read the value from, when its backend named one. It is absent otherwise. Version 1 had
 no such field: a version-1 record still decodes, with the name not recorded, and is written as
 version 2 when the owner's files are next recorded.
