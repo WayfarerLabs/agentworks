@@ -127,6 +127,12 @@ def decode_files(record: AppliedStateSlice) -> FilesRecord:
             if component not in _COMPONENTS[record.instance_kind]:
                 raise ValueError
             result[component] = _decode_component(component, value)
+        if record.payload.payload_version == 1 and any(
+            isinstance(entry.content, SecretContent) and entry.content.selected_identifier is not None
+            for entries in result.values()
+            for entry in entries.values()
+        ):
+            raise ValueError  # version 1 has no selected identifier
         return result
     except (KeyError, TypeError, ValueError, RecursionError):
         raise StateError(

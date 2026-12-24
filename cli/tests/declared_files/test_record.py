@@ -88,6 +88,13 @@ def test_a_version_1_record_decodes_with_no_selected_identifier_and_canonicalize
     assert canonicalize_files(stored) == encode_files(VM_RECORD)
 
 
+@pytest.mark.parametrize("read", [decode_files, canonicalize_files])
+def test_a_version_1_record_with_a_selected_identifier_is_malformed_not_version_skew(read: Any) -> None:
+    with pytest.raises(StateError) as raised:
+        read(_slice("vm", _payload(_selecting("item-7")), version=1))
+    assert not isinstance(raised.value, UnsupportedFilesVersionError)
+
+
 @pytest.mark.parametrize("unsafe", ["", "item\x1b[2J", "item\u202e", None, 5])
 def test_decode_refuses_an_unsafe_selected_identifier(unsafe: object) -> None:
     payload = _payload(_selecting("item-7"))
