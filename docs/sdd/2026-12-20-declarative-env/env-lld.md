@@ -635,7 +635,8 @@ as an `env` record does, so a host without private file permissions no longer re
 - `has_vm_owner_tree_desired_overlay` (`db/instance_state.py:497-499`), whose only caller was the
   first check, goes, and `_vm_owner_tree_desired_overlay_rows` loses `limit_one` (`:506-514`).
 - The two refusal tests (`tests/vms/test_backup_vm.py:380`, `:409`) and the assertion at
-  `tests/db/test_instance_state.py:940` go, and the export test loses its Windows skip
-  (`tests/vms/test_backup_vm.py:239`), so it covers the platform being enabled.
+  `tests/db/test_instance_state.py:940` go, and the export test swaps its Windows skip
+  (`tests/vms/test_backup_vm.py:239`) for `pytest.mark.windows`, which the Windows CI job selects
+  by, so it covers the platform being enabled.
 - Collateral: `cli/command-reference.md:995-998`, `cli/agentworks/sample-config.toml:86-88` and
   `db/README.md:35`.
