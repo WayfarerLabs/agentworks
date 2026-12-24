@@ -13,7 +13,7 @@ separately delivered backends and final operator confirmation.
 
 ## Design
 
-- [ ] Obtain authenticated requirements acceptance and SDD designation.
+- [x] Obtain authenticated requirements acceptance and SDD designation.
 - [x] Complete repository and primary Apple API/source research without reading real keychains.
 - [x] Review the proposed FRD, architecture, research, and plan at one pinned artifact head.
 - [x] Publish a draft SDD checkpoint for review before implementation handoff.
@@ -66,3 +66,10 @@ Independent project and complexity lanes cleared the revised proposal at `4811ea
 typography, diff and locked-SDD checks pass; no runtime tests or provider operation are claimed for
 this documentation-only revision. The final review-record update changes no implementation. CI and
 the coherent checkpoint handoff remain pending.
+
+## Operator acceptance, 2026-12-24
+
+The operator accepted this SDD in authenticated Agention thread `#159`, message 5, including the
+interpreter-level native approval consequences. The earlier acceptance-pending text records the
+checkpoint before that decision. The accepted requirements and current architecture now govern
+implementation under the continuing separate-PR and feedback/fix-round authorization.

@@ -2,6 +2,9 @@
 
 ## Status and authority
 
+Current status: accepted by the operator in the ruling below. Earlier draft-status text records the
+proposal before that acceptance.
+
 This proposal awaits authenticated operator acceptance and designation in Agention thread `#159`.
 Implementation has not started. The operator included macOS Keychain in the secret work and directed
 in Agention thread `#153`, message 2:
@@ -77,3 +80,12 @@ Native persistent approval may apply to the Python interpreter executing the wor
 may authorize other scripts run by that interpreter. Verify actual grant identity on macOS; do not
 promise a grant isolated to Agentworks or to one script. This consequence is part of scope
 acceptance.
+
+## Operator ruling, 2026-12-24
+
+In authenticated Agention thread `#159`, message 5, the operator selected:
+
+> Accept this scope
+
+in answer to accepting the updated generic-password/file-keychain scope, including interpreter-level
+native approval consequences, and designating this SDD.
