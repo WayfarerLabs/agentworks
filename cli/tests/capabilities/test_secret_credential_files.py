@@ -89,3 +89,43 @@ def test_post_open_absence_is_a_read_failure(monkeypatch: pytest.MonkeyPatch, tm
     assert not isinstance(raised.value, FileNotFoundError)
     assert "synthetic-post-open-failure" not in str(raised.value)
     assert len(closed) == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX descriptor aliases")
+@pytest.mark.parametrize("kind", ["absolute", "relative", "parent", "nested", "noncanonical", "loop"])
+def test_symlink_traversal_refuses_alias_before_open(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    link = tmp_path / "credential"
+    if kind == "absolute":
+        link.symlink_to("/dev/stdin")
+    elif kind == "relative":
+        link.symlink_to(os.path.relpath("/dev/stdin", tmp_path))
+    elif kind == "parent":
+        link.symlink_to("/dev/../dev/stdin")
+    elif kind == "nested":
+        (tmp_path / "projected").symlink_to("/dev")
+        link.symlink_to("projected/stdin")
+    elif kind == "noncanonical":
+        link = Path("/dev/../dev/fd/0")
+    else:
+        link.symlink_to("credential")
+
+    def unexpected_open(*args: object, **kwargs: object) -> int:
+        pytest.fail("unsafe alias reached file open")
+
+    monkeypatch.setattr(os, "open", unexpected_open)
+    with pytest.raises(OSError) as raised:
+        read_regular_file(str(link))
+    assert not isinstance(raised.value, FileNotFoundError)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX projected-file symlinks")
+def test_nested_projected_symlinks_and_parent_segments_keep_native_resolution(tmp_path: Path) -> None:
+    version = tmp_path / "version"
+    nested = version / "nested"
+    nested.mkdir(parents=True)
+    (version / "token").write_bytes(b"projected-token")
+    (tmp_path / "current").symlink_to("version", target_is_directory=True)
+    (tmp_path / "credential").symlink_to("current/nested/../token")
+    assert read_regular_file(str(tmp_path / "credential")) == b"projected-token"
