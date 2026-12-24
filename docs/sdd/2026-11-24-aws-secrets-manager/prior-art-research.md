@@ -5,7 +5,7 @@
 Research performed on 2026-11-24 against protected main `1c13df6c1136a147b107ddea59d75369ea6115fa`,
 the locked SDK, and official AWS documentation. No cloud calls, operator AWS configuration reads, or
 credential inspection were needed. The requirements remain a proposal awaiting acceptance in
-Agention thread 5.
+Agention thread `#157`.
 
 ## Service addressing and values
 
@@ -96,3 +96,26 @@ resolve credentials immediately.
 | Locked installed Botocore source                | Exact dependency behavior      | Nested chains, prompting, processes, logging              |
 | Upstream Botocore source                        | Primary, moving implementation | Corroboration; not a replacement for locked-version tests |
 | Protected-main backend contract and plugin code | Exact integration contract     | Lifecycle, closed results, registration, guide discovery  |
+
+## Declared-file compatibility, 2026-12-24
+
+The operator requested alignment with PRs #1046, #1080, #1081 and #1082. At main `54ba3adcd`, PRs
+1046, 1081 and 1082 are merged and #1080 is pending at `92a463c4e`. Primary repository evidence:
+
+- [ADR 0028](../../adrs/0028-secret-files-at-rest-at-their-scope.md) and
+  [ADR 0013](../../adrs/0013-cli-side-secret-injection.md) define the explicit file-persistence
+  exception and workstation resolution before guest changes.
+- `cli/agentworks/declared_files/prepare.py` encodes delivered text as UTF-8 and accepts the
+  resolver's selected identifiers. `record.py` stores declared names, file identity and optional
+  selected item identity, not plaintext or a persisted value digest. Transient comparisons may hash
+  content; a prohibition on persisted digests does not mean hashing never occurs.
+- `cli/agentworks/capabilities/secret_backend/README.md` leaves selection metadata unset for an
+  explicit item address. `declared_files/inspection.py` shows historical metadata without provider
+  work. Rotation is observed on reapplication and is not declaration drift.
+- `cli/agentworks/secrets/base.py` and `secrets/resolve.py` own the once-per-secret base64 encoding
+  transform. A file receives the delivered text; it does not decode an encoded value.
+
+Design consequence: use ordinary resolved text for file consumers; add exact-byte, shared-batch,
+reapplication and persistence-containment acceptance evidence. Do not infer a need for provider tag
+selectors, listing permissions, binary payload support or concrete-version provenance from file
+consumption alone. The HLA records the pending #1080 taxonomy boundary.

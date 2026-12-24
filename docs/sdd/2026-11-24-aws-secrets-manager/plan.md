@@ -3,8 +3,8 @@
 ## Delivery and authority
 
 Use one independent feature branch from `main` and one PR for AWS Secrets Manager. Azure, GCP, and
-macOS Keychain ship separately. This effort's draft requirements await acceptance in Agention
-thread 5. The lead owns architecture, sequencing, and this plan; implementation is delegated after
+macOS Keychain ship separately. This effort's draft requirements await acceptance in Agention thread
+`#157`. The lead owns architecture, sequencing, and this plan; implementation is delegated after
 acceptance. No lockfile is appropriate while acceptance or delivery remains open.
 
 ## Definition of done
@@ -19,27 +19,46 @@ work is done and working.
 
 - [ ] Obtain authenticated requirements acceptance and designation of this SDD.
 - [x] Complete factual scouting and official SDK/service prior-art research.
-- [ ] Review the FRD, architecture, plan, and authentication policy at one exact artifact head.
-- [ ] Publish the draft SDD checkpoint for review before implementation handoff.
+- [x] Review the FRD, architecture, plan, and authentication policy at one exact artifact head.
+- [x] Publish the draft SDD checkpoint for review before implementation handoff.
 
 ## Implementation
 
-- [ ] Add typed source and mapping models, version selection, and exact text handling.
+- [ ] Register the capability and typed source/mapping models with schema and offline-inspection
+      tests first; then implement version selection and exact text handling.
 - [ ] Add operation-local SDK lifetime, authentication-impact policy, failure taxonomy, and
       diagnostic containment without changing credential identity or the core contract.
-- [ ] Register the AWS secret capability and update permanent operator collateral.
+- [ ] Update permanent operator collateral with the working backend.
 - [ ] Add meaningful backend, real credential-chain, schema, and resolver-boundary tests.
 
 ## Validation and delivery
 
-- [ ] Run focused tests, required quality gates, and the appropriate full test coverage.
-- [ ] Run independent project, complexity, and correctness/security private lanes; dispose all
-      material findings and repeat affected checks and lanes after corrections.
-- [ ] Hand off one complete ready PR with exact-head evidence and the standard integration tester.
-- [ ] Receive complete PR-level review and live-testing evidence, recording limitations honestly.
-- [ ] Monitor published findings and perform up to three authorized feedback/fix rounds, batching
-      each round after the standard reporting window and returning ready heads to draft before
-      edits.
-- [ ] Confirm merge readiness with green checks and all material review/live dispositions settled.
-- [ ] Record operator confirmation of working AWS support, update the plan, and complete closeout
-      through the required private quality loop before locking the SDD.
+Follow the repository's `agentic-dev-process` and `integration-testing` skills for gates, private
+lanes, exact green handoffs, independent PR-level/live validation and feedback batching. The
+operator's continuing goal permits up to three feedback/fix rounds per PR. This checklist records
+backend-specific evidence rather than restating that procedure.
+
+- [ ] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
+      shared closed results and declared-files contracts, or record an explicit predecessor.
+- [ ] Exercise one provider-backed name shared by environment and file references, exact multiline
+      UTF-8 bytes, secret-level encoding, rotation on reapplication and unchanged version/address
+      behavior. Reuse shared declared-files tests for lifecycle and selected-identifier persistence.
+- [ ] Confirm static inspection performs no provider work and records/logs contain no plaintext or
+      persisted secret digest. Selection evidence is historical, not a provider-drift query.
+- [ ] Receive backend-specific live evidence and disposition with explicit workstation, identity,
+      provider/error coverage and remaining gaps. No mock-only live-success claim.
+- [ ] Establish merge readiness and record authenticated operator confirmation of working support.
+- [ ] Complete reviewed closeout and lock only when this backend effort is actually done.
+
+## Proposal feedback round 1, 2026-12-24
+
+The initial checkpoint received its private document reviews and publication in November. The
+December 23 published complexity review and the operator's December 24 request to align with PRs PRs
+1046, 1080, 1081 and 1082 form this round's fixed batch. The initial reporting window has elapsed.
+`review-requested` is removed during revision. This is one of three authorized rounds; requirements
+acceptance remains pending and no implementation has begun. The revised response preserves the
+proposed capabilities and records scope-cut suggestions for the operator rather than silently
+implementing a narrower backend.
+
+- [ ] Complete private project/complexity review and applicable documentation gates on the revised
+      proposal, then publish one coherent checkpoint and reapply `review-requested`.
