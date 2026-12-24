@@ -46,7 +46,7 @@ spec:
 ```
 
 Enable the `onepassword` system plugin, add `work-op` to `[secret_config].sources`, and map a secret
-with a scalar native reference:
+with a native reference:
 
 ```yaml
 apiVersion: agentworks/v1
@@ -59,15 +59,47 @@ spec:
     work-op: op://Engineering/npm/token
 ```
 
+For a credential that is reissued as a new item at each rotation, select the item by its tags
+instead:
+
+```yaml
+backend_mappings:
+  work-op:
+    tags: [agent-build-bot]
+    field: credential
+    vault: Engineering
+```
+
+A tag lookup lists the matching items and reads `field` from the most recently created one that
+carries every given tag. Matching is exact, case included, so an item tagged `agents/build-bot` does
+not match `agents`. A tag must not contain a comma or double quote, or start or end with whitespace,
+because `op` takes its tag filter as a comma-separated list. `field` is written as at the end of an
+`op://` reference: a field inside a section is `section/field`. `vault` is a vault name or ID;
+without it, every vault the account can read is searched. `tags` cannot be combined with a
+reference, whose own table form is `reference: op://...`.
+
+Archived items are never selected. Two matching items created at the same time are refused as a
+rejected lookup rather than guessed between. Only a successful listing with no match is ordinary
+absence; a failed or unreadable listing, or a failed read of the selected item, is a failed lookup.
+The listing and the read share the source's one `timeout`. The static mapping shows the selector; a
+definitive preview (`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the
+selected item by its ID, because successive items of one credential often share a title. Run
+`op item get` with that ID to see the item.
+
+How `op` is signed in limits tag lookups. 1Password Connect
+[does not support listing items](https://www.1password.dev/connect/cli), so a tag lookup through it
+fails. A [service account](https://www.1password.dev/service-accounts/use-with-1password-cli) that
+can read more than one vault needs `vault` set.
+
 `app_authentication_impact` affects zero-impact preview only. Its conservative default,
 `operator-action`, returns indeterminate when the backend cannot rule out app authentication without
 starting it. Set `none` only when app authentication is acceptable under no-impact preview. Ambient
 1Password service-account or Connect facts are treated as known unattended modes.
 
-Actual resolution ignores preview impact and always attempts the bounded `op read`. It can therefore
-raise desktop approval, biometric, browser, or device work. Item or field not-found text is treated
-as failed lookup rejection, not ordinary missing, because the supported provider surface has not
-supplied conclusive stable evidence for a narrower absence token.
+Actual resolution ignores preview impact and always attempts the bounded provider read. It can
+therefore raise desktop approval, biometric, browser, or device work. Item or field not-found text
+is treated as failed lookup rejection, not ordinary missing, because the supported provider surface
+has not supplied conclusive stable evidence for a narrower absence token.
 
 ## Configuring Azure Key Vault
 

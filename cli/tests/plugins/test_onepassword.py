@@ -88,11 +88,13 @@ def test_config_and_mapping_validation() -> None:
     for invalid in (0, -1, float("inf"), float("nan")):
         with pytest.raises(ValidationError):
             OnePasswordSourceConfig(name="onepassword", timeout=invalid)
-    assert OnePasswordMapping.model_validate("op://Work/item/password").root == "op://Work/item/password"
+    scalar = OnePasswordMapping.model_validate("op://Work/item/password")
+    assert scalar == OnePasswordMapping.model_validate({"reference": "op://Work/item/password"})
     for invalid_mapping in (
         "https://example.test",
         "op://Work/item",
-        {"reference": "op://Work/item/password"},
+        {"reference": "op://Work/item"},
+        {"reference": "op://Work/item/password", "account": "work.example.com"},
     ):
         with pytest.raises(ValidationError):
             OnePasswordMapping.model_validate(invalid_mapping)
@@ -167,6 +169,7 @@ def test_resolution_exact_subprocess_boundary_ignores_tty_policy(
     assert kwargs == {
         "capture_output": True,
         "text": True,
+        "encoding": None,
         "check": False,
         "stdin": subprocess.DEVNULL,
         "timeout": kwargs["timeout"],

@@ -197,8 +197,9 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `app_authentication_impact` (`operator-action`, the default, or `none`) in
 # that backend block. Set the impact to `none` only when this site's app approval
 # policy treats it as non-disruptive. Service-account and Connect credentials are
-# detected as unattended. Each secret then maps `work-op` to one scalar
-# `op://...` reference.
+# detected as unattended. Each secret then maps `work-op` to an `op://...`
+# reference, or to a table of `tags`, `field`, and optional `vault` that reads
+# from the most recently created item carrying every tag.
 # `agw resource sample secret-source` prints the manifest shape;
 # `agw resource explain secret-backend/onepassword` documents its config
 # and mapping model.
