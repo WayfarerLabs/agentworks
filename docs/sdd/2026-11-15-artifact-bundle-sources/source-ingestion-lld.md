@@ -4,7 +4,7 @@
 
 Technical response to [R1-R6](frd.md). The operator has accepted the self-contained import and
 uniform file-relative path contracts in the [recorded rulings](frd.md#operator-rulings). The Agent
-Plugins stdio execution profile remains open; the proposed HTTP-only restriction was not accepted.
+Plugins MCP contract now requires ordinary plugin behavior, including package-aware stdio delivery.
 This document does not claim implemented behavior or start an additional approval workflow.
 
 Keep one acquisition operation and the existing normalized maps. Collection ingestion belongs to
@@ -227,19 +227,57 @@ acquire a right to replace a declared file or extend artifact source-path rules 
 
 ## Agent Plugins profile
 
-The initial execution profile is still open. The prior skills/HTTP-only proposal was not accepted;
-ordinary stdio commands such as `npx` and `uvx` remain required use cases. Published
-[Agent Plugins 1.1](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md) is
-now the current external release; 1.0 is an earlier version. Supporting skills and MCP does not
-include hook execution in this effort. Do not implement a blanket stdio rejection from the older
-proposal. Read and validate the required root manifest before selecting fixed supported component
-locations. Recognize supported schema identifiers locally; loading must not retrieve schemas from
-their URLs.
+The operator requires ordinary plugin MCP behavior, including stdio commands such as `npx` and
+`uvx`. Use published
+[Agent Plugins 1.1](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md)
+semantics, recognizing compatible supported schema identifiers locally. Loading must not retrieve
+schemas. Validate the root manifest before interpreting supported fixed component locations. Skills
+and MCP are supported components; this effort does not execute hooks or infer extension data as
+Agentworks rules, hints or agents.
 
-Map supported portable data to the same skill and MCP models. Preserve literal HTTP values and
-reject unsupported transport or runtime semantics with safe diagnostics. Do not silently turn a
-package-relative stdio server into a PATH-only command. Plugin cwd, installed package files and
-persistent plugin data require a separately accepted execution lifecycle.
+For stdio, retain one bounded capture of the selected plugin package, including regular runtime
+supporting files. This is necessary because default cwd and arbitrary arguments may refer to package
+files outside a skills or MCP directory. It is a plugin-specific acquisition, not a change to mixed
+Agentworks directory selection. Exclude root repository control metadata before capture, rather than
+shipping `.git`; nested unsafe members, links and submodules remain errors. All selected regular
+neighbors still count toward operation limits. Reuse that immutable capture across imported stdio
+entries, with final persisted limits also accounting for their retained content.
+
+Carry the package members through `ArtifactContent.members` with validated internal plugin context
+in canonical MCP metadata. Keep that context separate from ordinary MCP declaration fields. The
+persisted content decoder validates its profile version, member set, command, cwd and placeholders
+before exposing it to integrations. Use a new normalized codec version only for enriched content;
+retain supported v2-v4 reads and existing explicit-only identities. Core capture evidence has its
+own independent envelope version.
+
+A plugin stdio command is one bare executable token or a contained `./` path. Bare commands use the
+target PATH; relative commands use the published package root. Cwd defaults to that root and accepts
+only the specified root/data-relative forms after containment checks. Expand only `${PLUGIN_ROOT}`
+and `${PLUGIN_DATA}` in args, env and cwd. Manifest values do not override the reserved root/data
+variables. Unknown placeholder-shaped strings remain literal rather than becoming permission to
+resolve workstation or target secrets.
+
+Native delivery chooses a stable integration/owner-specific package location. A generated POSIX
+launcher supplies cwd, reserved variables and safely quoted literal argument/environment tokens,
+preserving the argv boundary. It performs no evaluation of source command strings. The server keeps
+its ordinary native name and approval behavior. Package data is never executed during acquisition,
+inspection or setup.
+
+User/workspace registration needs files first. Add a core-owned staging callback to the setup
+invocation: validate and publish required files through the existing artifact publisher and its
+checkpoint, preserve unrelated prior files, and accumulate staged files into the final application.
+Skipped required files defer the corresponding server before config publication. The final ordinary
+publication and state continue to own cleanup; do not create a second package file inventory. Keep
+declared-file reservations, origin retention and failure checkpoints identical to normal
+publication. Collision comparison and registration must render from the same receiving-scope paths.
+
+Session adapters return required files inside `context.directory` with their existing launch plan.
+Core already stages them before launch. Stable mutable data uses the session identity rather than
+the run identity, beneath its private session area; it survives restart without widening managed
+file publication outside the allowed run directory. User/workspace data likewise uses the owner
+identity. Runtime data stays separate from immutable managed package files and is not recursively
+removed during withdrawal. Shell publishes package files and metadata in its scope locations without
+starting them; native VM MCP retains its existing inward deferral.
 
 Validate the external profile before canonical mapping, including its schema identifier, JSON
 structure and stricter URL rules: reject fragments and non-loopback cleartext HTTP. Reject header
@@ -270,7 +308,9 @@ failure tests. Real owning setup and native placement acceptance remains in the 
   symlinks/submodules, ambiguous MCP locations, malformed names/content and shared budget
   exhaustion.
 - Canonical output equivalence to explicit declarations, including line endings, executable files,
-  replacement provenance, ordinary stdio declarations and unchanged native names.
+  replacement provenance, ordinary stdio declarations and unchanged native names. Packaged stdio
+  additionally preserves relative commands, cwd, root/data expansion and opaque environment literals
+  through delivery.
 - Old capture reads, explicit-only fingerprint preservation, new evidence round trips, failed
   capture retaining state, and inspection that cannot access a source reader or reveal
   content/credentials.
@@ -280,3 +320,8 @@ failure tests. Real owning setup and native placement acceptance remains in the 
   fixed-location aliases; expanded MCP entries exceeding limits even when later overridden.
 - Accepted literal HTTP headers survive native rendering without environment lookup;
   reference-shaped literals and URLs outside the external profile fail before normalization.
+- Required package publication failure prevents MCP registration; interrupted writes retain
+  ownership evidence, unrelated files survive staging and the next setup converges safely.
+- Package replacement/removal cleans only tracked unchanged members, preserves mutable data, and
+  honors declared-file reservations. Session restart retains data while retiring the prior run's
+  managed files. Source capture never starts `npx`, `uvx` or a bundled server.

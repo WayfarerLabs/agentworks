@@ -3,8 +3,9 @@
 ## Status
 
 This response implements the accepted import and path choices in the
-[operator rulings](frd.md#operator-rulings). The Agent Plugins stdio profile remains a separate
-unresolved choice; this document neither accepts a reduced runtime contract nor expands it.
+[operator rulings](frd.md#operator-rulings). Imported plugin MCP definitions also retain the package
+paths and working-directory context ordinary harnesses provide; that response is specified in the
+[ingestion design](source-ingestion-lld.md#agent-plugins-profile).
 
 ## Existing state
 
@@ -17,7 +18,7 @@ branch. The existing artifact pipeline has:
 | Local source capture           | Relative paths use the invoking process cwd                                     | Bind relative addresses to their declaring file before the ordinary inheritance fold |
 | Stored instance overrides      | Payloads have no recorded write-time cwd                                        | Require absolute, home-based or Git addresses when no durable declaring file exists  |
 | Owning captures                | Saved under VM, agent, workspace and session instances; admin is a VM component | Keep those ownership and refresh boundaries                                          |
-| Persisted content              | Supported artifact codecs v2-v4; winning entries carry provenance               | Retain reads and separate additional collection evidence from normalized content     |
+| Persisted content              | Supported artifact codecs v2-v4; winning entries carry provenance               | Retain reads; version enriched plugin content separately from collection evidence    |
 
 The bounded reader is `cli/agentworks/package_sources.py`; capture persistence is
 `cli/agentworks/artifacts/state.py`. This snapshot is not an inventory of the operator's private
@@ -100,3 +101,16 @@ compatible executable, following the existing persisted-state boundary.
 - Read supported old captures and preserve unchanged explicit-only fingerprints and native names.
 - Exercise empty, wholly overridden and removed discovered entries, with offline inspection and
   ordinary cleanup after successful owning setup.
+
+## Imported plugin content
+
+Ordinary explicit MCP artifacts keep their representation and identities. Enriched imported stdio
+content needs a new supported normalized codec version for its validated context and package
+members. Existing v2-v4 captures remain readable; collection evidence uses an independent
+core-envelope version. Older executables must reject unsupported new captures rather than silently
+dropping members.
+
+Package files and generated launchers use existing per-file ownership and cleanup. Native names
+remain unchanged. Mutable plugin data is separate, uses stable owning identity, and survives
+ordinary package updates or session restart. Withdrawal retires only unchanged managed files and
+registrations; it does not recursively remove runtime-created data or native OAuth credentials.

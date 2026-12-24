@@ -53,12 +53,12 @@ or that directory scanning alone preserves package execution semantics. A Git ma
 avoid enumeration unless it can select directories. Repo acquisition is not authorization to execute
 code or read the operator's workstation through remote-authored absolute paths.
 
-## Open research at the design gate
+## Research questions resolved during implementation design
 
-Measure the minimum useful Agent Plugins MCP profile against current native adapters before claiming
-support. Establish whether preserving package files/data fits this effort or should follow an
-explicitly limited first profile. Check source-origin metadata through resource inheritance before
-specifying the local-relative-path transition.
+The December 24 operator ruling requires ordinary plugin MCP behavior. The response below preserves
+its package context through existing artifact members and publication rather than adding a native
+plugin manager. Declaring-document source bases are projected before inheritance, with a uniform
+migration for stored relative values lacking a durable base.
 
 ## Refresh findings
 
@@ -105,3 +105,24 @@ Lifecycle final checks now reload manifests and compare `resources/declaration_i
 That evidence currently excludes declaration-file location. Reuse the artifact lexical projection
 there so a source whose meaning changes after a declaration moves cannot pass the existing check
 solely because its authored string is identical. No source acquisition or new gate is required.
+
+## Ordinary plugin MCP response: December 24
+
+[Agent Plugins 1.1, MCP definitions](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.1.0.md#72-mcp-servers)
+requires package-aware stdio command/cwd behavior and root/data context. This makes immutable
+package files and separately retained mutable data part of delivery, even for a bare command.
+[Codex's portable-plugin parser](https://github.com/openai/codex/blob/main/codex-rs/codex-mcp/src/agent_plugin_config.rs)
+implements that distinction directly before mapping to native MCP configuration. The operator's
+[recorded ruling](frd.md#operator-rulings) accepts ordinary behavior rather than a reduced cwd
+profile.
+
+At main `54ba3adc`, the Agentworks MCP renderer takes no receiving-path context and user/workspace
+setup writes its native MCP entries before returned artifact files are published. Therefore package
+support needs a shared path/render plan and pre-registration file staging. Existing publication
+already supplies guarded file changes, per-change ownership checkpoints, declared-file reservations
+and safe retirement. Session staging already precedes launch. A small managed POSIX launcher adapts
+cwd/env consistently without introducing subprocess execution during capture or a plugin manager.
+
+Mutable runtime data is not a captured artifact member or an owned immutable file. Keep it separate,
+stable across package updates and session restarts, and outside recursive cleanup. These are
+delivery mechanics within normal plugin MCP behavior, not another operator profile-selection gate.

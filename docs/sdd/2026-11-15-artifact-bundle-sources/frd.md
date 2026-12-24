@@ -2,12 +2,11 @@
 
 ## Status and purpose
 
-Draft for operator review. The operator requested directory discovery, local/Git source parity,
-remote bundle definitions and references resolved relative to their bundle. This proposal also
-contains the previously requested Agent Plugins import. It does not claim approval of the additional
-design choices below or shipped behavior. Direct owner declarations are already available. The
-recorded operator rulings accept self-contained imports and uniform declaring-file-relative paths.
-The initial external stdio profile still needs disposition before ingestion implementation.
+Requirements accepted through the operator rulings below. The operator requested directory
+discovery, local/Git source parity, remote bundle definitions and references resolved relative to
+their bundle, together with Agent Plugins import. Direct owner declarations are already available.
+The recorded rulings settle self-contained imports, uniform declaring-file-relative paths and
+ordinary plugin MCP behavior. This document does not claim shipped implementation.
 
 Operators should maintain an artifact collection in one place, reference it once and pick up newly
 added artifacts during ordinary supported setup without editing an inventory of artifact names. An
@@ -106,15 +105,14 @@ profile, including package-relative MCP execution, must be settled before implem
 - Change a Git branch after its commit is resolved during capture: that operation never combines the
   old definition with new member content. Inspection of the result performs no acquisition.
 
-## Boundaries and decisions still needed
+## Boundaries
 
 This effort adds ingestion, not native plugin installation, a package registry, hooks, OAuth
 automation, feature execution or session/workspace isolation. Existing native approval policy,
 artifact routing, optional-artifact warnings and cleanup rules remain authoritative.
 
-The [operator rulings](#operator-rulings) settle import containment, imported inheritance and
-relative paths. The first Agent Plugins stdio profile remains open in the
-[HLA](hla.md#decisions-before-implementation); the proposed HTTP-only restriction was not accepted.
+The [operator rulings](#operator-rulings) settle import containment, imported inheritance, relative
+paths and ordinary plugin MCP behavior. The proposed HTTP-only restriction was not accepted.
 
 ## Operator rulings
 
@@ -134,3 +132,14 @@ For the proposed skills/HTTP-only Agent Plugins importer, the operator instead a
 
 The first two choices are accepted. The initial Agent Plugins stdio profile still needs disposition;
 this ruling does not accept the proposed HTTP-only restriction.
+
+### 2026-12-24: Agention thread #197, message 16
+
+In response to the proposed portable-command versus plugin-runtime distinction, the operator said:
+
+> I could easily be missing something but I feel like you're overcomplicating this. I simply want
+> this to work like other harnesses do w.r.t. mcp definitions in their plugins/etc.
+
+This supersedes the remaining stdio-profile question above. The response preserves ordinary plugin
+MCP behavior, including stdio commands and their package paths and working-directory context. It
+does not add hook execution, OAuth automation or native plugin installation.

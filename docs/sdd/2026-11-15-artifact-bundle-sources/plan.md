@@ -2,21 +2,19 @@
 
 ## Delivery and authority
 
-Start with a compact design checkpoint on its own branch and draft PR. Its FRD is proposed
-requirements; authenticated operator review accepts the scope and settles the HLA's open decisions.
-Direct declarations have merged. The default implementation vehicle is this feature branch/PR after
-design review. If another effort needs the design on main, request promotion through the standard
-SDD process first.
+Complete the implementation on the existing feature branch and PR after the accepted design
+checkpoint. The operator owns the requirements and has settled the import, relative-path and plugin
+MCP behavior in the recorded rulings. Direct declarations have merged. Internal phase boundaries
+organize the work and validation; they do not authorize partial feature merges.
 
-The phases below are working cut points, not an automatic PR series or separate approval gates.
-Accept the overall requirements/design, including the open decisions, before phase 1 starts.
-Directory discovery can then run and validate without implementing definition imports or a plugin
-runtime first. This draft does not claim completed design acceptance or implementation; private
-checkpoint evidence lives in its handoffs.
+The phases below are working cut points, not an automatic PR series or separate approval gates. The
+operator's recorded rulings settle the import, path and ordinary plugin MCP contracts. Directory
+discovery can run and validate before definition import and plugin delivery are integrated. Private
+checkpoint evidence lives in the handoffs; unchecked items remain work to complete.
 
 ## Design checkpoint
 
-- [ ] Review and accept the FRD, including an explicit initial Agent Plugins import profile.
+- [x] Review and accept the FRD, including an explicit initial Agent Plugins import profile.
 - [x] Settle relative-reference containment, imported inheritance and ordinary local-path migration.
 - [ ] Complete the [source ingestion LLD](source-ingestion-lld.md): one whole-source selector, its
       inheritance/null clearing, candidate naming, explicit-map precedence, definition depth,
@@ -69,9 +67,10 @@ checkpoint evidence lives in its handoffs.
 - [ ] Implement the operator-approved initial profile through the same source/discovery boundary.
       Validate supported metadata/components and explicitly reject semantics the profile cannot
       preserve. Add source-compatibility fixtures and native registration checks where applicable.
-- [ ] Keep package execution/data lifecycle outside the proposed limited import unless the operator
-      explicitly expands the scope and its design. Settle this before code; reading a manifest does
-      not supply installed target files, persistent data or canonical MCP working-directory support.
+- [ ] Preserve ordinary plugin stdio semantics: package-relative executables, default and explicit
+      working directories, and plugin root/data context. Capture package files without execution,
+      publish them before registration, and keep mutable runtime data separate from managed files.
+      Reuse ordinary ownership, reservations, collision checks and optional-artifact handling.
 - [ ] Ship the profile's supported/unsupported contract and examples alongside its code. Complete
       R1-R6 for the accepted overall scope before claiming this SDD complete.
 
@@ -97,9 +96,9 @@ checkpoint evidence lives in its handoffs.
 - [ ] Promote durable contracts, reconcile acceptance against R1-R6, retire owned fixtures and
       scratch, then lock only when all accepted requirements are complete or explicitly disposed.
 
-## Resumption notes — 2026-12-24
+## Resumption notes: 2026-12-24
 
-The operator confirmed this SDD as the active effort. The first two
-[operator rulings](frd.md#operator-rulings) settle the import/path contracts; the external stdio
-execution profile remains open. Existing ordinary MCP stdio support must be retained. No runtime
-implementation or fresh current-main validation is claimed by this resynchronization.
+The operator confirmed this SDD as the active effort. The
+[operator rulings](frd.md#operator-rulings) settle the import/path contracts and normal plugin MCP
+behavior. Implementation is underway on the existing feature PR from the refreshed main baseline.
+Completion boxes below the design checkpoint remain open until their code and evidence exist.

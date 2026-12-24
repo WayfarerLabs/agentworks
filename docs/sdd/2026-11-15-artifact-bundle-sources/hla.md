@@ -2,11 +2,11 @@
 
 ## Approach
 
-Respond to the [draft requirements](frd.md) with one ingestion boundary in front of existing
-normalization. Resolve source addresses, select component locations and capture each type directory
-with the existing reader. Discover artifacts from those captured members. A whole-directory layout
-is shorthand for the same per-type selections. Native integration facets receive existing owner
-maps.
+Respond to the [requirements and operator rulings](frd.md) with one ingestion boundary in front of
+existing normalization. Resolve source addresses, select component locations and capture each type
+directory with the existing reader. Discover artifacts from those captured members. A
+whole-directory layout is shorthand for the same per-type selections. Native integration facets
+receive existing owner maps.
 
 ```mermaid
 flowchart LR
@@ -42,22 +42,18 @@ working checkout or execute repository code. Resolve each repository/ref once pe
 its definitions, discoveries and relative members from those committed objects. Rewritten member
 addresses reuse that operation's repository/ref cache; they must not resolve a floating ref again.
 Explicit independent Git sources in workstation-authored declarations remain within those budgets.
-Whether a Git-imported definition may introduce another repository using workstation Git
-authentication is an open import/trust decision; same-repository path resolution does not settle it.
-
-The proposed import boundary prohibits Git-imported definitions from using workstation paths or home
-expansion to read the importing operator's files. Local operator-authored definitions, including
-explicitly imported local documents, retain absolute workstation sources. Any permitted nested
-operation retains its Git-origin restriction. This boundary is part of the unanswered import
-contract below. Source text is data: loading it grants no commands, resource registration or
-integration activation.
+The accepted self-contained import boundary prohibits a Git-imported definition from introducing a
+second repository, reading workstation absolute/home paths, nesting another definition import or
+using registry inheritance. Relative sibling paths such as `../skills` remain inside the same pinned
+repository. Local operator-authored definitions retain ordinary explicit local and Git sources.
+Source text is data: loading it grants no commands, resource registration or integration activation.
 
 Phase 2 applies the same file-relative interpretation to artifact references in bundles and owner
 templates, including the existing `artifacts.declare`. Their shared `ArtifactDefinitions` remains
 explicit maps; only `ArtifactBundle` gains collection-source selection. Define the transition for
 existing relative strings, stored instance overlays and declarations without a file base before
 implementation. Preserve authored/reference provenance where normalization changes the resolved
-view. There is no silent cwd fallback. Containment remains an operator decision below.
+view. There is no silent cwd fallback. The recorded operator rulings settle containment.
 
 Local capture retains the existing reader's two-pass changed-during-read checks for each selected
 directory. Discovery uses that immutable captured set, with no separate enumeration or race check.
@@ -117,9 +113,9 @@ and the exact source schema.
 An imported document has the same five explicit maps and at most one directory profile: one type,
 the mixed layout or the accepted Agent Plugins profile. Its discovered entries are overlaid by its
 own explicit entries, then by the importing wrapper's effective explicit maps. It cannot contain a
-list of source selectors. Imported registry inheritance and further definition imports remain
-decisions below. Changed-content overrides retain the existing warning and replacement provenance,
-including intentional explicit overrides of discovery; no second collision policy is added.
+list of source selectors. Imported registry inheritance and further definition imports are refused.
+Changed-content overrides retain the existing warning and replacement provenance, including
+intentional explicit overrides of discovery; no second collision policy is added.
 
 Owner bundle selections append and deduplicate across inheritance; omission or an empty list
 inherits, and null clears the inherited selection. Later selected bundles replace earlier entries,
@@ -127,7 +123,7 @@ then owner direct declarations apply. Clearing the direct maps is independent of
 Preserve complete-entry replacement, diagnostics and each reference's declaring base. Reject
 ambiguous discovery rather than using traversal order as precedence. The local wrapper's resource
 name remains authoritative; imported names do not add native prefixes or per-resource namespaces.
-This draft proposes the shape; its YAML and operator-facing choices still require design acceptance.
+The source selector does not change the explicit-map override contract.
 
 ## Capture, state and inspection
 
@@ -174,27 +170,33 @@ have no artifact reinit: use supported recreation when their setup must change, 
 first. Descendant setup consumes existing ancestor captures and does not refresh them implicitly.
 These operations retain their ordinary authorization and effects; inspection remains read-only.
 
-## Decisions before implementation
+## Plugin MCP delivery
 
-The operator's [recorded rulings](frd.md#operator-rulings) accept self-contained imports and uniform
-file-relative paths. Imported Git content stays inside the same pinned repository, including sibling
-paths such as `../skills`; it cannot read workstation paths, introduce another repository, use
-workstation-registry inheritance or nest a second bundle-definition import. The local wrapper keeps
-ordinary registered inheritance and ordered composition. File-authored references retain their own
-declaring directory through inheritance; stored overrides without a declaring file require explicit
-absolute/home/Git addresses. There is no legacy cwd fallback.
+The operator requires ordinary plugin MCP behavior, including `npx` and `uvx` stdio definitions.
+Preserve package-relative executables, the default plugin-root working directory, explicit contained
+working directories and plugin root/data placeholders. Capture the required package bytes without
+running them. Carry validated package context with the canonical MCP content, alongside its
+immutable members; ordinary explicit MCP declarations keep their current representation.
 
-The remaining decision is the Agent Plugins stdio profile. Existing ordinary MCP artifacts already
-support `npx` and `uvx` commands. Rejecting all stdio imports is not the operator's accepted scope.
+Native adapters choose receiving-scope paths using the same delivery context in collision checks and
+registration. A small managed POSIX launcher can supply cwd and literal environment values uniformly
+across harnesses. It quotes command/argument tokens and expands only the plugin placeholders; it
+does not interpret a shell command from the manifest. Native approval policies still govern actual
+MCP execution. Native VM facets retain their existing deferral; shell publishes the package as
+files.
 
-The package format also specifies a plugin-root working directory and root/persistent-data context
-for stdio servers. Preserving those semantics requires a target package lifecycle and canonical cwd
-support that the current model does not supply. A portable-command translation profile could instead
-use ordinary native MCP launch context and reject package-local execution features, but must
-explicitly disclose that it does not preserve the external runtime contract, including its implicit
-cwd default. The operator must choose that limitation or the broader package runtime before this
-profile is implemented. Neither choice removes ordinary explicit stdio support, adds hooks, or
-reopens OAuth automation.
+Use the existing artifact publisher and ownership state for package files and launchers. User and
+workspace setup stage required files before publishing the native server entry; a skipped required
+file prevents that registration. Session publication already precedes launch and keeps package files
+inside its private run directory. Runtime-created mutable data has a stable owner-specific directory
+separate from those files and is retained across package updates. File cleanup never recursively
+removes untracked runtime data.
+
+## Accepted implementation contract
+
+The [recorded rulings](frd.md#operator-rulings) settle self-contained imports, uniform file-relative
+references and normal plugin MCP behavior. There is no remaining operator profile-choice gate. The
+[LLD](source-ingestion-lld.md) gives the bounded ingestion and publication response.
 
 The plan's phases remain working cuts within this SDD, not independent approval gates or an
 automatic PR series. Complete the accepted overall scope on this feature PR unless a concrete
