@@ -170,3 +170,24 @@ assuming HTTP 404. Listing needs `secretsmanager:ListSecrets` with resource `*`;
 `secretsmanager:GetSecretValue` and applicable KMS decryption permission. AWS explicitly warns that
 listing may omit changes from the preceding five minutes. No automatic consistency-wait loop is
 added.
+
+## Native credential-file reads
+
+The native SDK's config and credential readers can reopen descriptor aliases after an `isfile`
+check. Preserve the no-stdin boundary at the actual reads, including configuration, shared
+credentials, web identity, token caches and a container authorization-token file. Use one neutral
+checked-regular-file reader shared with Azure and GCP; SDK-specific callers retain their native
+error translation and absent-file semantics. The shared helper does not introduce a new backend
+contract, credential selector or temporary plaintext file.
+
+The bounded AWS adapter belongs to each operation's SDK session. Inject checked in-memory parsing
+and token/cache readers through available public constructors, retaining the SDK's profile-map and
+nested-option parsing. Where no public file-reader seam exists, isolate the smallest per-session or
+per-provider hook and anchor it with tests of the actual locked SDK chain. This includes nested
+source-profile providers; do not remove providers to enforce interaction policy or patch module
+globals. Preserve native parsing, identity order, refresh behavior and genuine absence handling.
+
+The shared reader/Azure extraction is a separable implementation commit so the other backend can
+reuse identical code. Integration and review must prove Azure's existing read/cancellation behavior
+unchanged. This extraction is justified by actual provider consumers; no speculative shared-runner
+or credential framework precedes the features.
