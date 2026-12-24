@@ -416,7 +416,7 @@ def test_blocked_worker_clears_even_an_unexpected_owned_projection(db, config, f
 
     setup = prepare_setup(db, config, prepare_candidate(db, config, name="first"))
     target = snapshot(setup, {}, blocked="blocked-canary")
-    work = AgentWork(target, {"private": "blocked-canary"})
+    work = AgentWork(target, {"private": "blocked-canary"}, {})
     monkeypatch.setattr(_reinit_worker, "inspect_schema", lambda *a: pytest.fail("blocked target opened database"))
     result = _reinit_worker.execute_agent(work, database_path=db.path, config=config)
     assert result.status == "blocked" and not work.values

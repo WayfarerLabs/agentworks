@@ -32,7 +32,17 @@ class ResolutionStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ResolutionResolved:
-    """The private batch holds the corresponding value."""
+    """The private batch holds the corresponding value.
+
+    ``selected_identifier`` names the provider item the value was read from,
+    when its backend named one (:class:`BackendResolved`).
+    """
+
+    selected_identifier: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.selected_identifier is not None:
+            safe_identity(self.selected_identifier)
 
 
 @dataclass(frozen=True, slots=True)

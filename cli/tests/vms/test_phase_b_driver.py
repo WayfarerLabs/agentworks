@@ -668,7 +668,11 @@ def test_a_dpkg_old_copy_beside_a_declared_vm_secret_file_warns_and_is_left_in_p
     guest.modeled.file(leftover, b"an earlier value\n", mode=0o600)
     entry = {"secret": "kube"} if secret else {"text": "x\n"}
 
-    run_section(guest, declared_vm_files=PreparedFiles(plan("vm", {VM_FILE: entry}), {}), values={"kube": "k"})
+    run_section(
+        guest,
+        declared_vm_files=PreparedFiles(plan("vm", {VM_FILE: entry}), {}).with_selected_identifiers({}),
+        values={"kube": "k"},
+    )
 
     first, second = guest.operations("observe")
     assert _observed_paths(first) == [VM_FILE]

@@ -707,8 +707,8 @@ def create_vm(
                 requested_hostname=tailscale_hostname,
                 setup_failures=setup_failures,
                 setup_inputs=setup_inputs,
-                declared_vm_files=declared_vm_files,
-                declared_admin_files=declared_admin_files,
+                declared_vm_files=declared_vm_files.with_selected_identifiers(resolver.selected_identifiers),
+                declared_admin_files=declared_admin_files.with_selected_identifiers(resolver.selected_identifiers),
                 held=vm_lock,
                 setup_values=resolver.values,
             )

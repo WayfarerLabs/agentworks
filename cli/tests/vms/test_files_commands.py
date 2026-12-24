@@ -31,6 +31,7 @@ from tests.conftest import (
     pin_wsl2_unsupported,
     seed_vm_trust,
 )
+from tests.declared_files._apply_support import name_selected_identifiers
 from tests.orchestrated_fixtures import write_operator_config
 
 if TYPE_CHECKING:
@@ -149,7 +150,15 @@ def test_each_component_s_files_reach_initialization_with_their_secrets_redacted
     vm_access_recorder: AccessRecorder,
     command: str,
 ) -> None:
-    config = make_config(VM_TEMPLATE, ADMIN_TEMPLATE)
+    config = make_config(
+        VM_TEMPLATE,
+        ManifestDoc(
+            "admin-template",
+            "default",
+            {"files": {".config/tool/settings": {"text": "x\n"}, ".config/tool/token": {"secret": "tool-token"}}},
+        ),
+    )
+    name_selected_identifiers(monkeypatch, {"tool-token": "tool--20261211"})
     initialized = _initialized(monkeypatch)
 
     if command == "create":
@@ -160,7 +169,9 @@ def test_each_component_s_files_reach_initialization_with_their_secrets_redacted
 
     [call] = initialized
     assert _contents(call, "vm") == {"/etc/tool/token": SECRET.encode(), "/etc/tool/config": b"on\n"}
-    assert _contents(call, "admin") == {".config/tool/settings": b"x\n"}
+    assert _contents(call, "admin") == {".config/tool/settings": b"x\n", ".config/tool/token": SECRET.encode()}
+    assert call["declared_vm_files"].selected_identifiers == {"tool-token": "tool--20261211"}
+    assert call["declared_admin_files"].selected_identifiers == {"tool-token": "tool--20261211"}
     [redactions] = logged_redactions
     assert SECRET in redactions
 

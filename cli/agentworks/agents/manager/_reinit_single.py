@@ -96,7 +96,13 @@ def reinit_one(
                 log = OperationLogFile(candidate.vm.name, "agent-reinit", redactions=redactions)
                 try:
                     result = execute_setup(
-                        db, config, setup, declared_files=declared_files, values=values, held=held, log=log
+                        db,
+                        config,
+                        setup,
+                        declared_files=declared_files.with_selected_identifiers(resolver.selected_identifiers),
+                        values=values,
+                        held=held,
+                        log=log,
                     )
                 finally:
                     log.close()

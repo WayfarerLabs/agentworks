@@ -2,7 +2,12 @@
 
 A record holds references, never content: a ``text`` or ``source`` entry's
 digest of the bytes written, and a secret's name and the identity of the file
-the step wrote, adopted or healed, which is no fingerprint of its value.
+the step wrote, adopted or healed, which is no fingerprint of its value. A
+secret whose backend named the provider item its lookup selected keeps that
+name too, as what the last application read.
+
+Version 2 added that name. A version-1 record still decodes, with no name on
+any secret, and becomes version 2 when its owner's files are next recorded.
 """
 
 from __future__ import annotations
@@ -11,6 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from agentworks.capabilities.secret_backend.client import safe_identity
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
 from agentworks.declared_files.paths import has_key_form
 from agentworks.errors import StateError
@@ -24,7 +30,8 @@ if TYPE_CHECKING:
 
 type FilesComponent = Literal["vm", "admin", "agent", "workspace"]
 
-_VERSION = 1
+_VERSION = 2
+_KNOWN_VERSIONS = frozenset({1, _VERSION})
 _COMPONENTS: dict[str, frozenset[FilesComponent]] = {
     "vm": frozenset({"vm", "admin"}),
     "agent": frozenset({"agent"}),
@@ -47,10 +54,16 @@ class PlaintextContent:
 
 @dataclass(frozen=True)
 class SecretContent:
-    """A ``secret`` entry, by its secret's name and the identity of the file it is held in."""
+    """A ``secret`` entry, by its secret's name and the identity of the file it is held in.
+
+    ``selected_identifier`` names the provider item the last application read
+    the value from. ``None`` means none was recorded: the backend named none,
+    or an earlier version wrote the record.
+    """
 
     name: str
     identity: FileIdentity
+    selected_identifier: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,7 +112,7 @@ def decode_files(record: AppliedStateSlice) -> FilesRecord:
     """
     if record.key is not AppliedStateKey.FILES or record.instance_kind not in _COMPONENTS:
         raise TypeError("a files record requires its matching owner slice")
-    if record.payload.payload_version != _VERSION:
+    if record.payload.payload_version not in _KNOWN_VERSIONS:
         raise UnsupportedFilesVersionError(
             "the files record requires a different Agentworks version",
             hint="Use a release that understands this files record. The stored record and its files were retained.",
@@ -114,6 +127,12 @@ def decode_files(record: AppliedStateSlice) -> FilesRecord:
             if component not in _COMPONENTS[record.instance_kind]:
                 raise ValueError
             result[component] = _decode_component(component, value)
+        if record.payload.payload_version == 1 and any(
+            isinstance(entry.content, SecretContent) and entry.content.selected_identifier is not None
+            for entries in result.values()
+            for entry in entries.values()
+        ):
+            raise ValueError  # version 1 has no selected identifier
         return result
     except (KeyError, TypeError, ValueError, RecursionError):
         raise StateError(
@@ -150,7 +169,7 @@ def write_files(
 
 def canonicalize_files(record: AppliedStateSlice) -> VersionedPayload:
     """Validate a known record into its canonical form, and keep a future version's payload as it is."""
-    if record.payload.payload_version != _VERSION:
+    if record.payload.payload_version not in _KNOWN_VERSIONS:
         return record.payload
     return encode_files(decode_files(record))
 
@@ -160,8 +179,10 @@ def _encode_entry(key: str, entry: RecordedFile) -> JsonValue:
     match entry.content:
         case PlaintextContent(sha256=sha256):
             content = {"kind": "plaintext", "sha256": sha256}
-        case SecretContent(name=secret, identity=identity):
+        case SecretContent(name=secret, identity=identity, selected_identifier=selected):
             content = {"kind": "secret", "name": secret, "identity": list(identity.as_list())}
+            if selected is not None:
+                content["selected_identifier"] = selected
         case SourceContent(source=source, sha256=sha256):
             content = {"kind": "source", "source": source, "sha256": sha256}
     kind, declarer = entry.declared_by
@@ -199,8 +220,11 @@ def _decode_content(component: FilesComponent, value: object) -> RecordedContent
     match value.get("kind"):
         case "plaintext" if set(value) == {"kind", "sha256"}:
             return PlaintextContent(_sha256(value["sha256"]))
-        case "secret" if set(value) == {"kind", "name", "identity"} and component != "workspace":
-            return SecretContent(_text(value["name"]), _identity(value["identity"]))
+        case "secret" if (
+            set(value) - {"selected_identifier"} == {"kind", "name", "identity"} and component != "workspace"
+        ):
+            selected = safe_identity(value["selected_identifier"]) if "selected_identifier" in value else None
+            return SecretContent(_text(value["name"]), _identity(value["identity"]), selected)
         case "source" if set(value) == {"kind", "source", "sha256"}:
             return SourceContent(_text(value["source"]), _sha256(value["sha256"]))
     raise ValueError
