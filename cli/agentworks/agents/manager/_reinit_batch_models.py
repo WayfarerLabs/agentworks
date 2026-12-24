@@ -62,8 +62,11 @@ class AgentBatchResult:
 
 @dataclass(frozen=True)
 class AgentWork:
+    """An admitted target with its resolved secrets, and what each was read from where its backend named it."""
+
     target: AgentTarget
     values: dict[str, str] = field(repr=False)
+    selected_identifiers: Mapping[str, str]
 
 
 def snapshot(setup: ReinitSetup, captured_files: CapturedSources, *, blocked: str | None = None) -> AgentTarget:

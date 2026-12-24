@@ -92,3 +92,11 @@ def test_available_preview_names_its_selection_only_with_terminal_safe_text() ->
     for unsafe in ("", "name\x1b[2J", "name\u202e", 5):
         with pytest.raises(ValueError):
             PreviewAvailable(unsafe)  # type: ignore[arg-type]
+
+
+def test_resolved_value_names_its_selection_only_with_terminal_safe_text() -> None:
+    assert BackendResolved("value").selected_identifier is None
+    assert BackendResolved("value", "agent--build-bot--20261211").selected_identifier == "agent--build-bot--20261211"
+    for unsafe in ("", "name\x1b[2J", "name\u202e", 5):
+        with pytest.raises(ValueError):
+            BackendResolved("value", unsafe)  # type: ignore[arg-type]

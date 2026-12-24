@@ -558,9 +558,10 @@ implementation in `spec.backend`. The chain and every `backend_mappings` key nam
 implementations. The synthesized `env-var` and `prompt` source names remain valid unchanged. For
 1Password, enable the plugin, declare a source with `backend.name: onepassword`, move the old
 mapping account to that source, optionally set the new source timeout, and map each secret's source
-key to one scalar `op://` reference. A direct configured-backend reference such as `onepassword`
-breaks in 0.14 with an exact source declaration and mapping rewrite; no compatibility row is
-created.
+key to an `op://` reference, or
+[select an item by its tags](agentworks/secrets/README.md#configuring-1password). A direct
+configured-backend reference such as `onepassword` breaks in 0.14 with an exact source declaration
+and mapping rewrite; no compatibility row is created.
 
 The `azure` plugin also supplies the `azure-keyvault` secret backend. Declare a source for the
 vault, add its name to `[secret_config].sources`, and map secrets to that source. See the

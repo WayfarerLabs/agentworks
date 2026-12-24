@@ -48,7 +48,7 @@ VM_RECORD = {
 }
 
 
-def _slice(kind: InstanceKind, value: Any, *, version: int = 1) -> AppliedStateSlice:
+def _slice(kind: InstanceKind, value: Any, *, version: int = 2) -> AppliedStateSlice:
     return AppliedStateSlice(
         kind, "box", AppliedStateKey.FILES, VersionedPayload(version, value), "vm-reinit", "2026-12-16T00:00:00Z"
     )
@@ -65,6 +65,42 @@ def _payload(record: Any = VM_RECORD) -> dict[str, Any]:
 
 def test_a_record_round_trips() -> None:
     assert decode_files(_encoded("vm", VM_RECORD)) == VM_RECORD
+
+
+def _selecting(selected: str | None) -> dict[str, Any]:
+    """An admin component whose secret names what it was read from."""
+    content = SecretContent("kubeconfig", FileIdentity(2049, 7, 99), selected)
+    return {"admin": {".kube/config": RecordedFile(0o600, ("admin-template", "default"), content)}}
+
+
+def test_a_selected_identifier_round_trips_and_is_absent_when_not_recorded() -> None:
+    record = _selecting("agent--build-bot--20261211")
+    assert encode_files(record).payload_version == 2
+    assert decode_files(_encoded("vm", record)) == record
+
+    [entry] = _payload(_selecting(None))["components"]["admin"]["entries"]
+    assert set(entry["content"]) == {"kind", "name", "identity"}
+
+
+def test_a_version_1_record_decodes_with_no_selected_identifier_and_canonicalizes_to_version_2() -> None:
+    stored = _slice("vm", _payload(), version=1)
+    assert decode_files(stored) == VM_RECORD
+    assert canonicalize_files(stored) == encode_files(VM_RECORD)
+
+
+@pytest.mark.parametrize("read", [decode_files, canonicalize_files])
+def test_a_version_1_record_with_a_selected_identifier_is_malformed_not_version_skew(read: Any) -> None:
+    with pytest.raises(StateError) as raised:
+        read(_slice("vm", _payload(_selecting("item-7")), version=1))
+    assert not isinstance(raised.value, UnsupportedFilesVersionError)
+
+
+@pytest.mark.parametrize("unsafe", ["", "item\x1b[2J", "item\u202e", None, 5])
+def test_decode_refuses_an_unsafe_selected_identifier(unsafe: object) -> None:
+    payload = _payload(_selecting("item-7"))
+    payload["components"]["admin"]["entries"][0]["content"]["selected_identifier"] = unsafe
+    with pytest.raises(StateError):
+        decode_files(_slice("vm", payload))
 
 
 def test_equal_records_encode_identically_whatever_their_order() -> None:
@@ -86,13 +122,13 @@ def test_canonicalize_rewrites_a_known_record_canonically_and_keeps_a_future_ver
     payload = _payload()
     payload["components"]["vm"]["entries"].reverse()
     assert canonicalize_files(_slice("vm", payload)) == encode_files(VM_RECORD)
-    future = _slice("vm", {"anything": True}, version=2)
+    future = _slice("vm", {"anything": True}, version=3)
     assert canonicalize_files(future) == future.payload
 
 
 def test_a_future_version_is_version_skew_not_malformation() -> None:
     with pytest.raises(UnsupportedFilesVersionError):
-        decode_files(_slice("vm", encode_files(VM_RECORD).value, version=2))
+        decode_files(_slice("vm", encode_files(VM_RECORD).value, version=3))
 
 
 def _entry(component: str = "vm", index: int = 0) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -208,6 +244,15 @@ def test_write_replaces_one_component_and_keeps_the_other(db: Database) -> None:
     assert read_files(db, "vm", "box") == VM_RECORD
     write_files(db, "vm", "box", "vm", {}, operation="vm-reinit")
     assert read_files(db, "vm", "box") == {"admin": VM_RECORD["admin"]}
+
+
+def test_writing_one_component_of_a_version_1_record_keeps_the_other(db: Database) -> None:
+    db.instance_state.replace_applied_slices(
+        "vm", "box", "vm-create", {AppliedStateKey.FILES: VersionedPayload(1, _payload())}
+    )
+    selected = _selecting("item-7")["admin"]
+    write_files(db, "vm", "box", "admin", selected, operation="vm-reinit")
+    assert read_files(db, "vm", "box") == {"vm": VM_RECORD["vm"], "admin": selected}
 
 
 def test_deleting_an_owner_leaves_no_files_record(db: Database) -> None:

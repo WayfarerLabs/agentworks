@@ -244,7 +244,7 @@ def preview_hint(preview: ResolutionPreview, *, interaction_opt_in: bool) -> str
             FailureReason.CONNECTIVITY: "check provider connectivity",
             FailureReason.DEADLINE_EXCEEDED: "retry the provider request",
             FailureReason.EXTERNAL: "check the provider and retry",
-            FailureReason.MALFORMED_VALUE: "remove NUL characters from the provider value",
+            FailureReason.MALFORMED_VALUE: "check the provider value for NUL characters or unsupported encoding",
             FailureReason.BACKEND_PROTOCOL: "report the secret backend protocol violation",
             FailureReason.UNEXPECTED: "report the unexpected secret backend failure",
         }[preview.result.reason]

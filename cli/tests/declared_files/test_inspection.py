@@ -150,6 +150,41 @@ def test_a_rotated_secret_or_changed_source_content_is_not_drift(
     assert (comparison.state, comparison.differences, comparison.remedy) == ("match", (), None)
 
 
+def test_describe_shows_what_a_secret_file_was_last_read_from_only_when_recorded(
+    db: Database,
+    make_config,  # noqa: ANN001
+    captured_output: CapturedOutput,
+) -> None:
+    config = make_config(
+        manifests=[_agent_files({".kube/config": {"secret": "kubeconfig"}, ".token": {"secret": "t"}})]
+    )
+    _seed(db)
+    _record_agent(
+        db,
+        {
+            ".kube/config": RecordedFile(
+                0o600, AGENT_LAYER, SecretContent("kubeconfig", FileIdentity(1, 2, 3), "kube--20261211")
+            ),
+            ".token": RecordedFile(0o600, AGENT_LAYER, SecretContent("t", FileIdentity(1, 2, 4))),
+        },
+    )
+
+    state = _agent_state(db, config)
+    render_instance_state(state)
+
+    # A selection is no part of the declaration, so it is never drift.
+    assert _comparison(state, "files").state == "match"
+    data = json.loads(json.dumps(instance_state_data(state)))
+    [fact] = [item for item in data["lifecycle_evidence"] if item["key"] == "files"]
+    assert fact["value"] == {
+        "agent": [
+            {"path": ".kube/config", "kind": "secret", "mode": "0600", "last_selected_identifier": "kube--20261211"},
+            {"path": ".token", "kind": "secret", "mode": "0600"},
+        ]
+    }
+    assert _shown(captured_output).count("kube--20261211") == 1
+
+
 def test_a_recorded_mode_that_differs_from_the_scope_mode_is_drift(
     db: Database,
     make_config,  # noqa: ANN001

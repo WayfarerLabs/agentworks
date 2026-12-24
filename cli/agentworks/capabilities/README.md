@@ -576,8 +576,8 @@ implementation of it:
   change and does not bump the number. Its cost is that the exact match no longer protects an
   implementation that uses the addition from an older core that lacks it: registration accepts it,
   and the mismatch surfaces only when the implementation reaches the addition, as an ordinary
-  runtime exception. For a secret backend's preview, core records that as an `UNEXPECTED` failure
-  for every lookup in the source turn.
+  runtime exception. For a secret backend, core records that as an `UNEXPECTED` failure for every
+  lookup in the source turn.
 - **`config_schema`** (a `ConfigContract`), what a config model offered for this kind must BE: its
   base, discriminator, input domain, forbidden reference kinds, and whether its model participates
   in schema-directed layers. A descriptor may separately declare **`mapping_schema`**, with the same

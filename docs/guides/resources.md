@@ -850,11 +850,13 @@ spec:
 ```
 
 Enable the `onepassword` plugin, add `work-op` to the chain, and map a secret with
-`work-op: op://vault/item/field`. The mapping is always scalar. The synthesized `env-var` and
-`prompt` source names remain valid unchanged. A direct configured-backend reference such as
-`onepassword` breaks in 0.14; the error gives the exact source declaration and reference rewrite,
-with no compatibility row or legacy parser. When rewriting the old OnePassword mapping table, move
-its account to the source. The timeout bounds the complete source turn and defaults to 300 seconds.
+`work-op: op://vault/item/field`, or
+[select an item by its tags](../../cli/agentworks/secrets/README.md#configuring-1password). The
+synthesized `env-var` and `prompt` source names remain valid unchanged. A direct configured-backend
+reference such as `onepassword` breaks in 0.14; the error gives the exact source declaration and
+reference rewrite, with no compatibility row or legacy parser. When rewriting the old OnePassword
+mapping table, move its account to the source. The timeout bounds the complete source turn and
+defaults to 300 seconds.
 
 `app_authentication_impact` is conservative by default: zero-impact preview returns
 `indeterminate/operator-impact-limited` without checking availability when app authentication may

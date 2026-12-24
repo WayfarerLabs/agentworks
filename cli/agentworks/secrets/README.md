@@ -46,7 +46,7 @@ spec:
 ```
 
 Enable the `onepassword` system plugin, add `work-op` to `[secret_config].sources`, and map a secret
-with a scalar native reference:
+with a native reference:
 
 ```yaml
 apiVersion: agentworks/v1
@@ -59,15 +59,53 @@ spec:
     work-op: op://Engineering/npm/token
 ```
 
+For a credential that is reissued as a new item at each rotation, select the item by its tags
+instead:
+
+```yaml
+backend_mappings:
+  work-op:
+    tags: [agent-build-bot]
+    field: credential
+    vault: Engineering
+```
+
+A tag lookup lists the matching items and reads `field` from the most recently created one that
+carries every given tag. Matching is exact, case included, so an item tagged `agents/build-bot` does
+not match `agents`. A tag must not contain a comma or double quote, or start or end with whitespace,
+because `op` takes its tag filter as a comma-separated list. `field` is written as at the end of an
+`op://` reference: a field inside a section is `section/field`. `vault` is a vault name or ID;
+without it, every vault the account can read is searched.
+
+Archived items are never selected. Two matching items created at the same time are refused as a
+rejected lookup rather than guessed between. `op` lists creation times to the second, so items
+created within the same second tie. Only a successful listing with no match is ordinary absence; a
+failed or unreadable listing, or a failed read of the selected item, is a failed lookup. Without
+`vault`, a matching item in a vault the account cannot read is not listed, so it also counts as
+absent; set `vault` where falling through to the next source would be wrong. The listing and the
+read share the source's one `timeout`. The static mapping shows the selector; a definitive preview
+(`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the selected item by its
+ID, because successive items of one credential often share a title. Run `op item get` with that ID
+to see the item.
+
+How `op` is signed in limits tag lookups. 1Password's
+[supported commands for Connect](https://www.1password.dev/connect/cli) do not include
+`op item list`, so do not rely on a tag lookup there. A
+[service account](https://www.1password.dev/service-accounts/use-with-1password-cli) that can read
+more than one vault needs `vault` set in the mapping, and `--vault` on `op item get`.
+
 `app_authentication_impact` affects zero-impact preview only. Its conservative default,
 `operator-action`, returns indeterminate when the backend cannot rule out app authentication without
 starting it. Set `none` only when app authentication is acceptable under no-impact preview. Ambient
 1Password service-account or Connect facts are treated as known unattended modes.
 
-Actual resolution ignores preview impact and always attempts the bounded `op read`. It can therefore
-raise desktop approval, biometric, browser, or device work. Item or field not-found text is treated
-as failed lookup rejection, not ordinary missing, because the supported provider surface has not
-supplied conclusive stable evidence for a narrower absence token.
+Actual resolution ignores preview impact and always attempts the bounded provider read. It can
+therefore raise desktop approval, biometric, browser, or device work. Item or field not-found text
+is treated as failed lookup rejection, not ordinary missing, because the supported provider surface
+has not supplied conclusive stable evidence for a narrower absence token.
+
+The value is read as UTF-8 and delivered as `op` writes it, line endings included. Output that is
+not valid UTF-8 fails as `malformed-value`.
 
 ## Configuring Azure Key Vault
 
@@ -167,6 +205,10 @@ The built-in Key Vault Secrets User role includes both data actions. Key Vault R
 the listing one, so on its own it cannot read a value. When Key Vault reports that the identity
 lacks a permission, the lookup fails as `permission-denied`. Other refusals, such as a disabled
 secret or a vault firewall, fail as `lookup-rejected`.
+
+For a declared secret file, `agw vm describe` and `agw agent describe` show the secret the last
+application read as `last_selected_identifier` (see the
+[command reference](../../command-reference.md#vm-json-schemas)).
 
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
 backend reads secret values and, for tag lookups only, lists secret metadata; it does not create

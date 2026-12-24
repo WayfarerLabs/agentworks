@@ -43,6 +43,7 @@ class _ResolveSpy:
 class _FakeBatch:
     def __init__(self, values: dict[str, str]) -> None:
         self.values = values
+        self.selected_identifiers = {name: f"item-{name}" for name in values}
 
     def complete_or_raise(self) -> dict[str, str]:
         return dict(self.values)
@@ -207,6 +208,21 @@ def test_gate_cancellation_is_not_memoized_as_credential_failure(
     resolver.resolve()
     assert backend.calls == [["shared"], ["shared"]]
     assert resolver.values == {"shared": "ghtok"}
+
+
+def test_selected_identifiers_cover_gate_and_boundary_names_once_resolved(backend: _ResolveSpy) -> None:
+    resolver = _resolver()
+    resolver.resolve_gate("gate")
+    with pytest.raises(StateError):
+        _ = resolver.selected_identifiers
+    resolver.register_name("workload")
+
+    resolver.resolve()
+
+    assert resolver.selected_identifiers == {"gate": "item-gate", "workload": "item-workload"}
+    resolver.close()
+    with pytest.raises(StateError):
+        _ = resolver.selected_identifiers
 
 
 @pytest.mark.parametrize("phase", ["initial", "gate", "boundary"])

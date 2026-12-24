@@ -17,7 +17,7 @@ from tests.agents.test_reinit_batch import fleet as fleet
 from tests.agents.test_reinit_batch import outcomes as outcomes
 from tests.agents.test_reinit_declaration_freshness import _after_common
 from tests.conftest import ManifestDoc, write_manifests
-from tests.declared_files._apply_support import applying_no_files
+from tests.declared_files._apply_support import applying_no_files, name_selected_identifiers
 from tests.orchestrated_fixtures import proxmox_site
 
 if TYPE_CHECKING:
@@ -79,6 +79,25 @@ def test_the_coordinator_captures_each_distinct_source_once_per_batch_and_worker
     assert captured == [(get_ident(), reference)]
     assert written == {name: {KEY: b'{"theme": "dark"}\n'} for name in ("first", "second")}
     assert [outcome.status for outcome in outcomes] == ["success", "success"]
+
+
+@pytest.mark.usefixtures("fleet")
+def test_each_worker_s_files_carry_what_their_secret_was_read_from(
+    db: Any, config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AW_SECRET_TOOL_TOKEN", "tool-secret-value")
+    name_selected_identifiers(monkeypatch, {"tool-token": "tool--20261211"})
+    _declare(config, {KEY: {"secret": "tool-token"}})
+    selected: dict[str, dict[str, str]] = {}
+
+    def apply(*args: Any, **kwargs: Any) -> None:
+        selected[kwargs["agent_name"]] = kwargs["declared_files"].selected_identifiers
+
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
+
+    manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
+
+    assert selected == {name: {"tool-token": "tool--20261211"} for name in ("first", "second")}
 
 
 @pytest.mark.usefixtures("fleet")
