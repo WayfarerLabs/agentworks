@@ -31,6 +31,7 @@ from agentworks.plugins import Plugin, seated_plugin
 from agentworks.resources.reference import ConfigReference
 from agentworks.schema import (
     AgwModel,
+    NonEmptyStr,
     RefOwner,
     SecretRef,
     config_error_from,
@@ -51,7 +52,7 @@ class FixtureConfig(AgwModel):
 
     name: Literal["fixture-platform"]
     region: str
-    token: Annotated[str, SecretRef(usage="the fixture token", default_template="fixture-{owner_name}")]
+    token: Annotated[NonEmptyStr, SecretRef(usage="the fixture token", default_template="fixture-{owner_name}")]
 
 
 class OtherConfig(AgwModel):
@@ -279,7 +280,7 @@ class TripwireConfig(AgwModel):
 
     name: Literal["tripwire-platform"]
     region: str
-    token: Annotated[str, SecretRef(usage="the fixture token", default_template="fixture-{owner_name}")]
+    token: Annotated[NonEmptyStr, SecretRef(usage="the fixture token", default_template="fixture-{owner_name}")]
 
 
 class TripwirePlatform(ConformingVMPlatform):

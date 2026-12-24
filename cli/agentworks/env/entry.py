@@ -12,6 +12,7 @@ from agentworks.schema import (
     AgwRootModel,
     Interpolated,
     MergeStrategy,
+    NonEmptyStr,
     ScalarShorthand,
     SecretRef,
     StructuralUnion,
@@ -55,7 +56,7 @@ class SecretEnvEntry(AgwModel):
 
     model_config = ConfigDict(title="secret")
 
-    secret: Annotated[str, SecretRef(usage="an env var's value")]
+    secret: Annotated[NonEmptyStr, SecretRef(usage="an env var's value")]
     """The name of a declared secret whose value is exported."""
 
 

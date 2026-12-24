@@ -551,6 +551,13 @@ compatibility period.
 | `agw completion install`   | Install the completion script in-place   |
 | `agw completion uninstall` | Remove installed completions for a shell |
 
+Bash completion scripts require `compopt` (Bash 4.0 or newer) and the loaded standard
+bash-completion library (`_init_completion`); the CLI remains usable from older Bash. Enable the
+system's bash-completion loader in `.bashrc` before loading Agentworks completions, or use Zsh. Both
+`completion show` and `completion install` produce a script for the selected `--shell`; the Bash
+script checks the shell executing it and refuses unsupported loads with guidance and a failure
+status. Existing completions remain intact.
+
 ### Database
 
 | Command                                                 | Description                                       |
@@ -719,7 +726,9 @@ of the runtime commands (the `reconcile` commands and `session` and `console` `s
 Access commands (`vm shell`, `vm exec`, `agent shell`, `session attach`, `session logs`,
 `vm port-forward` and the like) take the VM shared only to admit their hold, never for their
 interactive body, so only a VM-wide operation (`vm stop`, `delete`, `rekey`, `recover`, `reinit`)
-refuses them; starting a stopped VM first still needs the VM briefly to itself.
+refuses them; starting a stopped VM first still needs the VM briefly to itself. Bounded `vm scp` and
+`agent scp` with `--workspace` additionally retain workspace and stored-tree holds through the
+transfer; see [Copying files](#copying-files).
 
 See [Desired runtime state and recovery](../docs/guides/desired-runtime-state.md) for adoption,
 worked recovery and retry, migration, and WSL2 stopped-intent access limits. Migration 39 preserves
@@ -764,7 +773,8 @@ just a vm-site.
 | `agw vm verify-connection <name>`                                    | Test the canonical admin connection without starting the VM    |
 | `agw vm shell <name> [--workspace <ws>]`                             | Admin shell on a VM (optionally rooted in a workspace)         |
 | `agw vm shell <name> --platform`                                     | A shell through the platform's own channel, without Tailscale  |
-| `agw vm exec <name> [--workspace <ws>] -- <cmd...>`                  | Run a one-shot command as admin (optionally from a workspace)  |
+| `agw vm scp <source> <destination> [-r] [--workspace <ws>]`          | Copy files as the VM admin                                     |
+| `agw vm exec [--workspace <ws>] <name> -- <cmd...>`                  | Run a one-shot command as admin (optionally from a workspace)  |
 | `agw vm start <name>`                                                | Record running intent, start the VM, and wait for it to answer |
 | `agw vm set-desired-state <name> <state>`                            | Record running, stopped, or on-demand without runtime work     |
 | `agw vm reconcile [<name>] [--all] [--dry-run]`                      | Apply the named VM scope or explicitly selected fleet          |
@@ -1054,13 +1064,13 @@ Windows it uses only the native Win32-OpenSSH under `System32\OpenSSH` or `Progr
 never the `ssh` bundled with Git for Windows. `agw doctor` shows which client was resolved.
 `vm create`, `vm start`, `vm rekey`, `vm recover`, `vm reinit`, `vm confirm-release`,
 `vm verify-connection`, `vm backup`, `vm exec`, `vm shell` (but not `vm shell --platform`),
-`vm port-forward`, `agent shell` and `agent exec` refuse an unsupported client before anything else
-runs; `vm describe` warns and leaves its live resources out instead. Session status reads
-(`session list --status`, `session describe`) warn and report that VM's sessions as unknown. Every
-other command that reaches a VM, and the automatic start, fails at its first request to the VM,
-after any VM start and secret prompt. These commands run `ssh -F none` in batch mode, so
-`~/.ssh/config` does not apply and an encrypted private key must be loaded in the SSH agent. The VM
-needs `python3`; a VM without it is reported as unable to run Agentworks requests, and
+`vm port-forward`, `vm scp`, `agent shell`, `agent exec` and `agent scp` refuse an unsupported
+client before anything else runs; `vm describe` warns and leaves its live resources out instead.
+Session status reads (`session list --status`, `session describe`) warn and report that VM's
+sessions as unknown. Every other command that reaches a VM, and the automatic start, fails at its
+first request to the VM, after any VM start and secret prompt. These commands run `ssh -F none` in
+batch mode, so `~/.ssh/config` does not apply and an encrypted private key must be loaded in the SSH
+agent. The VM needs `python3`; a VM without it is reported as unable to run Agentworks requests, and
 `agw vm recover <name>` installs it. A command that is not found exits 127, one that cannot run
 exits 126, and a missing workspace directory exits 125.
 
@@ -1104,6 +1114,102 @@ address than the detection sees (VPN split tunnel, proxy, CGNAT), set `ssh_allow
 config's `[operator]` section to a list of IPv4 addresses and/or CIDRs to allow additionally; if
 detection fails entirely, those entries are used alone. A shell that ends with status 255 gets a
 notice that the connection may have dropped.
+
+#### Copying files
+
+`agw vm scp SOURCE DESTINATION` copies as the VM admin. `agw agent scp SOURCE DESTINATION` copies
+directly as the agent, without elevation. Exactly one operand is `NAME:path`, where NAME is the
+managed VM or agent name. The other operand is a local path. Both operands are required, including
+with `--workspace`; `.` is an explicit path, never an omitted operand.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw vm scp my-vm:/var/log/example.log ./example.log
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+agw agent scp -r --workspace my-workspace my-agent:. ./workspace-copy
+```
+
+Local relative paths use the workstation's current directory. Remote relative paths use the selected
+account's home, or the workspace directory with `--workspace NAME`. The workspace must belong to the
+selected VM; agent copies also require a workspace grant. A missing workspace directory fails.
+Absolute remote paths stay absolute, and the workspace is a relative-path base, not confinement.
+Paths containing `..` follow the receiving filesystem's native resolution, including its treatment
+of symbolic links. `NAME:` means `NAME:.`. Remote `~` and `~/path` select the account home even with
+`--workspace`; `~other` remains literal. Bare home-root downloads (`NAME:~` or `NAME:~/`, including
+repeated trailing slashes) refuse before activation. Use `NAME:~/.` for home contents or an explicit
+named home path to retain its basename. Upload home destinations keep their normal behavior. Remote
+paths always use POSIX syntax.
+
+With `--workspace`, the copy holds the selected workspace shared and its stored tree exclusive
+through the transfer, including shared holds for directories traversed by legacy `..` workspace
+paths. Repair, rehome and delete of the selected named workspace conflict through the workspace
+hold. Overlapping path-holding copies, rehome and delete conflict through the tree hold. Repair of a
+differently named workspace with an overlapping stored tree is not covered. These holds coordinate
+commands using the same resolved local state database. Conflicts are checked before activation or
+secret preparation; changes to the selected workspace or loss of a required agent grant during
+preparation refuse before transfer. Workspace sessions can keep running. These holds do not
+coordinate guest file writers, another workstation or database, or symbolic-link aliases. Operand
+paths outside the stored tree receive no inferred path holds.
+
+Operands are literal: quote spaces and shell special characters, and no remote wildcard expansion
+occurs. Use `./file:name` for a local relative filename containing a colon. On native Windows,
+drive-prefixed paths (including `C:file`, `C:/path` and `C:\path`) and UNC paths are local.
+Single-letter managed endpoints are consequently ambiguous and unavailable on native Windows in this
+command. POSIX controllers accept single-letter managed names, including `a:file` and
+`a:/absolute/path`; a colon-bearing POSIX local filename needs `./` or an absolute local spelling. A
+trailing separator requires an existing directory and does not remove a source directory's basename.
+Directory copies require `-r` or `--recursive`. A file copied into an existing directory uses its
+basename; a directory copied into an existing directory nests or merges under its basename. An
+explicit source `.` or `..` copies its contents into the destination. Download archives must match
+the requested source basename, contents mode and any directory-only source spelling before any
+destination writes. Existing files are overwritten in place, and unrelated destination entries
+remain.
+
+Source symbolic links are followed, including during recursion; broken or cyclic links fail. Only
+regular files and directories are copied. A regular file whose readable length differs from its
+advertised size is refused during packing, including pseudo-files that report zero size but return
+content. The explicit destination path follows normal filesystem resolution. Incoming archives
+cannot supply links or traversal names. Distinct source entries that resolve to the same destination
+object are refused before overwriting an earlier entry. This is an archive boundary restriction, not
+complete OpenSSH scp compatibility.
+
+Uploads check the local source root before activation or secret preparation: missing or broken-link
+roots, unsupported types and directories without recursive mode fail early. This check does not walk
+the source tree; packing validates entries again when used. Downloads reject a missing or
+non-directory local destination parent before activation or secret preparation. A new final name
+beneath an existing directory is valid; the receiver still checks paths when used. Directory-only
+remote sources (trailing `/`, `.`, `..` or `/`) without `-r` also refuse before preparation.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
+
+New remote entries use the non-login execution channel's umask `022` and destination default ACLs;
+local entries use the workstation's current creation policy. On POSIX, source ordinary
+read/write/execute bits limit creation modes. New Windows directories use native parent ACL
+inheritance. Existing files and directories retain destination permissions and ACLs. Source
+ownership, setuid and setgid bits are not imported; destination-inherited directory setgid and ACLs
+remain. Shared-workspace ACLs therefore continue to apply. No shell startup or shell environment
+secret resolution is needed; normal site activation secrets and SSH identity/trust checks still
+apply.
+
+Copies use the normal Agentworks execution channel and private gzip/tar staging. File contents are
+streamed; receiving identity metadata grows with the number of entries, and extra local temporary
+disk is proportional to the transfer. Per-entry PAX path metadata is limited to 256 KiB; chained
+extensions, global headers and GNU metadata are refused. File content has no size quota from that
+metadata limit. Uploads pack locally before sending; downloads finish staging locally before
+destination writes begin. Owned staging is removed on success, failure and interruption. An upload
+excludes its own private staging directory, including source links to it, when temporary storage is
+inside the source tree. Other temporary-directory contents are copied normally. Failed or
+interrupted copies can leave partial destination changes, including overwritten files; copying a
+whole tree is not atomic. Copy failures distinguish missing paths, recursive-mode requirements,
+permission denials, link cycles, incompatible path types, archive failures and storage failures,
+with recovery hints. Arbitrary peer diagnostics, file contents and content digests stay out of
+arguments, errors and operation logs. Completion offers local files, managed endpoint prefixes and
+workspace names from local inventory; it never probes remote directories. Native Windows PowerShell
+completion omits alphabetic one-letter endpoints reserved for drive paths.
 
 #### Host keys
 
@@ -1194,19 +1300,20 @@ workspace's sessions, use `agw console create` + `agw console attach`.
 
 Manage agents (isolated Linux users) on VMs. Agents are VM-scoped and access workspaces via grants.
 
-| Command                                                | Description                              |
-| ------------------------------------------------------ | ---------------------------------------- |
-| `agw agent create <name> [--vm]`                       | Create an agent on a VM                  |
-| `agw agent list [--vm <vm>]`                           | List agents                              |
-| `agw agent describe <name>`                            | Show agent details and grants            |
-| `agw agent reinit [<name>...] [--all]`                 | Re-run setup for selected agents         |
-| `agw agent grant-workspaces <name> <ws>...`            | Grant workspace access                   |
-| `agw agent grant-workspaces <name> --all`              | Grant access to all workspaces           |
-| `agw agent revoke-workspaces <name> <ws>...`           | Revoke workspace access                  |
-| `agw agent revoke-workspaces <name> --all`             | Revoke all explicit grants               |
-| `agw agent shell <name> [--workspace <ws>]`            | Open an interactive shell as the agent   |
-| `agw agent exec <name> [--workspace <ws>] -- <cmd...>` | Run a one-shot command non-interactively |
-| `agw agent delete <name>`                              | Delete an agent                          |
+| Command                                                        | Description                              |
+| -------------------------------------------------------------- | ---------------------------------------- |
+| `agw agent create <name> [--vm]`                               | Create an agent on a VM                  |
+| `agw agent list [--vm <vm>]`                                   | List agents                              |
+| `agw agent describe <name>`                                    | Show agent details and grants            |
+| `agw agent reinit [<name>...] [--all]`                         | Re-run setup for selected agents         |
+| `agw agent grant-workspaces <name> <ws>...`                    | Grant workspace access                   |
+| `agw agent grant-workspaces <name> --all`                      | Grant access to all workspaces           |
+| `agw agent revoke-workspaces <name> <ws>...`                   | Revoke workspace access                  |
+| `agw agent revoke-workspaces <name> --all`                     | Revoke all explicit grants               |
+| `agw agent shell <name> [--workspace <ws>]`                    | Open an interactive shell as the agent   |
+| `agw agent scp <source> <destination> [-r] [--workspace <ws>]` | Copy files directly as the agent         |
+| `agw agent exec [--workspace <ws>] <name> -- <cmd...>`         | Run a one-shot command non-interactively |
+| `agw agent delete <name>`                                      | Delete an agent                          |
 
 `agent create <name>` takes the agent name as a required positional. Optional flags: `--vm`,
 `--template`, `--spec`, and `--grant-all-workspaces`.

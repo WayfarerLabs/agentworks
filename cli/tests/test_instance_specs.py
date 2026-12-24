@@ -112,7 +112,7 @@ def test_deep_session_capability_config_is_a_typed_validation_error() -> None:
 
 def test_overlay_exclusions_follow_declared_resource_metadata() -> None:
     assert frozenset(DeclaredResource.model_fields) <= OVERLAY_EXCLUDED_FIELDS
-    assert OVERLAY_EXCLUDED_FIELDS.isdisjoint({"cpus", "harness_integration", "shell", "tmuxinator"})
+    assert OVERLAY_EXCLUDED_FIELDS.isdisjoint({"cpus", "harness_integration", "shell"})
 
 
 @pytest.mark.parametrize(

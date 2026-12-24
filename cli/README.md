@@ -102,6 +102,42 @@ agw session delete s1                      # Reports that my-console still refer
 agw console delete my-console              # Extra shells are lost but sessions are preserved
 ```
 
+## Copy files
+
+Use one local operand and one managed `NAME:path` operand. VM copies use the admin account; agent
+copies use the agent account directly.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+agw agent scp -r --workspace my-workspace my-agent:. ./workspace-copy
+```
+
+Both operands are required. Relative remote paths use the account home or the selected workspace;
+absolute paths remain absolute. For home downloads, use `NAME:~/.` for contents or an explicit named
+home path; bare `NAME:~` and `NAME:~/` sources refuse. Source links are followed. Existing files are
+overwritten with their destination permissions retained. New entries honor destination creation
+policy (remote umask `022` and default ACLs, local workstation policy). POSIX creation modes honor
+ordinary source mode bits; new Windows directories inherit native parent ACLs. Uploads reject
+invalid local source roots before activation or secret preparation, with entries checked again
+during packing. Directory-only download spellings require `-r` before preparation. Downloads reject
+a missing or non-directory local destination parent before activation; a new final name under an
+existing directory is valid. Transfers use private local archive staging proportional to the copy
+size; failures can leave partial destination changes. See
+[Copying files](command-reference.md#copying-files) for placement, path and cleanup details.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
+
+Selecting a workspace coordinates the bounded transfer with repair, rehome and delete of that named
+workspace using the same local state database. Its stored-tree hold also excludes overlapping
+path-holding copies, rehome and delete. Repair of a differently named overlapping workspace is not
+covered. It does not stop guest file writers or lock arbitrary operand paths outside the workspace's
+stored tree.
+
 ## Prerequisites
 
 - Python 3.12+ (uv will install one for you if needed)
@@ -802,6 +838,13 @@ per-leaf Value sources; JSON describe and template `resource show` retain full p
 
 ## Shell Completion
 
+Bash completions require `compopt` (Bash 4.0 or newer) and the standard bash-completion library
+loaded in that shell, providing `_init_completion`. Install bash-completion with your system's
+package manager and enable its loader in `.bashrc` before loading Agentworks completions. Common
+loader paths are `/usr/share/bash-completion/bash_completion` and `/etc/bash_completion`. The CLI
+itself still works from older Bash, including macOS's bundled Bash 3.2. For completions, open a
+newer Bash with bash-completion loaded, or use Zsh, then install for that shell:
+
 ```bash
 agw completion install
 ```
@@ -812,6 +855,18 @@ standard location for that shell. For PowerShell it also appends a dot-source li
 `$PROFILE`. For bash and zsh, if your rc file is missing the loader (`bash-completion` for bash,
 `fpath=(~/.zfunc $fpath)` for plain zsh without a plugin manager), the installer prints a one-line
 note telling you what to add.
+
+The installer writes a script for the target shell; it does not check the version of your current
+interactive shell. Loading the Bash script without `compopt` or `_init_completion` prints guidance
+and returns a failure status, leaving existing completions intact.
+
+With `errexit` (`set -e`), use conditional `eval` for optional loading; conditional `source` can
+still terminate older Bash. The condition handles the script's failure without changing the caller's
+shell options:
+
+```bash
+if eval "$(agw completion show --shell bash)"; then :; fi
+```
 
 To print the script without installing, use `agw completion show` (handy for piping into your own
 config-management flow). To remove completions installed here, use

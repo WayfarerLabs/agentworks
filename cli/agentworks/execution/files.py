@@ -1,6 +1,8 @@
 """Files on a managed VM, as one identity, through the guest file program.
 
-``VMAccess.files()`` returns a :class:`Files`. Each method is one ``run`` of
+These policies describe the :class:`Files` API returned by ``VMAccess.files()``;
+archive SCP transfers use :mod:`agentworks.execution.copy` with separate policies.
+Each method is one ``run`` of
 ``file_program.py`` as a ``PythonProgram``: the source travels on the
 connection, the parameters as one JSON argument, and content and its digests
 on stdin, so the operation log, which records arguments, holds neither.
@@ -57,7 +59,7 @@ def _encode(params: Mapping[str, object]) -> bytes:
 
 
 def program_source() -> str:
-    """The text of ``file_program.py``, which every file operation sends."""
+    """The text of ``file_program.py``, sent by Files API operations."""
     return resources.files("agentworks.execution").joinpath("file_program.py").read_text(encoding="utf-8")
 
 
