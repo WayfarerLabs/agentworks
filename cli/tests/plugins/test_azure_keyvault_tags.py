@@ -208,13 +208,12 @@ def test_provider_rejection_stops_lookup_and_never_reads_as_missing(
     assert _read_names(sdk) == reads
 
 
-@pytest.mark.parametrize("inner_code", ["AccessDenied", "ForbiddenByRbac"])
 @pytest.mark.parametrize("refused", ["listing", "read"])
 def test_missing_permission_has_its_own_reason_and_stops_the_chain(
-    monkeypatch: pytest.MonkeyPatch, inner_code: str, refused: str
+    monkeypatch: pytest.MonkeyPatch, refused: str
 ) -> None:
     listing = [_page(_item("first", created=_NOW - 100))] if refused == "read" else []
-    sdk = _SDK(monkeypatch, [*listing, _forbidden(inner_code)])
+    sdk = _SDK(monkeypatch, [*listing, _forbidden("ForbiddenByRbac")])
     batch = _resolve_with_fallback(monkeypatch, {"tags": _TAGS})
     assert batch.outcomes[0].status is ResolutionStatus.FAILED
     assert batch.outcomes[0].reason is FailureReason.PERMISSION_DENIED

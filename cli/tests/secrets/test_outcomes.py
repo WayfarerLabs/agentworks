@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentworks.capabilities.secret_backend import BlockReason, FailureReason
+from agentworks.capabilities.secret_backend import BlockReason, FailureReason, PreviewFailed
 from agentworks.errors import (
     AuthorizationError,
     ConnectivityError,
@@ -22,6 +22,7 @@ from agentworks.secrets.outcomes import (
     format_hint,
     format_outcome,
 )
+from agentworks.secrets.preview import ResolutionPreview, SourcePreviewAttempt, preview_hint
 
 
 @pytest.mark.parametrize(
@@ -99,3 +100,13 @@ def test_failed_resolution_maps_to_error_taxonomy(
     error = complete_resolution_error((outcome,))
 
     assert type(error) is error_type
+
+
+@pytest.mark.parametrize("reason", list(FailureReason))
+def test_every_failure_reason_has_guidance_in_preview_and_resolution(reason: FailureReason) -> None:
+    failed = PreviewFailed(reason)
+    attempt = SourcePreviewAttempt(source="fixture", identifier=None, result=failed)
+    preview = ResolutionPreview("secret", failed, source="fixture", identifier=None, attempts=(attempt,))
+
+    assert preview_hint(preview, interaction_opt_in=False)
+    assert format_hint(ResolutionOutcome("secret", ResolutionFailed(reason), source="fixture"))

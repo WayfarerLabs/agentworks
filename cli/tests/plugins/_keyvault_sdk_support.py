@@ -36,11 +36,9 @@ _CHALLENGE = {
 }
 
 
-def _forbidden(inner_code: str | None) -> _Answer:
-    """A 403 as Key Vault sends it: always ``Forbidden``, with the cause in ``innererror``."""
-    error: dict[str, Any] = {"code": "Forbidden", "message": "sensitive-provider-text"}
-    if inner_code is not None:
-        error["innererror"] = {"code": inner_code}
+def _forbidden(inner_code: str) -> _Answer:
+    """A Key Vault 403 with its cause in ``innererror``."""
+    error = {"code": "Forbidden", "message": "sensitive-provider-text", "innererror": {"code": inner_code}}
     return (403, {}, {"error": error})
 
 

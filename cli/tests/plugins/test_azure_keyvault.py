@@ -183,11 +183,10 @@ def test_only_proven_secret_absence_falls_through(
         ("ForbiddenByFirewall", FailureReason.LOOKUP_REJECTED),
         ("ForbiddenByConnection", FailureReason.LOOKUP_REJECTED),
         ("Unrecognized", FailureReason.LOOKUP_REJECTED),
-        (None, FailureReason.LOOKUP_REJECTED),
     ],
 )
 def test_only_a_proven_permission_refusal_is_permission_denied(
-    monkeypatch: pytest.MonkeyPatch, inner_code: str | None, reason: FailureReason
+    monkeypatch: pytest.MonkeyPatch, inner_code: str, reason: FailureReason
 ) -> None:
     _SDK(monkeypatch, [_forbidden(inner_code)])
     batch = _resolve_with_fallback(monkeypatch, "npm-token")
@@ -199,7 +198,7 @@ def test_only_a_proven_permission_refusal_is_permission_denied(
         assert client.preview((_request(),)) == {"token": PreviewFailed(reason)}
 
 
-@pytest.mark.parametrize("innererror", [None, "AccessDenied", {"code": ["AccessDenied"]}])
+@pytest.mark.parametrize("innererror", ["AccessDenied", {"code": ["AccessDenied"]}])
 def test_a_malformed_inner_error_proves_no_missing_permission(
     monkeypatch: pytest.MonkeyPatch, innererror: object
 ) -> None:

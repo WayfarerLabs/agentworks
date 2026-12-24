@@ -53,7 +53,6 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from azure.core.credentials import TokenCredential
-    from azure.core.exceptions import HttpResponseError
     from azure.keyvault.secrets import SecretClient, SecretProperties
     from pydantic import BaseModel
 
@@ -100,13 +99,13 @@ def _quiet_provider_logging() -> Iterator[None]:
             logger.propagate = propagate
 
 
-_PERMISSION_CODES = frozenset({"AccessDenied", "ForbiddenByRbac"})
+_PERMISSION_CODES = ("AccessDenied", "ForbiddenByRbac")
 """Inner error codes of a 403 that report a missing permission.
 
 A Key Vault 403 carries the code ``Forbidden`` and names its cause in
 ``innererror``: ``AccessDenied`` under an access policy and
-``ForbiddenByRbac`` under Azure RBAC. The others it is known to send are not
-about the identity's permissions: ``SecretDisabled`` for a disabled secret,
+``ForbiddenByRbac`` under Azure RBAC. Others reported are not about the
+identity's permissions: ``SecretDisabled`` for a disabled secret,
 ``ForbiddenByFirewall`` and ``ForbiddenByConnection`` for a network rule.
 """
 
@@ -136,18 +135,12 @@ def _provider_failure(exc: Exception) -> BackendFailed | BackendMissing:
             return BackendMissing()
         if exc.status_code == 401:
             return BackendFailed(FailureReason.AUTHENTICATION)
-        if exc.status_code == 403 and _inner_code(exc) in _PERMISSION_CODES:
+        inner = exc.error.innererror if exc.error is not None else None
+        if exc.status_code == 403 and isinstance(inner, dict) and inner.get("code") in _PERMISSION_CODES:
             return BackendFailed(FailureReason.PERMISSION_DENIED)
         if exc.status_code in (400, 403, 404):
             return BackendFailed(FailureReason.LOOKUP_REJECTED)
     return BackendFailed(FailureReason.EXTERNAL)
-
-
-def _inner_code(exc: HttpResponseError) -> str | None:
-    """The code of the error's ``innererror``, when the provider sent a well-formed one."""
-    inner = exc.error.innererror if exc.error is not None else None
-    code = inner.get("code") if isinstance(inner, dict) else None
-    return code if isinstance(code, str) else None
 
 
 # An undated candidate sorts older than every dated one.
@@ -160,11 +153,8 @@ def _select_tagged(
 ) -> str | BackendFailed | BackendMissing:
     """Name the newest current secret carrying every given tag.
 
-    Newest compares ``created_on``. The listing returns one entry per secret,
-    describing its latest version, and Key Vault dates each version
-    separately, so this is when that latest version was created and not when
-    the secret's name first appeared: a new version of an old secret makes it
-    the newest.
+    Newest compares ``created_on``, which in a listing is when the secret's
+    latest version was created, not when its name first appeared.
 
     Candidates are enabled and inside their validity window: a secret
     before its ``not_before`` is not current yet, and one at or past its
@@ -401,18 +391,13 @@ class AzureKeyVaultBackend(SecretBackend):
         currently valid secret carrying every given tag, including
         certificate-backed secrets, and reads its latest version; use it for a
         credential whose name changes at rotation. Newest means the secret
-        whose latest version was created most recently, so adding a version to
-        an old secret makes it the newest. Two matches whose latest versions
-        were created at the same time are refused as a rejected lookup. An
-        available preview names the selected secret.
-
-        Only the absence of any match is ordinary absence. A not-found listing
-        or read is a rejected lookup, and a permission the identity lacks is
-        reported as denied. Reading by name needs `secrets/getSecret` under
-        Azure RBAC or `get` under an access policy. A tag lookup also lists the
-        vault, which needs `secrets/readMetadata` or `list`. The Key Vault
-        Secrets User role on the vault grants both; Key Vault Reader grants
-        only the listing.
+        whose latest version was created most recently. Two matches created at
+        the same time are refused as a rejected lookup. An available preview
+        names the selected secret. Only the absence of any match is ordinary
+        absence; a not-found listing or read is a rejected lookup. Listing
+        needs `secrets/readMetadata` under Azure RBAC, which the Key Vault
+        Secrets User role includes, or `list` under an access policy, in
+        addition to read.
         Authentication belongs to the source. Preview never returns the secret
         value.
 
