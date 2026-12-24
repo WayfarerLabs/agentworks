@@ -17,6 +17,8 @@ from agentworks.plugins._harness_native.native_cli import NativeCLI
 from agentworks.plugins._harness_native.native_config import NativeUserConfig
 from tests.native_setup_fixtures import (
     LocalFixtureAccount,
+    ambient_plugins,
+    assert_plugin_inventory,
     invocation,
     market_fixture,
     native_cli,
@@ -46,7 +48,9 @@ def test_claude_file_marketplace_converges_repeats_and_retires(account):
     with native_cli(account, "claude", root) as cli:
         markets = cli.markets()
         assert json.loads(markets[0].source)["source"] == {"source": "file", "path": source}
-        assert {item.identifier for item in cli.plugins(markets)} == {"two@fixture-market"}
+        assert_plugin_inventory(
+            cli.plugins(markets), ambient_plugins(account, "claude"), ("two@fixture-market", "user")
+        )
     before = (root / "settings.json").read_bytes()
     setup_fixture_user("claude", desired, invocation(account, claims, prior=record(claims[-1], "claude")))
     assert (root / "settings.json").read_bytes() == before
@@ -73,8 +77,14 @@ def test_unrelated_claude_file_marketplace_does_not_block_independent_setup(acco
     assert not incomplete
     assert {item.identifier for item in claims[-1]} == {"independent", "two@independent"}
     with native_cli(account, "claude", root) as cli:
-        assert {item.name for item in cli.markets()} == {"fixture-market", "independent"}
-        assert {item.identifier for item in cli.plugins(cli.markets())} == {"one@fixture-market", "two@independent"}
+        markets = cli.markets()
+        assert {item.name for item in markets} == {"fixture-market", "independent"}
+        assert_plugin_inventory(
+            cli.plugins(markets),
+            ambient_plugins(account, "claude"),
+            ("one@fixture-market", "user"),
+            ("two@independent", "user"),
+        )
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
@@ -105,8 +115,9 @@ def test_new_marketplace_survives_ambiguous_plugin_protection_and_later_retireme
     root = account.home / (".claude" if tool == "claude" else ".codex")
     destination = root / ("settings.json" if tool == "claude" else "config.toml")
     with native_cli(account, tool, root) as cli:
-        assert {item.name for item in cli.markets()} == {"fixture-market", "second-market"}
-        assert cli.plugins(cli.markets()) == ()
+        markets = cli.markets()
+        assert {item.name for item in markets} == {"fixture-market", "second-market"}
+        assert_plugin_inventory(cli.plugins(markets), ambient_plugins(account, tool))
     before = destination.read_bytes(), destination.stat().st_ino
     registered: list[str] = []
     original_add = NativeCLI.add_market

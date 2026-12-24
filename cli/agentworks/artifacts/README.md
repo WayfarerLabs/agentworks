@@ -387,11 +387,13 @@ ordinary mechanisms before authorizing setup. Adjacent fields do not validate th
 binding. Native registration does not test the token or execute the server.
 
 References remain unresolved in captures, inspection and native registration. Claude and Grok use
-native interpolation; Codex uses native env forwarding/header binding fields. A workspace definition
-can refer to credentials supplied later by each user. The prepared env map is only part of the final
-native environment: guest login profiles can add or change values. Absence from that map is not
-proof that a variable is missing. Agentworks does not inspect those profiles or probe bindings;
-native runtime binding errors remain native errors.
+native interpolation; Codex uses native env forwarding/header binding fields. Antigravity stdio
+references inherit their namesake parent environment variable; HTTP header references defer the
+connection rather than writing placeholders or resolved secrets. A workspace definition can refer to
+credentials supplied later by each user. The prepared env map is only part of the final native
+environment: guest login profiles can add or change values. Absence from that map is not proof that
+a variable is missing. Agentworks does not inspect those profiles or probe bindings; native runtime
+binding errors remain native errors.
 
 A `source` selects one workstation or Git JSON/JSONC file. Its root accepts `mcpServers` and an
 optional string `$schema`. The artifact key selects the same key beneath `mcpServers`; there is no
@@ -430,12 +432,13 @@ source paths/endpoints, provision the executable, declare the referenced secrets
 selected system plugins before authorizing owning setup. If setup is outside the requested work,
 inspect declarations with `agw artifact show` instead.
 
-| Integration | Default user location                 | Workspace location               | Session delivery                            |
-| ----------- | ------------------------------------- | -------------------------------- | ------------------------------------------- |
-| Claude Code | `~/.claude.json`, `mcpServers`        | `<workspace>/.mcp.json`          | Opt-in `session-mcp-config`                 |
-| Codex       | `~/.codex/config.toml`, `mcp_servers` | `<workspace>/.codex/config.toml` | Opt-in `session-mcp-overrides`              |
-| Grok Build  | `~/.grok/config.toml`, `mcp_servers`  | `<workspace>/.grok/config.toml`  | Unhandled; no supported session MCP carrier |
-| Shell       | Canonical JSON files and index        | Canonical JSON files and index   | Private canonical JSON files and index      |
+| Integration | Default user location                            | Workspace location                    | Session delivery                            |
+| ----------- | ------------------------------------------------ | ------------------------------------- | ------------------------------------------- |
+| Claude Code | `~/.claude.json`, `mcpServers`                   | `<workspace>/.mcp.json`               | Opt-in `session-mcp-config`                 |
+| Codex       | `~/.codex/config.toml`, `mcp_servers`            | `<workspace>/.codex/config.toml`      | Opt-in `session-mcp-overrides`              |
+| Grok Build  | `~/.grok/config.toml`, `mcp_servers`             | `<workspace>/.grok/config.toml`       | Unhandled; no supported session MCP carrier |
+| Antigravity | `~/.gemini/config/mcp_config.json`, `mcpServers` | `<workspace>/.agents/mcp_config.json` | Unhandled; no supported session MCP carrier |
+| Shell       | Canonical JSON files and index                   | Canonical JSON files and index        | Private canonical JSON files and index      |
 
 Native-home overrides follow the actual user's native conventions. In particular, an explicit
 `CLAUDE_CONFIG_DIR` places user MCP config at `<CLAUDE_CONFIG_DIR>/.claude.json`; the default is
@@ -567,12 +570,13 @@ current. Deleting a VM retains the ordinary VM deletion behavior: its filesystem
 The table below covers hints, rules, skills and personas. See [MCP servers](#mcp-servers) for native
 connection registration and its separate session opt-ins.
 
-| Integration | VM facet                                           | User and workspace facets                                            | Session delivery                                                                  |
-| ----------- | -------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Shell       | All types under `/opt/agentworks/artifacts/`       | All types as files                                                   | All types as files, without opt-in                                                |
-| Claude Code | Managed guidance skills, skills and agents         | Native rules, skills and agents                                      | Opt-in private plugin with guidance skills, skills and personas                   |
-| Codex       | Machine guidance skills and skills; personas defer | Guidance skills, standard skills and native personas                 | Opt-in shared-home guidance/skills or private persona configuration               |
-| Grok Build  | Defer to user                                      | User native rules; workspace guidance skills; native skills/personas | Opt-in shared-home entry with private indexed content; session personas unhandled |
+| Integration | VM facet                                           | User and workspace facets                                                | Session delivery                                                                  |
+| ----------- | -------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Shell       | All types under `/opt/agentworks/artifacts/`       | All types as files                                                       | All types as files, without opt-in                                                |
+| Claude Code | Managed guidance skills, skills and agents         | Native rules, skills and agents                                          | Opt-in private plugin with guidance skills, skills and personas                   |
+| Codex       | Machine guidance skills and skills; personas defer | Guidance skills, standard skills and native personas                     | Opt-in shared-home guidance/skills or private persona configuration               |
+| Grok Build  | Defer to user                                      | User native rules; workspace guidance skills; native skills/personas     | Opt-in shared-home entry with private indexed content; session personas unhandled |
+| Antigravity | Defer to user                                      | Native rules with activation metadata, complete skills and native agents | Unhandled; no supported session carrier                                           |
 
 Each rule has its own native file or generated skill. When a rule named `foo` is delivered as a
 skill, its helper is named `agentworks-rule-foo`. When hints aggregate, the helper is named

@@ -94,9 +94,7 @@ def test_delete_console_live_kills_tmux_session(db: Database, scripted_guest: _S
 def _seed_agent_session_console(db: Database) -> None:
     """VM + agent session 's' + console 'con', the agent-pane fixture shape."""
     _seed_vm(db, with_tailscale=True)
-    db._conn.execute(
-        "INSERT INTO agents (name, vm_name, linux_user) VALUES ('bot', 'vm1', 'bot-user')",
-    )
+    db.insert_agent("bot", "vm1", "bot-user")
     db.insert_session(
         "s",
         "ws-vm1",

@@ -291,9 +291,11 @@ def test_cross_target_first_encounter_ordering(tmp_path: Path) -> None:
     assert [d.name for d in decls] == ["b-secret", "a-secret"]
 
 
+@pytest.mark.parametrize("encoded", [False, True])
 def test_resolve_for_command_returns_resolved_values(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    encoded: bool,
 ) -> None:
     """The returned values dict IS the channel: the command threads it
     down to its compose_env sites (there is no cache)."""
@@ -304,12 +306,12 @@ def test_resolve_for_command_returns_resolved_values(
         [secret_config]
         sources = ["env-var"]
         """,
-        manifests=[ManifestDoc("secret", "api-key", description="api")],
+        manifests=[ManifestDoc("secret", "api-key", {"encoding": "base64" if encoded else None}, description="api")],
     )
     config = load_config(cfg, warn_issues=False)
     target = SecretTarget(vm={"K": EnvEntry({"secret": "api-key"})})
     resolved = resolve_for_command([target], config, build_registry(config), interaction=TtyInteractionPolicy.REFUSE)
-    assert resolved == {"api-key": "from-env"}
+    assert resolved == {"api-key": "ZnJvbS1lbnY=" if encoded else "from-env"}
 
 
 def test_resolve_for_command_rejects_non_enum_policy_before_any_source_work(

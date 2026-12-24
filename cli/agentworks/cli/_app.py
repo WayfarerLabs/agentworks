@@ -2,21 +2,55 @@
 
 Lives apart from `commands/` so command modules can import the root `app`
 (and the interactivity helpers) without a circular import. State that needs
-to be reachable from anywhere in the CLI -- the `--non-interactive` and
-`--debug` flags -- is kept here as module-level booleans.
+to be reachable from anywhere in the CLI (the `--non-interactive` and
+`--debug` flags) is kept here as module-level booleans.
 """
 
 from __future__ import annotations
 
 import os
 import sys
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
+from typer.core import TyperGroup
+
+from agentworks.native_locks import operation_label
+
+if TYPE_CHECKING:
+    from typer._click import Command, Context
+
+
+class CommandPathGroup(TyperGroup):
+    """The group class of every Typer app here: it names the running command for native lock holders.
+
+    Each resolved subcommand name is appended to
+    ``native_locks.operation_label``, so a holder record names the command
+    path (``agw workspace rehome``) and never an argument or option value.
+    The root group starts the path at ``agw`` and restores the previous
+    label when the invocation ends.
+    """
+
+    def invoke(self, ctx: Context) -> Any:
+        if ctx.parent is not None:
+            return super().invoke(ctx)
+        token = operation_label.set(("agw",))
+        try:
+            return super().invoke(ctx)
+        finally:
+            operation_label.reset(token)
+
+    def resolve_command(self, ctx: Context, args: list[str]) -> tuple[str | None, Command | None, list[str]]:
+        name, command, remaining = super().resolve_command(ctx, args)
+        if command is not None and command.name is not None:
+            operation_label.set((*operation_label.get(), command.name))
+        return name, command, remaining
+
 
 app = typer.Typer(
     name="agentworks",
     help="Orchestrate workspace lifecycle across multiple compute targets.",
+    cls=CommandPathGroup,
     no_args_is_help=True,
     # Suppress typer's generic --install-completion / --show-completion flags
     # in favor of the project's hand-rolled `agw completion show|install`
@@ -157,9 +191,9 @@ def _global_options(
     ] = False,
 ) -> None:
     """Global options for all commands."""
-    from agentworks import output
+    from agentworks import network_latency, output
     from agentworks.bootstrap import begin_request_warning_scope
-    from agentworks.completions.spec import is_legacy_database_completion
+    from agentworks.completions.spec import is_legacy_database_completion, is_marker_free_completion_callback
 
     global _completion_mode  # noqa: PLW0603
 
@@ -171,6 +205,8 @@ def _global_options(
         # Detached callers can have missing or closed process streams.
         legacy_completion = False
     _completion_mode = completion_probe or legacy_completion
+    # The marker-free callbacks are local reads that never consume the allowance.
+    completion_callback = _completion_mode or is_marker_free_completion_callback(sys.argv[1:])
 
     output.set_non_interactive(non_interactive)
     output.set_suppress_deprecations(no_deprecations)
@@ -180,6 +216,12 @@ def _global_options(
     # env for layers below the CLI. Only this callback writes AGW_DEBUG.
     _set_debug(debug or os.environ.get("AGW_DEBUG") == "1")
     _mirror_debug_to_env()
+    # Validated here, before any command runs, so an invalid value fails before
+    # any work. A completion callback is a local read that sends no remote
+    # request, so a bad value must not break tab completion.
+    network_latency.set_allowance(
+        0.0 if completion_callback else network_latency.parse(os.environ.get(network_latency.VARIABLE))
+    )
 
 
 # -- Interactivity gate ----------------------------------------------------

@@ -97,7 +97,7 @@ def test_batch_lifecycle_passes_console_filter_to_shared_scope(
 
 @pytest.mark.parametrize(
     ("command", "manager_name"),
-    (("stop", "stop_all_sessions"), ("start", "start_all_sessions"), ("restart", "restart_all_sessions")),
+    (("stop", "stop_sessions"), ("start", "start_sessions"), ("restart", "restart_sessions")),
 )
 def test_console_csv_filter_flows_to_batch_manager(
     monkeypatch: pytest.MonkeyPatch,
@@ -124,7 +124,7 @@ def test_console_csv_filter_flows_to_batch_manager(
 
 @pytest.mark.parametrize(
     ("command", "manager_name"),
-    (("stop", "stop_session"), ("start", "start_session"), ("restart", "restart_session")),
+    (("stop", "stop_sessions"), ("start", "start_sessions"), ("restart", "restart_sessions")),
 )
 def test_console_filter_requires_batch_mode(
     monkeypatch: pytest.MonkeyPatch,

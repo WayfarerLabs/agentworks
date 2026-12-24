@@ -19,7 +19,7 @@ from agentworks.resources.access import ResourceIdentity
 from agentworks.resources.graph import FinalizeContext
 from agentworks.resources.live_publish import project_agent_live_resource
 from agentworks.resources.resolved_spec import project_resolved_spec
-from agentworks.schema import AgwModel, CapabilityConfig, SecretRef
+from agentworks.schema import AgwModel, CapabilityConfig, NonEmptyStr, SecretRef
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.admin_templates import resolve_from_dict_with_provenance as resolve_admin
 from agentworks.vms.template import VMTemplate
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 
 class SetupConfig(AgwModel):
-    token: Annotated[str, SecretRef(usage="fixture setup token")]
+    token: Annotated[NonEmptyStr, SecretRef(usage="fixture setup token")]
 
 
 class SetupHarness(ConformingHarnessIntegration):
@@ -206,7 +206,7 @@ def test_map_entries_merge_through_facet_models_and_keep_field_owners(model, res
     from agentworks.schema import MergeStrategy
 
     class Nested(AgwModel):
-        tokens: dict[str, Annotated[str, SecretRef(usage="nested token")]] = Field(default_factory=dict)
+        tokens: dict[str, Annotated[NonEmptyStr, SecretRef(usage="nested token")]] = Field(default_factory=dict)
         commands: list[str] = Field(default_factory=list)
         replace_items: Annotated[list[str], MergeStrategy.REPLACE] = Field(default_factory=list)
 
@@ -309,7 +309,7 @@ def test_null_removes_inherited_activation_and_readding_starts_fresh(model, reso
     from agentworks.capabilities.harness_integration.activations import activation_references
 
     class Config(AgwModel):
-        tokens: dict[str, Annotated[str, SecretRef(usage="fixture token")]] = Field(default_factory=dict)
+        tokens: dict[str, Annotated[NonEmptyStr, SecretRef(usage="fixture token")]] = Field(default_factory=dict)
 
     class Harness(ConformingHarnessIntegration):
         name = "nullable-fixture"

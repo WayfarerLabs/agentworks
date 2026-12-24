@@ -127,10 +127,8 @@ def _preserve_ssh_host_keys(files: Files, log: InitLog) -> None:
     read. Written unconditionally to keep the step platform-agnostic, matching
     the create-time bootstrap step.
     """
-    from agentworks.capabilities.vm_platform.bootstrap_script import (
-        SSH_PRESERVE_KEYS_CONTENT,
-        SSH_PRESERVE_KEYS_PATH,
-    )
+    from agentworks.capabilities.vm_platform.bootstrap_script import SSH_PRESERVE_KEYS_CONTENT
+    from agentworks.vms.system_layout import SSH_PRESERVE_KEYS_PATH
 
     log.step("Preserve SSH host keys")
     output.info("Ensuring SSH host key preservation...")
@@ -170,8 +168,8 @@ def _apply_sve_mask(files: Files, log: InitLog) -> None:
         SVE_APPLE_VZ_GREP,
         SVE_CPUINFO_GREP,
         SVE_NOSVE_GRUB_CONTENT,
-        SVE_NOSVE_GRUB_PATH,
     )
+    from agentworks.vms.system_layout import SVE_NOSVE_GRUB_PATH
 
     log.step("Mask SVE")
     try:

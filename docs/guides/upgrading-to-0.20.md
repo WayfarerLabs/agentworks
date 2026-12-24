@@ -4,13 +4,17 @@ Agentworks 0.20 reaches every VM through one new SSH connection layer, which car
 environment included, on the OpenSSH client's standard input and verifies every VM against a
 host-key store of its own instead of trusting whatever key it sees first. It also adds stored
 runtime intent for VMs, sessions and named consoles, and runs tmux clients aimed at an agent
-session's server as that agent. Third-party VM platform plugins move to vm-platform contract version
-2, and third-party harness integrations, Git credential providers and secret backends to new
-contract versions as well.
+session's server as that agent. Commands on unrelated parts of one VM now run together, each locking
+only what it changes ([Operations lock what they change](#operations-lock-what-they-change)).
+Third-party VM platform plugins move to vm-platform contract version 2, and third-party harness
+integrations, Git credential providers and secret backends to new contract versions as well.
 
 ## Upgrade steps
 
-Work through these in order; the sections after this list give the detail.
+Before you install 0.20, on the release you run now, move any native tool home that resolves outside
+its account's home inside that home, or retire that integration
+([Native tool homes stay inside the home](#native-tool-homes-stay-inside-the-home)). Then work
+through these in order; the sections after this list give the detail.
 
 1. **Migrate the database and keep its backup.** Run `agw vm list`, which reads only the
    `[database]` settings of your configuration. It migrates the state database, first offering a
@@ -35,11 +39,9 @@ Work through these in order; the sections after this list give the detail.
 4. **Reinit each existing VM once.** `agw vm reinit NAME` removes the sshd and sudoers grants and
    the admin's group access to agent tmux servers that this release no longer uses, which changes
    what your own `ssh` and `sudo` pass on
-   ([Reinit retires grants nothing uses](#reinit-retires-grants-nothing-uses)). It also removes the
-   workspace tmuxinator projects earlier releases generated
-   ([Workspace tmuxinator projects are removed](#workspace-tmuxinator-projects-are-removed)). Read
-   its warnings: it reports settings in `/etc/environment` and other `pam_env` files that commands
-   no longer apply, and login shells Agentworks does not support
+   ([Reinit retires grants nothing uses](#reinit-retires-grants-nothing-uses)). Read its warnings:
+   it reports settings in `/etc/environment` and other `pam_env` files that commands no longer
+   apply, and login shells Agentworks does not support
    ([What behaves differently](#what-behaves-differently)). A VM that reinit reports as unable to
    run Agentworks requests lacks `python3`; `agw vm recover NAME` installs it, then reinit again.
 5. **Restart each running named console** with `agw console restart NAME`, once its VM has been
@@ -63,10 +65,6 @@ Work through these in order; the sections after this list give the detail.
    - `session attach` no longer carries your SSH environment, such as `SSH_AUTH_SOCK`, into an agent
      session's server
      ([Agent session tmux clients run as the agent](#agent-session-tmux-clients-run-as-the-agent));
-   - workspaces no longer get a generated tmuxinator project, the workspace-template `tmuxinator`
-     setting has no effect and reports a deprecation, and new VMs no longer get the `tmuxinator`
-     package; do not start an old project by hand before reinit removes it
-     ([Workspace tmuxinator projects are removed](#workspace-tmuxinator-projects-are-removed));
    - files an earlier release's interrupted backup or Remote Lima create left under `/var/tmp` are
      no longer cleaned up ([Backups](#backups),
      [Start, recover, rekey and delete](#start-recover-rekey-and-delete));
@@ -213,11 +211,6 @@ then runs the client as the agent with `runuser`. Attach clients run on a termin
   environment, so variables tmux would otherwise copy into the session on attach, such as
   `SSH_AUTH_SOCK`, no longer reach it. Under `sudo`'s default policy `TERM` and the locale variables
   still do.
-- **Workspace tmuxinator projects are no longer generated.** `agw vm reinit` removes what earlier
-  releases left (see
-  [Workspace tmuxinator projects are removed](#workspace-tmuxinator-projects-are-removed)). Until it
-  does, starting one runs plain tmux clients as the VM admin, including against agent sessions'
-  servers. Use named consoles instead.
 - **Rows with a misplaced socket path stop being probed.** A session's stored socket path must sit
   directly inside its agent's socket directory or, for an admin session, the VM admin's, and be
   named for its session. Any other path reports `unknown` status instead of being probed at whatever
@@ -453,8 +446,12 @@ the VM once no backup is running.
   workspace can then be recreated under the same name. A stored path with a `..` component, from an
   absolute value typed with one or a relative value such as `../ws` once rewritten, names its
   directory only once the VM resolves it: the session commands defer delivering MCP servers to its
-  sessions, `workspace delete` removes its directory, `workspace repair` runs its other steps and
-  warns that the parent traversal fix failed, and `workspace rehome` moves it to a path without one.
+  sessions, `workspace repair` runs its other steps and warns that the parent traversal fix failed,
+  and `workspace rehome` moves it to a path without one. If the stored path's parent is unreachable
+  at preflight, delete and rehome refuse before changing workspace state. If the parent becomes
+  unreachable while rehome is removing the old directory, the row already points to the new
+  location. Inspect the location suggested in the error on the VM. Symlinks can make the actual
+  workspace location different.
 - **`paths.vm_workspaces` must be printable.** A value holding a control character (a line break, a
   tab), a format character, or any space but the plain one (such as a no-break space) is refused
   when the configuration loads, since the file program refuses such a path and so cannot write a
@@ -857,6 +854,33 @@ new connection layer, so they need what [What these commands need](#what-these-c
   create's rollback included, with the exit status it would have had. Output redirected to a file
   that cannot be written, such as on a full disk, still fails the command.
 
+## Operations lock what they change
+
+Earlier releases let one command at a time change anything on a VM: a second command failed with
+`another operation is changing native state on this VM`, even when the two touched unrelated
+workspaces, agents or sessions, and access commands such as `vm shell` and `session attach` failed
+for as long as any long operation ran. This release locks the VM, each workspace, each account (an
+agent's or the admin's), each session, and the consoles and workspace directory trees between them,
+so commands on unrelated parts of a VM run together. A command is refused only by an operation that
+changes something it depends on, and access commands only by a VM-wide one (`vm stop`, `delete`,
+`rekey`, `recover`, `reinit`). Refusals still fail at once, and now name the operation, the entity
+it holds and for how long (see the busy paragraph of the
+[command reference](../../cli/command-reference.md)).
+
+A 0.19 `agw` still running during the upgrade, in another terminal or by a script, still excludes
+and is excluded by this release on the same VM for the changes 0.19 guards; its refusals of 0.20
+commands keep the old message, and 0.20's refusals of it name no holder. Let such commands finish,
+or stop them, before relying on concurrent work.
+
+Releases after 0.20.1 give the lock files of everything below the VM shorter names, so that no lock
+path is longer than the VM's own lock file, which fits Windows' default 260-character limit while
+the state database's path is 180 characters or less. A 0.20.0 or 0.20.1 command still running during
+the upgrade shares only the VM-wide lock with a later release, which most commands hold shared, so
+the two could change the same workspace, account or session at once. Let any running 0.20.0 or
+0.20.1 commands finish before upgrading. The directories those releases left in
+`~/.config/agentworks/.agentworks.db.native-locks/`, each named by 64 hex characters and `.d`, are
+harmless and can be deleted once no 0.20.0 or 0.20.1 command is running.
+
 ## Workspace tmuxinator projects are removed
 
 Agentworks no longer generates a tmuxinator project for each workspace. No command has started one
@@ -865,19 +889,16 @@ since `agw workspace console` was retired;
 configuration inside workspace content crossed the boundary between the two, so the feature is
 removed rather than repaired.
 
-After upgrading, run `agw vm reinit <vm>` on each VM. Reinit removes the admin's links to the old
-projects and the workspace project files that still start with the generated header, including one a
-repository committed with that header (see
-[Retired workspace tmuxinator projects](idempotency.md#retired-workspace-tmuxinator-projects)). Do
-not start an old project by hand before then.
+In 0.22.0 the workspace-template `tmuxinator` field is removed. Remove it from manifests and command
+instance specs: all explicit values, including `null`, are refused as unknown fields. Opening the
+state database automatically removes the inert key from stored workspace settings, preserving other
+settings. No manual stored-state edit is needed.
 
-The workspace-template `tmuxinator` setting still loads but has no effect, and 0.22.0 stops
-accepting it ([issue #918](https://github.com/WayfarerLabs/agentworks/issues/918)). Setting it to
-`true`, `false` or `null` in a manifest, or to `true` or `false` in a spec you pass to a command,
-reports a deprecation in 0.20.x and 0.21.x, and any other value, such as a string, is refused;
-remove it from both. A workspace created with it keeps the value in its stored settings, which no
-command edits; `agw doctor` lists these for information, and 0.22.0 migrates them, so there is
-nothing to do.
+The temporary 0.20.x and 0.21.x `vm reinit` cleanup of generated project files and admin discovery
+links has also retired. 0.22.0 leaves any remaining files alone. Inspect and remove obsolete
+`.tmuxinator.yml` files and their admin discovery links yourself if they remain; do not start an old
+generated project, since named consoles replace it. Operator-declared files are still managed by
+`files` and are unaffected by retiring this cleanup.
 
 New VMs no longer get the `tmuxinator` package; add it to a vm-template's `apt` list if you use it.
 Existing VMs keep it, because Agentworks never uninstalls packages; remove it yourself if you do not
@@ -894,6 +915,25 @@ retired by one small Python program per operation, with the content sent on its 
 staged in a temporary directory on the VM. Every such write on a VM, by any account, takes one lock,
 `/run/lock/agentworks-files.lock`; one that cannot take it within 30 seconds fails, saying that
 another Agentworks operation is writing files on the VM, and changes nothing.
+
+### Native tool homes stay inside the home
+
+Each account's Claude Code, Codex and Grok Build homes must now resolve inside that account's home,
+with links followed. That covers an override (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`) and a
+default home linked elsewhere, such as `~/.claude -> /srv/shared`. Setup for a home that resolves
+outside reports that integration's user setup incomplete, naming the home, and writes no settings,
+plugins, MCP entries or artifacts until the home moves inside. A link that stays inside the home
+(`~/.claude -> ~/.dotfiles/claude`) passes this check, though Agentworks still writes no file
+through a link. Sharing part of a tool home with another account, through a link or mount inside it,
+is unsupported.
+
+Before upgrading, on the earlier release, retire the integration from each affected account, which
+removes the plugins and marketplaces its setup installed in the outside home; then point the
+override at a directory inside the account's home, or replace the link, and set the integration up
+again. An account whose setup installed no plugins or marketplaces needs only the move. If you
+upgrade first, the plugin and marketplace records the earlier release kept under the outside
+directory are dropped with a warning naming it, without being reconciled: what they installed there
+stays, for you to remove by hand, and setup carries on with the current home.
 
 ## Third-party harness integrations, Git credential providers and secret backends
 

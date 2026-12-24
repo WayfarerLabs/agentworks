@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import stat
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from json import loads
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +24,7 @@ from agentworks.instance_specs import parse_vm_instance_specs
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import backup as vm_backup
 from agentworks.vms.manager import boundary
-from tests.conftest import seed_vm_trust
+from tests.conftest import admitting_boundary, seed_vm_trust
 from tests.vm_access_support import install_access_recorder
 
 if TYPE_CHECKING:
@@ -123,7 +123,7 @@ def test_backup_json_refuses_existing_and_symlink_paths(tmp_path: Path) -> None:
 
 
 def _install_metadata_only_backup_fakes(monkeypatch: pytest.MonkeyPatch) -> AccessRecorder:
-    monkeypatch.setattr(vm_backup, "gated_vm_boundary", lambda *a, **k: nullcontext())
+    monkeypatch.setattr(vm_backup, "gated_vm_boundary", admitting_boundary)
     monkeypatch.setattr("agentworks.bootstrap.load_request_registry", lambda config, **_kwargs: object())
     return install_access_recorder(monkeypatch)
 
@@ -346,7 +346,7 @@ def test_vm_backup_uses_post_activation_start_observation(
     @contextmanager
     def _activating_boundary(*args: object, **kwargs: object):  # noqa: ANN202
         db.record_vm_started("bvm")
-        yield
+        yield SimpleNamespace(row=db.get_vm("bvm")), None, None
 
     monkeypatch.setattr(vm_backup, "gated_vm_boundary", _activating_boundary)
     config = SimpleNamespace(paths=SimpleNamespace(backups=tmp_path))
@@ -436,7 +436,7 @@ def test_native_setup_export_and_database_restore_preserve_owner_tree(db, tmp_pa
     vm_row = db.insert_vm("bvm", site="lima-local", hostname="bvm", desired_runtime_state=DesiredRuntimeState.ON_DEMAND)
     db.update_vm_provisioning_status("bvm", ProvisioningStatus.COMPLETE)
     db.update_vm_tailscale("bvm", "100.64.0.8")
-    db.insert_agent("a", "bvm", "agt-a")
+    agent_row = db.insert_agent("a", "bvm", "agt-a")
     db.insert_workspace("w", "/work/w", "bvm", "aw-w")
     session_row = db.insert_session(
         "run", "w", "default", SessionMode.ADMIN, desired_runtime_state=DesiredRuntimeState.STOPPED
@@ -478,6 +478,8 @@ def test_native_setup_export_and_database_restore_preserve_owner_tree(db, tmp_pa
     assert exported_vm["desired_runtime_state"] == "on-demand"
     assert exported_vm["vm_uuid"] == vm_row.vm_uuid
     assert "operator_stopped" not in exported_vm
+    exported_agents = loads((destination / "agents.json").read_text())
+    assert exported_agents[0]["agent_uuid"] == agent_row.agent_uuid
     exported_sessions = loads((destination / "sessions.json").read_text())
     assert exported_sessions[0]["desired_runtime_state"] == "stopped"
     assert exported_sessions[0]["session_uuid"] == session_row.session_uuid
@@ -500,6 +502,8 @@ def test_native_setup_export_and_database_restore_preserve_owner_tree(db, tmp_pa
     restore_backup(snapshot, restored_path)
     restored = Database(restored_path)
     try:
+        restored_agent = restored.get_agent("a")
+        assert restored_agent is not None and restored_agent.agent_uuid == agent_row.agent_uuid
         assert {(kind, name): read_native_setup(restored, kind, name) for kind, name in expected} == expected
     finally:
         restored.close()

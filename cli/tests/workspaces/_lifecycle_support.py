@@ -153,6 +153,14 @@ def argv(request: object) -> tuple[str, ...]:
     return request.argv if isinstance(request, Command) else ()
 
 
+def repair_argv(request: object) -> tuple[str, ...]:
+    """The recursive command inside a guarded repair request."""
+    command = argv(request)
+    if command[:2] == ("/bin/sh", "-c") and command[3:4] == ("repair-tree",):
+        return command[5:]
+    return command
+
+
 def script_args(request: object) -> tuple[str, ...]:
     """The positional parameters a ``workspaces.guest.script`` carries, or nothing for any other request."""
     if not isinstance(request, Script) or not request.source.startswith("set -- "):
@@ -316,7 +324,7 @@ class RepairProbeGuest(Guest):
         return acl_block(record, HEALTHY_ACL)
 
     def respond(self, request: object) -> Result | None:
-        command = argv(request)
+        command = repair_argv(request)
         if command[:1] == ("getfacl",):
             if not self._getfacl_ok:
                 # A failed snapshot: the ACL step has no change data to compare.
@@ -325,7 +333,7 @@ class RepairProbeGuest(Guest):
         changed = ""
         if command[:3] == ("chown", "-R", "-c") and "owner" in self._damaged:
             changed = f"changed ownership of '{self._path}/f'\n"
-        elif command == ("chmod", "-c", "2770", self._path) and "mode" in self._damaged:
+        elif command == ("chmod", "-c", "2770", ".") and "mode" in self._damaged:
             changed = f"mode of '{self._path}' changed from 0700 to 2770\n"
         elif "g+s" in command and command[:1] == ("find",) and "sgid" in self._damaged:
             changed = f"mode of '{self._path}/d' changed from 0770 to 2770\n"

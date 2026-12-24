@@ -52,7 +52,7 @@ def test_a_destination_changed_after_it_was_read_is_a_conflict_and_keeps_the_new
     destination.write_bytes(b"changed by another writer")
 
     replaced = guest.write_if(destination, b"replacement", expected=digest(b"observed"))
-    removed = guest.run("remove_if", {"path": str(destination), "expected": digest(b"observed")})
+    removed = guest.remove_if(destination, expected=digest(b"observed"))
 
     assert (replaced.returncode, removed.returncode) == (file_program.EXIT_CONFLICT, file_program.EXIT_CONFLICT)
     assert destination.read_bytes() == b"changed by another writer"
@@ -85,8 +85,8 @@ def test_remove_if_removes_only_the_expected_file_and_an_absent_one_is_a_conflic
     destination = guest.tree / "file"
     destination.write_bytes(b"owned")
 
-    removed = guest.run("remove_if", {"path": str(destination), "expected": digest(b"owned")})
-    again = guest.run("remove_if", {"path": str(destination), "expected": digest(b"owned")})
+    removed = guest.remove_if(destination, expected=digest(b"owned"))
+    again = guest.remove_if(destination, expected=digest(b"owned"))
 
     assert (removed.returncode, again.returncode) == (0, file_program.EXIT_CONFLICT)
     assert not destination.exists()
@@ -138,11 +138,13 @@ def _owner_and_group() -> tuple[str, str]:
     return pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
 
 
-def test_write_gives_the_file_its_mode_and_group_before_the_rename(guest: Guest) -> None:
+@pytest.mark.parametrize("by", ["name", "gid"])
+def test_write_gives_the_file_its_mode_and_group_before_the_rename(guest: Guest, by: str) -> None:
     destination = guest.tree / "file"
     destination.write_bytes(b"before")
     record = guest.root / "at-rename.json"
-    _, group = _owner_and_group()
+    _, name = _owner_and_group()
+    group = name if by == "name" else os.getgid()
 
     result = guest.write(
         destination, b"after", mode=0o2750, group=group, patch=_RECORD_RENAME.format(record=str(record))
@@ -411,7 +413,7 @@ def _all_operations(path: Path) -> list[tuple[str, dict, bytes]]:
         ("read", {"path": str(path)}, b""),
         ("stat", {"path": str(path)}, b""),
         ("write_if", write, data),
-        ("remove_if", {"path": str(path), "expected": digest(b"target")}, b""),
+        ("remove_if", {"path": str(path), "expected": digest(b"target"), "identity": None}, b""),
         ("ensure_directory", {"path": str(path), "mode": 0o700, "owner": None, "group": None}, b""),
         ("prune_empty_parents", {"path": str(path / "member"), "root": str(path)}, b""),
     ]
@@ -518,11 +520,13 @@ def test_a_held_lock_times_out_creating_nothing_while_reads_proceed(guest: Guest
         written = guest.write_if(guest.tree / "new" / "file", b"content")
         read = guest.run("read", {"path": str(existing)})
         observed = guest.run("stat", {"path": str(existing)})
+        batch = {"paths": [str(existing)], "forbidden": [], "owner": None, "group": None}
+        batched = guest.run("observe", batch)
 
     assert written.returncode == file_program.EXIT_LOCK_TIMEOUT
     assert sorted(os.listdir(guest.tree)) == ["existing"]
     assert (read.returncode, read.stdout) == (0, b"content")
-    assert observed.returncode == 0
+    assert (observed.returncode, batched.returncode) == (0, 0)
 
 
 def test_a_lock_another_identity_created_is_opened_not_recreated(guest: Guest, as_root: None) -> None:

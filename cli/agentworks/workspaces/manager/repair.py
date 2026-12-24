@@ -10,17 +10,28 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.errors import NotFoundError
+from agentworks.errors import AgentworksError, NotFoundError, StateError, UserAbort
+from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, CaptureOutput, Command
 from agentworks.execution.results import Completed
+from agentworks.recheck import (
+    layer_inputs,
+    require_layers_unchanged,
+    require_unchanged,
+    require_vm_unchanged,
+    workspace_fields,
+)
 from agentworks.vms.initializer.steps import describe_failure, status
 from agentworks.vms.manager import gated_vm_boundary
-from agentworks.workspaces.acls import ACL_DEADLINE, apply_workspace_acls
+from agentworks.workspaces.acls import ACL_DEADLINE, repair_workspace_acl_commands
 from agentworks.workspaces.guest import (
     FIND_DEADLINE,
     REQUEST_FAILURES,
+    RESOLVES_TO_ROOT_STATUS,
     ensure_group,
     open_parent_traversal,
+    remove_group_member,
+    repair_tree_command,
     stored_workspace_path,
 )
 from agentworks.workspaces.manager._common import _workspace_scope
@@ -34,8 +45,11 @@ if TYPE_CHECKING:
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.vms.initializer.steps import InitLog
 
-INSTALL_DEADLINE = 60
-"""Seconds the ``acl`` package install may take."""
+DPKG_LOCK_TIMEOUT = 120
+"""Seconds the ``acl`` install waits for the dpkg lock: another repair or an unattended upgrade may hold it."""
+
+INSTALL_DEADLINE = DPKG_LOCK_TIMEOUT + 60
+"""Seconds the ``acl`` package install may take, its wait for the dpkg lock included."""
 
 TREE_OUTPUT = CaptureOutput(64 * CAPTURE_LIMIT_BYTES)
 """What a step keeps of a recursive command's output: a line per entry, so a large tree's can pass 1 MiB.
@@ -75,10 +89,17 @@ def repair_workspace(
       signal (a line per entry they alter, silence otherwise); setfacl
       has no such signal, so its step snapshots the tree's ACLs before
       and after and compares. A real change reports `Fixed:`, an
-      unchanged run `OK:`. The ACL step applies the canonical spec through
-      the shared `apply_workspace_acls` helper, the same one `workspace
-      create` uses, so a freshly created workspace is already converged
+      unchanged run `OK:`. The ACL step applies the same spec as
+      `workspace create`, so a freshly created workspace is already converged
       and its first repair reports `OK: ACLs`.
+
+    The workspace's declared files converge here too, right after the
+    admin joins the group they are written in. They are prepared before the
+    gate from the stored template binding and overlay, by strict selection,
+    and their record is written after each change. A binding that does not
+    resolve leaves every file and its record as they are, with a warning. Any
+    other files failure, in preparing or applying them, is reported, the
+    later steps still run, and repair then raises it.
 
     Git identity (the template's `git_user_name` / `git_user_email`)
     converges here too, detection-based: an identity added or changed on
@@ -100,7 +121,11 @@ def repair_workspace(
     its just-in-time values seeding the boundary resolver, and the
     whole SSH convergence body runs inside the held-active span. The
     not-found checks stay pre-boundary: a refusal costs zero prompts,
-    zero resolves, and zero gate events.
+    zero resolves, and zero gate events. The lock set, the workspace
+    exclusive, is probed before the gate and taken after it and its
+    secrets; the workspace row is read again under it. Every grant or
+    revoke on the workspace holds it shared, so the memberships repair
+    reconciles cannot change meanwhile.
     """
     from agentworks.agents.manager import AGENT_PREFIX
     from agentworks.bootstrap import load_request_registry
@@ -128,6 +153,15 @@ def repair_workspace(
         )
     ws_path = stored_workspace_path(ws.workspace_path)
 
+    from agentworks.native_locks import probe_locks
+    from agentworks.workspaces.files_step import prepare_repair_files, repair_workspace_files
+    from agentworks.workspaces.locks import workspace_repair_request
+
+    request = workspace_repair_request(ws)
+    probe_locks(db.path, request)
+    # The layers the files are prepared from, compared again under the lock.
+    layers = layer_inputs(db, vm, ws)
+    declared_files = prepare_repair_files(db, registry, ws)
     with (
         gated_vm_boundary(
             db,
@@ -136,16 +170,20 @@ def repair_workspace(
             vm,
             scope=_workspace_scope(db, vm, name),
             interaction=interaction,
-        ),
+        ) as (vm_node, _resolver, _ctx),
+        vm_node.locked(request),
         operation_log(vm.name, "workspace-repair") as log,
     ):
+        # The body runs on the row the gate admitted, the one compared here.
+        vm = vm_node.row
+        require_vm_unchanged(db, vm)
+        require_unchanged("workspace", name, workspace_fields(ws), workspace_fields(db.get_workspace(name)))
+        require_layers_unchanged(db, "workspace", name, layers, vm_name=vm.name, workspace_name=name)
         admin = admin_access(vm, config, log)
         ws_group = ws.linux_group
         fixes = 0
-        # Steps whose convergence ran but whose Fixed-vs-OK outcome could not
-        # be verified (currently only the ACL step, when a getfacl snapshot
-        # fails). Tracked so the closing line does not silently claim "No
-        # issues found" over an unverified step.
+        # Count tree steps whose requests failed or whose outcome could not be
+        # verified, so the summary reflects the missing checks.
         indeterminate = 0
 
         output.info(f"Repairing workspace '{name}' on VM '{vm.name}'...")
@@ -155,7 +193,7 @@ def repair_workspace(
             if status(admin, Command(("which", "setfacl"), elevated=True)) != 0:
                 admin.run(
                     Command(
-                        ("apt-get", "install", "-y", "-qq", "acl"),
+                        ("apt-get", "-o", f"DPkg::Lock::Timeout={DPKG_LOCK_TIMEOUT}", "install", "-y", "-qq", "acl"),
                         elevated=True,
                         deadline=INSTALL_DEADLINE,
                         env={"DEBIAN_FRONTEND": "noninteractive"},
@@ -192,6 +230,29 @@ def repair_workspace(
         except REQUEST_FAILURES as e:
             output.warn(f"admin group check failed: {describe_failure(e, log.sanitize)}")
 
+        # 2b. Apply the declared files, now that the admin can write in the
+        # group they are written in. A failure is raised once every later step has run.
+        files_failure: AgentworksError | None = None
+        try:
+            applied = repair_workspace_files(
+                db,
+                admin.files(),
+                ws,
+                admin_username=vm.admin_username,
+                prepared=declared_files,
+                operation="workspace-repair",
+            )
+            if applied.changed:
+                output.detail("Fixed: declared files")
+                fixes += 1
+            elif applied.entries:
+                output.detail("OK: declared files")
+        except UserAbort:
+            raise
+        except AgentworksError as e:
+            output.warn("declared files failed; the failure is raised once the remaining steps have run")
+            files_failure = e
+
         # 3. Fix directory ownership, permissions, and SGID (recursive chgrp
         # so ACLs apply correctly). The -c (changes) flag makes chown/chmod
         # print a line per entry they actually alter and stay silent
@@ -204,23 +265,31 @@ def repair_workspace(
         # never parse it, just test whether anything was printed.
         try:
             owner = admin.run(
-                Command(
-                    ("chown", "-R", "-c", f"{vm.admin_username}:{ws_group}", ws_path),
-                    elevated=True,
-                    deadline=FIND_DEADLINE,
+                repair_tree_command(
+                    ws_path,
+                    Command(
+                        ("chown", "-R", "-c", f"{vm.admin_username}:{ws_group}", "."),
+                        elevated=True,
+                        deadline=FIND_DEADLINE,
+                    ),
                 ),
                 stdout=TREE_OUTPUT,
                 check=True,
             )
-            mode = admin.run(Command(("chmod", "-c", "2770", ws_path), elevated=True), check=True)
+            mode = admin.run(
+                repair_tree_command(ws_path, Command(("chmod", "-c", "2770", "."), elevated=True)), check=True
+            )
             # Set SGID on all subdirectories so new files inherit the workspace group.
             # This is critical for atomic-write tools (including Claude Code) that
             # create a temp file and rename it over the original.
             sgid = admin.run(
-                Command(
-                    ("find", ws_path, "-type", "d", "-exec", "chmod", "-c", "g+s", "{}", "+"),
-                    elevated=True,
-                    deadline=FIND_DEADLINE,
+                repair_tree_command(
+                    ws_path,
+                    Command(
+                        ("find", ".", "-type", "d", "-exec", "chmod", "-c", "g+s", "{}", "+"),
+                        elevated=True,
+                        deadline=FIND_DEADLINE,
+                    ),
                 ),
                 stdout=TREE_OUTPUT,
                 check=True,
@@ -231,12 +300,13 @@ def repair_workspace(
             else:
                 output.detail("OK: directory ownership and permissions")
         except REQUEST_FAILURES as e:
+            _refuse_root(e, ws_path, name)
+            indeterminate += 1
             output.warn(f"permission fix failed: {describe_failure(e, log.sanitize)}")
 
         # 4. Fix ACLs
-        # apply_workspace_acls applies the canonical workspace ACL, the SAME spec
-        # workspace create applies, so a freshly created workspace is already
-        # converged and this reports OK on a first repair.
+        # Repair uses the same ACL spec as create, so a freshly created
+        # workspace is already converged and its first repair reports OK.
         # setfacl has no changed/unchanged signal, so snapshot the tree's ACLs
         # before and after and compare. A naive whole-output compare would be
         # fooled by ordinary churn: a file created, renamed, or deleted by an
@@ -253,10 +323,11 @@ def repair_workspace(
         # rather than claiming a confirmed OK.
         try:
             before = _acl_snapshot(admin, ws_path)
-            apply_workspace_acls(admin.files(), ws_path)
+            for command in repair_workspace_acl_commands(ws_path):
+                admin.run(command, check=True)
             after = _acl_snapshot(admin, ws_path)
             if before is None or after is None:
-                # Convergence still ran (apply_workspace_acls above), but the
+                # Convergence still ran (the ACL passes above), but the
                 # before/after probe did not, so we cannot tell OK from Fixed.
                 # Warn rather than report a no-op we did not verify, and mark
                 # the step indeterminate so the closing line stays honest.
@@ -268,6 +339,8 @@ def repair_workspace(
             else:
                 output.detail("OK: ACLs")
         except REQUEST_FAILURES as e:
+            _refuse_root(e, ws_path, name)
+            indeterminate += 1
             output.warn(f"ACL fix failed: {describe_failure(e, log.sanitize)}")
 
         # 5. Fix parent directory traversal. The walk seeds from the PARENT of
@@ -326,7 +399,7 @@ def repair_workspace(
             # Remove agents that shouldn't be there
             to_remove = current_members - granted_agents
             for user in sorted(to_remove):
-                status(admin, Command(("gpasswd", "-d", user, ws_group), elevated=True))
+                remove_group_member(admin, user, ws_group)
                 output.detail(f"Fixed: removed {user} from {ws_group}")
                 fixes += 1
 
@@ -340,15 +413,28 @@ def repair_workspace(
         qualifier = f" ({indeterminate} step(s) could not be verified)" if indeterminate else ""
         if fixes > 0:
             output.result(f"\nRepaired {fixes} issue(s){qualifier}")
-        else:
+        elif files_failure is None:
             output.result(f"\nNo issues found{qualifier}")
+        if files_failure is not None:
+            raise files_failure
+
+
+def _refuse_root(error: Exception, path: str, name: str) -> None:
+    if isinstance(error, CommandFailed) and error.status == RESOLVES_TO_ROOT_STATUS:
+        raise StateError(
+            f"workspace path {path!r} of workspace '{name}' resolves to '/' on VM '{error.vm_name}'",
+            entity_kind="workspace",
+            entity_name=name,
+            hint="Check that the stored path on the VM names the workspace's own directory below '/'.",
+        ) from error
 
 
 def _acl_snapshot(access: VMAccess, path: str) -> str | None:
-    """``getfacl -R -n`` of the tree at ``path``, as root, or ``None`` when it did not complete with status 0."""
-    result = access.run(
-        Command(("getfacl", "-R", "-n", path), elevated=True, deadline=ACL_DEADLINE), stdout=TREE_OUTPUT
-    )
+    """Read ACLs from the checked directory, or return ``None`` for an inconclusive snapshot."""
+    request = repair_tree_command(path, Command(("getfacl", "-R", "-n", "."), elevated=True, deadline=ACL_DEADLINE))
+    result = access.run(request, stdout=TREE_OUTPUT)
+    if result.completion == Completed(RESOLVES_TO_ROOT_STATUS):
+        raise CommandFailed(access.vm_name, RESOLVES_TO_ROOT_STATUS, result, streams_logged=request.log_streams)
     return _text(result) if result.completion == Completed(0) else None
 
 

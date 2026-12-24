@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,7 +21,7 @@ def decode_text(value: str) -> bytes:
     return value.encode("utf-8", "surrogateescape")
 
 
-def wire(request: Command | Script | PythonProgram | LoginShell | TerminalCommand, **extra: str) -> dict[str, object]:
+def wire(request: Command | Script | PythonProgram | LoginShell | TerminalCommand, **extra: Any) -> dict[str, object]:
     body = encode(request, nonce=NONCE, **extra)
     assert body.isascii()
     return json.loads(body)  # type: ignore[no-any-return]
@@ -74,13 +75,19 @@ def test_a_python_program_carries_its_source_arguments_and_startup_flags() -> No
 
 
 def test_a_login_shell_travels_as_a_handover_with_its_terminal_type() -> None:
-    body = wire(LoginShell(cwd="/srv/ws"), term="xterm", handover="ab" * 8)
+    body = wire(LoginShell(cwd="/srv/ws"), term="xterm", handover="ab" * 8, handover_wait=30)
 
     assert (body["mode"], body["kind"], body["term"], body["handover"]) == ("park", "shell", "xterm", "ab" * 8)
+    assert body["handover_wait"] == 30
 
 
 def test_a_terminal_command_travels_as_a_handover_with_its_argv_and_terminal_type() -> None:
-    body = wire(TerminalCommand(("tmux", "attach", "-t", "=s1"), cwd="/srv/ws"), term="xterm", handover="ab" * 8)
+    body = wire(
+        TerminalCommand(("tmux", "attach", "-t", "=s1"), cwd="/srv/ws"),
+        term="xterm",
+        handover="ab" * 8,
+        handover_wait=30,
+    )
 
     assert (body["mode"], body["kind"], body["term"], body["handover"]) == ("park", "argv", "xterm", "ab" * 8)
     assert body["argv"] == ["tmux", "attach", "-t", "=s1"]
@@ -95,7 +102,9 @@ def test_a_terminal_command_travels_as_a_handover_with_its_argv_and_terminal_typ
     ],
 )
 def test_only_a_terminal_request_takes_a_handover(request_: Command | LoginShell | TerminalCommand) -> None:
-    extra = {"term": "xterm", "handover": "ab" * 8} if isinstance(request_, Command) else {}
+    extra: dict[str, Any] = (
+        {"term": "xterm", "handover": "ab" * 8, "handover_wait": 30} if isinstance(request_, Command) else {}
+    )
     with pytest.raises(ValueError):
         encode(request_, nonce=NONCE, **extra)
 

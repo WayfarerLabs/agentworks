@@ -77,9 +77,11 @@ class _InstallCommandEntry(DeclaredResource):
     inherit them. Interpolation uses the consuming user's VM/user identity (plus
     agent identity for agents), without workspace/session context, and is
     rendered before checks or installation. A leading ``~`` becomes ``$HOME``;
-    each entry is written as ``export PATH="<entry>:$PATH"`` without additional
-    escaping. Shell variables and other shell syntax are interpreted when the
-    profile is sourced. See ``agw guide show concept-templating``."""
+    each entry is evaluated inside double quotes when the profile is sourced,
+    without additional escaping. Exact existing occurrences are removed before
+    prepending it, preserving declared lookup precedence on repeated sourcing.
+    Shell variables and other shell syntax are interpreted at that time.
+    See ``agw guide show concept-templating``."""
 
     test_exec: Annotated[str | None, Interpolated()] = Field(default=None, examples=["my-tool"])
     """Optional completion check for whether this command is already on
@@ -227,7 +229,7 @@ class _UserInstallCommandKind:
         title="User install commands",
         overview="""
         A user-install-command is the fallback for per-user tooling that cannot use a
-        template's `mise_packages` field. Prefer a maintained package-manager or vendor entry
+        template's `mise_packages` or `npm_packages` fields. Prefer a maintained package-manager or vendor entry
         point. The command must be one logical shell invocation written as a single-line
         scalar. Embedded scripts, block scalars, here-documents, multi-step installers, state
         machines, signature pipelines, and cleanup routines do not belong in a manifest.

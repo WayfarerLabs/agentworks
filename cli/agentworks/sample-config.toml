@@ -107,23 +107,28 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # commands), `claude` (the
 # Claude Code harness integration and its `claude` CLI install-command), `codex`
 # (the Codex harness integration and its `codex` CLI install-command), `grok`
-# (the Grok Build harness integration and its `grok` CLI install-command), `proxmox`
+# (the Grok Build harness integration and its `grok` CLI install-command),
+# `antigravity` (the Antigravity CLI harness integration and user installer), `proxmox`
 # (the Proxmox VE VM platform), `azure` (the Azure VM platform, the Azure
-# DevOps git-credential provider, and the `az-cli` install-command), `aws`
+# DevOps git-credential provider, the Azure Key Vault secret backend, and the
+# `az-cli` install-command), `aws`
 # (the EC2 VM platform), and `gcp`
 # (the Google Compute Engine VM platform and optional guest `gcloud-cli` apt
-# package). Core still owns runners and executors, plus snap, mise, and
+# package). Core still owns runners and executors, plus snap, mise, npm, and
 # dotfiles. Harness integrations own native marketplace/plugin setup and
 # declared MCP registrations. Artifact bundles, direct declarations and per-scope
 # activation belong in resource manifests; enabling a plugin alone does not
-# register MCP servers.
+# register MCP servers. To select native Antigravity plugins, set
+# `harness_integrations.antigravity.plugins` in the admin or agent template.
+# The list accepts guest directories, HTTPS GitHub repositories and built-in
+# catalog names. See the Antigravity CLI guide for native withdrawal effects.
 # `agw doctor` shows a System plugins roster with each plugin's state. For a
 # template that selects an apt catalog entry, add `apt`; for one that selects a
 # shipped user install command, add `install-command`. Keep existing names. If
 # a resource is disabled, its standard message names the plugin: add that name
 # here or replace the dependency.
 #[plugins]
-#system = ["apt", "install-command", "onepassword", "claude", "codex", "grok", "proxmox", "azure", "aws", "gcp"]   # installed plugins to enable
+#system = ["apt", "install-command", "onepassword", "claude", "codex", "grok", "antigravity", "proxmox", "azure", "aws", "gcp"]   # installed plugins to enable
 
 # --- Default values for CLI flags ---
 
@@ -160,7 +165,13 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # Secret names and contents remain literal. Any env value can also be
 # `{ secret: <name> }`, referencing a
 # declared secret. The chain's configured sources produce the value at command
-# time; agentworks never persists secret values to disk.
+# time; agentworks never persists an env secret's value to disk. A VM, admin
+# or agent `files` entry can hold a secret too, which is the declared choice to
+# keep that value at rest on the VM for the life of its scope (see
+# `agw guide show concept-secrets`). A secret manifest can
+# set `spec.encoding: base64` to encode its value after lookup for every consumer.
+# Use `agw resource explain secret` for fields and `agw resource sample secret`
+# for an example manifest. Without encoding, values are delivered unchanged.
 #
 # Use `agw secret list` for each active source's static mapping. Use
 # `agw secret describe <name>` for references plus a provider-aware, value-free
@@ -186,11 +197,16 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `app_authentication_impact` (`operator-action`, the default, or `none`) in
 # that backend block. Set the impact to `none` only when this site's app approval
 # policy treats it as non-disruptive. Service-account and Connect credentials are
-# detected as unattended. Each secret then maps `work-op` to one scalar
-# `op://...` reference.
+# detected as unattended. Each secret then maps `work-op` to an `op://...`
+# reference, or to a table of `tags`, `field`, and optional `vault` that reads
+# from the most recently created item carrying every tag.
 # `agw resource sample secret-source` prints the manifest shape;
 # `agw resource explain secret-backend/onepassword` documents its config
-# and mapping model.
+# fields and describes both mapping forms.
+# For Azure Key Vault, enable `azure`, declare a source selecting
+# `spec.backend.name: azure-keyvault`, and add that source's name to the chain.
+# `agw resource explain secret-backend/azure-keyvault` documents its source
+# fields; `agw guide show concept-azure` links to Azure setup guidance.
 
 #[secret_config]
 #sources = ["env-var", "work-op", "prompt"]     # example; default is ["env-var", "prompt"].

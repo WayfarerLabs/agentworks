@@ -7,7 +7,9 @@ import shlex
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock
 
@@ -24,7 +26,7 @@ from agentworks.execution.requests import Bytes, Command, PythonProgram, Script,
 from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.model import NativeClaim, SetupRecord
 from agentworks.plugins._harness_native.native import setup_user
-from agentworks.plugins._harness_native.native_cli import NativeCLI, NativeTool
+from agentworks.plugins._harness_native.native_cli import NativeCLI, NativePlugin, NativeTool
 from agentworks.plugins._harness_native.native_config import NativeUserConfig
 from tests.vm_access_support import (
     Admin,
@@ -213,6 +215,24 @@ def native_cli(
 ) -> NativeCLI:
     """A native CLI for the fixture's account, to use as a context manager."""
     return NativeCLI(tool, invocation(account, [], env=env, access=access), config_root=str(config_root))
+
+
+def ambient_plugins(account: LocalFixtureAccount, tool: NativeTool) -> tuple[NativePlugin, ...]:
+    """Observe what the installed CLI reports before any fixture settings or plugins."""
+    # A separate home leaves the account's first-run paths untouched.
+    with TemporaryDirectory(dir=account.root / "tmp") as home:
+        (Path(home) / (".codex" if tool == "codex" else ".claude")).mkdir()
+        with NativeCLI(tool, invocation(account, []), config_root=home, isolated=True) as cli:
+            return cli.plugins(cli.markets())
+
+
+def assert_plugin_inventory(
+    observed: tuple[NativePlugin, ...], ambient: tuple[NativePlugin, ...], *extra: tuple[str, str]
+) -> None:
+    """Require exactly the ambient and fixture identifiers in their respective scopes."""
+    actual = Counter((item.identifier, item.scope) for item in observed)
+    expected = Counter((item.identifier, item.scope) for item in ambient) + Counter(extra)
+    assert actual == expected, f"Observed plugin inventory {actual}, expected {expected}"
 
 
 def setup_fixture_user(

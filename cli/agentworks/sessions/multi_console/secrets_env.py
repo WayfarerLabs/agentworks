@@ -230,6 +230,29 @@ def _member_secret_targets(
     return targets
 
 
+def _require_pane_secrets_resolved(
+    targets: Sequence[SecretTarget],
+    values: Mapping[str, str],
+    *,
+    console_name: str,
+) -> None:
+    """Refuse the console's new panes when their environment needs a secret the command did not resolve.
+
+    ``targets`` are the panes' targets built under the command's lock set
+    from the same VM, session, workspace and agent rows the panes'
+    composition reads; see :func:`agentworks.secrets.require_targets_resolved`.
+    """
+    from agentworks.secrets import require_targets_resolved
+
+    require_targets_resolved(
+        targets,
+        values,
+        entity_kind="console",
+        entity_name=console_name,
+        message=f"the panes of console '{console_name}' now need a secret this command did not resolve",
+    )
+
+
 def _resolve_pane_env(
     db: Database,
     registry: Registry,
@@ -261,6 +284,9 @@ def _resolve_pane_env(
     Returns ``{}`` when the session's row is missing fields that the env
     resolution needs (e.g. workspace lookup fails); the caller proceeds
     without env injection rather than raising mid-pane-split.
+
+    As a composition root it also warns once per request for each
+    composed scope whose declared files differ from its record.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
     from agentworks.env import ResourceContext, compose_env
@@ -288,16 +314,16 @@ def _resolve_pane_env(
         agent_name=None if is_admin_pane else session.agent_name,
     )
 
+    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
+
     if is_admin_pane:
         from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
 
-        return compose_env(
-            values=values,
-            ctx=ctx,
-            vm=vm_tmpl.env,
-            workspace=ws_tmpl.env,
-            admin=_resolve_admin_template(db, registry, vm.name, vm.admin_template).env,
-        )
+        admin_tmpl = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
+        env = compose_env(values=values, ctx=ctx, vm=vm_tmpl.env, workspace=ws_tmpl.env, admin=admin_tmpl.env)
+        warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files, "admin": admin_tmpl.files})
+        warn_if_workspace_pending(db, registry, workspace)
+        return env
 
     if session.agent_name is None:
         # In theory unreachable given ``_pane_runs_as_admin`` (an admin-mode
@@ -310,13 +336,11 @@ def _resolve_pane_env(
     if agent is None:
         return {}
     agent_tmpl = _resolve_agent_template(db, registry, agent.name, agent.template)
-    return compose_env(
-        values=values,
-        ctx=ctx,
-        vm=vm_tmpl.env,
-        workspace=ws_tmpl.env,
-        agent=agent_tmpl.env,
-    )
+    env = compose_env(values=values, ctx=ctx, vm=vm_tmpl.env, workspace=ws_tmpl.env, agent=agent_tmpl.env)
+    warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files})
+    warn_if_workspace_pending(db, registry, workspace)
+    warn_if_pending(db, "agent", agent.name, {"agent": agent_tmpl.files})
+    return env
 
 
 def _resolve_admin_env(
@@ -326,13 +350,16 @@ def _resolve_admin_env(
     values: Mapping[str, str],
     vm: VMRow,
 ) -> dict[str, str]:
-    """Compose the VM/admin environment for a standalone admin shell."""
+    """Compose the VM/admin environment for a standalone admin shell, warning of pending VM and admin files."""
+    from agentworks.declared_files.inspection import warn_if_pending
     from agentworks.env import ResourceContext, compose_env
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
     from agentworks.vms.sites import site_platform_name
     from agentworks.vms.templates import resolve_live_template as resolve_vm
 
-    return compose_env(
+    vm_template = resolve_vm(db, registry, vm.name, vm.template)
+    admin_template = resolve_admin(db, registry, vm.name, vm.admin_template)
+    env = compose_env(
         values=values,
         ctx=ResourceContext(
             vm_name=vm.name,
@@ -340,9 +367,11 @@ def _resolve_admin_env(
             site=vm.site,
             user=vm.admin_username,
         ),
-        vm=resolve_vm(db, registry, vm.name, vm.template).env,
-        admin=resolve_admin(db, registry, vm.name, vm.admin_template).env,
+        vm=vm_template.env,
+        admin=admin_template.env,
     )
+    warn_if_pending(db, "vm", vm.name, {"vm": vm_template.files, "admin": admin_template.files})
+    return env
 
 
 def _validate_console_build_values(

@@ -37,6 +37,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+from agentworks import output
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.vm_platform import ProvisionRequest, RetainedProvisioningError, wsl2
 from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT
@@ -55,6 +56,8 @@ def _local_app_data(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """The install path resolves under %LOCALAPPDATA%; point it at a
     real temp dir so path handling stays honest off Windows."""
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
 
 
 def _request() -> ProvisionRequest:
@@ -201,6 +204,30 @@ def test_success_runs_primary_bootstrap_before_create_returns(monkeypatch: pytes
     assert logged_payloads(cast("MagicMock", request.progress)) == [JOIN_FRAGMENT, "tailscale ip -4"]
 
 
+@pytest.mark.windows
+@pytest.mark.parametrize("contents", [None, "[general]\ninstanceIdleTimeout=0\n[wsl2]\nvmIdleTimeout=0\n", "invalid"])
+def test_idle_advisory_once_after_collision_check_before_first_mutation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, contents: str | None
+) -> None:
+    if contents is not None:
+        (tmp_path / ".wslconfig").write_text(contents, encoding="utf-8")
+    calls = _wire(monkeypatch)
+
+    def no_collision(name: str) -> bool:
+        calls.events.append(("collision-check", name))
+        return False
+
+    monkeypatch.setattr(WSL2Platform, "_distro_exists", staticmethod(no_collision))
+    monkeypatch.setattr(output, "warn", lambda message: calls.events.append(("warning", message)))
+
+    result = WSL2Platform("wsl2", {}).create(_request(), RunContext())
+
+    kinds = [kind for kind, _ in calls.events]
+    assert kinds.count("warning") == 1
+    assert kinds.index("collision-check") < kinds.index("warning") < kinds.index("ps")
+    assert result.tailnet_address == ADDRESS
+
+
 def test_primary_bootstrap_failure_cleans_up_and_reraises(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _wire(monkeypatch)
     failure = RuntimeError("bootstrap exploded")
@@ -315,6 +342,7 @@ def test_pre_mutation_failure_makes_no_cleanup_calls(
         WSL2Platform("wsl2", {}).create(_request(), RunContext())
 
     assert calls.events == []
+    assert captured_output.warnings == []
 
 
 # -- Rootfs-download atomicity ----------------------------------------------

@@ -16,10 +16,12 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
+from agentworks.declared_files.entry import AccountFiles, file_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
 from agentworks.git_credentials.credential import credential_references
+from agentworks.npm import NpmPackageSpec
 from agentworks.schema import CapabilityConfig, Interpolated, NonEmptyStr, ResourceRef
 
 if TYPE_CHECKING:
@@ -47,6 +49,8 @@ def effective_references(
 
     by_env = {key: declared_by for key in effective.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
+    by_file = {key: declared_by for key in effective.files if (declared_by := owner(("files", key))) is not None}
+    refs.extend(file_references(effective.files, source, by_file))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     by_credential = {
         name: declared_by
@@ -163,6 +167,20 @@ class AdminConfig(DeclaredResource):
     """Whether re-running init removes mise tools no longer declared.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
+    npm_enabled: bool = True
+    """Whether to install declared npm packages and expose their executable directory.
+    False skips npm checks and installs without removing existing packages."""
+
+    npm_packages: list[NpmPackageSpec] = Field(default_factory=list)
+    """Registry CLI packages to install per user with native npm, such as
+    `typescript@latest` or `@scope/tool@1.2.3`. Node.js and npm must already be
+    installed; npm 11.10.0 or newer is required. Files, Git, URLs, and aliases
+    are not supported."""
+
+    npm_min_release_age_days: int = Field(default=7, ge=0)
+    """Minimum release age in days for npm packages and registry-resolved dependencies,
+    including explicitly pinned versions. Zero disables the age restriction."""
+
     git_force_safe_directory: bool = True
     """Whether to mark checkouts as git ``safe.directory`` for this user.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
@@ -178,6 +196,12 @@ class AdminConfig(DeclaredResource):
     env: EnvTable = Field(default_factory=dict)
     """Environment variables exported whenever a shell is opened as the
     admin user."""
+
+    files: AccountFiles = Field(default_factory=dict)
+    """Files written in the admin's home, keyed by path relative to it, each
+    as ``{text: <content>}``, ``{secret: <name>}`` or ``{source: <reference>}``.
+    Mode 0600. A path may not be one Agentworks setup writes. The next vm
+    reinit applies changes and removes files no longer declared."""
 
     @property
     def active_harness_integrations(self) -> dict[str, CapabilityConfig]:

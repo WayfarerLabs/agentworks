@@ -9,10 +9,12 @@ import pytest
 
 from agentworks.db import SessionMode
 from agentworks.errors import BrokenStateError, ConnectivityError, StateError
+from agentworks.runtime_state._session_batch_stop import dispatch_stops
 from agentworks.sessions.manager import _teardown as teardown_mod
 from agentworks.sessions.manager._teardown import DedicatedTeardownPlan
 from agentworks.sessions.tmux import ProbeStatus
 
+from .teardown_support import prepared_stop_state
 from .test_session_batch_stop_parallelism import BOOT_ID, _access, _seed_session
 
 if TYPE_CHECKING:
@@ -183,9 +185,8 @@ def test_unreadable_runtime_recovery_preserves_state_in_both_lanes(
                 session, access=access, target_owns_session=True, db=db, force=force
             )
     else:
-        plan = teardown_mod.prepare_dedicated_teardown(
-            db, session, vm_name="box", access=access, target_owns_session=True, force=force
-        )
-        failures = teardown_mod.execute_concurrent_dedicated_teardowns([plan], db=db)
-        assert len(failures) == 1 and failures[0][0] == session.name
+        state = prepared_stop_state(db, session, access=access, force=force)
+        result = dispatch_stops(db, (state,), jobs=1, contexts={})
+        assert not result.interrupted and not result.coordinator_errors
+        assert state.receipt is not None and state.receipt.status == "failed"
     assert db.get_session(session.name) == session

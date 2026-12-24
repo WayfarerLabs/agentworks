@@ -36,6 +36,7 @@ from agentworks.errors import SourceRefFormError as SourceRefFormError
 from agentworks.execution.errors import CommandFailed, PathRefusal, PathRefused
 from agentworks.execution.files import guest_path
 from agentworks.execution.requests import Bytes, Command, Script, Shell
+from agentworks.path_predicates import conflicts, plain_relative, within
 from agentworks.path_rendering import format_host_path
 from agentworks.remote_presence import TEST_FALSE_STATUS, probe_presence
 from agentworks.vms.home_layout import MANAGED
@@ -217,12 +218,7 @@ def normalize_destination(value: str) -> str:
     else:
         prefix, rest = "~/", value.removeprefix("~/") if value != "~" else ""
     rest = rest.removesuffix("/")
-    if (
-        not value.isprintable()
-        or not rest
-        or rest.startswith("~")
-        or any(part in ("", ".", "..") for part in rest.split("/"))
-    ):
+    if not value.isprintable() or rest.startswith("~") or not plain_relative(rest):
         raise DestinationError(_DESTINATION_FORMS)
     if prefix == "~/":
         _refuse_managed(rest)
@@ -231,7 +227,7 @@ def normalize_destination(value: str) -> str:
 
 def _refuse_managed(relative: str) -> None:
     """Refuse the path ``relative`` to a home when it is, holds, or lies inside a path in ``MANAGED``."""
-    if any(path == relative or path.startswith(relative + "/") or relative.startswith(path + "/") for path in MANAGED):
+    if any(conflicts(relative, path) for path in MANAGED):
         raise DestinationError(
             "dotfiles_destination may not be, hold, or lie inside a path Agentworks manages in the home: "
             + ", ".join(f"~/{path}" for path in MANAGED)
@@ -248,9 +244,9 @@ def expand_destination(value: str, home: str) -> str:
     names no part of ``value`` or ``home``.
     """
     path = home + value[1:] if value.startswith("~/") else value
-    if path == home or home.startswith(path.rstrip("/") + "/"):
+    if path == home or within(home, path):
         raise DestinationError("dotfiles_destination may not be the home or one of its parents")
-    if path.startswith(home + "/"):
+    if within(path, home):
         _refuse_managed(path[len(home) + 1 :])
     return path
 
@@ -556,8 +552,8 @@ def upload_tree(files: Files, local_dir: Path, dest: str) -> None:
 
     One :data:`UPLOAD_TREE_SCRIPT` request carries the tree as a gzip tar
     archive on stdin. It takes no file lock: no Agentworks file operation
-    writes beneath a dotfiles checkout, and every caller holds the VM's
-    native mutation guard. Files are created with the identity's ownership
+    writes beneath a dotfiles checkout, and every caller holds the exclusive
+    lock of the account whose home it writes. Files are created with the identity's ownership
     and umask. A link or another file type at ``dest`` is ``PathRefused``;
     any other failure is ``CommandFailed``, whose stderr names ``tar``'s
     complaint, and leaves ``dest`` as it was.

@@ -33,7 +33,6 @@ INIT_SYSTEM_PACKAGES = [
     "tmux",
     "acl",
     "jq",
-    "mise",
     "zstd",
 ]
 
