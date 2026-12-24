@@ -109,6 +109,22 @@ whole text, encoding once and file preparation through existing shared consumers
 subprocess tests are POSIX-specific; Windows native-chain evidence remains open.
 
 Current main remains `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081 and 1082.
-PR 1080 is still unmerged at `92a463c4e4d5fbda15df1a2782bbb1277c242e73`. The backend uses actual
+PR 1080 is still unmerged at `5c122d2f2caa047688601d3a46afa7fc47345a6f`. The backend uses actual
 shared result types from main; any newly merged taxonomy must be incorporated at the next freshness
 check. Live provider coverage, disposition and operator confirmation remain open.
+
+## Private implementation review, 2026-12-24
+
+The project lane found three material issues at `002523d35`: native SSO credential absence could
+become secret absence, the shared reader could follow descriptor aliases into redirected input, and
+three permanent teaching/inventory paths still omitted the backend. The separate reader repair
+`08a508a94` checks aliases before dereferencing, preserving ordinary projected-file symlinks and
+genuine absence. GCP consumes that same patch. The AWS repair `ff224f929` requires both an actual
+value-read phase and `GetSecretValue` operation evidence for missing, covers real native SSO signing
+through the shared resolver with a populated fallback, and updates the missing collateral.
+
+The complexity lane found no material blocker. Its optional duplicate timestamp check and unused
+HTTP-session ID bookkeeping are removed; native metadata clients still close through the operation
+stack. The repaired code reports 68 AWS tests and 73 shared/Azure file tests passing, plus scoped
+typing, Ruff and documentation checks. These are private corrections, not an additional published
+feedback/fix round. Exact-head private follow-up and full/live validation remain open.

@@ -64,10 +64,11 @@ malformed response shapes. Also validate SDK string values can encode as strict 
 returning them; a surrogate-containing string must fail as malformed value without exposing it.
 
 Map structured service error codes and SDK exception classes to existing closed results. Only
-`ResourceNotFoundException` permits fallback. Permission, decryption, invalid request, credential,
-transport, and unknown errors remain failures. Never project native exception text or retain it as
-an outward exception chain. Keep provider diagnostics contained throughout credentials, service
-work, and cleanup, including caller-installed child log handlers under debug logging.
+`ResourceNotFoundException` from an actual `GetSecretValue` read permits fallback. The same code
+from credential refresh or listing is a hard failure. Permission, decryption, invalid request,
+credential, transport, and unknown errors remain failures. Never project native exception text or
+retain it as an outward exception chain. Keep provider diagnostics contained throughout credentials,
+service work, and cleanup, including caller-installed child log handlers under debug logging.
 
 ## Collateral and validation
 
@@ -179,6 +180,11 @@ credentials, web identity, token caches and a container authorization-token file
 checked-regular-file reader shared with Azure and GCP; SDK-specific callers retain their native
 error translation and absent-file semantics. The shared helper does not introduce a new backend
 contract, credential selector or temporary plaintext file.
+
+Check known POSIX descriptor aliases during bounded component/symlink traversal, before following
+them. Fully resolving a symlink first can hide an alias behind the regular file supplying stdin.
+Preserve ordinary projected-file symlinks and parent segments; retain native Windows resolution.
+This checks only the selected path, never standard-input metadata or inode identity.
 
 The bounded AWS adapter belongs to each operation's SDK session. Inject checked in-memory parsing
 and token/cache readers through available public constructors, retaining the SDK's profile-map and
