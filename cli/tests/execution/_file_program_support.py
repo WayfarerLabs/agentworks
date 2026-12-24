@@ -123,6 +123,11 @@ class Guest:
         options = {key: overrides.pop(key) for key in ("patch", "sudo", "umask") if key in overrides}
         return self.run("write", {**params, **overrides}, stdin=data, **options)
 
+    def remove_if(
+        self, path: Path, *, expected: str | None = None, identity: list[int] | None = None, **options: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        return self.run("remove_if", {"path": str(path), "expected": expected, "identity": identity}, **options)
+
     def ensure_directory(
         self, path: Path, *, mode: int, owner: str | None = None, group: str | None = None, **options: object
     ) -> subprocess.CompletedProcess[bytes]:

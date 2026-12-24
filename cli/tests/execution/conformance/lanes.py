@@ -193,8 +193,11 @@ class Lane:
         raise NotImplementedError
 
     def shorten_handover_wait(self, seconds: int = 1) -> None:
-        """Send a launcher whose parked half gives up after ``seconds``, instead of 30."""
-        self.rewrite_launcher(b"HANDOVER_WAIT_SECONDS = 30", b"HANDOVER_WAIT_SECONDS = %d" % seconds)
+        """Send a handover whose parked launcher gives up after ``seconds``, instead of 30.
+
+        Collect's bound is derived from the same wait, so it follows.
+        """
+        self.monkeypatch.setattr(attach_module, "HANDOVER_WAIT_SECONDS", seconds)
 
     # -- A pane: a terminal agw does not hold ----------------------------------
 
@@ -414,6 +417,8 @@ def generate_key(path: Path) -> Path:
     """A fresh unencrypted ed25519 key at ``path``, from the ``ssh-keygen`` beside the resolved client."""
     keygen = client.tool_beside_ssh(client.resolve_ssh(), "ssh-keygen")
     subprocess.run([str(keygen), "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
+    # Private key creation must remain private beneath a directory with default ACLs.
+    path.chmod(0o600)
     return path
 
 

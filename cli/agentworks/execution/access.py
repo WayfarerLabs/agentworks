@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.deadline import Deadline
 from agentworks.errors import StateError, ValidationError
 from agentworks.execution import attach as attach_module
@@ -202,7 +202,9 @@ class VMAccess:
         policy, destination = self._policy(), self._destination()
         token, nonce = envelope.new_handover_token(), envelope.new_nonce()
         term = os.environ.get("TERM") or DEFAULT_TERM
-        wire = envelope.message(request, nonce=nonce, term=term, handover=token)
+        wire = envelope.message(
+            request, nonce=nonce, term=term, handover=token, handover_wait=attach_module.handover_wait()
+        )
         with ssh_process.client_log() as log:
             # Both argvs are built before anything spawns, so a missing trust record raises first.
             parking = ssh_process.build_argv(
@@ -261,7 +263,7 @@ class VMAccess:
         ssh = client.resolve_ssh()
         policy, destination = self._policy(), self._destination()
         token, nonce = envelope.new_handover_token(), envelope.new_nonce()
-        wire = envelope.message(request, nonce=nonce, handover=token)
+        wire = envelope.message(request, nonce=nonce, handover=token, handover_wait=attach_module.handover_wait())
         with ssh_process.client_log() as log, contextlib.ExitStack() as stack:
             argv = ssh_process.build_argv(
                 ssh, policy, destination, ssh_process.ArgvMode.PIPE, ssh_process.stage0_command(), client_log=log
@@ -384,7 +386,7 @@ class VMAccess:
                 fail_on_input_error=isinstance(request.stdin, FromFile),
                 on_stdout=on_stdout,
                 on_stderr=on_stderr,
-                deadline=Deadline.after(request.deadline),
+                deadline=Deadline.after(network_latency.with_allowance(request.deadline)),
             ) as session:
                 stop = session.pump(stop=cancellation.requested)
                 session.end()

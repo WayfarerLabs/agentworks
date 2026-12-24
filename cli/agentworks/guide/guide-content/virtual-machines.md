@@ -64,6 +64,46 @@ holds and future activation; it is not only a per-command keepalive switch. Chan
 when those effects are intended, or retain stopped intent and report the access limitation. Even
 live diagnostic access may report busy briefly while another operation holds the VM family.
 
+## Copy files
+
+`agw vm scp SOURCE DESTINATION` copies as the VM admin; `agw agent scp SOURCE DESTINATION` copies
+directly as the agent. Exactly one operand is a managed `NAME:path`, and the other is a local path.
+Both are required. Use `-r` for directories and `--workspace NAME` to base remote relative paths in
+a workspace on that VM. Agent copies require the workspace grant.
+
+Copy or overwrite only paths within the operator's request; otherwise report the proposed operands
+and overwrite effects without copying.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+```
+
+The copy can overwrite destination files. New POSIX entries honor source ordinary mode bits and the
+receiving creation policy: remote umask `022` with default ACL inheritance, or local workstation
+policy. New Windows directories inherit native parent ACLs. Existing permissions stay in place, and
+agent copies never elevate. Uploads check the local source root before activation or secret
+preparation; packing checks entries when used. Downloads reject a missing or non-directory local
+destination parent before activation, while allowing a new final name under an existing directory.
+Source links are followed. To download home contents, use `NAME:~/.`; bare `NAME:~` and `NAME:~/`
+sources refuse before activation. Directory-only download spellings also require `-r` before
+preparation. An explicit named home path retains its basename. The workspace is a relative base, not
+confinement. Private archive staging uses local disk proportional to the copy; failure or
+interruption can leave partial destination changes. Inspect each command's help for options and the
+CLI reference's copying-files section for full placement and literal-path rules.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
+
+With `--workspace`, the bounded copy refuses conflicts with repair, rehome and delete of the
+selected named workspace, and with overlapping path-holding copies, rehome and delete using the same
+local state database. Repair of a differently named workspace with an overlapping stored tree is not
+covered. It does not coordinate another workstation or database, stop guest file writers, or lock
+arbitrary paths outside the selected tree. Retry a busy copy after the conflicting command finishes.
+
 ## Host keys
 
 Agentworks verifies each VM's SSH host key against a per-VM store and may accept a key on first use

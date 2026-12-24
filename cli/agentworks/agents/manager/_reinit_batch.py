@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.db import DatabaseDriverError, VMStatus
+from agentworks.declared_files.prepare import capture_files
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.native_locks import NativeLockBusyError, probe_locks
 from agentworks.orchestration.batch import dispatch
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database
+    from agentworks.declared_files.prepare import CapturedSources
     from agentworks.instance_specs import OverlayOutcome
     from agentworks.manifests import ManifestSet
     from agentworks.orchestration.batch import BatchResult
@@ -81,7 +83,7 @@ def _prepare(
                 blocked[row.name] = str(error)
             setup = prepare_setup(db, config, candidate)
             setups.append(setup)
-            planning.append(snapshot(setup, blocked=blocked.get(row.name)))
+            planning.append(snapshot(setup, {}, blocked=blocked.get(row.name)))
 
     def report_overlay(name: str, outcome: OverlayOutcome | None) -> None:
         with output.target_output(f"agent:{name}"):
@@ -104,7 +106,14 @@ def _prepare(
             layers = (*layers[:2], candidate.declaration)
         setup = replace(setup, candidate=candidate, layers=layers)
         setups[index] = setup
-        planning[index] = snapshot(setup, blocked=blocked.get(candidate.agent.name))
+        planning[index] = snapshot(setup, {}, blocked=blocked.get(candidate.agent.name))
+    # Once confirmed, each distinct source the unblocked agents declare is captured once; their workers write it.
+    plans = {setup.candidate.agent.name: setup.candidate.files for setup in setups}
+    plans = {name: plan for name, plan in plans.items() if name not in blocked}
+    sources = capture_files(*plans.values())
+    captured: dict[str, CapturedSources] = {
+        name: {source: sources[source] for source in plan.sources} for name, plan in plans.items()
+    }
     for setup in setups:
         if setup.candidate.agent.name not in blocked:
             resolver.register(secret_declarations(setup.secret_names, setup.candidate.registry))
@@ -149,7 +158,7 @@ def _prepare(
         candidate = replace(candidate, vm=prepared_vm)
         setup = replace(setup, candidate=candidate)
         setups[index] = setup
-        planning[index] = snapshot(setup)
+        planning[index] = snapshot(setup, captured[candidate.agent.name])
         with output.target_output(f"agent:{candidate.agent.name}"), output.section("Preflight"):
             output.info(f"Checking agent-template/{candidate.template.name} for '{candidate.agent.name}'...")
             announce_git_credentials(setup.template_node.credentials)
@@ -247,7 +256,7 @@ def run_agent_batch(
         def admit(target: AgentTarget) -> AgentWork:
             projection = cached_values(target)
             resources.callback(projection.clear)
-            return AgentWork(target, projection)
+            return AgentWork(target, projection, cache.selected_identifiers)
 
         def execute(work: AgentWork) -> AgentBatchResult:
             return execute_agent(work, database_path=path, config=config)

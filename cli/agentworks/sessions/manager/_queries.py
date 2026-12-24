@@ -245,6 +245,7 @@ def _session_instance_state(
     selection = ResourceIdentity("session-template", session.template)
     return single_declaration_instance_state(
         instance_kind="session",
+        instance_name=session.name,
         selection=selection,
         inspection=inspection,
         resolve=lambda overlay: resolve_template_with_provenance(

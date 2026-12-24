@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import Field, field_validator, model_validator
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
+from agentworks.declared_files.entry import AccountFiles, file_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
@@ -50,6 +51,8 @@ def effective_references(
 
     by_env = {key: declared_by for key in effective.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
+    by_file = {key: declared_by for key in effective.files if (declared_by := owner(("files", key))) is not None}
+    refs.extend(file_references(effective.files, source, by_file))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     by_credential = {
         name: declared_by
@@ -192,6 +195,13 @@ class AgentTemplate(DeclaredResource):
     env: EnvTable = Field(default_factory=dict)
     """Environment variables exported for this agent, as a plaintext value
     or a ``{secret: <name>}`` reference per key."""
+
+    files: AccountFiles = Field(default_factory=dict)
+    """Files written in the agent's home, keyed by path relative to it, each
+    as ``{text: <content>}``, ``{secret: <name>}`` or ``{source: <reference>}``.
+    Mode 0600. A path may not be one Agentworks setup writes. Merged by path,
+    child over parent; the next agent reinit applies changes and removes
+    files no longer declared."""
 
     @model_validator(mode="after")
     def _check_mise(self) -> AgentTemplate:

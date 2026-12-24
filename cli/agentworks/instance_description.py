@@ -24,6 +24,7 @@ if TYPE_CHECKING:
         InstanceStateInspection,
     )
     from agentworks.db.instance_state import JsonObject, JsonValue
+    from agentworks.declared_files.inspection import DeclaredFiles
     from agentworks.resources.access import ResourceIdentity
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -101,11 +102,16 @@ class ComparisonDifference:
 
 @dataclass(frozen=True, slots=True)
 class InstanceComparison:
-    """A comparison whose outcome is supported by available evidence."""
+    """A comparison whose outcome is supported by available evidence.
+
+    ``remedy`` names the command that brings a drifted comparison back to a
+    match, where one command does.
+    """
 
     key: str
     state: InstanceComparisonState
     differences: tuple[ComparisonDifference, ...] = ()
+    remedy: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,11 +270,19 @@ def malformed_desired_record_present(inspection: InstanceStateInspection) -> boo
 def single_declaration_instance_state[T: BaseModel, R](
     *,
     instance_kind: Literal["workspace", "agent", "session"],
+    instance_name: str,
     selection: ResourceIdentity,
     inspection: InstanceStateInspection,
     resolve: Callable[[T | None], LayeredResolution[R]] | None,
+    files: Callable[[R], DeclaredFiles] | None = None,
 ) -> InstanceStateDescription:
-    """Collect one non-VM declaration slot from a singular DB inspection."""
+    """Collect one non-VM declaration slot from a singular DB inspection.
+
+    ``files`` reads the declared files table from the resolved declaration,
+    for an agent or a workspace, whose files are compared with their record;
+    a session declares none.
+    """
+    from agentworks.declared_files.entry import project_file_texts
     from agentworks.errors import NotFoundError, StateError
     from agentworks.instance_specs import (
         ExplicitReplacementRequired,
@@ -313,7 +327,7 @@ def single_declaration_instance_state[T: BaseModel, R](
             instance_spec = InstanceSpec(
                 "present",
                 recorded_at=record.recorded_at,
-                spec=decoded.payload.value,
+                spec=project_file_texts(decoded.payload.value),
             )
         except LegacyClaudeContextRequired:
             unavailable = True
@@ -347,6 +361,7 @@ def single_declaration_instance_state[T: BaseModel, R](
             )
 
     current: SpecResolution
+    layered: LayeredResolution[R] | None = None
     if unavailable:
         current = UnresolvedSpec(selection, "instance-spec-unavailable")
     elif resolve is None:
@@ -359,7 +374,8 @@ def single_declaration_instance_state[T: BaseModel, R](
         )
     else:
         try:
-            current = project_resolved_spec(resolve(declaration), selection)
+            layered = resolve(declaration)
+            current = project_resolved_spec(layered, selection)
         except NotFoundError:
             current = UnresolvedSpec(selection, "missing-selection")
             issues.append(
@@ -385,7 +401,19 @@ def single_declaration_instance_state[T: BaseModel, R](
         issues=tuple(issues),
     )
 
-    return include_native_setup(include_feature_setup(state, inspection), inspection)
+    state = include_native_setup(include_feature_setup(state, inspection), inspection)
+    if files is None:
+        return state
+    from agentworks.declared_files.inspection import include_declared_files
+
+    owner_kind = cast("Literal['workspace', 'agent']", instance_kind)
+    return include_declared_files(
+        state,
+        inspection,
+        owner_kind=owner_kind,
+        owner_name=instance_name,
+        declared={owner_kind: None if layered is None else files(layered.value)},
+    )
 
 
 def instance_state_data(state: InstanceStateDescription) -> JsonObject:
@@ -440,6 +468,8 @@ def instance_state_data(state: InstanceStateDescription) -> JsonObject:
                 }
                 for difference in comparison.differences
             ]
+        if comparison.remedy is not None:
+            comparison_data["remedy"] = comparison.remedy
         comparisons.append(comparison_data)
 
     return {
@@ -520,6 +550,9 @@ def render_instance_state(state: InstanceStateDescription) -> None:
                         output.detail(
                             sanitize_fact_line(f"{difference.field}: recorded={recorded}, current={current_value}")
                         )
+            if comparison.remedy is not None:
+                with output.section():
+                    output.detail(sanitize_fact_line(f"remedy: {comparison.remedy}"))
 
     if state.unconsumed_records:
         output.info("\nUnconsumed instance records:")

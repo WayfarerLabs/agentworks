@@ -133,6 +133,40 @@ def test_main_wrapper_catches_unhandled_exception(tmp_path: Path, monkeypatch: p
     assert "RuntimeError: synthetic blowup" in log_path.read_text()
 
 
+@pytest.mark.parametrize("rerun_safe", [True, False])
+def test_the_footer_suggests_a_debug_rerun_only_when_running_again_is_safe(
+    rerun_safe: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A rekey that spent its key must not be replayed to see a traceback; the log path is still given."""
+    from agentworks import cli as cli_mod
+    from agentworks.cli._entry import RERUN_WITH_DEBUG
+    from agentworks.vms.manager.tailscale import VMNotAnswering
+
+    test_app = typer.Typer()
+
+    @test_app.callback()
+    def _cb() -> None:
+        pass
+
+    @test_app.command("wait")
+    def wait() -> None:
+        error = VMNotAnswering("box", "100.64.0.9")
+        error.rerun_safe = rerun_safe
+        raise error
+
+    monkeypatch.setattr(cli_mod, "app", test_app)
+    monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr("sys.argv", ["agentworks", "wait"])
+    monkeypatch.setenv("AGW_DEBUG", "")
+
+    with pytest.raises(SystemExit):
+        cli_mod.main()
+
+    err = capsys.readouterr().err
+    assert (tmp_path / "logs" / "error.log").exists()
+    assert (RERUN_WITH_DEBUG in err) is rerun_safe
+
+
 def test_main_wrapper_lets_click_exceptions_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """typer.Exit / Click ClickException must NOT be caught by our broad
     handler -- they own their own rendering and exit codes."""

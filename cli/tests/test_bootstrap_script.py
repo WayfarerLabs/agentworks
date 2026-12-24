@@ -10,13 +10,13 @@ from pathlib import Path
 import pytest
 
 from agentworks.capabilities.vm_platform.bootstrap_script import (
-    REBOOT_SENTINEL_PATH,
     generate_bootstrap_script,
     parse_bootstrap_steps,
     run_once_marker,
     run_once_script,
 )
 from agentworks.execution import root_script
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 from tests.conftest import requires_posix_shell
 
 
@@ -110,10 +110,8 @@ def test_generate_bootstrap_script_preserves_ssh_host_keys() -> None:
     Guards against drift between the bootstrap template and the constants
     reused by the Phase B reconcile step (initializer._preserve_ssh_host_keys).
     """
-    from agentworks.capabilities.vm_platform.bootstrap_script import (
-        SSH_PRESERVE_KEYS_LINES,
-        SSH_PRESERVE_KEYS_PATH,
-    )
+    from agentworks.capabilities.vm_platform.bootstrap_script import SSH_PRESERVE_KEYS_LINES
+    from agentworks.vms.system_layout import SSH_PRESERVE_KEYS_PATH
 
     script = generate_bootstrap_script(
         admin_username="testuser",

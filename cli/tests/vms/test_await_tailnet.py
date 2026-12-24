@@ -1,8 +1,9 @@
 """``vm start``'s and the gate's one wait for the VM to answer over SSH (``_await_tailnet``).
 
 An already-running VM is only verified; a started one waits to reconnect. A
-VM that does not answer, or has no address, fails with :class:`VMNotAnswering`,
-whose guidance is ``agw vm recover``.
+VM that does not answer, or has no address, fails with :class:`VMNotAnswering`.
+Its guidance for a VM with no address is ``agw vm recover``; for one that never
+answered at its address, the client's path comes first.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from agentworks.execution import reachability
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
-from agentworks.vms.manager.tailscale import VMNotAnswering, _await_tailnet
+from agentworks.vms.manager.tailscale import VMNotAnswering, _await_tailnet, no_address_hint, unanswered_hint
 from tests.conftest import seed_vm_trust
 
 if TYPE_CHECKING:
@@ -87,8 +88,10 @@ def test_a_vm_that_does_not_answer_raises(
     vm = _seed_vm(db)
     _record_waits(monkeypatch, answers=False)
 
-    with pytest.raises(VMNotAnswering):
+    with pytest.raises(VMNotAnswering) as caught:
         _await_tailnet(db, make_config(), vm, already_running=False)
+
+    assert caught.value.hint == unanswered_hint("box", "100.64.0.9")
 
 
 def test_a_vm_with_no_address_raises_without_waiting(
@@ -99,10 +102,11 @@ def test_a_vm_with_no_address_raises_without_waiting(
     vm = _seed_vm(db, address=None)
     waits = _record_waits(monkeypatch)
 
-    with pytest.raises(VMNotAnswering):
+    with pytest.raises(VMNotAnswering) as caught:
         _await_tailnet(db, make_config(), vm, already_running=False)
 
     assert waits == []
+    assert caught.value.hint == no_address_hint("box")
 
 
 def test_start_vm_through_a_hold_that_anchors_waits_exactly_once(

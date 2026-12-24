@@ -44,7 +44,6 @@ def _changing_gate(change: Callable[[Database], object]) -> Callable[..., contex
 def guest(db: Database, monkeypatch: pytest.MonkeyPatch) -> Guest:
     seed(db)
     db.insert_agent("a1", "box", "agt-a1", template="default")
-    monkeypatch.setattr("agentworks.bootstrap.load_request_registry", lambda *a, **k: object())
     fake = Guest()
     route(monkeypatch, fake)
     return fake

@@ -352,12 +352,14 @@ def _apply(
     operation: str,
     failures: list[SetupFailure],
     buffered: bool,
+    reserved: frozenset[str],
 ) -> AppliedSetup:
     """Run one component's features, then its harness integrations, as one identity.
 
     ``feature`` and ``harness`` build the facet's invocation of each kind
     from what the two share. A failed feature is collected and does not stop
-    the harness integrations: facets are independent.
+    the harness integrations: facets are independent. ``reserved`` holds the
+    absolute paths of the declared files harness setup leaves alone.
     """
     redactor = Redactor(logger.redactions)
     feature_state = None
@@ -401,6 +403,7 @@ def _apply(
                     )
                 ),
                 secrets=values,
+                reserved=reserved,
             ),
             operation=operation,
             failures=failures,
@@ -431,11 +434,14 @@ def apply_vm_setup(
     held: NativeLockSet,
     operation: str,
     failures: list[SetupFailure],
+    reserved: frozenset[str] = frozenset(),
 ) -> None:
     """Apply VM then admin setup as the admin, on Phase B's ``files`` and its access.
 
     ``files`` carries Phase B's bound, so every setup request has the one
-    create and reinit give each of their own.
+    create and reinit give each of their own. ``reserved`` holds the absolute
+    paths of the VM's and the admin's declared files, which both setups
+    leave to the files step.
     """
     context = ResourceContext(
         vm_name=vm.name, platform=site_platform_name(vm.site, registry), site=vm.site, user=vm.admin_username
@@ -459,6 +465,7 @@ def apply_vm_setup(
             operation=operation,
             failures=failures,
             buffered=False,
+            reserved=reserved,
         )
 
 
@@ -476,8 +483,13 @@ def apply_agent_setup(
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = False,
+    reserved: frozenset[str] = frozenset(),
 ) -> AppliedSetup:
-    """Execute as the actual agent, after core establishes its SSH access."""
+    """Execute as the actual agent, after core establishes its SSH access.
+
+    ``reserved`` holds the absolute paths of the agent's declared files,
+    which setup leaves to the files step.
+    """
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
@@ -500,6 +512,7 @@ def apply_agent_setup(
         values=values,
         logger=logger,
         held=held,
+        reserved=reserved,
         operation=operation,
         failures=failures,
         buffered=buffered,
@@ -521,8 +534,13 @@ def apply_workspace_setup(
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = True,
+    reserved: frozenset[str] = frozenset(),
 ) -> AppliedSetup:
-    """Execute project setup as admin before publishing the new workspace row."""
+    """Execute project setup as admin before publishing the new workspace row.
+
+    ``reserved`` holds the absolute paths of the workspace's declared files,
+    which setup leaves to the files step.
+    """
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
@@ -546,6 +564,7 @@ def apply_workspace_setup(
         values=values,
         logger=logger,
         held=held,
+        reserved=reserved,
         operation=operation,
         failures=failures,
         buffered=buffered,

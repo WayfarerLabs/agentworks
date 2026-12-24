@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import agentworks.execution as execution
+from agentworks import network_latency
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.vm_platform import public_ssh
 from agentworks.capabilities.vm_platform.public_ssh import KeyRefused, PublicSSH
@@ -231,10 +232,78 @@ def test_the_wait_warns_its_hint_and_raises_at_its_time_bound(
     with pytest.raises(ChannelUnreachable):
         target().wait_until_answering()
 
-    assert (
-        public_ssh.PROBE_WAIT_SECONDS <= clock.now < public_ssh.PROBE_WAIT_SECONDS + public_ssh.PROBE_INTERVAL_SECONDS
-    )
+    assert public_ssh.PROBE_WAIT_SECONDS - public_ssh.PROBE_MIN_SECONDS <= clock.now <= public_ssh.PROBE_WAIT_SECONDS
     assert captured_output.warnings == [public_ssh.PROBE_FAILURE_HINT]
+
+
+@pytest.mark.parametrize("allowance", [90.0, 3600.0])
+def test_the_wait_holds_its_window_whatever_the_network_latency_allowance(
+    allowance: float, monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
+) -> None:
+    """Each probe runs to its deadline here; the deadlines handed out never reach past the boot budget."""
+    clock = _Clock(monkeypatch)
+    deadlines: list[float] = []
+
+    def run_process(argv: list[str], script: bytes, deadline: float) -> RawRun:
+        deadlines.append(deadline)
+        clock.now += deadline
+        Path(argv[argv.index("-E") + 1]).write_text("")
+        return RawRun(b"", b"")
+
+    monkeypatch.setattr(root_script, "run_process", run_process)
+    network_latency.set_allowance(allowance)
+
+    with pytest.raises(ChannelUnreachable):
+        target().wait_until_answering()
+
+    assert clock.now <= public_ssh.PROBE_WAIT_SECONDS
+    assert deadlines[-1] < public_ssh.PROBE_DEADLINE_SECONDS + allowance
+    assert all(deadline >= public_ssh.PROBE_MIN_SECONDS for deadline in deadlines)
+
+
+def test_each_probe_takes_the_network_latency_allowance(
+    monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
+) -> None:
+    """A probe the boot budget does not cut gets its own deadline plus the allowance, as a slow link needs."""
+    clock = _Clock(monkeypatch)
+    deadlines: list[float] = []
+
+    def run_process(argv: list[str], script: bytes, deadline: float) -> RawRun:
+        deadlines.append(deadline)
+        clock.now += deadline
+        Path(argv[argv.index("-E") + 1]).write_text("")
+        return RawRun(b"", b"")
+
+    monkeypatch.setattr(root_script, "run_process", run_process)
+    network_latency.set_allowance(20)
+
+    with pytest.raises(ChannelUnreachable):
+        target().wait_until_answering()
+
+    assert deadlines[0] == public_ssh.PROBE_DEADLINE_SECONDS + 20
+
+
+def test_no_probe_gets_less_than_the_floor(monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput) -> None:
+    """A pause that oversleeps still hands the next probe the floor at least."""
+    clock = _Clock(monkeypatch)
+    monkeypatch.setattr(
+        "agentworks.capabilities.vm_platform.public_ssh.time.sleep",
+        lambda pause: setattr(clock, "now", clock.now + pause + 7),
+    )
+    deadlines: list[float] = []
+
+    def run_process(argv: list[str], script: bytes, deadline: float) -> RawRun:
+        deadlines.append(deadline)
+        Path(argv[argv.index("-E") + 1]).write_text("")
+        return RawRun(b"", b"")
+
+    monkeypatch.setattr(root_script, "run_process", run_process)
+
+    with pytest.raises(ChannelUnreachable):
+        target().wait_until_answering()
+
+    assert deadlines
+    assert min(deadlines) >= public_ssh.PROBE_MIN_SECONDS
 
 
 def test_an_address_that_refuses_the_connection_raises_without_the_firewall_warning(
@@ -247,7 +316,8 @@ def test_an_address_that_refuses_the_connection_raises_without_the_firewall_warn
     with pytest.raises(ChannelUnreachable) as caught:
         target().wait_until_answering()
 
-    assert clock.now >= public_ssh.PROBE_WAIT_SECONDS  # a booting VM refuses too, so the wait still runs out
+    # A booting VM refuses too, so the wait still runs out.
+    assert clock.now >= public_ssh.PROBE_WAIT_SECONDS - public_ssh.PROBE_MIN_SECONDS
     assert captured_output.warnings == []
     assert caught.value.hint
 
@@ -345,7 +415,7 @@ def test_a_refusal_standing_at_the_bound_is_what_raises(
     with pytest.raises(KeyRefused):
         target().wait_until_answering(seconds=600, retry_refused_key=True)
 
-    assert 600 <= clock.now < 600 + public_ssh.PROBE_INTERVAL_SECONDS
+    assert 600 - public_ssh.PROBE_MIN_SECONDS <= clock.now <= 600
     assert captured_output.warnings == []
 
 

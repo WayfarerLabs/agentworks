@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING
 from agentworks import output
 from agentworks.errors import StateError
 from agentworks.execution.requests import Command
+from agentworks.vms import system_layout
 from agentworks.vms.initializer.steps import STEP_FAILURES, status, update_and_apply, warn, warn_step
 
 if TYPE_CHECKING:
@@ -61,8 +62,6 @@ if TYPE_CHECKING:
     from agentworks.vms.initializer.steps import InitLog
 
 
-TAILSCALED_DROPIN_DIR = "/etc/systemd/system/tailscaled.service.d"
-TAILSCALED_DROPIN_PATH = f"{TAILSCALED_DROPIN_DIR}/10-after-network-online.conf"
 TAILSCALED_DROPIN_CONTENT = """\
 # Managed by agentworks. Do not edit; rewritten on vm reinit.
 # Source: GitHub issue #117. Ensures a DNS resolver is in place before
@@ -102,7 +101,7 @@ def _ensure_tailscaled_dropin(files: Files, log: InitLog) -> None:
     drop-in back, so the next run retries. A missing drop-in directory is
     created root-owned 0755 with the file.
     """
-    current = files.read(TAILSCALED_DROPIN_PATH, elevated=True)
+    current = files.read(system_layout.TAILSCALED_DROPIN_PATH, elevated=True)
     desired = TAILSCALED_DROPIN_CONTENT.encode()
     if current == desired:
         output.info("tailscaled drop-in already installed; no change.")
@@ -111,7 +110,7 @@ def _ensure_tailscaled_dropin(files: Files, log: InitLog) -> None:
     update_and_apply(
         files,
         log,
-        TAILSCALED_DROPIN_PATH,
+        system_layout.TAILSCALED_DROPIN_PATH,
         desired,
         observed=current,
         mode=0o644,

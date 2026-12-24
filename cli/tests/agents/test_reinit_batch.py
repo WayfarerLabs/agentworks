@@ -19,6 +19,7 @@ from agentworks.orchestration.batch import dispatch as original_dispatch
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.conftest import ManifestDoc, isolate_home, seed_vm_trust, stub_vm_ssh_identity
+from tests.declared_files._apply_support import applying_no_files
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
 from tests.owner_setup_support import harness_inputs
 
@@ -103,7 +104,9 @@ def test_ordinary_name_and_yes_alone_preserve_the_single_service(db, config, fle
 def test_invalid_selection_refuses_before_confirmation_or_mutation(db, config, fleet, monkeypatch, kwargs):
     changes = db._conn.total_changes
     monkeypatch.setattr("agentworks.output.confirm", lambda *a: pytest.fail("invalid request prompted"))
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **k: pytest.fail("invalid request mutated"))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **k: pytest.fail("invalid request mutated"))
+    )
     with pytest.raises((ValidationError, NotFoundError)):
         manager.reinit_agents(db, config, interaction=REFUSE, **kwargs)
     assert db._conn.total_changes == changes
@@ -131,7 +134,7 @@ def test_noninteractive_batch_without_yes_never_mutates_or_resolves(db, config, 
     monkeypatch.setattr(Resolver, "resolve_gate", lambda *a: forbidden("gate"))
     monkeypatch.setattr(Resolver, "resolve", lambda *a: forbidden("boundary"))
     monkeypatch.setattr(vms, "prepare_vm_runtime", lambda *a, **kw: forbidden("provider"))
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: forbidden("guest"))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: forbidden("guest")))
     before = db._conn.total_changes
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first", "second"], interaction=REFUSE)
@@ -149,7 +152,7 @@ def test_independent_targets_overlap_and_use_owned_worker_threads(db, config, fl
         credentials = kwargs["credential_requests"]
         calls.append((kwargs["agent_name"], get_ident(), credentials[0].context().secret("git-token-gh")))
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert sorted(name for name, _, _ in calls) == ["first", "second"]
     assert len({thread for _, thread, _ in calls}) == 2
@@ -165,7 +168,7 @@ def test_serial_batch_attempts_later_targets_after_a_failure(db, config, fleet, 
         if name == "first":
             raise StateError("target failed")
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first", "second"], jobs=1, yes=True, interaction=REFUSE)
     assert calls == ["first", "second"]
@@ -248,7 +251,7 @@ def test_sources_read_once_and_workers_own_database_values_and_native_setup(db, 
     monkeypatch.setattr(_reinit_worker, "open_database_safely", owned_open)
     monkeypatch.setattr(Database, "close", owned_close)
     monkeypatch.setattr(_reinit_batch, "execute_agent", worker)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", initialize_user)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(initialize_user))
     monkeypatch.setattr(ShellIntegration, "user_init", setup)
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert sorted(reads) == [
@@ -294,7 +297,9 @@ def test_external_contention_blocks_only_its_dependent_target(db, config, fleet,
     thread.start()
     try:
         assert ready.wait(10)
-        monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: calls.append(kw["agent_name"]))
+        monkeypatch.setattr(
+            initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: calls.append(kw["agent_name"]))
+        )
         with pytest.raises(StateError):
             manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     finally:
@@ -329,7 +334,9 @@ def test_pre_dispatch_drift_refuses_before_guest_work(db, config, fleet, monkeyp
         return original(*args, **kwargs)
 
     monkeypatch.setattr(_reinit_batch, "dispatch", dispatch)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: calls.append(kw["agent_name"]))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: calls.append(kw["agent_name"]))
+    )
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
     assert not calls and outcomes[0].status == "failed" and outcomes[0].log_path is None
@@ -347,7 +354,9 @@ def test_same_name_replacement_during_confirmation_never_accepts_the_old_spec(db
         return True
 
     monkeypatch.setattr("agentworks.output.confirm", confirm)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("replaced target executed"))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: pytest.fail("replaced target executed"))
+    )
     with pytest.raises(StateError):
         manager.reinit_agents(
             db, config, names=["first"], jobs=1, spec='{"shell":"bash"}', interaction=TtyInteractionPolicy.ALLOW
@@ -379,7 +388,9 @@ def test_common_failures_never_dispatch_and_preserve_accepted_intent(db, config,
 
     monkeypatch.setattr(Resolver, "__init__", init)
     monkeypatch.setattr(_reinit_batch, "dispatch", lambda *a, **kw: pytest.fail("common failure dispatched"))
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("common failure mutated"))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: pytest.fail("common failure mutated"))
+    )
     if phase == "provider":
         monkeypatch.setattr("agentworks.vms.manager.prepare_vm_runtime", fail)
     elif phase == "preflight":
@@ -404,8 +415,9 @@ def test_blocked_worker_clears_even_an_unexpected_owned_projection(db, config, f
     from agentworks.agents.manager._reinit import prepare_candidate, prepare_setup
     from agentworks.agents.manager._reinit_batch_models import AgentWork, snapshot
 
-    target = snapshot(prepare_setup(db, config, prepare_candidate(db, config, name="first")), blocked="blocked-canary")
-    work = AgentWork(target, {"private": "blocked-canary"})
+    setup = prepare_setup(db, config, prepare_candidate(db, config, name="first"))
+    target = snapshot(setup, {}, blocked="blocked-canary")
+    work = AgentWork(target, {"private": "blocked-canary"}, {})
     monkeypatch.setattr(_reinit_worker, "inspect_schema", lambda *a: pytest.fail("blocked target opened database"))
     result = _reinit_worker.execute_agent(work, database_path=db.path, config=config)
     assert result.status == "blocked" and not work.values
@@ -448,7 +460,7 @@ def test_failure_metadata_and_log_paths_are_frozen_while_account_is_held(
         frozen.append(result)
         return result
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     monkeypatch.setattr(_reinit_worker, "failed", failed)
     monkeypatch.setattr(OperationLogFile, "close", close_log)
     with pytest.raises(StateError):
@@ -483,7 +495,7 @@ def test_completed_target_releases_before_the_remaining_batch_finishes(db, confi
             first_released.set()
         return result
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     monkeypatch.setattr(_reinit_batch, "execute_agent", worker)
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert probes == [True] and all(item.status == "success" for item in outcomes)
@@ -505,7 +517,7 @@ def test_late_grant_is_joined_without_creating_an_uncovered_workspace_group(db, 
             other.insert_workspace("late", "/late", "box", "existing-late-group")
             other.insert_agent_grant("first", "late", "explicit")
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
     assert joined == [("agt-first", "existing-late-group")] and not created
     assert outcomes[0].status == "success" and db.list_granted_workspaces("first") == ["late"]
@@ -525,7 +537,7 @@ def test_worker_refuses_noncurrent_schema_without_open_or_migration(db, config, 
 
     monkeypatch.setattr(_reinit_worker, "inspect_schema", lambda *a: replace(inspection, state=SchemaState[state]))
     monkeypatch.setattr(_reinit_worker, "open_database_safely", writable_open)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: attempted.append(True))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: attempted.append(True)))
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
     assert outcomes[0].status == "failed" and outcomes[0].log_path is None
@@ -584,7 +596,7 @@ def test_shared_workspace_peers_overlap_under_their_actual_requests(db, config, 
         joined.append(name)
         return True
 
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: both.wait(timeout=10))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: both.wait(timeout=10)))
     monkeypatch.setattr(grants, "join_workspace_group", join)
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert sorted(joined) == ["first", "second"] and all(item.status == "success" for item in outcomes)
@@ -646,7 +658,9 @@ def test_worker_refuses_changed_required_footprint_without_sources_or_setup(db, 
         return replace(setup, secret_names=(*setup.secret_names, "unprepared-secret"))
 
     monkeypatch.setattr(_reinit_worker, "prepare_setup", prepare)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("stale footprint mutated"))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: pytest.fail("stale footprint mutated"))
+    )
     with pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
     assert outcomes[0].status == "failed" and outcomes[0].log_path is None
@@ -664,7 +678,9 @@ def test_ordinary_reinit_adopts_only_the_activation_established_address(db, conf
         yield
 
     monkeypatch.setattr("agentworks.orchestration.activation.activation_gate", activate)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda vm, *a, **kw: calls.append(vm.tailscale_host))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda vm, *a, **kw: calls.append(vm.tailscale_host))
+    )
     manager.reinit_agent(db, config, name="first", interaction=REFUSE)
     assert calls == ["100.64.0.10"] and db.get_vm("box").vm_uuid == identity
 
@@ -675,7 +691,7 @@ def test_one_named_batch_clears_an_unsupported_old_overlay_without_decoding_it(
     db, config, fleet, monkeypatch, outcomes, spec
 ):
     db.instance_state.put_desired_overlay("agent", "first", VersionedPayload(999, {"future": True}))
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: None)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: None))
     manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, spec=spec, interaction=REFUSE)
     assert db.instance_state.get_desired_overlay("agent", "first") is None
     assert outcomes[0].status == "success"
@@ -687,7 +703,7 @@ def test_batch_legacy_conversion_uses_its_own_terminal_declaration_evidence(db, 
 
     db.instance_state.put_desired_overlay("agent", "first", VersionedPayload(1, {"claude_plugins": [], "shell": "zsh"}))
     identity = db.get_agent("first").agent_uuid
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: None)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: None))
     manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, interaction=REFUSE)
     overlay = db.instance_state.get_desired_overlay("agent", "first")
     assert overlay is not None and legacy_component(overlay) is None
@@ -709,7 +725,7 @@ def test_failed_native_batch_checkpoint_is_retained_and_recovered_by_the_same_in
     monkeypatch.setenv("AW_SECRET_GIT_TOKEN_PRIVATE_FIRST", "private-first")
     monkeypatch.setenv("AW_SECRET_SETUP_FIRST", "private-setup")
     install_access_recorder(monkeypatch).answer = answer_destination_identity
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: None)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: None))
 
     def failure(*args):
         raise StateError("native setup refused")
@@ -745,7 +761,7 @@ def test_a_binding_changed_between_candidate_reads_never_authorizes_the_old_temp
         return row
 
     monkeypatch.setattr(db, "get_vm", read_vm)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: calls.append(kw))
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: calls.append(kw)))
     with pytest.raises(StateError):
         if ordinary:
             manager.reinit_agent(db, config, name="first", interaction=REFUSE)
@@ -765,7 +781,11 @@ def test_setup_input_refusal_precedes_batch_consent_but_preserves_ordinary_accep
     spec = '{"harness_integrations":{"shell":{}},"env":{"BAD":"${agw:session_name}"}}'
     confirmations: list[bool] = []
     monkeypatch.setattr("agentworks.output.confirm", lambda *a: confirmations.append(True) or False)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("invalid setup input executed"))
+    monkeypatch.setattr(
+        initializer,
+        "create_agent_on_vm",
+        applying_no_files(lambda *a, **kw: pytest.fail("invalid setup input executed")),
+    )
     with pytest.raises(AgentworksError):
         if ordinary:
             manager.reinit_agent(db, config, name="first", spec=spec, interaction=REFUSE)
@@ -814,7 +834,7 @@ def test_common_activation_hold_and_ssh_refresh_happen_once_before_dispatch(db, 
     monkeypatch.setattr(ProxmoxPlatform, "vm_active", hold)
     monkeypatch.setattr(vms, "activate_vm_runtime", activation)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", refresh)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert activations == ["box"] and refreshes == [True]
     assert active == 0 and sorted(workers) == ["first", "second"]
@@ -853,7 +873,7 @@ def test_coordinator_errors_preserve_frozen_outcomes_without_fetching_blocked_se
 
     monkeypatch.setattr(Resolver, "get", cached)
     monkeypatch.setattr(_reinit_batch, "dispatch", dispatch)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: None)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: None))
     monkeypatch.setattr("agentworks.output.warn", warnings.append)
     with native_locks(db.path, agent_reinit_request(db, db.get_agent("first"))), pytest.raises(StateError):
         manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
@@ -888,7 +908,9 @@ def test_raising_final_sink_cannot_abandon_workers_or_their_value_copies(db, con
     monkeypatch.setattr(_reinit_batch, "execute_agent", worker)
     monkeypatch.setattr(_reinit_batch, "render", render)
     monkeypatch.setattr(Resolver, "close", close_resolver)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: attempted.append(kw["agent_name"]))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: attempted.append(kw["agent_name"]))
+    )
     with pytest.raises(OSError):
         manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert closed == [True]
@@ -962,7 +984,11 @@ def test_setup_inputs_and_layer_evidence_share_a_read_snapshot(db, config, fleet
         return inputs
 
     monkeypatch.setattr(lifecycle, "prepare_agent_setup", prepare_inputs)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: pytest.fail("stale setup inputs executed"))
+    monkeypatch.setattr(
+        initializer,
+        "create_agent_on_vm",
+        applying_no_files(lambda *a, **kw: pytest.fail("stale setup inputs executed")),
+    )
     with pytest.raises(StateError) as caught:
         manager.reinit_agent(db, config, name="first", spec='{"harness_integrations":{"shell":{}}}', interaction=REFUSE)
     assert seen == ["before"] and changed == [True], str(caught.value)

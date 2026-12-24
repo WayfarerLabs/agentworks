@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import enum
+import math
 import os
 import re
 import subprocess
@@ -20,6 +21,7 @@ from ipaddress import IPv6Address
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from agentworks import network_latency
 from agentworks.errors import ConnectivityError, ValidationError
 from agentworks.execution import trust
 from agentworks.execution.client import install_guidance
@@ -68,6 +70,15 @@ CONNECTION_REFUSED = "Connection refused"
 
 _HOST = re.compile(r"[A-Za-z0-9_:][A-Za-z0-9_.:-]*")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*\$?")
+
+
+def connect_timeout() -> int:
+    """ssh's ``ConnectTimeout``: :data:`CONNECT_TIMEOUT_SECONDS` plus the network-latency allowance.
+
+    Rounded up, since ssh takes whole seconds. The keepalives stay as they
+    are: they detect a dead connection, which a slow link is not.
+    """
+    return math.ceil(network_latency.with_allowance(CONNECT_TIMEOUT_SECONDS))
 
 
 def stage0_command(handover_socket: str | None = None, *, python: str = DEFAULT_PYTHON, elevated: bool = False) -> str:
@@ -185,7 +196,7 @@ class VMPolicy:
             "BatchMode=yes",
             "PreferredAuthentications=publickey",
             "SecurityKeyProvider=none",
-            f"ConnectTimeout={CONNECT_TIMEOUT_SECONDS}",
+            f"ConnectTimeout={connect_timeout()}",
             f"ServerAliveInterval={SERVER_ALIVE_INTERVAL_SECONDS}",
             f"ServerAliveCountMax={SERVER_ALIVE_COUNT_MAX}",
         ]
@@ -270,7 +281,7 @@ def build_host_argv(
     identity: the host's keys come from that configuration.
     """
     values = [
-        f"ConnectTimeout={CONNECT_TIMEOUT_SECONDS}",
+        f"ConnectTimeout={connect_timeout()}",
         f"ServerAliveInterval={SERVER_ALIVE_INTERVAL_SECONDS}",
         f"ServerAliveCountMax={SERVER_ALIVE_COUNT_MAX}",
     ]

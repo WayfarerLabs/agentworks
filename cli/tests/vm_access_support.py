@@ -47,6 +47,9 @@ if TYPE_CHECKING:
     from agentworks.execution.requests import Forward, LoginShell, OutputSink, RunRequest, TerminalRequest
 
 
+WRITTEN_IDENTITY = b"[2049,7,99]\n"
+"""What a file program write prints when :class:`RecordingVMAccess` answers it by default: an identity."""
+
 PARK_TOKEN = "0" * 16
 """The handover token every ``RecordingVMAccess.park`` yields."""
 
@@ -71,7 +74,9 @@ class RecordingVMAccess(VMAccess):
     under ``check`` raises ``CommandFailed``, as a real access does. A request
     given an answer with :meth:`respond` gets it every time it is asked. Any
     other ``run`` consumes ``run_outcomes`` in order, then gets
-    ``default_outcome``, ``Completed(0)`` unless a test sets it; a canned
+    ``default_outcome``, ``Completed(0)`` unless a test sets it, which for a
+    file program write carries the :data:`WRITTEN_IDENTITY` the real program
+    prints when it succeeds, so a caller's write completes as it would; a canned
     non-zero outcome under ``check`` fails the test, which scripts the
     exception instead. An outcome that is an exception is raised. A stream ``run`` was asked
     to discard comes back empty, as it does from a real access; one it was
@@ -130,8 +135,12 @@ class RecordingVMAccess(VMAccess):
             answer = next((outcome for known, outcome in self.responses if known == request), None)
         if answer is not None:
             outcome = answer
+        elif self.run_outcomes:
+            outcome = self.run_outcomes.pop(0)
         else:
-            outcome = self.run_outcomes.pop(0) if self.run_outcomes else self.default_outcome
+            outcome = self.default_outcome
+            if outcome == Result(Completed(0)) and _is_file_write(request):
+                outcome = replace(outcome, stdout=WRITTEN_IDENTITY)
         if isinstance(outcome, BaseException):
             raise outcome
         if isinstance(stdout, ToFile):
@@ -545,6 +554,17 @@ __all__ = [
 ]
 
 
+def _is_file_write(request: object) -> bool:
+    from agentworks.execution import files
+    from agentworks.execution.requests import PythonProgram
+
+    return (
+        isinstance(request, PythonProgram)
+        and request.source == files.program_source()
+        and request.args[0] in ("write", "write_if")
+    )
+
+
 def run_file_program_locally(call: Call) -> Result | None:
     """Run a file operation's real program on this machine, as the test's own user; ``None`` for any other request.
 
@@ -587,7 +607,7 @@ def local_files(vm_name: str = "box") -> Files:
 def answer_destination_identity(call: Call) -> Result | None:
     """Answer setup's destination identity probes with one fixed identity; ``None`` for any other request.
 
-    They are ``harness_setup.dispatch.destination_id``'s two ``Command``s:
+    They are ``harness_setup.identity.destination_id``'s two ``Command``s:
     ``cat /etc/machine-id`` and ``stat`` of the destination.
     """
     from agentworks.execution.requests import Command

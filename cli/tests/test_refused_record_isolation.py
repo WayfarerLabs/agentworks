@@ -21,6 +21,7 @@ from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
+from tests.declared_files._apply_support import applying_no_files
 from tests.vm_access_support import account_processes_stopped, install_access_recorder
 
 if TYPE_CHECKING:
@@ -38,7 +39,7 @@ REFUSED: JsonObject = {"dotfiles_source": f"git::https://u:{SECRET}@example.com/
 def _fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     stub_vm_ssh_identity(monkeypatch)
     monkeypatch.setattr(agent_initializer, "create_new_agent_user", lambda *a, **k: None)
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", lambda *a, **k: None)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(lambda *a, **k: None))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
     install_access_recorder(monkeypatch).answer = account_processes_stopped

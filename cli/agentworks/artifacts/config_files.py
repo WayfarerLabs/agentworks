@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from agentworks.errors import ConfigError
 from agentworks.execution.errors import FileConflict
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ def publish_config(
     observed: bytes | None,
     group: str | None,
     operation: str,
+    reserved: frozenset[str],
     preserve_metadata: bool = False,
 ) -> bool:
     """Publish ``content`` over ``observed``, what the caller read at ``path``; whether it wrote.
@@ -32,7 +34,16 @@ def publish_config(
     private or group mode. Content equal to ``observed`` writes nothing. A
     file changed since the read is ``FileConflict`` naming ``operation``,
     and nothing is written.
+
+    ``reserved`` holds the owner's declared files, which the files step
+    writes: a path among them is a ``ConfigError`` naming it, and nothing is
+    written, so the integration's setup fails rather than overwrite it.
     """
+    if path in reserved:
+        raise ConfigError(
+            f"'{path}' is a declared file, so {operation} cannot write it",
+            hint="Remove that key from the files declaration, or the configuration that publishes there.",
+        )
     group = group or None
     try:
         return files.update(
