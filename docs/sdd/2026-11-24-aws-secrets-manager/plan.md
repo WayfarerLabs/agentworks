@@ -40,10 +40,10 @@ backend-specific evidence rather than restating that procedure.
 
 - [x] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
       shared closed results and declared-files contracts, or record an explicit predecessor.
-- [ ] Exercise one provider-backed name shared by environment and file references, exact multiline
+- [x] Exercise one provider-backed name shared by environment and file references, exact multiline
       UTF-8 bytes, secret-level encoding, rotation on reapplication and unchanged version/address
       behavior. Reuse shared declared-files tests for lifecycle and selected-identifier persistence.
-- [ ] Confirm static inspection performs no provider work and records/logs contain no plaintext or
+- [x] Confirm static inspection performs no provider work and records/logs contain no plaintext or
       persisted secret digest. Selection evidence is historical, not a provider-drift query.
 - [ ] Receive backend-specific live evidence and disposition with explicit workstation, identity,
       provider/error coverage and remaining gaps. No mock-only live-success claim.
@@ -60,8 +60,10 @@ acceptance remains pending and no implementation has begun. The revised response
 proposed capabilities and records scope-cut suggestions for the operator rather than silently
 implementing a narrower backend.
 
-- [ ] Complete private project/complexity review and applicable documentation gates on the revised
-      proposal, then publish one coherent checkpoint and reapply `review-requested`.
+- [x] Complete the revised proposal's private project/complexity reviews and documentation gates,
+      and record the operator acceptance authorizing implementation.
+- [ ] Publish one coherent implementation handoff after the accepted scope, full gates and private
+      code reviews converge.
 
 Independent project and complexity lanes cleared the revised proposal at `d8c760155` against main
 `54ba3adcd`. Their optional wording corrections are incorporated. File-quality, relative-link,
@@ -109,7 +111,7 @@ whole text, encoding once and file preparation through existing shared consumers
 subprocess tests are POSIX-specific; Windows native-chain evidence remains open.
 
 Current main remains `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081 and 1082.
-PR 1080 is still unmerged at `5c122d2f2caa047688601d3a46afa7fc47345a6f`. The backend uses actual
+PR 1080 is still unmerged at `4e7271d6df2d46a30fa842b4cb07658816373a3c`. The backend uses actual
 shared result types from main; any newly merged taxonomy must be incorporated at the next freshness
 check. Live provider coverage, disposition and operator confirmation remain open.
 
@@ -128,3 +130,26 @@ HTTP-session ID bookkeeping are removed; native metadata clients still close thr
 stack. The repaired code reports 68 AWS tests and 73 shared/Azure file tests passing, plus scoped
 typing, Ruff and documentation checks. These are private corrections, not an additional published
 feedback/fix round. Exact-head private follow-up and full/live validation remain open.
+
+The generic lane then reproduced the detached-process SIGINT cleanup defect in the native AWS
+credential process. Shared repair `5ef75a87d` supplies one small captured-process lifetime for the
+two actual AWS/Keychain consumers, with private bytes or closed stdin as their only input shapes.
+AWS integrates the identical helper patch as `88bc2c103` and adapter/regression repair `5502164b0`.
+The real native signing/credential-process regression fails before the repair and passes afterward;
+85 AWS/shared-process tests pass, with scoped typing and Ruff checks. This changes lifecycle
+ownership, not native credential selection, parsing or refresh.
+
+The separate shared-reader patch `4161363fa` rejects ASCII case variants of known aliases before
+opening, retaining actual path lookup and ordinary symlinks. This covers hosts with case-insensitive
+filesystems; no native macOS result is claimed. Its 23 focused reader tests pass. These changes
+remain in the private loop before a complete green handoff.
+
+The operator accepted the expanded scope before another proposal-checkpoint signal was needed; this
+round now ends with the complete implementation handoff. Portable consumer/privacy checks above
+record local contract evidence. Live provider evidence and operator working confirmation remain
+separate unchecked requirements.
+
+Test-only commit `ce69c9ddd` closes the full Config/Registry/Resolver handover check with four
+plain/base64 and explicit/tag cases. The same declaration feeds environment and file consumers, with
+one provider read per operation, exact multiline Unicode, fresh rotation and correct selected ARN
+behavior. The affected test module passes 46 cases.

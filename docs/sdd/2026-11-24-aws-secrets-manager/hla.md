@@ -41,13 +41,15 @@ authentication failure as indeterminate: broken, missing, rejected, or expired c
 definitive failures unless a concrete reached action boundary could permit progress.
 
 At maximum-impact preview or resolution, a configured credential process may run through an
-operation-owned bounded `subprocess.run` call following the 1Password read shape: captured bytes,
-closed stdin, a finite timeout and a detached terminal where required. No new runner framework is
-needed. Preserve cancellation and reap the child on timeout. Out-of-band provider UI remains
-permitted by the framework's impact semantics. The current interaction broker requests the final
-declared secret, not an MFA code; repurposing it would mislabel the interaction. A reached native
-SDK MFA prompt therefore fails authentication without reading a terminal. Operators authenticate
-externally or provide an already usable session.
+operation-owned bounded private-process helper: captured bytes, closed stdin, a finite timeout and a
+detached terminal where required. The same small helper serves Keychain's real batch-input consumer;
+it uses standard `Popen`/`communicate`, explicitly kills and waits on exceptional exits, and closes
+its streams. This avoids `subprocess.run` returning before a detached child is reaped on SIGINT. No
+runner framework is needed. Out-of-band provider UI remains permitted by the framework's impact
+semantics. The current interaction broker requests the final declared secret, not an MFA code;
+repurposing it would mislabel the interaction. A reached native SDK MFA prompt therefore fails
+authentication without reading a terminal. Operators authenticate externally or provide an already
+usable session.
 
 Implement these guards per SDK session, including role `source_profile` chains created through the
 SDK's profile-provider builder. Avoid global patches and provider removal. Behavioral tests must
@@ -181,10 +183,11 @@ checked-regular-file reader shared with Azure and GCP; SDK-specific callers reta
 error translation and absent-file semantics. The shared helper does not introduce a new backend
 contract, credential selector or temporary plaintext file.
 
-Check known POSIX descriptor aliases during bounded component/symlink traversal, before following
-them. Fully resolving a symlink first can hide an alias behind the regular file supplying stdin.
-Preserve ordinary projected-file symlinks and parent segments; retain native Windows resolution.
-This checks only the selected path, never standard-input metadata or inode identity.
+Check known POSIX descriptor aliases, including ASCII case variants, during bounded
+component/symlink traversal, before following them. Fully resolving a symlink first can hide an
+alias behind the regular file supplying stdin. Preserve ordinary projected-file symlinks and parent
+segments; retain native Windows resolution. This checks only the selected path, never standard-input
+metadata or inode identity.
 
 The bounded AWS adapter belongs to each operation's SDK session. Inject checked in-memory parsing
 and token/cache readers through available public constructors, retaining the SDK's profile-map and
@@ -194,6 +197,7 @@ source-profile providers; do not remove providers to enforce interaction policy 
 globals. Preserve native parsing, identity order, refresh behavior and genuine absence handling.
 
 The shared reader/Azure extraction is a separable implementation commit so the other backend can
-reuse identical code. Integration and review must prove Azure's existing read/cancellation behavior
-unchanged. This extraction is justified by actual provider consumers; no speculative shared-runner
-or credential framework precedes the features.
+reuse identical code. Integration and review must preserve Azure's valid regular-file, absence and
+cancellation behavior while consistently refusing unsafe aliases. This extraction is justified by
+actual provider consumers; no speculative shared-runner or credential framework precedes the
+features.
