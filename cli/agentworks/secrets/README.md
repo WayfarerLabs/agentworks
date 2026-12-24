@@ -152,9 +152,8 @@ permission on the vault (`secrets/readMetadata` under Azure RBAC, or `list` unde
 in addition to read.
 
 For a declared secret file, `agw vm describe` and `agw agent describe` show the secret the last
-application read, as `last_selected_identifier`. That is a record of the past: a rotated secret
-reaches the file only when its scope is applied again (`agw vm reinit` or `agw agent reinit`), and
-describe does not look up what matches now.
+application read as `last_selected_identifier` (see the
+[command reference](../../command-reference.md#vm-json-schemas)).
 
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
 backend reads secret values and, for tag lookups only, lists secret metadata; it does not create

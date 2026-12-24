@@ -86,10 +86,6 @@ def test_a_version_1_record_decodes_with_no_selected_identifier_and_canonicalize
     stored = _slice("vm", _payload(), version=1)
     assert decode_files(stored) == VM_RECORD
     assert canonicalize_files(stored) == encode_files(VM_RECORD)
-    # Version 1 had no such field, so a record claiming both is damaged.
-    with pytest.raises(StateError) as raised:
-        decode_files(_slice("vm", _payload(_selecting("item-7")), version=1))
-    assert not isinstance(raised.value, UnsupportedFilesVersionError)
 
 
 @pytest.mark.parametrize("unsafe", ["", "item\x1b[2J", "item\u202e", None, 5])

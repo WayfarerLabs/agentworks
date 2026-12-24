@@ -1,6 +1,6 @@
 # 28. Secret Files at Rest at Their Scope
 
-Date: 2026-12-16
+Date: 2026-12-16 (amended 2026-12-24)
 
 ## Status
 

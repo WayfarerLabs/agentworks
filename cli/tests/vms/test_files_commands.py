@@ -170,8 +170,8 @@ def test_each_component_s_files_reach_initialization_with_their_secrets_redacted
     [call] = initialized
     assert _contents(call, "vm") == {"/etc/tool/token": SECRET.encode(), "/etc/tool/config": b"on\n"}
     assert _contents(call, "admin") == {".config/tool/settings": b"x\n", ".config/tool/token": SECRET.encode()}
-    assert call["declared_vm_files"].selected_identifier("/etc/tool/token") == "tool--20261211"
-    assert call["declared_admin_files"].selected_identifier(".config/tool/token") == "tool--20261211"
+    assert call["declared_vm_files"].selected_identifiers == {"tool-token": "tool--20261211"}
+    assert call["declared_admin_files"].selected_identifiers == {"tool-token": "tool--20261211"}
     [redactions] = logged_redactions
     assert SECRET in redactions
 

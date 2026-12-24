@@ -29,6 +29,7 @@ from agentworks.declared_files.record import (
     read_files,
     write_files,
 )
+from agentworks.errors import StateError
 from agentworks.execution import file_program
 from agentworks.execution.errors import FileConflict, PathRefused
 from agentworks.execution.files import FileIdentity
@@ -211,6 +212,25 @@ def test_a_written_secret_records_what_it_was_read_from_and_never_its_value() ->
     assert applied.entries["/etc/kube/config"].content == SecretContent("kube", identity, "kube--20261211")
     encoded = json.dumps(encode_files({"vm": applied.entries}).value)
     assert all(hidden not in encoded for hidden in (SECRET_VALUE, digest(SECRET_VALUE.encode()), "unrelated"))
+
+
+def test_a_secret_plan_without_its_selected_identifiers_is_refused_before_anything_is_sent() -> None:
+    guest = ModeledGuest()
+    checkpoints = Checkpoints()
+    files = plan("vm", {"/etc/kube/config": {"secret": "kube"}, "/etc/team.conf": {"text": "team\n"}})
+
+    with pytest.raises(StateError):
+        apply_files(
+            guest.files(),
+            guest.files(),
+            VM_PLACE,
+            PreparedFiles(files, {}),
+            {"kube": SECRET_VALUE},
+            {},
+            checkpoints,
+        )
+
+    assert (guest.calls, checkpoints) == ([], [])
 
 
 @pytest.mark.parametrize("selected", ["kube--20261211", None], ids=["now-another", "now-unnamed"])

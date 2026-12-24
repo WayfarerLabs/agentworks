@@ -88,16 +88,16 @@ def test_each_worker_s_files_carry_what_their_secret_was_read_from(
     monkeypatch.setenv("AW_SECRET_TOOL_TOKEN", "tool-secret-value")
     name_selected_identifiers(monkeypatch, {"tool-token": "tool--20261211"})
     _declare(config, {KEY: {"secret": "tool-token"}})
-    selected: dict[str, str | None] = {}
+    selected: dict[str, dict[str, str]] = {}
 
     def apply(*args: Any, **kwargs: Any) -> None:
-        selected[kwargs["agent_name"]] = kwargs["declared_files"].selected_identifier(KEY)
+        selected[kwargs["agent_name"]] = kwargs["declared_files"].selected_identifiers
 
     monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
 
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
 
-    assert selected == {"first": "tool--20261211", "second": "tool--20261211"}
+    assert selected == {name: {"tool-token": "tool--20261211"} for name in ("first", "second")}
 
 
 @pytest.mark.usefixtures("fleet")

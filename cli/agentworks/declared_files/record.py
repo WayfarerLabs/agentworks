@@ -112,8 +112,7 @@ def decode_files(record: AppliedStateSlice) -> FilesRecord:
     """
     if record.key is not AppliedStateKey.FILES or record.instance_kind not in _COMPONENTS:
         raise TypeError("a files record requires its matching owner slice")
-    version = record.payload.payload_version
-    if version not in _KNOWN_VERSIONS:
+    if record.payload.payload_version not in _KNOWN_VERSIONS:
         raise UnsupportedFilesVersionError(
             "the files record requires a different Agentworks version",
             hint="Use a release that understands this files record. The stored record and its files were retained.",
@@ -127,7 +126,7 @@ def decode_files(record: AppliedStateSlice) -> FilesRecord:
         for component, value in components.items():
             if component not in _COMPONENTS[record.instance_kind]:
                 raise ValueError
-            result[component] = _decode_component(component, value, version)
+            result[component] = _decode_component(component, value)
         return result
     except (KeyError, TypeError, ValueError, RecursionError):
         raise StateError(
@@ -184,7 +183,7 @@ def _encode_entry(key: str, entry: RecordedFile) -> JsonValue:
     return {"key": key, "mode": entry.mode, "declared_by": {"kind": kind, "name": declarer}, "content": content}
 
 
-def _decode_component(component: FilesComponent, value: object, version: int) -> ComponentFiles:
+def _decode_component(component: FilesComponent, value: object) -> ComponentFiles:
     if not isinstance(value, dict) or set(value) != {"entries"} or not isinstance(value["entries"], list):
         raise ValueError
     entries: ComponentFiles = {}
@@ -198,7 +197,7 @@ def _decode_component(component: FilesComponent, value: object, version: int) ->
         if type(mode) is not int or not 0 <= mode <= _MAX_MODE:
             raise ValueError
         entries[key] = RecordedFile(
-            mode, _decode_declarer(item["declared_by"]), _decode_content(component, item["content"], version)
+            mode, _decode_declarer(item["declared_by"]), _decode_content(component, item["content"])
         )
     return entries
 
@@ -209,22 +208,17 @@ def _decode_declarer(value: object) -> tuple[str, str]:
     return _text(value["kind"]), _text(value["name"])
 
 
-def _decode_content(component: FilesComponent, value: object, version: int) -> RecordedContent:
+def _decode_content(component: FilesComponent, value: object) -> RecordedContent:
     if not isinstance(value, dict):
         raise ValueError
     match value.get("kind"):
         case "plaintext" if set(value) == {"kind", "sha256"}:
             return PlaintextContent(_sha256(value["sha256"]))
-        case "secret" if set(value) == {"kind", "name", "identity"} and component != "workspace":
-            return SecretContent(_text(value["name"]), _identity(value["identity"]))
         case "secret" if (
-            version >= 2
-            and set(value) == {"kind", "name", "identity", "selected_identifier"}
-            and component != "workspace"
+            set(value) - {"selected_identifier"} == {"kind", "name", "identity"} and component != "workspace"
         ):
-            return SecretContent(
-                _text(value["name"]), _identity(value["identity"]), safe_identity(value["selected_identifier"])
-            )
+            selected = safe_identity(value["selected_identifier"]) if "selected_identifier" in value else None
+            return SecretContent(_text(value["name"]), _identity(value["identity"]), selected)
         case "source" if set(value) == {"kind", "source", "sha256"}:
             return SourceContent(_text(value["source"]), _sha256(value["sha256"]))
     raise ValueError

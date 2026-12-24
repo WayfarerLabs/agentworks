@@ -211,8 +211,7 @@ declarations:
 
 - A declared file that is missing is written, and a recorded one that differs from its declaration
   is rewritten. A secret file takes the value its source holds now, so re-applying its scope is how
-  a rotated secret reaches the file. When the secret's lookup selects a provider item, describe
-  shows the item the last application read as `last_selected_identifier`.
+  a rotated secret reaches the file.
 - A file at a declared path that Agentworks has no record of is adopted when it already holds
   exactly the declared content, and is Agentworks' from then on. Anything else there is refused.
 - A recorded file whose entry is no longer declared is removed only while it still holds its

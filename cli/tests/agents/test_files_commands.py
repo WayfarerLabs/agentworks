@@ -121,7 +121,7 @@ def test_create_and_reinit_hand_setup_the_agent_s_files_and_redact_their_secrets
     create, reinit = mutations
     for call in (create, reinit):
         assert call["contents"] == {".config/tool/token": SECRET.encode(), ".config/tool/config": b"on\n"}
-        assert call["declared_files"].selected_identifier(".config/tool/token") == "tool--20261211"
+        assert call["declared_files"].selected_identifiers == {"tool-token": "tool--20261211"}
     # A fresh agent has no row to checkpoint against; reinit records each change as it is made.
     assert create["files_checkpoint"] is buffered_checkpoint
     assert reinit["files_checkpoint"] is not buffered_checkpoint

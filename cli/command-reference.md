@@ -394,10 +394,8 @@ been applied. Its `value` maps each component (`vm`, `admin`, `agent` or `worksp
 `{path, kind, mode, last_selected_identifier?}` entries sorted by path. `kind` is `plaintext`,
 `secret` or `source`, and `mode` is octal text. `last_selected_identifier` is the name of the
 provider item the last application read a secret from, such as the secret an Azure Key Vault tag
-lookup chose; it is never a value. It is absent when not recorded: the secret's backend named none,
-or an earlier Agentworks version applied the file. It records the past and is not a current lookup,
-which `agw secret describe` performs, so a rotated secret changes neither the file nor this field
-until the scope is applied again.
+lookup chose; it is never a value. It is absent when the secret's backend named none. It records the
+past and is not a current lookup.
 
 ```bash
 agw vm list --output json

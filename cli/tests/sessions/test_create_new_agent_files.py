@@ -86,13 +86,13 @@ def test_the_new_agent_s_files_reach_its_realization_with_their_secrets(
     db: Database, make_config: Callable[[], Config], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     realized: list[dict[str, bytes]] = []
-    selected: list[str | None] = []
+    selected: list[object] = []
     name_selected_identifiers(monkeypatch, {"tool-token": "tool--20261211"})
 
     def realize(*args: Any, **kwargs: Any) -> None:
         declared: PreparedFiles = kwargs["declared_files"]
         realized.append(declared.contents(kwargs["setup_values"]))
-        selected.append(declared.selected_identifier(".config/tool/token"))
+        selected.append(declared.selected_identifiers)
         raise _Realized
 
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", realize)
@@ -101,7 +101,7 @@ def test_the_new_agent_s_files_reach_its_realization_with_their_secrets(
         _create(db, make_config())
 
     assert realized == [{".config/tool/token": SECRET.encode(), ".config/tool/config": b"on\n"}]
-    assert selected == ["tool--20261211"]
+    assert selected == [{"tool-token": "tool--20261211"}]
 
 
 @pytest.mark.usefixtures("box")
