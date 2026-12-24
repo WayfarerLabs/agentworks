@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -54,3 +56,36 @@ def test_fifo_does_not_block(tmp_path: Path) -> None:
     os.mkfifo(path)
     with pytest.raises(OSError):
         read_regular_file(str(path))
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("phase", ["read", "close"])
+def test_post_open_absence_is_a_read_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, phase: str) -> None:
+    path = tmp_path / "credential"
+    path.write_bytes(b"credential")
+    real_fdopen, real_close = os.fdopen, os.close
+    closed: list[int] = []
+
+    class FailedRead:
+        def read(self) -> bytes:
+            raise FileNotFoundError("synthetic-post-open-failure")
+
+    @contextmanager
+    def fdopen(descriptor: int, *args: Any, **kwargs: Any):
+        with real_fdopen(descriptor, *args, **kwargs):
+            yield FailedRead()
+
+    def close(descriptor: int) -> None:
+        real_close(descriptor)
+        closed.append(descriptor)
+        if phase == "close":
+            raise FileNotFoundError("synthetic-post-open-failure")
+
+    monkeypatch.setattr(os, "close", close)
+    if phase == "read":
+        monkeypatch.setattr(os, "fdopen", fdopen)
+    with pytest.raises(OSError) as raised:
+        read_regular_file(str(path))
+    assert not isinstance(raised.value, FileNotFoundError)
+    assert "synthetic-post-open-failure" not in str(raised.value)
+    assert len(closed) == 1
