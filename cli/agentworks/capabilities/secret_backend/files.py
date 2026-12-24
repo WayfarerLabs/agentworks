@@ -12,7 +12,9 @@ from pathlib import Path
 def _descriptor_alias(path: Path) -> bool:
     return (
         re.fullmatch(
-            r"/(?:dev/(?:stdin|stdout|stderr|fd/[0-9]+)|proc/(?:self|thread-self|[0-9]+)/fd/[0-9]+)", path.as_posix()
+            r"/(?:dev/(?:stdin|stdout|stderr|fd/[0-9]+)|proc/(?:self|thread-self|[0-9]+)/fd/[0-9]+)",
+            path.as_posix(),
+            flags=re.IGNORECASE | re.ASCII,
         )
         is not None
     )
