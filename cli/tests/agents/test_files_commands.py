@@ -21,6 +21,7 @@ from agentworks.errors import ConfigError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
+from tests.declared_files._apply_support import name_selected_identifiers
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
 from tests.vm_access_support import answer_destination_identity, install_access_recorder
 
@@ -107,8 +108,10 @@ def test_create_and_reinit_hand_setup_the_agent_s_files_and_redact_their_secrets
     make_config: Callable[..., Config],
     mutations: list[dict[str, Any]],
     logged_redactions: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     config = make_config(FILES)
+    name_selected_identifiers(monkeypatch, {"tool-token": "tool--20261211"})
 
     agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=REFUSE)
     # Create records what the files step left in the transaction that inserts the row.
@@ -118,6 +121,7 @@ def test_create_and_reinit_hand_setup_the_agent_s_files_and_redact_their_secrets
     create, reinit = mutations
     for call in (create, reinit):
         assert call["contents"] == {".config/tool/token": SECRET.encode(), ".config/tool/config": b"on\n"}
+        assert call["declared_files"].selected_identifier(".config/tool/token") == "tool--20261211"
     # A fresh agent has no row to checkpoint against; reinit records each change as it is made.
     assert create["files_checkpoint"] is buffered_checkpoint
     assert reinit["files_checkpoint"] is not buffered_checkpoint

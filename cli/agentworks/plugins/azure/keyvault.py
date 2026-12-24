@@ -7,7 +7,6 @@ import logging
 import os
 import re
 from contextlib import AbstractContextManager, ExitStack, contextmanager
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -161,14 +160,6 @@ def _select_tagged(
     return name
 
 
-@dataclass(frozen=True, slots=True)
-class _Read:
-    """One lookup's result, and the secret a tag lookup selected for it."""
-
-    result: BackendFailed | BackendMissing | BackendResolved
-    selected_name: str | None = None
-
-
 class _AzureKeyVaultClient:
     def __init__(self, config: AzureKeyVaultSourceConfig, intent: SecretClientIntent) -> None:
         self._config = config
@@ -251,12 +242,13 @@ class _AzureKeyVaultClient:
             self._resources.callback(self._sdk_client.close)
         return self._sdk_client
 
-    def _read(self, request: SecretLookupRequest) -> _Read:
+    def _read(self, request: SecretLookupRequest) -> BackendFailed | BackendMissing | BackendResolved:
+        """Read one lookup's value, naming the secret a tag lookup selected for it."""
         from azure.core.exceptions import ClientAuthenticationError
 
         mapping = request.mapping
         if not isinstance(mapping, AzureKeyVaultMapping):
-            return _Read(BackendFailed(FailureReason.INVALID_MAPPING))
+            return BackendFailed(FailureReason.INVALID_MAPPING)
         lookup = mapping.root
         authentication_failed = False
         value: object = None
@@ -265,7 +257,7 @@ class _AzureKeyVaultClient:
             if isinstance(lookup, AzureKeyVaultTagLookup):
                 selected = _select_tagged(self._client().list_properties_of_secrets(), lookup.tags, _UTC_NOW())
                 if not isinstance(selected, str):
-                    return _Read(selected)
+                    return selected
                 value = self._client().get_secret(selected).value
             else:
                 value = self._client().get_secret(lookup.name, lookup.version).value
@@ -279,8 +271,8 @@ class _AzureKeyVaultClient:
                 # Only "no candidate" proves a tag lookup absent. A not-found
                 # answer to the listing, or to the read of a selected secret
                 # deleted since, leaves an older candidate possibly current.
-                return _Read(BackendFailed(FailureReason.LOOKUP_REJECTED))
-            return _Read(failure)
+                return BackendFailed(FailureReason.LOOKUP_REJECTED)
+            return failure
         if authentication_failed:
             allow_impact = not isinstance(self._intent, PreviewIntent) or self._intent.impact is OperatorImpact.ALLOW
             if (
@@ -293,10 +285,10 @@ class _AzureKeyVaultClient:
                 self._browser_fallback = True
                 self._sdk_client = None
                 return self._read(request)
-            return _Read(BackendFailed(FailureReason.AUTHENTICATION))
+            return BackendFailed(FailureReason.AUTHENTICATION)
         if type(value) is not str or "\0" in value:
-            return _Read(BackendFailed(FailureReason.MALFORMED_VALUE))
-        return _Read(BackendResolved(value), selected if isinstance(selected, str) else None)
+            return BackendFailed(FailureReason.MALFORMED_VALUE)
+        return BackendResolved(value, selected if isinstance(selected, str) else None)
 
     def preview(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendPreview]:
         if not isinstance(self._intent, PreviewIntent):
@@ -304,10 +296,9 @@ class _AzureKeyVaultClient:
         results: dict[str, BackendPreview] = {}
         with _quiet_provider_logging():
             for request in requests:
-                read = self._read(request)
-                result = read.result
+                result = self._read(request)
                 if isinstance(result, BackendResolved):
-                    results[request.name] = PreviewAvailable(read.selected_name)
+                    results[request.name] = PreviewAvailable(result.selected_identifier)
                 elif isinstance(result, BackendMissing):
                     results[request.name] = PreviewMissing()
                 else:
@@ -325,7 +316,7 @@ class _AzureKeyVaultClient:
         if not isinstance(self._intent, ResolutionIntent):
             raise StateError("preview client cannot perform resolution")
         with _quiet_provider_logging():
-            return {request.name: self._read(request).result for request in requests}
+            return {request.name: self._read(request) for request in requests}
 
     def close(self) -> None:
         with _quiet_provider_logging():

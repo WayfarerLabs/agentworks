@@ -103,13 +103,18 @@ canonicalizes selected applied state.
 
 ## Declared files applied state
 
-The `files` slice records the files a scope's `files` declarations wrote, version 1, through the
+The `files` slice records the files a scope's `files` declarations wrote, version 2, through the
 `declared_files.record` codec. Each component holds its entries sorted by key: the key (absolute for
 `vm`, relative to the account home or workspace root otherwise), the mode written, the declaring
 layer, and a content reference. A `text` or `source` entry records the digest of the bytes written
 and a source its reference; a secret records its name and the written file's device, inode and
 change time, never a digest of its value. A `workspace` component holds no secret. The decoder
 checks each key's form but not the paths a later release reserves, so such a record still decodes.
+
+A secret entry also records `selected_identifier`, the name of the provider item the last
+application read the value from, when its backend named one. It is absent otherwise. Version 1 had
+no such field: a version-1 record still decodes, with the name not recorded, and is written as
+version 2 when the owner's files are next recorded.
 
 ## Harness applied state
 

@@ -181,7 +181,7 @@ def apply_files(
         elevated=True,
     )
     uid, gid = _fixed_owner(place, observation)
-    decided = _decide(place, plan, contents, recorded, observation, (uid, gid))
+    decided = _decide(place, prepared, contents, recorded, observation, (uid, gid))
     entries = decided.entries
     written = tuple(write.key for write in decided.writes)
     changes = permission_changes(place, prepared, observation, (uid, gid), recorded, written=written)
@@ -209,7 +209,7 @@ def apply_files(
             group=gid,
             elevated=place.elevated,
         )
-        entries[write.key] = _recorded(planned, data, identity)
+        entries[write.key] = _recorded(planned, data, identity, prepared.selected_identifier(write.key))
         checkpoint(dict(entries))
     _report(place, "Wrote", written)
     for key in decided.removals:
@@ -287,13 +287,14 @@ def warn_unignored(admin: VMAccess, root: str, keys: Sequence[str]) -> None:
 
 def _decide(
     place: FilesPlace,
-    plan: FilesPlan,
+    prepared: PreparedFiles,
     contents: Mapping[str, bytes],
     recorded: ComponentFiles,
     observation: FilesObservation,
     fixed_owner: tuple[int, int],
 ) -> _Decisions:
     """Decide every declared and recorded key by the ownership table; the first refusal raises."""
+    plan = prepared.plan
     uid, gid = fixed_owner
     label = FILE_LABELS[place.component]
     decided = _Decisions(dict(recorded), [], [], [], [], [])
@@ -303,7 +304,8 @@ def _decide(
         planned = plan.files.get(key)
         if planned is not None:
             target = Ownership(planned.mode, uid, gid)
-            declared = _decide_declared(place, key, planned, contents[key], key in recorded, seen, target)
+            selected = prepared.selected_identifier(key)
+            declared = _decide_declared(place, key, planned, contents[key], selected, key in recorded, seen, target)
             if isinstance(declared, _Write):
                 decided.writes.append(declared)
             else:
@@ -352,6 +354,7 @@ def _decide_declared(
     key: str,
     planned: PlannedFile,
     data: bytes,
+    selected: str | None,
     recorded: bool,
     seen: ObservedPath,
     target: Ownership,
@@ -376,7 +379,7 @@ def _decide_declared(
                     label, path, Blocker.FILE, "a file with other content is there, which Agentworks did not record"
                 )
             if observed.digest == digest and Ownership.of(observed) == target:
-                return _recorded(planned, data, observed.identity)
+                return _recorded(planned, data, observed.identity, selected)
             return _Write(key, observed.digest)
         case Directory():
             raise DeclaredFileRefused(label, path, Blocker.DIRECTORY, "a directory is there")
@@ -435,14 +438,14 @@ def _forbidden_reason(place: FilesPlace, path: str, seen: ObservedPath, *, decla
     return None
 
 
-def _recorded(planned: PlannedFile, data: bytes, identity: FileIdentity) -> RecordedFile:
-    """The record of a declared file holding ``data``, whose file has ``identity``."""
+def _recorded(planned: PlannedFile, data: bytes, identity: FileIdentity, selected: str | None) -> RecordedFile:
+    """The record of a declared file holding ``data``, whose file has ``identity`` and whose secret was ``selected``."""
     content: RecordedContent
     match planned.content:
         case TextFileEntry():
             content = PlaintextContent(hashlib.sha256(data).hexdigest())
         case SecretFileEntry(secret=name):
-            content = SecretContent(name, identity)
+            content = SecretContent(name, identity, selected)
         case SourceFileEntry(source=source):
             content = SourceContent(source, hashlib.sha256(data).hexdigest())
     return RecordedFile(planned.mode, planned.declared_by, content)

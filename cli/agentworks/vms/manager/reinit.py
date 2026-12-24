@@ -434,8 +434,10 @@ def reinit_vm(
                         setup_failures=setup_failures,
                         legacy_conversion=legacy_conversion,
                         setup_inputs=setup_inputs,
-                        declared_vm_files=declared_vm_files,
-                        declared_admin_files=declared_admin_files,
+                        declared_vm_files=declared_vm_files.with_selected_identifiers(resolver.selected_identifiers),
+                        declared_admin_files=declared_admin_files.with_selected_identifiers(
+                            resolver.selected_identifiers
+                        ),
                         setup_values=resolver.values,
                         held=vm_lock,
                     )

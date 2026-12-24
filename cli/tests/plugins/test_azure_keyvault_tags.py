@@ -89,7 +89,7 @@ def test_tag_lookup_reads_the_newest_candidate_carrying_every_tag(monkeypatch: p
     sdk = _SDK(monkeypatch, [listing, _read("newest")])
     with _context(ResolutionIntent()) as client:
         result = client.resolve((_request({"tags": _TAGS}),))
-    assert result == {"token": BackendResolved(_SECRET_VALUE)}
+    assert result == {"token": BackendResolved(_SECRET_VALUE, "newest")}
     assert _read_names(sdk) == ["newest"]
 
 
@@ -104,8 +104,14 @@ def test_unreadable_or_not_current_secrets_are_not_candidates(
     listing = _page(_item("current", created=_NOW - 300), _item("excluded", created=_NOW - 100, **excluded))
     sdk = _SDK(monkeypatch, [listing, _read("current")])
     with _context(ResolutionIntent()) as client:
-        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE)}
+        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE, "current")}
     assert _read_names(sdk) == ["current"]
+
+
+def test_a_name_lookup_names_no_selection(monkeypatch: pytest.MonkeyPatch) -> None:
+    _SDK(monkeypatch, [_read("npm-token")])
+    with _context(ResolutionIntent()) as client:
+        assert client.resolve((_request("npm-token"),)) == {"token": BackendResolved(_SECRET_VALUE)}
 
 
 def test_certificate_backed_secrets_are_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,7 +143,7 @@ def test_candidates_on_later_pages_are_considered(monkeypatch: pytest.MonkeyPatc
     second = _page(_item("newest", created=_NOW - 100))
     sdk = _SDK(monkeypatch, [first, second, _read("newest")])
     with _context(ResolutionIntent()) as client:
-        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE)}
+        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE, "newest")}
     assert _read_names(sdk) == ["newest"]
 
 
@@ -149,7 +155,9 @@ def test_validity_window_includes_its_start_and_excludes_its_end(monkeypatch: py
     )
     sdk = _SDK(monkeypatch, [listing, _read("at-not-before")])
     with _context(ResolutionIntent()) as client:
-        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE)}
+        assert client.resolve((_request({"tags": _TAGS}),)) == {
+            "token": BackendResolved(_SECRET_VALUE, "at-not-before")
+        }
     assert _read_names(sdk) == ["at-not-before"]
 
 
@@ -256,7 +264,7 @@ def test_listing_authentication_failure_reaches_the_browser_fallback(monkeypatch
         monkeypatch, [_page(_item("newest", created=_NOW - 100)), _read("newest")]
     )
     with _context(ResolutionIntent()) as client:
-        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE)}
+        assert client.resolve((_request({"tags": _TAGS}),)) == {"token": BackendResolved(_SECRET_VALUE, "newest")}
     assert constructed == ["ambient", "browser"]
     assert _read_names(sdk) == ["newest"]
 

@@ -120,7 +120,7 @@ def _realize_ephemerals(
                     credential_redactions=git_redactions,
                     setup_failures=setup_failures,
                     setup_inputs=graph.pending_agent.setup_inputs,
-                    declared_files=graph.agent_files,
+                    declared_files=graph.agent_files.with_selected_identifiers(graph.resolver.selected_identifiers),
                     setup_values=secret_values,
                     overlay=graph.agent_overlay,
                     defer_overlay_report=True,

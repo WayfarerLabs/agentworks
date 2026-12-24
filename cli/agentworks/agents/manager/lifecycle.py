@@ -263,7 +263,7 @@ def create_agent(
                 credential_redactions=git_redactions,
                 setup_failures=setup_failures,
                 setup_inputs=setup_inputs,
-                declared_files=declared_files,
+                declared_files=declared_files.with_selected_identifiers(resolver.selected_identifiers),
                 setup_values=resolver.values,
                 grant_all_workspaces=grant_all_workspaces,
                 overlay=overlay,

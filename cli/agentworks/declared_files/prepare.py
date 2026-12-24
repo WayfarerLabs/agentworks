@@ -11,7 +11,7 @@ log redacts. Nothing here connects to a VM.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
@@ -118,11 +118,24 @@ class PreparedFiles:
     A command prepares it before its lock and hands it to the step, which
     takes each key's bytes from :meth:`contents` once the operation's one
     resolve pass has run. ``captured`` holds each of the plan's sources,
-    whose executable bit sets no mode.
+    whose executable bit sets no mode. ``selected_identifiers`` holds what
+    that pass read each secret from, by secret name
+    (``Resolver.selected_identifiers``), which a command adds with
+    :meth:`with_selected_identifiers` when it hands the files to setup.
     """
 
     plan: FilesPlan
     captured: CapturedSources
+    selected_identifiers: Mapping[str, str] = field(default_factory=dict)
+
+    def with_selected_identifiers(self, selected_identifiers: Mapping[str, str]) -> PreparedFiles:
+        """These files once their secrets have resolved, with what each was read from."""
+        return replace(self, selected_identifiers=selected_identifiers)
+
+    def selected_identifier(self, key: str) -> str | None:
+        """What a ``secret`` entry's value was read from, or ``None`` when its backend named nothing."""
+        content = self.plan.files[key].content
+        return self.selected_identifiers.get(content.secret) if isinstance(content, SecretFileEntry) else None
 
     def contents(self, values: Mapping[str, str]) -> dict[str, bytes]:
         """Each key's bytes: a ``text`` entry's own text and a secret's value as UTF-8, and a source's bytes verbatim.

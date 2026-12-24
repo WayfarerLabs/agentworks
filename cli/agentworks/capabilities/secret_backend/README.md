@@ -142,7 +142,12 @@ request.
 
 `resolve(requests)` returns one exact map whose values are:
 
-- `BackendResolved(value)`: the only value-bearing result;
+- `BackendResolved(value, selected_identifier=None)`: the only value-bearing result.
+  `selected_identifier` names the provider item the value was read from, on the same terms as
+  `PreviewAvailable`: set it only when the static identifier is a selector, validate it against the
+  provider's name grammar, and never put a value in it. Core re-validates it, rejecting an unsafe
+  one as a backend-protocol failure. For a declared secret file, core stores the name in the applied
+  record and describe shows it;
 - `BackendMissing()`: a valid lookup proved ordinary absence;
 - `BackendBlocked(TTY_UNAVAILABLE | TTY_INTERACTION_DISABLED)`: a TTY fact prevented execution; or
 - `BackendFailed(reason)`: the lookup or provider operation failed.
@@ -356,9 +361,9 @@ returned map shapes and values.
 
 `SecretBackend` declares the `contract_version` type but supplies no value. Every concrete backend
 declares exact value `3`; registration rejects an implementation that omits or changes it. Optional
-additions such as `PreviewAvailable.selected_identifier` follow the general rule for
-[`contract_version`](../README.md#the-kind-descriptor-one-table-core-owned): they extend version `3`
-without a bump.
+additions such as the `selected_identifier` of `PreviewAvailable` and `BackendResolved` follow the
+general rule for [`contract_version`](../README.md#the-kind-descriptor-one-table-core-owned): they
+extend version `3` without a bump.
 
 The declarable source resource and mapping host are framework-owned. Implementations target this
 single version-3 contract and do not invent a parallel source, certainty, remediation, or preview

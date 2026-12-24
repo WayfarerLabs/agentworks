@@ -106,7 +106,7 @@ def _execute_locked(
             path = log.display_path
             try:
                 # The template compared above is the plan's, so the coordinator's bytes are its sources'.
-                declared_files = PreparedFiles(candidate.files, target.captured_files)
+                declared_files = PreparedFiles(candidate.files, target.captured_files, work.selected_identifiers)
                 execution = execute_setup(
                     db, config, setup, declared_files=declared_files, values=values, held=held, log=log
                 )
