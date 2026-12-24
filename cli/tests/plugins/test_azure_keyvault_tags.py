@@ -21,6 +21,7 @@ from agentworks.capabilities.secret_backend import (
     IndeterminateReason,
     OperatorImpact,
     PreviewAvailable,
+    PreviewFailed,
     PreviewIndeterminate,
     PreviewIntent,
     PreviewMissing,
@@ -115,8 +116,20 @@ def test_certificate_backed_secrets_are_candidates(monkeypatch: pytest.MonkeyPat
     certificate["kid"] = f"{_VAULT}/keys/agent--build-bot--jane-doe--20261211"
     sdk = _SDK(monkeypatch, [_page(certificate), _read("agent--build-bot--jane-doe--20261211")])
     with _context(PreviewIntent(OperatorImpact.NONE)) as client:
-        assert client.preview((_request({"tags": {"agent": "build-bot"}}),)) == {"token": PreviewAvailable()}
+        result = client.preview((_request({"tags": {"agent": "build-bot"}}),))
+    assert result == {"token": PreviewAvailable("agent--build-bot--jane-doe--20261211")}
     assert _read_names(sdk) == ["agent--build-bot--jane-doe--20261211"]
+
+
+@pytest.mark.parametrize("name", ["evil\u202ename", "bad.name", "escape%1bname"])
+def test_selected_name_outside_the_key_vault_grammar_is_never_read_or_shown(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    sdk = _SDK(monkeypatch, [_page(_item(name, created=_NOW - 100)), _read(name)])
+    with _context(PreviewIntent(OperatorImpact.NONE)) as client:
+        result = client.preview((_request({"tags": _TAGS}),))
+    assert result == {"token": PreviewFailed(FailureReason.EXTERNAL)}
+    assert _read_names(sdk) == []
 
 
 def test_candidates_on_later_pages_are_considered(monkeypatch: pytest.MonkeyPatch) -> None:

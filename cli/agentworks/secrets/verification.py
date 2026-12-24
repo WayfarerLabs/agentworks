@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from agentworks.capabilities.secret_backend import OperatorImpact, TtyInteractionAccess
 from agentworks.errors import NotFoundError, ValidationError
 from agentworks.naming import MAX_SECRET_NAME_LENGTH, validate_name
-from agentworks.secrets.preview import ResolutionPreview, preview_batch, preview_hint
+from agentworks.secrets.preview import ResolutionPreview, preview_batch, preview_hint, selected_suffix
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -33,7 +33,7 @@ def render_verification(previews: tuple[ResolutionPreview, ...]) -> None:
             preview.name,
             preview.status.value,
             preview.source or "-",
-            preview.identifier or "-",
+            (preview.identifier or "-") + selected_suffix(preview.selected_identifier),
             preview.reason or "-",
             preview_hint(preview, interaction_opt_in=True),
         ]

@@ -221,3 +221,17 @@ def test_encoded_secret_verification_checks_existence_without_resolution(
     )
     assert previews[0].status is PreviewStatus.AVAILABLE
     assert "private-preview-value" not in repr(previews)
+
+
+def test_cli_verify_shows_the_selected_provider_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    selected = PreviewAvailable("agent--build-bot--20261211")
+    attempt = SourcePreviewAttempt("work-kv", "tags agent=build-bot", selected)
+    preview = ResolutionPreview("token", selected, "work-kv", "tags agent=build-bot", (attempt,))
+    monkeypatch.setattr("agentworks.config.load_config", lambda *args, **kwargs: SimpleNamespace())
+    monkeypatch.setattr("agentworks.bootstrap.load_request_registry", lambda config, **_kwargs: _Registry("token"))
+    monkeypatch.setattr("agentworks.secrets.verification.verify_secrets", lambda *args, **kwargs: (preview,))
+
+    result = CliRunner().invoke(app, ["secret", "verify", "token"])
+
+    assert result.exit_code == 0
+    assert "agent--build-bot--20261211" in result.stdout

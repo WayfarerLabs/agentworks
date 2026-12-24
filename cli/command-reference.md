@@ -254,7 +254,8 @@ value-presence claim and never invokes provider preview.
   name, kind, origin, description, hint, encoding, references, used_by, source_mappings,
   resolution: {
     category, source, identifier, skipped_not_ready: [{source, reason}],
-    preview: {status, source, identifier, reason?, attempts: [{source, identifier, status, reason?}]}
+    preview: {status, source, identifier, reason?, selected_identifier?,
+              attempts: [{source, identifier, status, reason?, selected_identifier?}]}
   }
 }}
 ```
@@ -276,6 +277,9 @@ preview is value-free. `status` is `available`, `missing`, `indeterminate`, `blo
 `blocked/no-candidate` has null source and identifier. Attempts retain source-chain ordering and
 omit static non-candidates. The default preview permits no backend-classified operator impact;
 `--allow-interaction` permits it and guarantees that the result is not indeterminate.
+`selected_identifier` is present only on an `available` preview or attempt whose backend named the
+provider item its lookup selected, such as the secret an Azure Key Vault tag lookup chose; it is a
+value-free identifier, never a value. Older JSON v1 producers omit this additive field.
 
 #### VM JSON schemas
 
@@ -490,13 +494,14 @@ v1 producers.
 `status` is exactly `ok`, `info`, `warn`, or `fail`. Group and check arrays keep report construction
 order, and counts are integers from the complete report. `message` and `hint` are the same nullable
 facts used by the human renderer. A secret check adds the optional, value-free `secret_preview`
-record `{status, source, identifier, reason?, attempts}`. Its status is `available`, `missing`,
-`indeterminate`, `blocked`, or `failed`; source and identifier are nullable; reason is present only
-for a result with a closed reason; and attempts retain source order as
-`{source, identifier, status, reason?}`. Non-secret checks omit the field. No secret value enters
-this projection. An indeterminate prompt that can receive terminal input uses reason
-`operator-input-required`; a provider lookup skipped because broader operator impact might be needed
-uses `operator-impact-limited`.
+record `{status, source, identifier, reason?, selected_identifier?, attempts}`. Its status is
+`available`, `missing`, `indeterminate`, `blocked`, or `failed`; source and identifier are nullable;
+reason is present only for a result with a closed reason; `selected_identifier` follows the secret
+describe rule above; and attempts retain source order as
+`{source, identifier, status, reason?, selected_identifier?}`. Non-secret checks omit the field. No
+secret value enters this projection. An indeterminate prompt that can receive terminal input uses
+reason `operator-input-required`; a provider lookup skipped because broader operator impact might be
+needed uses `operator-impact-limited`.
 
 An instance-state check adds this optional value-free object:
 

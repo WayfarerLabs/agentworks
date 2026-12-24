@@ -29,7 +29,7 @@ from agentworks.machine_output import (
 )
 from agentworks.resources.render import format_origin_line, format_reference_entry
 from agentworks.secrets.kinds import SECRET_KIND_NAME
-from agentworks.secrets.preview import ResolutionPreview, preview_batch, preview_data, preview_hint
+from agentworks.secrets.preview import ResolutionPreview, preview_batch, preview_data, preview_hint, selected_suffix
 from agentworks.secrets.sources import SourceProvenance, source_provenance
 
 if TYPE_CHECKING:
@@ -640,13 +640,15 @@ def render_secret_description(desc: SecretDescription) -> None:
         f"{desc.preview.status.value}"
         f"{f'/{desc.preview.reason}' if desc.preview.reason is not None else ''}; "
         f"source={desc.preview.source or 'none'}; identifier={desc.preview.identifier or 'none'}"
+        f"{selected_suffix(desc.preview.selected_identifier)}"
     )
     output.detail(f"Hint: {preview_hint(desc.preview, interaction_opt_in=True)}")
     for attempt in desc.preview.attempts:
-        from agentworks.secrets.preview import attempt_reason, attempt_status
+        from agentworks.secrets.preview import attempt_reason, attempt_selected_identifier, attempt_status
 
         reason = attempt_reason(attempt)
         suffix = f"/{reason}" if reason is not None else ""
         output.detail(
             f"- {attempt.source}: {attempt_status(attempt).value}{suffix}; identifier={attempt.identifier or 'none'}"
+            f"{selected_suffix(attempt_selected_identifier(attempt))}"
         )

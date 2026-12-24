@@ -39,7 +39,8 @@ def _validate_vault_url(value: str) -> str:
 
 
 VaultUrl = Annotated[str, AfterValidator(_validate_vault_url)]
-SecretName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9-]{1,127}$")]
+SECRET_NAME_PATTERN = r"^[a-zA-Z0-9-]{1,127}$"
+SecretName = Annotated[str, Field(pattern=SECRET_NAME_PATTERN)]
 SecretVersion = Annotated[str, Field(pattern=r"^[a-fA-F0-9]{32}$")]
 
 

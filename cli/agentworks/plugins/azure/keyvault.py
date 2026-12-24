@@ -5,7 +5,9 @@ from __future__ import annotations
 import concurrent.futures
 import logging
 import os
+import re
 from contextlib import AbstractContextManager, ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -37,6 +39,7 @@ from agentworks.capabilities.secret_backend import (
 from agentworks.errors import ConfigError, StateError, UserAbort
 from agentworks.plugins.azure.keyvault_auth import ambient_credential
 from agentworks.plugins.azure.keyvault_config import (
+    SECRET_NAME_PATTERN,
     AzureKeyVaultMapping,
     AzureKeyVaultServicePrincipalAuth,
     AzureKeyVaultSourceConfig,
@@ -134,7 +137,9 @@ def _select_tagged(
     before its ``not_before`` is not current yet, and one at or past its
     ``expires_on`` is no longer current. Managed (certificate-backed)
     secrets are candidates like any other. Two candidates created at the
-    same newest time are refused rather than guessed between.
+    same newest time are refused rather than guessed between. A selected
+    name outside Key Vault's own name grammar is malformed provider output,
+    never an address to read or an identifier to show.
     """
     candidates = [
         properties
@@ -151,7 +156,17 @@ def _select_tagged(
     if len(selected) != 1:
         return BackendFailed(FailureReason.LOOKUP_REJECTED)
     name = selected[0].name
-    return name if name else BackendFailed(FailureReason.EXTERNAL)
+    if name is None or re.fullmatch(SECRET_NAME_PATTERN, name) is None:
+        return BackendFailed(FailureReason.EXTERNAL)
+    return name
+
+
+@dataclass(frozen=True, slots=True)
+class _Read:
+    """One lookup's result, and the secret a tag lookup selected for it."""
+
+    result: BackendFailed | BackendMissing | BackendResolved
+    selected_name: str | None = None
 
 
 class _AzureKeyVaultClient:
@@ -236,20 +251,21 @@ class _AzureKeyVaultClient:
             self._resources.callback(self._sdk_client.close)
         return self._sdk_client
 
-    def _read(self, request: SecretLookupRequest) -> BackendFailed | BackendMissing | BackendResolved:
+    def _read(self, request: SecretLookupRequest) -> _Read:
         from azure.core.exceptions import ClientAuthenticationError
 
         mapping = request.mapping
         if not isinstance(mapping, AzureKeyVaultMapping):
-            return BackendFailed(FailureReason.INVALID_MAPPING)
+            return _Read(BackendFailed(FailureReason.INVALID_MAPPING))
         lookup = mapping.root
         authentication_failed = False
         value: object = None
+        selected: str | BackendFailed | BackendMissing | None = None
         try:
             if isinstance(lookup, AzureKeyVaultTagLookup):
                 selected = _select_tagged(self._client().list_properties_of_secrets(), lookup.tags, _UTC_NOW())
                 if not isinstance(selected, str):
-                    return selected
+                    return _Read(selected)
                 value = self._client().get_secret(selected).value
             else:
                 value = self._client().get_secret(lookup.name, lookup.version).value
@@ -263,8 +279,8 @@ class _AzureKeyVaultClient:
                 # Only "no candidate" proves a tag lookup absent. A not-found
                 # answer to the listing, or to the read of a selected secret
                 # deleted since, leaves an older candidate possibly current.
-                return BackendFailed(FailureReason.LOOKUP_REJECTED)
-            return failure
+                return _Read(BackendFailed(FailureReason.LOOKUP_REJECTED))
+            return _Read(failure)
         if authentication_failed:
             allow_impact = not isinstance(self._intent, PreviewIntent) or self._intent.impact is OperatorImpact.ALLOW
             if (
@@ -277,10 +293,10 @@ class _AzureKeyVaultClient:
                 self._browser_fallback = True
                 self._sdk_client = None
                 return self._read(request)
-            return BackendFailed(FailureReason.AUTHENTICATION)
+            return _Read(BackendFailed(FailureReason.AUTHENTICATION))
         if type(value) is not str or "\0" in value:
-            return BackendFailed(FailureReason.MALFORMED_VALUE)
-        return BackendResolved(value)
+            return _Read(BackendFailed(FailureReason.MALFORMED_VALUE))
+        return _Read(BackendResolved(value), selected if isinstance(selected, str) else None)
 
     def preview(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendPreview]:
         if not isinstance(self._intent, PreviewIntent):
@@ -288,9 +304,10 @@ class _AzureKeyVaultClient:
         results: dict[str, BackendPreview] = {}
         with _quiet_provider_logging():
             for request in requests:
-                result = self._read(request)
+                read = self._read(request)
+                result = read.result
                 if isinstance(result, BackendResolved):
-                    results[request.name] = PreviewAvailable()
+                    results[request.name] = PreviewAvailable(read.selected_name)
                 elif isinstance(result, BackendMissing):
                     results[request.name] = PreviewMissing()
                 else:
@@ -308,7 +325,7 @@ class _AzureKeyVaultClient:
         if not isinstance(self._intent, ResolutionIntent):
             raise StateError("preview client cannot perform resolution")
         with _quiet_provider_logging():
-            return {request.name: self._read(request) for request in requests}
+            return {request.name: self._read(request).result for request in requests}
 
     def close(self) -> None:
         with _quiet_provider_logging():
@@ -351,12 +368,13 @@ class AzureKeyVaultBackend(SecretBackend):
         currently valid secret carrying every given tag, including
         certificate-backed secrets, and reads its latest version; use it for a
         credential whose name changes at rotation. Two matches created at the
-        same time are refused as a rejected lookup. Only the absence of any
-        match is ordinary absence; a denied or not-found listing or read is a
-        rejected lookup. Listing needs vault metadata permission
-        (`secrets/readMetadata` under Azure RBAC, `list` under an access
-        policy) in addition to read. Authentication belongs to the source.
-        Preview never returns the secret value.
+        same time are refused as a rejected lookup. An available preview names
+        the selected secret. Only the absence of any match is ordinary
+        absence; a denied or not-found listing or read is a rejected lookup.
+        Listing needs vault metadata permission (`secrets/readMetadata` under
+        Azure RBAC, `list` under an access policy) in addition to read.
+        Authentication belongs to the source. Preview never returns the secret
+        value.
 
         Ambient authentication tries the default credential chain, then browser
         login on authentication failure when operator impact is permitted.

@@ -138,7 +138,18 @@ type SecretClientIntent = PreviewIntent | ResolutionIntent
 
 @dataclass(frozen=True, slots=True)
 class PreviewAvailable:
-    """A preview established that a valid value exists."""
+    """A preview established that a valid value exists.
+
+    ``selected_identifier`` names the provider item the lookup selected at
+    preview time, for a lookup whose static identifier does not already
+    name it (a selector rather than an address). It is never a value.
+    """
+
+    selected_identifier: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.selected_identifier is not None:
+            safe_identity(self.selected_identifier)
 
 
 @dataclass(frozen=True, slots=True)

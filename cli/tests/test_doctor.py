@@ -498,3 +498,16 @@ def test_run_checks_secrets_group_skips_not_vanishes_when_config_broken(
     assert len(secrets.checks) == 1
     assert secrets.checks[0].status is doctor.Status.INFO
     assert secrets.checks[0].message == vm_sites.checks[0].message
+
+
+def test_secret_check_names_the_selected_provider_item() -> None:
+    selected = PreviewAvailable("agent--build-bot--20261211")
+    preview = ResolutionPreview(
+        "token", selected, "work-kv", "tags agent=build-bot", (SourcePreviewAttempt("work-kv", None, selected),)
+    )
+
+    check = _secret_check("token", preview)
+
+    assert check.status is Status.OK
+    assert check.message is not None
+    assert "agent--build-bot--20261211" in check.message
