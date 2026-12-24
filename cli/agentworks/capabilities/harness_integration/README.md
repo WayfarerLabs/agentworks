@@ -51,6 +51,21 @@ proof of consumption. Core validates the result and warns about final-session de
 deferral targets `session` as a terminal unhandled result; it is persisted for inspection and never
 routed again. Returning the old `None` result is a contract error even for an empty invocation.
 
+A setup consumer that needs files before native registration uses the core-provided
+`SetupInvocation.stage_artifacts` callback. It accepts required `ArtifactFile` values and returns
+the ordinary publication result. Core validates destinations, honors declared-file reservations, and
+checkpoints ownership before the integration can register their consumer. A skipped required file
+must defer that consumer. Core preserves unrelated prior files during staging and includes staged
+files in final publication and cleanup; no separate package ownership inventory is needed. Other
+setup methods continue to return their file plans normally.
+
+A setup plan can set `ArtifactApplication.retain_file_origins` when an existing native consumer must
+keep its previously owned files. Core accepts only current input origins or origins from that
+facet's prior owned files, then uses the same guarded publication retention. The integration clears
+this hold when the consumer can converge; it is an application decision, not another persisted
+ownership ledger. Session plans use the existing prospective-run lifecycle instead of this setup
+hold.
+
 `ArtifactFile.generated_section` selects a bounded Agentworks-generated section in an instruction
 file. Core replaces a complete section while preserving surrounding bytes, ownership, permissions
 and extended attributes; malformed delimiters warn and produce a recorded skip. A skip is separate

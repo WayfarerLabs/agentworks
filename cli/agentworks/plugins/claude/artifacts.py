@@ -25,6 +25,7 @@ from agentworks.artifacts.native.common import (
 )
 from agentworks.artifacts.native.guidance import guidance_rules, guidance_skills
 from agentworks.artifacts.native.mcp import mcp_input_conflicts, render_mcp
+from agentworks.artifacts.native.plugin_mcp import plugin_mcp_files, session_mcp_packages
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -162,7 +163,8 @@ def _session_mcp(
             )
         )
     path = f"{context.directory}/mcp.json"
-    input_conflicts = mcp_input_conflicts(inputs, "claude")
+    packages = session_mcp_packages("claude", context)
+    input_conflicts = mcp_input_conflicts(inputs, "claude", packages=packages)
     inspect_inputs = select_inputs(inputs, {item.identity for item in items if item.identity not in input_conflicts})
     native_conflicts = {} if inspect is None or not inspect_inputs else inspect(inspect_inputs, context)
     native_conflicts = {**native_conflicts, **input_conflicts}
@@ -175,9 +177,12 @@ def _session_mcp(
                 ArtifactDeferral(input_id=item.identity, destination="session", reason=native_conflicts[item.identity])
             )
             continue
-        servers[delivery_name(inputs, item)] = render_mcp(item, "claude")
+        servers[delivery_name(inputs, item)] = render_mcp(item, "claude", packages=packages)
         selected.append(item)
     if not selected:
         return NativeSessionArtifacts(ArtifactApplication(deferred=tuple(deferred)))
     file = artifact_file(path, json_text({"mcpServers": servers}), tuple(selected))
-    return NativeSessionArtifacts(ArtifactApplication(files=(file,), deferred=tuple(deferred)), ("--mcp-config", path))
+    required = tuple(file for item in selected for file in plugin_mcp_files(item, packages))
+    return NativeSessionArtifacts(
+        ArtifactApplication(files=(*required, file), deferred=tuple(deferred)), ("--mcp-config", path)
+    )

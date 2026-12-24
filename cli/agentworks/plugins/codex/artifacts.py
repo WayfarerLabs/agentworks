@@ -27,12 +27,13 @@ from agentworks.artifacts.native.common import (
 )
 from agentworks.artifacts.native.guidance import guidance_skills, session_skill_files
 from agentworks.artifacts.native.mcp import mcp_input_conflicts, render_mcp
+from agentworks.artifacts.native.plugin_mcp import plugin_mcp_files, session_mcp_packages
 from agentworks.errors import ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from agentworks.artifacts.application import SessionArtifactContext
+    from agentworks.artifacts.application import ArtifactFile, SessionArtifactContext
     from agentworks.artifacts.model import ArtifactInput, ArtifactInputs
 
 
@@ -183,7 +184,7 @@ def session_artifacts(
                 "-c",
                 f"{key}.description={json.dumps(item.content.description, ensure_ascii=False)}",
             ]
-    application = ArtifactApplication(tuple(files), deferred)
+    application = ArtifactApplication((*files, *mcp.application.files), deferred)
     return NativeSessionArtifacts(application, (*argv, *mcp.argv))
 
 
@@ -220,6 +221,11 @@ def defer_session_mcp(plan: NativeSessionArtifacts, inputs: ArtifactInputs, reas
         argv=tuple(argv),
         application=replace(
             plan.application,
+            files=tuple(
+                file
+                for file in plan.application.files
+                if not any(item.identity in omitted and item.origin_identity in file.origins for item in inputs.items())
+            ),
             deferred=(
                 *plan.application.deferred,
                 *(
@@ -295,7 +301,8 @@ def _session_mcp(
             )
         )
     conflicts = _mcp_override_conflicts(extra_args, {delivery_name(inputs, item) for item in items})
-    input_conflicts = mcp_input_conflicts(inputs, "codex")
+    packages = session_mcp_packages("codex", context)
+    input_conflicts = mcp_input_conflicts(inputs, "codex", packages=packages)
     inspect_inputs = select_inputs(
         inputs,
         {
@@ -309,6 +316,7 @@ def _session_mcp(
     deferred = []
     argv: list[str] = []
     emitted: set[str] = set()
+    files: list[ArtifactFile] = []
     for item in items:
         name = delivery_name(inputs, item)
         if name in conflicts:
@@ -326,6 +334,7 @@ def _session_mcp(
             )
             continue
         if name not in emitted:
-            argv.extend(("-c", f"mcp_servers.{name}={_toml_literal(render_mcp(item, 'codex'))}"))
+            argv.extend(("-c", f"mcp_servers.{name}={_toml_literal(render_mcp(item, 'codex', packages=packages))}"))
+            files.extend(plugin_mcp_files(item, packages))
             emitted.add(name)
-    return NativeSessionArtifacts(ArtifactApplication(deferred=tuple(deferred)), tuple(argv))
+    return NativeSessionArtifacts(ArtifactApplication(files=tuple(files), deferred=tuple(deferred)), tuple(argv))

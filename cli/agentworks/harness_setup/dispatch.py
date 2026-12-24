@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from pydantic import ValidationError
 
 from agentworks import output
-from agentworks.artifacts.application import ArtifactDeferral
+from agentworks.artifacts.application import ArtifactApplication, ArtifactDeferral, ArtifactFile, ArtifactPublication
 from agentworks.artifacts.git_excludes import reconcile_workspace_excludes
 from agentworks.artifacts.model import ArtifactInputs
 from agentworks.artifacts.publication import ROOT_FILE_DIRECTORIES, publish_artifacts, validate_application
@@ -59,6 +59,52 @@ class _SetupInfrastructureFailure(Exception):
     def __init__(self, original: Exception) -> None:
         self.original = original
         super().__init__()
+
+
+def _artifact_stager(
+    invocation: SetupInvocation,
+    artifacts: ArtifactInputs,
+    facet: Literal["vm", "user", "workspace", "session"],
+    integration: str,
+    previous: tuple[OwnedArtifactFile, ...],
+    checkpoint_files: Callable[[tuple[OwnedArtifactFile, ...]], None],
+    *,
+    roots: tuple[str, ...],
+    retain_origins: frozenset[str],
+) -> tuple[Callable[[tuple[ArtifactFile, ...]], ArtifactPublication], dict[str, ArtifactFile]]:
+    """Bind one facet's publication authority without exposing override arguments to its integration."""
+    staged: dict[str, ArtifactFile] = {}
+    ownership = previous
+
+    def stage(files: tuple[ArtifactFile, ...]) -> ArtifactPublication:
+        nonlocal ownership
+        validate_application(ArtifactApplication(files=files), artifacts, facet, integration=integration)
+        for file in files:
+            if file.path in staged and staged[file.path] != file:
+                raise StateError("integration staged conflicting artifact destinations")
+            staged[file.path] = file
+        origins = {origin for file in staged.values() for origin in file.origins}
+        untouched = tuple(file for file in ownership if not origins.intersection(file.origins))
+        selected = tuple(file for file in ownership if origins.intersection(file.origins))
+
+        def checkpoint(owned: tuple[OwnedArtifactFile, ...]) -> None:
+            nonlocal ownership
+            checkpoint_files((*untouched, *owned))
+            ownership = (*untouched, *owned)
+
+        return publish_artifacts(
+            invocation.files,
+            tuple(staged.values()),
+            selected,
+            checkpoint,
+            roots=roots,
+            group=invocation.linux_group if isinstance(invocation, WorkspaceSetupInvocation) else "",
+            root=isinstance(invocation, VMSetupInvocation),
+            retain_origins=retain_origins,
+            reserved=invocation.reserved,
+        )
+
+    return stage, staged
 
 
 def run_setup(
@@ -282,6 +328,17 @@ def run_setup(
             if routing.retain_previous
             else frozenset()
         )
+        roots = ROOT_FILE_DIRECTORIES if location is None else (location,)
+        stage_artifacts, staged = _artifact_stager(
+            invocation,
+            artifacts,
+            inputs.facet,
+            name,
+            current.artifact_files,
+            checkpoint_files,
+            roots=roots,
+            retain_origins=retained_origins,
+        )
         call = replace(
             invocation,
             prior=None if previous is None else previous.model_copy(update={"artifact_files": current.artifact_files}),
@@ -290,6 +347,7 @@ def run_setup(
             secrets=scoped_secrets,
             artifacts=artifacts,
             retain_artifact_origins=retained_origins,
+            stage_artifacts=stage_artifacts,
         )
         try:
             if isinstance(call, VMSetupInvocation):
@@ -298,8 +356,14 @@ def run_setup(
                 application = integration.user_init(call)
             elif isinstance(call, WorkspaceSetupInvocation):
                 application = integration.workspace_init(call)
-            application = validate_application(application, artifacts, inputs.facet, integration=name)
-            roots = ROOT_FILE_DIRECTORIES if location is None else (location,)
+            application = validate_application(
+                application, artifacts, inputs.facet, integration=name, previous=current.artifact_files
+            )
+            for file in application.files:
+                if file.path in staged and staged[file.path] != file:
+                    raise StateError("integration returned a conflicting staged artifact destination")
+                staged[file.path] = file
+            application = replace(application, files=tuple(staged.values()))
             publication = publish_artifacts(
                 call.files,
                 application.files,
@@ -308,7 +372,7 @@ def run_setup(
                 roots=roots,
                 group=call.linux_group if isinstance(call, WorkspaceSetupInvocation) else "",
                 root=isinstance(call, VMSetupInvocation),
-                retain_origins=retained_origins,
+                retain_origins=retained_origins | application.retain_file_origins,
                 reserved=call.reserved,
             )
             if isinstance(call, WorkspaceSetupInvocation):

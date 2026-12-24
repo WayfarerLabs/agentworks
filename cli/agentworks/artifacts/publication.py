@@ -47,13 +47,26 @@ def root_path(path: str) -> str:
 
 
 def validate_application(
-    application: object, inputs: ArtifactInputs, facet: ArtifactFacet, *, integration: str
+    application: object,
+    inputs: ArtifactInputs,
+    facet: ArtifactFacet,
+    *,
+    integration: str,
+    previous: tuple[OwnedArtifactFile, ...] = (),
 ) -> ArtifactApplication:
     """Validate the registered plugin's output without accepting new artifact inputs."""
     if not isinstance(application, ArtifactApplication):
         raise StateError("integration did not return an artifact application")
     identities = {item.identity for item in inputs.items()}
     origins = {item.origin_identity for item in inputs.items()}
+    owned_origins = {origin for file in previous for origin in file.origins}
+    if (
+        not isinstance(application.retain_file_origins, frozenset)
+        or not application.retain_file_origins <= origins | owned_origins
+    ):
+        raise StateError("integration retained unknown artifact file origins")
+    if facet == "session" and application.retain_file_origins:
+        raise StateError("session artifact plans cannot retain files outside their prospective run")
     deferred: set[str] = set()
     paths: set[str] = set()
     if not all(

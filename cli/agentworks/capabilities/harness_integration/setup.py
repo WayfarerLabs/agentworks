@@ -12,6 +12,7 @@ from agentworks.harness_setup.outcomes import Redactor
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from agentworks.artifacts.application import ArtifactFile, ArtifactPublication
     from agentworks.db import VMRow
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import Files
@@ -41,6 +42,13 @@ class SetupInvocation:
     ``reserved`` holds the absolute paths of the owner's declared files,
     which its files step writes before setup runs: ``publish_config``
     refuses them and artifact publication leaves them alone.
+
+    ``stage_artifacts`` optionally publishes required ``ArtifactFile`` values
+    before their consumer is registered. Core validates and checkpoints them
+    through the ordinary publisher, preserving unrelated files and merging the
+    staged files into the final application. A skipped required file must defer
+    its consumer. Native setup without this ordering need returns its files as
+    usual. A callback exception stops further native mutations.
     """
 
     vm: VMRow
@@ -56,6 +64,8 @@ class SetupInvocation:
     # Unavailable ancestor routing must not retire its previously applied effects.
     retain_artifact_origins: frozenset[str] = field(default_factory=frozenset, repr=False)
     reserved: frozenset[str] = field(default_factory=frozenset, repr=False)
+    # Core-owned publication acknowledges required files before native registration.
+    stage_artifacts: Callable[[tuple[ArtifactFile, ...]], ArtifactPublication] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         # Narrowing ``secrets`` for an integration never narrows what is redacted.

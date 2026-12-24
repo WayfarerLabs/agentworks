@@ -97,6 +97,7 @@ def user_init(
         files=(*application.files, *mcp.files),
         deferred=(*application.deferred, *mcp.deferred),
         shared_paths=mcp.shared_paths,
+        retain_file_origins=application.retain_file_origins | mcp.retain_file_origins,
     )
 
 
@@ -118,4 +119,5 @@ def workspace_init(invocation: WorkspaceSetupInvocation, *, retiring: bool = Fal
         files=(*application.files, *mcp.files),
         deferred=(*application.deferred, *mcp.deferred),
         shared_paths=mcp.shared_paths,
+        retain_file_origins=application.retain_file_origins | mcp.retain_file_origins,
     )

@@ -39,7 +39,7 @@ from agentworks.artifacts.native.common import (
     validate_user_placement,
 )
 from agentworks.artifacts.native.layout import unavailable_user_artifacts, user_layout
-from agentworks.artifacts.native.mcp import apply_mcp, user_mcp_location
+from agentworks.artifacts.native.mcp import apply_mcp, retained_mcp_file_origins, user_mcp_location
 from agentworks.artifacts.native.probe import probe_native
 from agentworks.capabilities.harness_integration.base import (
     HarnessIntegration,
@@ -239,7 +239,11 @@ class GrokBuildIntegration(HarnessIntegration):
                 replace(invocation, artifacts=ArtifactInputs()) if self.retiring else invocation,
                 destination=mcp_destination,
             )
-        mcp = replace(mcp, deferred=(*mcp.deferred, *mcp_deferred))
+        mcp = replace(
+            mcp,
+            deferred=(*mcp.deferred, *mcp_deferred),
+            retain_file_origins=retained_mcp_file_origins(invocation) if skip_mcp else mcp.retain_file_origins,
+        )
 
         if not self.retiring:
             plan = defer_setup_conflicts(
@@ -261,6 +265,7 @@ class GrokBuildIntegration(HarnessIntegration):
             files=(*plan.files, *mcp.files),
             deferred=(*plan.deferred, *mcp.deferred),
             shared_paths=mcp.shared_paths,
+            retain_file_origins=plan.retain_file_origins | mcp.retain_file_origins,
         )
 
     def workspace_init(self, invocation: WorkspaceSetupInvocation) -> ArtifactApplication:
@@ -296,6 +301,7 @@ class GrokBuildIntegration(HarnessIntegration):
             files=(*plan.files, *mcp.files),
             deferred=(*plan.deferred, *mcp.deferred),
             shared_paths=mcp.shared_paths,
+            retain_file_origins=plan.retain_file_origins | mcp.retain_file_origins,
         )
 
     @property

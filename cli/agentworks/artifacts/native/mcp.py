@@ -14,6 +14,12 @@ from agentworks.artifacts.config_files import publish_config
 from agentworks.artifacts.model import ArtifactInput, ArtifactInputs, ArtifactType
 from agentworks.artifacts.names import delivery_name
 from agentworks.artifacts.native.layout import NativeLayoutTool, NativeUserLayout, resolve_user_layout
+from agentworks.artifacts.native.plugin_mcp import (
+    MCPPackageLayout,
+    plugin_mcp_files,
+    session_mcp_packages,
+    setup_mcp_packages,
+)
 from agentworks.capabilities.harness_integration.settings import (
     SettingsFormat,
     SettingsObject,
@@ -31,6 +37,7 @@ from agentworks.workspaces.guest import addressable_workspace_path
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agentworks.artifacts.application import SessionArtifactContext
     from agentworks.execution.access import VMAccess
 
 MCP_CLAIM_ROLE = "artifact-mcp-server"
@@ -41,11 +48,15 @@ type DocumentMapping = Callable[[bytes | None], tuple[bytes | None, SettingsObje
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
-def render_mcp(item: ArtifactInput, tool: MCPTool) -> SettingsObject:
+def render_mcp(item: ArtifactInput, tool: MCPTool, *, packages: MCPPackageLayout | None = None) -> SettingsObject:
     """Translate validated metadata without reading credentials or environment."""
-    if reason := _unsupported(item, tool):
+    if reason := _unsupported(item, tool, packages=packages):
         raise ConfigError(reason)
     metadata = item.content.metadata
+    if "plugin" in metadata:
+        if packages is None:
+            raise ConfigError("Packaged MCP delivery requires its receiving scope's package location")
+        metadata = {"type": "stdio", "command": packages.launcher(item), "args": [], "env": {}}
     if metadata["type"] == "stdio":
         result: SettingsObject = {
             "command": cast("str", metadata["command"]),
@@ -99,9 +110,15 @@ def render_mcp(item: ArtifactInput, tool: MCPTool) -> SettingsObject:
     return result
 
 
-def _unsupported(item: ArtifactInput, tool: MCPTool) -> str | None:
+def _unsupported(item: ArtifactInput, tool: MCPTool, *, packages: MCPPackageLayout | None = None) -> str | None:
     """Reject native reference semantics that cannot preserve a canonical declaration."""
     metadata = item.content.metadata
+    if "plugin" in metadata:
+        command = cast("str", metadata["command"])
+        if command.startswith("./") and packages is not None:
+            command = packages.package(item) + command[1:]
+        if "=" in command:
+            return "Plugin MCP command cannot be represented safely at this package location."
     if (
         tool == "antigravity"
         and metadata["type"] == "http"
@@ -111,19 +128,23 @@ def _unsupported(item: ArtifactInput, tool: MCPTool) -> str | None:
     return None
 
 
-def mcp_input_conflicts(inputs: ArtifactInputs, tool: MCPTool) -> dict[str, str]:
+def mcp_input_conflicts(
+    inputs: ArtifactInputs, tool: MCPTool, *, packages: MCPPackageLayout | None = None
+) -> dict[str, str]:
     """Defer every original input when one receiving key has different native definitions."""
     items = tuple(item for item in inputs.items() if item.content.type is ArtifactType.MCP_SERVER)
     definitions: dict[str, SettingsObject] = {}
     conflicting_names: set[str] = set()
     unsupported = {
-        delivery_name(inputs, item): reason for item in items if (reason := _unsupported(item, tool)) is not None
+        delivery_name(inputs, item): reason
+        for item in items
+        if (reason := _unsupported(item, tool, packages=packages)) is not None
     }
     for item in items:
         name = delivery_name(inputs, item)
         if name in unsupported:
             continue
-        entry = render_mcp(item, tool)
+        entry = render_mcp(item, tool, packages=packages)
         if name in definitions and definitions[name] != entry:
             conflicting_names.add(name)
         else:
@@ -184,6 +205,7 @@ def session_mcp_conflicts(
     home: str,
     environment: Mapping[str, str],
     workspace: str,
+    context: SessionArtifactContext | None = None,
 ) -> dict[str, str]:
     """Read fixed native roles before optional invocation overrides; never return config values.
 
@@ -196,6 +218,7 @@ def session_mcp_conflicts(
     if not items:
         return {}
     conflicts: dict[str, str] = {}
+    packages = None if context is None else session_mcp_packages(tool, context)
     if access is None:
         return {
             item.identity: "The native launch target is unavailable for MCP configuration checks." for item in items
@@ -226,7 +249,7 @@ def session_mcp_conflicts(
                 tables.append(_table(local, key))
             for item in items:
                 name = delivery_name(inputs, item)
-                expected = render_mcp(item, tool)
+                expected = render_mcp(item, tool, packages=packages)
                 if any(name in table and table[name] != expected for table in tables):
                     conflicts[item.identity] = (
                         "An existing native MCP entry differs; invocation delivery leaves it unchanged."
@@ -272,6 +295,22 @@ def _shared_paths(
     return ()
 
 
+def retained_mcp_file_origins(
+    invocation: UserSetupInvocation | WorkspaceSetupInvocation,
+    claims: tuple[NativeClaim, ...] | None = None,
+) -> frozenset[str]:
+    """Keep owned files needed by exact native MCP claims whose consumer was retained."""
+    if invocation.prior is None:
+        return frozenset()
+    owned = {origin for file in invocation.prior.artifact_files for origin in file.origins}
+    selected = invocation.prior.claims if claims is None else claims
+    return frozenset(
+        claim.source
+        for claim in selected
+        if claim.role == MCP_CLAIM_ROLE and claim.source is not None and claim.source in owned
+    )
+
+
 def apply_mcp(
     tool: MCPTool,
     invocation: UserSetupInvocation | WorkspaceSetupInvocation,
@@ -293,7 +332,8 @@ def apply_mcp(
     for item in invocation.artifacts.items():
         if item.content.type is ArtifactType.MCP_SERVER:
             grouped.setdefault(delivery_name(invocation.artifacts, item), []).append(item)
-    conflicts = mcp_input_conflicts(invocation.artifacts, tool)
+    packages = setup_mcp_packages(tool, invocation)
+    conflicts = mcp_input_conflicts(invocation.artifacts, tool, packages=packages)
     ambiguous = {name for name, items in grouped.items() if items[0].identity in conflicts}
     desired = {name: items for name, items in grouped.items() if name not in ambiguous}
     elsewhere = tuple(claim for claim in old if claim.destination != destination)
@@ -325,7 +365,9 @@ def apply_mcp(
     protected_origins = {item.origin_identity for name in protected_names for item in grouped[name]}
     desired = {name: items for name, items in desired.items() if name not in blocked}
     if not desired and not old and map_document is None:
-        return ArtifactApplication(deferred=preflight_deferrals)
+        return ArtifactApplication(
+            deferred=preflight_deferrals, retain_file_origins=retained_mcp_file_origins(invocation, previous)
+        )
     format: SettingsFormat = "json" if tool in {"claude", "antigravity"} else "toml"
     key = "mcpServers" if tool in {"claude", "antigravity"} else "mcp_servers"
     group = invocation.linux_group if isinstance(invocation, WorkspaceSetupInvocation) else None
@@ -358,6 +400,7 @@ def apply_mcp(
                 ),
             ),
             shared_paths=_shared_paths(invocation, old, destination=destination),
+            retain_file_origins=retained_mcp_file_origins(invocation, previous),
         )
 
     if not desired and not old:
@@ -365,7 +408,9 @@ def apply_mcp(
         content, _ = map_document(initial) if map_document is not None else (initial, {})
         if content is not None:
             publish(content, initial)
-        return ArtifactApplication(deferred=preflight_deferrals)
+        return ArtifactApplication(
+            deferred=preflight_deferrals, retain_file_origins=retained_mcp_file_origins(invocation, previous)
+        )
     try:
         initial = files.read(destination)
     except (ConnectivityError, ExternalError, PathRefused):
@@ -433,9 +478,10 @@ def apply_mcp(
     deferred: list[ArtifactDeferral] = list(preflight_deferrals)
     adopted: list[str] = []
     confirmed = {claim.identifier: claim for claim in retained}
+    handled_origins: set[str] = set()
     for name, items in desired.items():
         item = items[0]
-        entry = render_mcp(item, tool)
+        entry = render_mcp(item, tool, packages=packages)
         owned_claim = confirmed.get(name)
         observed = table.get(name)
         unresolved = owned_claim is not None and owned_claim.source in invocation.retain_artifact_origins
@@ -457,11 +503,24 @@ def apply_mcp(
                 ArtifactDeferral(input_id=item.identity, destination="session", reason=reason) for item in items
             )
             continue
+        required_files = plugin_mcp_files(item, packages)
+        if required_files:
+            publication = None if invocation.stage_artifacts is None else invocation.stage_artifacts(required_files)
+            if publication is None or any(item.origin_identity in skipped.origins for skipped in publication.skipped):
+                reason = (
+                    f"MCP server '{name}' requires package files that could not be published; "
+                    "its registration was retained."
+                )
+                deferred.extend(
+                    ArtifactDeferral(input_id=entry.identity, destination="session", reason=reason) for entry in items
+                )
+                continue
         if owned_claim is None and name in current and current[name] == entry:
             adopted.append(name)
         if key not in document:
             document[key] = table
         table[name] = entry
+        handled_origins.add(item.origin_identity)
         confirmed[name] = NativeClaim(
             role=MCP_CLAIM_ROLE,
             identifier=name,
@@ -498,5 +557,9 @@ def apply_mcp(
             "Use the harness's native logout before withdrawing a server when logout requires its definition."
         )
     return ArtifactApplication(
-        deferred=tuple(deferred), shared_paths=_shared_paths(invocation, updated, destination=destination)
+        deferred=tuple(deferred),
+        shared_paths=_shared_paths(invocation, updated, destination=destination),
+        retain_file_origins=retained_mcp_file_origins(
+            invocation, tuple(claim for claim in updated if claim.source not in handled_origins)
+        ),
     )

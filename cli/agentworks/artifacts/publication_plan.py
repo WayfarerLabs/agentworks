@@ -53,7 +53,7 @@ def held_placements(
         or item.native_identity in identities
         or any(path.startswith(package + "/") for package in packages)
     )
-    reason = "inherited artifact routes are unresolved; existing placement is retained until ancestor setup is repaired"
+    reason = "existing artifact placement is retained until its owning setup can safely reconcile its consumer"
     skips = {}
     for path in dict.fromkeys((*previous, *desired)):
         if path in held:
@@ -73,7 +73,11 @@ def plan_files(
 ) -> FilePlan:
     """Select the exact guarded retirement and publication order, before any writes."""
     skips = held.copy()
-    warnings = ["Retaining existing artifact placement while inherited routes are unresolved."] if held else []
+    warnings = (
+        ["Retaining existing artifact placement while its consumer or inherited route remains unresolved."]
+        if held
+        else []
+    )
     modified = {
         path
         for path, prior in previous.items()

@@ -10,6 +10,8 @@ from agentworks.artifacts.application import ArtifactApplication, ArtifactFile
 from agentworks.artifacts.model import ArtifactType
 from agentworks.artifacts.names import delivery_name
 from agentworks.artifacts.native.common import artifact_file, json_text, skill_files
+from agentworks.artifacts.native.mcp import render_mcp
+from agentworks.artifacts.native.plugin_mcp import MCPPackageLayout, plugin_mcp_files
 
 if TYPE_CHECKING:
     from agentworks.artifacts.model import ArtifactInputs
@@ -39,6 +41,7 @@ def filesystem_artifacts(
             name = delivery_name(inputs, item)
             directory = f"{group_root}/{content.type.map_name}"
             publication: tuple[ArtifactFile, ...]
+            required: tuple[ArtifactFile, ...] = ()
             if content.type is ArtifactType.HINT and hint_file is not None:
                 publication = (hint_file,)
             elif content.type is ArtifactType.SKILL:
@@ -55,9 +58,11 @@ def filesystem_artifacts(
                         }
                     )
                 elif content.type is ArtifactType.MCP_SERVER:
-                    body = json_text(content.metadata)
+                    layout = MCPPackageLayout(f"{directory}/packages")
+                    required = plugin_mcp_files(item, layout)
+                    body = json_text(render_mcp(item, "claude", packages=layout) if required else content.metadata)
                 suffix = "json" if content.type in (ArtifactType.AGENT, ArtifactType.MCP_SERVER) else "md"
-                publication = (artifact_file(f"{directory}/{name}.{suffix}", body, (item,)),)
+                publication = (*required, artifact_file(f"{directory}/{name}.{suffix}", body, (item,)))
             if content.type is not ArtifactType.HINT or hint_file is None:
                 files.extend(publication)
             maps[content.type.map_name][content.name] = {

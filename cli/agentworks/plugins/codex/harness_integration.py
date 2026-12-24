@@ -124,7 +124,7 @@ from agentworks.artifacts.native.common import (
     validate_user_placement,
 )
 from agentworks.artifacts.native.layout import unavailable_user_artifacts, user_layout
-from agentworks.artifacts.native.mcp import session_mcp_conflicts, user_mcp_location
+from agentworks.artifacts.native.mcp import retained_mcp_file_origins, session_mcp_conflicts, user_mcp_location
 from agentworks.artifacts.native.probe import probe_native
 from agentworks.capabilities.harness_integration.base import (
     HarnessIntegration,
@@ -604,7 +604,11 @@ class CodexIntegration(HarnessIntegration):
             mcp_destination=mcp_destination,
             skip_mcp=skip_mcp,
         )
-        mcp = replace(mcp, deferred=(*mcp.deferred, *mcp_deferred))
+        mcp = replace(
+            mcp,
+            deferred=(*mcp.deferred, *mcp_deferred),
+            retain_file_origins=retained_mcp_file_origins(invocation) if skip_mcp else mcp.retain_file_origins,
+        )
         if not self.retiring:
             plan = defer_setup_conflicts(
                 plan,
@@ -625,6 +629,7 @@ class CodexIntegration(HarnessIntegration):
             files=(*plan.files, *mcp.files),
             deferred=(*plan.deferred, *mcp.deferred),
             shared_paths=mcp.shared_paths,
+            retain_file_origins=plan.retain_file_origins | mcp.retain_file_origins,
         )
 
     def workspace_init(self, invocation: WorkspaceSetupInvocation) -> ArtifactApplication:
@@ -663,6 +668,7 @@ class CodexIntegration(HarnessIntegration):
             files=(*plan.files, *mcp.files),
             deferred=(*plan.deferred, *mcp.deferred),
             shared_paths=mcp.shared_paths,
+            retain_file_origins=plan.retain_file_origins | mcp.retain_file_origins,
         )
 
     @property
@@ -732,6 +738,7 @@ class CodexIntegration(HarnessIntegration):
                     home=prepared.home,
                     environment=prepared.environment,
                     workspace=self._workspace_path,
+                    context=prepared,
                 ),
             ),
             workspace=self._workspace_path,

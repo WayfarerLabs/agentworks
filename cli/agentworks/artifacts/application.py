@@ -102,6 +102,8 @@ class ArtifactApplication:
     # Confirmed shared workspace documents for Git exclusions, not file ownership.
     # Integrations track their entry effects through ordinary native claims.
     shared_paths: tuple[str, ...] = ()
+    # Existing files still required by a retained native consumer.
+    retain_file_origins: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, kw_only=True)
