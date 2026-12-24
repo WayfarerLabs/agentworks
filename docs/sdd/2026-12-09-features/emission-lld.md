@@ -143,6 +143,32 @@ A running session keeps the env it launched with, as it does when authored env c
 activation removes its emission at the next owning operation; sessions pick that up at their next
 launch.
 
+## Emitted env that names a secret
+
+A feature may hand on a secret it was given, by name. `FeatureEmission.env` then maps a name to
+either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses (`env/entry.py`).
+
+- **Acceptance.** The secret must be one of the activation's own (`Feature.secret_names()`): a
+  feature hands on only what the operator gave it. A string equal to a resolved secret is still
+  refused, and the error now says to name the secret instead.
+- **Storage.** The record holds `{"secret": <name>}`, under a new payload version. Never a value,
+  and no source: each launch resolves the current value, so rotation needs no reinit.
+- **Collection.** A `SecretTarget` keeps its authored tables and gains the emitted layers beside
+  them. Its declaration view (`effective_env`), which hashes and placeholder validation read, stays
+  authored only. Its secret names become those of the authored winners and of the emitted entries
+  that win, and `compute_needed_secrets` and `require_targets_resolved` read that. `compose_env`
+  takes the emitted layers from the same place, so the collected set and the composed set cannot
+  drift.
+- **The re-check.** A command that resolves before it locks compares what it read under the lock
+  (`recheck.layer_inputs`). The owners' feature emission joins that comparison, so a record that
+  changed in between refuses the command instead of meeting an unresolved secret.
+- **Setup.** An owner's prepare collects the secrets named by its ancestors' emission and by its own
+  previous emission, which a failed feature keeps.
+- **A secret no longer declared** resolves by name through the configured sources, under the secret
+  kind's rule for undeclared names, and fails as an unresolvable secret does.
+- **Inspection.** `agw env show` shows the emitting feature and redacts the value, as for an
+  authored secret.
+
 ## Emitted hints
 
 ### Joining the owner's inputs

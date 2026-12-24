@@ -16,6 +16,9 @@ otherwise:
 5. **Hint emission**, with the Azure hint.
 6. **Session facet.**
 7. **Forwarded interactive Azure login**, after a feasibility check.
+8. **Files a feature keeps at its scope, with the Azure client certificate** that needs them.
+9. **Private files.**
+10. **Emitted env that names a secret.**
 
 Each PR's docs describe exactly what that PR makes true.
 
@@ -126,11 +129,49 @@ reaches that launch, and a failing facet leaves no new runtime.
       without a terminal. Written up as an LLD before any code
 - [ ] Implementation per that LLD, if feasible; otherwise the finding reported to the operator
 
+## PR 8: Scope files and the Azure client certificate
+
+Designs: [`files-lld.md`](files-lld.md), [`azure-lld.md`](azure-lld.md).
+
+- [ ] `Feature.scope_files()`, checked where an activation is bound; refused for a session
+- [ ] One effective files table per component, read by the files plan, describe and the pending
+      warnings, with the feature as an entry's declaring layer
+- [ ] `feature/azure`: `client-certificate` and `client-secret` methods; the certificate file; the
+      emitted env; the hint
+- [ ] Tests per the designs
+- [ ] Guide, feature README, ADR 0029 and sample config
+- [ ] Draft PR opened, review dispositions recorded in its description
+
+Done when an agent template activating `azure` with a certificate has the file in place before
+sign-in, sessions receive the three variables, nothing reads as pending afterwards, and dropping the
+activation removes the file and signs the client out.
+
+## PR 9: Private files
+
+- [ ] `files` on `FeatureFacetConfig`; excluded from the record as `env` is
+- [ ] Placement and removal around each facet's operation, session facets included;
+      `invocation.private_files`
+- [ ] Tests per the design; guide and README
+- [ ] Draft PR opened, review dispositions recorded in its description
+
+Done when a private file is readable by its facet at every facet level and gone afterwards on
+success, failure and interruption.
+
+## PR 10: Emitted env that names a secret
+
+- [ ] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
+- [ ] Secret collection and the under-lock re-check read emitted names at every composition site
+- [ ] `agw env show` redacts and attributes it
+- [ ] Tests per the design; guide and README
+- [ ] Draft PR opened, review dispositions recorded in its description
+
+Done when a secret the test double emits by name reaches a later session, exec and setup with its
+current value, a rotation needs no reinit, and no record or output holds the value.
+
 ## Closeout
 
-- [ ] Follow-ons filed: typed upstream evidence; private files once the files block lands; managed
-      identity and federated-token Azure login; other emitted artifact types; harness retirement as
-      its own operation
+- [ ] Follow-ons filed: typed upstream evidence; managed identity and federated-token Azure login;
+      other emitted artifact types; harness retirement as its own operation
 - [ ] The `next-steps` saga conflict reported to the operator for the saga lead
 - [ ] `locked.md`
 

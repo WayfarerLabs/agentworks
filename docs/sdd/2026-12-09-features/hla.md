@@ -2,7 +2,8 @@
 
 Responds to [`frd.md`](frd.md). Code citations are to the tree at `d2343d398`, paths under
 `cli/agentworks/`. Detail lives in [`emission-lld.md`](emission-lld.md),
-[`session-facet-lld.md`](session-facet-lld.md) and [`azure-lld.md`](azure-lld.md).
+[`files-lld.md`](files-lld.md), [`session-facet-lld.md`](session-facet-lld.md) and
+[`azure-lld.md`](azure-lld.md).
 
 ## Shape in one page
 
@@ -140,25 +141,63 @@ and are delivered as harness config secrets are (`harness_setup/dispatch.py:305`
 tool's environment, consumes the secret, and it is what `feature/azure` uses. Private env is for
 tools that read their inputs from the environment.
 
-### Files, later
+### Private files
 
-The accepted files-config requirements (branch `docs/files-config`, not yet on `main`) add a `files`
-block as a peer of `env` on vm, workspace, admin and agent declarations. `FeatureFacetConfig` gains
-a `files` field of that entry type when it lands, placed for the facet's execution and removed after
-it. Nothing here depends on it.
+`FeatureFacetConfig` gains `files` beside `env`: a table keyed by file name, whose entries are the
+`text` and `secret` forms a scope's `files` block has. For the length of the facet's operation each
+is on the VM, readable only by the user the facet runs as, and `invocation.private_files` maps its
+name to its path. They are removed when the operation ends, however it ends.
+
+## Two lifetimes
+
+What a feature is given is either for its own run or for its scope as well. This is the one question
+an author answers for each input, and each answer has one mechanism:
+
+| Who needs it                                                | Declared in                    | Lives for          |
+| ----------------------------------------------------------- | ------------------------------ | ------------------ |
+| Only the facet's operation                                  | The activation's `env`/`files` | That run           |
+| Everything at the scope, known to the operator              | The scope's own `env`/`files`  | The scope          |
+| Workloads, for what the feature sets up or was itself given | Once, in the activation        | While it is active |
+
+In the third row the feature **hands on** what workloads need, always as a reference and never as a
+secret's value:
+
+- **Files, before the facet runs.** `Feature.scope_files()` derives file entries from the
+  activation's config. Core joins them to the owner's declared files, so the files step places,
+  records, rotates and removes them like any other (R13).
+- **Env, after the facet succeeds.** The emission below. An entry is a literal, or the name of one
+  of the activation's own secrets.
+
+The two differ in timing because their uses do. A file must exist when the facet runs, since the
+tool it configures records the path; env matters only to later processes, and is best advertised
+once the facet has succeeded. Detail is in [`files-lld.md`](files-lld.md) and
+[`emission-lld.md`](emission-lld.md).
+
+A per-entry operator setting ("keep this one for the scope") was rejected: whether a tool rereads a
+file is a fact about the tool, which the feature's author knows, and an operator who wants an entry
+at the scope regardless can already declare it there, where the facet inherits it.
+
+### Declarative env
+
+The declarative env design (`docs/sdd/2026-12-20-declarative-env/`, not yet on `main`) makes every
+scope compose from what it last applied, held as references. Emission already behaves that way: the
+feature record is written when the owner is applied, holds literals and secret names, and is read at
+each launch. Nothing here depends on that design landing first. Whichever lands second joins the two
+at the composition sites, keeping an emitted entry one step below an authored one of its scope.
 
 ## Emission
 
 A facet returns a `FeatureEmission`: env entries and hints for its own scope (R8). Detail and the
 precedence rules are in [`emission-lld.md`](emission-lld.md); the load-bearing decisions:
 
-- **Emitted values are literal, non-secret, and stored** in the feature's applied record, because a
-  session launched next week must still receive them. An env value equal to a secret the operation
-  resolved is refused; beyond that, carrying no credential is the author's contract.
-- **Env joins the scope where values are composed, never in a `SecretTarget`.** Targets stay
-  authored-only, because they feed declaration hashes, secret collection and placeholder validation,
-  each of which must describe what the operator wrote. Emitting therefore never makes an owner look
-  stale and never changes which secrets an operation resolves.
+- **Emission is stored, and holds no secret's value.** It is in the feature's applied record,
+  because a session launched next week must still receive it. An env entry is a literal or names one
+  of the activation's own secrets; a literal equal to a secret the operation resolved is refused.
+  Beyond that, carrying no credential in a literal is the author's contract.
+- **Emission never counts as a declaration.** Declaration hashes and placeholder validation describe
+  what the operator wrote, so they read authored env only, and emitting never makes an owner look
+  stale. Secret collection is the one place that reads both, since an emitted secret name must be
+  resolved with the command's other secrets.
 - **Hints join the owner's captured artifact inputs** before harness setup routes them, with the
   feature recorded as the producer the artifact model already has a field for
   (`artifacts/model.py:109`). Harness integrations treat them as they treat declared hints.
@@ -257,11 +296,14 @@ some of their work is imperative too; reshaping that contract is reported as a f
 ## `feature/azure`
 
 Published by the existing opt-in `azure` plugin, implementing the user facet. Typed config names the
-tenant, the client and the client secret (a secret reference); an optional subscription sets the
-default. Apply signs in with the secret on standard input, never on a command line or in a remote
-environment; verifies the recorded identity; and emits a hint describing the login. Retire signs the
-recorded client out. Every request whose output could contain credential material runs with stream
-logging off. See [`azure-lld.md`](azure-lld.md).
+tenant, the client and one credential, each a secret reference: a client certificate or a client
+secret. An optional subscription sets the default. A certificate is a file the feature keeps at the
+user's scope, because `az` stores its path and rereads it for every token, and the feature emits the
+env by which other Azure tools find the same identity. A client secret goes to `az` on standard
+input, never on a command line or in a remote environment, and is not handed on. Apply signs in,
+verifies the recorded identity, and emits a hint describing the login. Retire signs the recorded
+client out. Every request whose output could contain credential material runs with stream logging
+off. See [`azure-lld.md`](azure-lld.md).
 
 ## Inspection and collateral
 
