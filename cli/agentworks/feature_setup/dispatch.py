@@ -241,6 +241,7 @@ def run_feature_setup(
                         files=invocation.files,
                         environment=invocation.environment,
                         redactor=invocation.redactor,
+                        reserved=invocation.reserved,
                         report_incomplete=report,
                         prior_config=prior_config,
                         username=invocation.username,
@@ -255,6 +256,7 @@ def run_feature_setup(
                         files=invocation.files,
                         environment=invocation.environment,
                         redactor=invocation.redactor,
+                        reserved=invocation.reserved,
                         report_incomplete=report,
                         prior_config=prior_config,
                     )

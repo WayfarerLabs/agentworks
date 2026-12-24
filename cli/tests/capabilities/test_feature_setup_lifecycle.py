@@ -228,7 +228,8 @@ def test_vm_initialization_runs_each_components_features_before_its_harness_setu
     admin = AdminConfig(env=_env(ADMIN_ONLY="admin"), features=features("admin"), harness_integrations=_SHELL)
     plans = prepare_vm_setup(db, registry, name=vm.name, template=template, admin=admin)
     core = Mock(return_value=AuthorizedKeysUnproven())
-    monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", core)
+    declared = frozenset({"/etc/declared.conf", "/home/admin/.declared"})
+    monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", Mock(return_value=declared))
     monkeypatch.setattr("agentworks.vms.initializer.driver._reconcile_authorized_keys", core)
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", db.path.parent / "logs")
     logger = _RealOperationLogFile(vm.name, "setup-fixture", redactions=())
@@ -256,6 +257,8 @@ def test_vm_initialization_runs_each_components_features_before_its_harness_setu
             held=held,
         )
     logger.close()
+    # The files step has run, and every facet of either kind is told which paths it holds.
+    assert all(item.invocation.reserved == declared for item in DoubleFeature.observed)
 
     assert operations() == [
         ("double", "vm_init"),

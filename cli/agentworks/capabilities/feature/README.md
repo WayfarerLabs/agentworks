@@ -33,6 +33,11 @@ and workspace creation for the `workspace` facet. Within that operation features
 prepared the owner's env, in the order the owner declares them, and before the owner's harness
 integrations.
 
+The owner's declared `files` are in place before any feature runs, and `invocation.reserved` holds
+their absolute paths. A feature must not write or remove one: the operator declared its content, and
+the overwrite would last until the owner's next setup with nothing reporting it. Refuse, or report
+the entry incomplete, naming the path.
+
 Every activation is bound and validated before the first one runs, so a config error or an
 unimplemented facet stops the operation before any feature has changed anything.
 

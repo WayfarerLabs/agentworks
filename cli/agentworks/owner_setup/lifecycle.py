@@ -322,6 +322,7 @@ class _Execution(TypedDict):
     files: Files
     environment: Mapping[str, str]
     redactor: Redactor
+    reserved: frozenset[str]
 
 
 class _UserIdentity(TypedDict):
@@ -359,7 +360,7 @@ def _apply(
     ``feature`` and ``harness`` build the facet's invocation of each kind
     from what the two share. A failed feature is collected and does not stop
     the harness integrations: facets are independent. ``reserved`` holds the
-    absolute paths of the declared files harness setup leaves alone.
+    absolute paths of the owner's declared files, which setup leaves alone.
     """
     redactor = Redactor(logger.redactions)
     feature_state = None
@@ -375,6 +376,7 @@ def _apply(
                     files=files,
                     environment=plan.features.environment(values, context),
                     redactor=redactor,
+                    reserved=reserved,
                 )
             ),
             values=values,
@@ -400,10 +402,10 @@ def _apply(
                         files=files,
                         environment=plan.harness.environment(values, context),
                         redactor=redactor,
+                        reserved=reserved,
                     )
                 ),
                 secrets=values,
-                reserved=reserved,
             ),
             operation=operation,
             failures=failures,
