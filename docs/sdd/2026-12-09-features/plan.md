@@ -139,17 +139,17 @@ reaches that launch, and a failing facet leaves no new runtime.
 
 Designs: [`files-lld.md`](files-lld.md), [`azure-lld.md`](azure-lld.md).
 
-- [ ] `Feature.scope_files()` for the vm and user facets, checked where an activation is bound;
+- [x] `Feature.scope_files()` for the vm and user facets, checked where an activation is bound;
       refused for a workspace and a session
-- [ ] A failed attempt with a changed config drops the previous emission of a feature that keeps
+- [x] A failed attempt with a changed config drops the previous emission of a feature that keeps
       files
-- [ ] One effective files table per component, read by the files plan, describe and the pending
+- [x] One effective files table per component, read by the files plan, describe and the pending
       warnings, with the feature as an entry's declaring layer
-- [ ] `feature/azure`: `client-certificate` and `client-secret` methods; the certificate file; the
+- [x] `feature/azure`: `client-certificate` and `client-secret` methods; the certificate file; the
       emitted env; the hint
-- [ ] Tests per the designs
-- [ ] Describe lists each declared file's declaring layer
-- [ ] Guide, feature README, ADR 0029, amendments to ADR 0028 and 0013, and sample config
+- [x] Tests per the designs
+- [x] Describe lists each declared file's declaring layer
+- [x] Guide, feature README, ADR 0029, amendments to ADR 0028 and 0013, and sample config
 - [ ] Draft PR opened, review dispositions recorded in its description
 
 Done when an agent template activating `azure` with a certificate has the file in place before
@@ -159,8 +159,8 @@ activation removes the file and signs the client out.
 ## PR 9: Private files
 
 - [ ] `files` on `FeatureFacetConfig`; excluded from the record as `env` is
-- [ ] Placement and removal around each facet's operation, session facets included;
-      `invocation.private_files`
+- [ ] Placement and removal around each facet's operation, session facets included, and on agent
+      delete; `invocation.private_files`
 - [ ] Tests per the design; guide, README and the ADR 0028 amendment
 - [ ] Draft PR opened, review dispositions recorded in its description
 
@@ -171,7 +171,8 @@ success, failure and interruption.
 
 - [ ] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
 - [ ] Secret collection reads emitted names at every composition site; a record that changed in
-      between is a conflict; a retired secret never blocks its owner's reinit
+      between is a conflict, found before a setup command changes the VM; a retired secret never
+      blocks its owner's reinit, the admin's part of `vm reinit` included
 - [ ] `agw env show` redacts and attributes it
 - [ ] Tests per the design; guide and README
 - [ ] Draft PR opened, review dispositions recorded in its description
