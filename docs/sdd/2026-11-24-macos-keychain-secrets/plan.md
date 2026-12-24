@@ -84,7 +84,7 @@ live macOS lookup. Full required lead gates and the independent private code-rev
 progress before a Ready handoff.
 
 Current main is `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081 and 1082. PR
-1080 remains unmerged at `92a463c4e4d5fbda15df1a2782bbb1277c242e73`; the backend uses the actual
+1080 remains unmerged at `5c122d2f2caa047688601d3a46afa7fc47345a6f`; the backend uses the actual
 shared result types on main. The consumer tests exercise the existing shared resolver and
 `PreparedFiles` directly, including one lookup for environment/file references, exact UTF-8 bytes,
 base64 encoding once, rotation in a new operation and no dynamic selected identifier for this
