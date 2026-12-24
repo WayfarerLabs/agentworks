@@ -1791,7 +1791,9 @@ via `--workspace <ws>`). Use these when you just need a terminal without the con
 - **Nesting protection**: the console commands refuse to run inside an existing tmux session to
   avoid prefix key conflicts. Pass `--allow-nesting` to override.
 - **Console lifecycle**: consoles are independent of sessions. Killing or detaching a console does
-  not affect running sessions. `console restart` rebuilds from scratch.
+  not affect running sessions. `console restart` rebuilds from scratch. A running console keeps the
+  session windows it was built with, so a change that a new release makes to them reaches it only
+  through `console restart`.
 - **Dropped connections restore your terminal**: an attach reconfigures your local terminal
   (alternate screen, mouse reporting, bracketed paste), and tmux only undoes that on a clean detach.
   When the connection dies instead (laptop suspends, lid closes, Wi-Fi drops), agentworks restores

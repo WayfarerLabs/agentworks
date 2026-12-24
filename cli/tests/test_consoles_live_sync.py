@@ -127,10 +127,10 @@ def test_an_agent_sessions_window_reaches_its_server_only_as_the_agent(
 
     [new_window] = [c for c in scripted_guest.commands if "new-window -t '=aw-console-con'" in c]
     wrapper = shlex.split(new_window)[-1]
+    words = shlex.split(wrapper, comments=True)
+    assert "tmux" not in words  # Every tmux client is inside an elevated line.
     elevated = []
-    for line in (line for line in wrapper.splitlines() if "tmux -S " in line):
-        words = shlex.split(line)
-        start = words.index("sudo")
+    for start in (index for index, word in enumerate(words) if word == "sudo"):
         assert words[start : start + 4] == ["sudo", "-n", "/bin/sh", "-c"]
         elevated.append(words[start + 4])
     assert {socket_guard(line) for line in elevated} == {(socket, "bot-user")}
