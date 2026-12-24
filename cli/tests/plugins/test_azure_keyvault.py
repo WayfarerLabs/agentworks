@@ -43,6 +43,7 @@ from tests.plugins._keyvault_sdk_support import (
     _VERSION,
     _context,
     _Credential,
+    _forbidden,
     _request,
     _resolve_with_fallback,
     _source,
@@ -171,6 +172,40 @@ def test_only_proven_secret_absence_falls_through(
         assert batch.outcomes[0].reason is FailureReason.LOOKUP_REJECTED
         assert batch.outcomes[0].source == "work-kv"
     assert "sensitive-provider-text" not in repr(batch)
+
+
+@pytest.mark.parametrize(
+    ("inner_code", "reason"),
+    [
+        ("AccessDenied", FailureReason.PERMISSION_DENIED),
+        ("ForbiddenByRbac", FailureReason.PERMISSION_DENIED),
+        ("SecretDisabled", FailureReason.LOOKUP_REJECTED),
+        ("ForbiddenByFirewall", FailureReason.LOOKUP_REJECTED),
+        ("ForbiddenByConnection", FailureReason.LOOKUP_REJECTED),
+        ("Unrecognized", FailureReason.LOOKUP_REJECTED),
+        (None, FailureReason.LOOKUP_REJECTED),
+    ],
+)
+def test_only_a_proven_permission_refusal_is_permission_denied(
+    monkeypatch: pytest.MonkeyPatch, inner_code: str | None, reason: FailureReason
+) -> None:
+    _SDK(monkeypatch, [_forbidden(inner_code)])
+    batch = _resolve_with_fallback(monkeypatch, "npm-token")
+    assert batch.outcomes[0].status is ResolutionStatus.FAILED
+    assert batch.outcomes[0].reason is reason
+    assert batch.outcomes[0].source == "work-kv"
+    assert "sensitive-provider-text" not in repr(batch)
+    with _context(PreviewIntent(OperatorImpact.NONE)) as client:
+        assert client.preview((_request(),)) == {"token": PreviewFailed(reason)}
+
+
+@pytest.mark.parametrize("innererror", [None, "AccessDenied", {"code": ["AccessDenied"]}])
+def test_a_malformed_inner_error_proves_no_missing_permission(
+    monkeypatch: pytest.MonkeyPatch, innererror: object
+) -> None:
+    _SDK(monkeypatch, [(403, {}, {"error": {"code": "Forbidden", "message": "m", "innererror": innererror}})])
+    with _context(ResolutionIntent()) as client:
+        assert client.resolve((_request(),)) == {"token": BackendFailed(FailureReason.LOOKUP_REJECTED)}
 
 
 @pytest.mark.parametrize("value", [None, "bad\0value"])

@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from agentworks.capabilities.secret_backend import BlockReason, FailureReason
-from agentworks.errors import ConnectivityError, ExternalError, SecretMappingError, SecretUnavailableError
+from agentworks.errors import (
+    AuthorizationError,
+    ConnectivityError,
+    ExternalError,
+    SecretMappingError,
+    SecretUnavailableError,
+)
 from agentworks.secrets.outcomes import (
     ResolutionBlocked,
     ResolutionFailed,
@@ -68,6 +74,7 @@ def test_onepassword_deadline_uses_backend_specific_guidance() -> None:
     [
         (FailureReason.INVALID_MAPPING, SecretMappingError),
         (FailureReason.LOOKUP_REJECTED, SecretMappingError),
+        (FailureReason.PERMISSION_DENIED, AuthorizationError),
         (FailureReason.CONNECTIVITY, ConnectivityError),
         (FailureReason.DEADLINE_EXCEEDED, SecretUnavailableError),
         (FailureReason.AUTHENTICATION, ExternalError),

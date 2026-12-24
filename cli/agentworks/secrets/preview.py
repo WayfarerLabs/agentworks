@@ -239,6 +239,7 @@ def preview_hint(preview: ResolutionPreview, *, interaction_opt_in: bool) -> str
         return {
             FailureReason.INVALID_MAPPING: "check the configured secret mapping",
             FailureReason.LOOKUP_REJECTED: "check the provider reference",
+            FailureReason.PERMISSION_DENIED: "grant the source's identity the access this lookup needs",
             FailureReason.AUTHENTICATION: "authenticate the configured secret provider",
             FailureReason.CONNECTIVITY: "check provider connectivity",
             FailureReason.DEADLINE_EXCEEDED: "retry the provider request",

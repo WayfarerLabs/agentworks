@@ -152,6 +152,9 @@ Backend-returnable failure reasons are:
 
 - `INVALID_MAPPING`
 - `LOOKUP_REJECTED`
+- `PERMISSION_DENIED`: only when the provider's own structured answer says the authenticated
+  identity lacks permission. A refusal that could have another cause stays `LOOKUP_REJECTED`, so the
+  hint never sends an operator to grant access that is not missing
 - `AUTHENTICATION`
 - `CONNECTIVITY`
 - `DEADLINE_EXCEEDED`
@@ -165,9 +168,9 @@ outcome; a backend result or preview attempt carrying it is a protocol violation
 also has a dedicated no-candidate result when no runtime lookup ran; it is not synthetic missing.
 
 A backend returns missing only with provider-specific evidence of normal absence. Invalid mapping,
-invalid reference, ambiguous rejection, authentication trouble, timeout, connectivity trouble, and
-unknown provider failure are failed, never missing. Provider-native text is not a result field and
-must not cross the boundary.
+invalid reference, ambiguous rejection, denied permission, authentication trouble, timeout,
+connectivity trouble, and unknown provider failure are failed, never missing. Provider-native text
+is not a result field and must not cross the boundary.
 
 ## Fixed core flow
 

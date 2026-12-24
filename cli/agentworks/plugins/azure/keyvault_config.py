@@ -134,8 +134,10 @@ class AzureKeyVaultTagLookup(AgwModel):
 
     tags: SecretTags = Field(examples=[{"agent": "build-bot"}])
     """Tags a secret must all carry, with these exact values. The newest
-    enabled, currently valid secret that matches is read; certificate-backed
-    secrets are included. Listing needs vault metadata permission."""
+    enabled, currently valid secret that matches is read, where newest is the
+    one whose latest version was created most recently; certificate-backed
+    secrets are included. Listing needs vault metadata permission, which the
+    Key Vault Secrets User role includes."""
 
 
 class AzureKeyVaultMapping(
