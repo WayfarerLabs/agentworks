@@ -243,7 +243,7 @@ Look for:
 
 The README's "Tightly Integrated Software" section names the load-bearing set Agentworks fully
 embraces: SSH as the control plane, Tailscale as the network plane, and tmux for session
-persistence. The Core Concepts section also fixes Debian Bookworm as the VM base. The platform may
+persistence. The Core Concepts section also fixes Debian Trixie as the VM base. The platform may
 depend on these in core code paths, so adding to or replacing this set is a material decision. Git,
 VS Code, Mise, and dotfiles are useful integrations but are not load-bearing; core platform behavior
 does not depend on them, and they may be reworked or removed without an ADR.

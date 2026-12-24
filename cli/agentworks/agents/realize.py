@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.git_credentials import CredentialRequest
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
@@ -73,6 +74,7 @@ def realize_agent(
     defer_overlay_report: bool = False,
     setup_failures: list[SetupFailure],
     setup_plan: OwnerSetupPlan | None = None,
+    declared_files: PreparedFiles,
     setup_values: Mapping[str, str] | None = None,
     held: NativeLockSet,
 ) -> AgentRow:
@@ -85,6 +87,11 @@ def realize_agent(
     half-configured user); the caller's realization log never sees a
     half-made agent. Native setup failures join ``setup_failures`` while the
     agent row and completed setup progress are committed. Returns the inserted row.
+
+    The agent's ``declared_files`` are applied first in its setup, with
+    ``setup_values``, which hold every secret they registered, and recorded
+    in the transaction that inserts the row; a create that fails removes
+    them with the account.
 
     Runs under the caller's ``held`` set, which must hold the agent's
     account exclusive; it acquires nothing. The grant-all pass reads the
@@ -120,25 +127,28 @@ def realize_agent(
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_plan is None else (setup_plan,))
+    values = setup_values or {}
     log = OperationLogFile(
         vm.name,
         "agent-create",
-        redactions=tuple(dict.fromkeys((*credential_redactions, *(setup_values or {}).values()))),
+        redactions=tuple(dict.fromkeys((*credential_redactions, *values.values()))),
     )
     # The logger's close() writes a "Finished" footer; defer it via finally so
     # rollback commands are logged BEFORE the footer, not after.
     try:
         create_new_agent_user(vm, config, linux_user, shell=template.shell, logger=log)
         try:
+            from agentworks.declared_files.apply import buffered_checkpoint
             from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
             from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
-            create_agent_on_vm(
+            applied_files = create_agent_on_vm(
                 vm,
                 config,
                 registry,
                 template,
                 linux_user,
+                db=db,
                 agent_name=name,
                 credential_requests=credential_requests,
                 logger=log,
@@ -149,6 +159,9 @@ def realize_agent(
                     vm.admin_template,
                 ).git_force_safe_directory,
                 mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
+                declared_files=declared_files,
+                values=values,
+                files_checkpoint=buffered_checkpoint,
             )
 
             applied_setup = None
@@ -163,11 +176,12 @@ def realize_agent(
                     failures=setup_failures,
                     vm=vm,
                     username=linux_user,
-                    values=setup_values or {},
+                    values=values,
                     logger=log,
                     held=held,
                     operation="agent-create",
                     buffered=True,
+                    reserved=applied_files.reserved,
                 )
 
             from agentworks.instance_specs import persist_creation_overlay, refuse_orphan_creation_state
@@ -182,6 +196,10 @@ def realize_agent(
                     grant_all=grant_all_workspaces,
                 )
                 overlay_outcome = persist_creation_overlay(db, "agent", name, overlay)
+                if applied_files.entries:
+                    from agentworks.declared_files.record import write_files
+
+                    write_files(db, "agent", name, "agent", applied_files.entries, operation="agent-create")
                 from agentworks.owner_setup.lifecycle import persist_buffered_setup
 
                 persist_buffered_setup(db, setup_plan, applied_setup, operation="agent-create")

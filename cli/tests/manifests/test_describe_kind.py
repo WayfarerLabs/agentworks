@@ -401,7 +401,6 @@ _DOCUMENTED_BOOLEANS = [
     ("agent-template", "mise_activate"),
     ("agent-template", "mise_allow_unlocked"),
     ("agent-template", "mise_prune_on_reinit"),
-    ("workspace-template", "tmuxinator"),
     ("vm-platform/proxmox", "verify_ssl"),
 ]
 

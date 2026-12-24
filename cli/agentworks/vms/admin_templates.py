@@ -168,8 +168,8 @@ def _merge_template(
     """Merge only fields explicitly authored by this admin declaration."""
     from agentworks.artifacts.declarations import ArtifactsConfig
     from agentworks.capabilities.activations import merge_activation_layer, setup_activation_fields
-    from agentworks.env.entry import EnvEntry
     from agentworks.instance_overlay_codec import OVERLAY_EXCLUDED_FIELDS
+    from agentworks.template_layers import ENTRY_TABLE_FIELDS
 
     previous = target.model_dump(
         mode="python",
@@ -190,5 +190,8 @@ def _merge_template(
     )
     raw = {**defaults, **raw}
     raw["artifacts"] = ArtifactsConfig.model_validate(raw["artifacts"])
-    raw["env"] = {key: EnvEntry.model_validate(value) for key, value in cast("dict[str, object]", raw["env"]).items()}
+    for name, entry_model in ENTRY_TABLE_FIELDS.items():
+        raw[name] = {
+            key: entry_model.model_validate(value) for key, value in cast("dict[str, object]", raw[name]).items()
+        }
     return target.model_copy(update=raw), operations

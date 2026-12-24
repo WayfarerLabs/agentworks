@@ -19,7 +19,7 @@ import pytest
 
 from agentworks.errors import ValidationError
 from agentworks.execution import ssh_process
-from agentworks.execution.agw_launch import HANDOVER_WAIT_SECONDS
+from agentworks.execution.attach import HANDOVER_WAIT_SECONDS
 from agentworks.execution.errors import RequestRefused
 from agentworks.execution.requests import LoginShell, TerminalCommand
 

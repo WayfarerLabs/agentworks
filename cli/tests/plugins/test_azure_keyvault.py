@@ -5,23 +5,17 @@ from __future__ import annotations
 import concurrent.futures
 import io
 import logging
-from contextlib import AbstractContextManager
-from typing import Any
 
 import azure.identity
 import azure.keyvault.secrets
 import pytest
 import requests
-from azure.core.credentials import AccessToken
 from azure.core.exceptions import ClientAuthenticationError
-from azure.core.pipeline.transport import RequestsTransport
 from pydantic import ValidationError
 
 from agentworks.capabilities.secret_backend import (
     BackendFailed,
     BackendResolved,
-    EnvVarBackend,
-    EnvVarSourceConfig,
     FailureReason,
     IndeterminateReason,
     OperatorImpact,
@@ -30,8 +24,6 @@ from agentworks.capabilities.secret_backend import (
     PreviewIndeterminate,
     PreviewIntent,
     ResolutionIntent,
-    SecretLookupRequest,
-    SecretSourceClient,
     TtyInteractionAccess,
 )
 from agentworks.errors import UserAbort
@@ -41,116 +33,20 @@ from agentworks.plugins.azure.keyvault_config import (
     AzureKeyVaultSourceConfig,
     vault_authority,
 )
-from agentworks.resources.graph import Readiness
-from agentworks.schema import CapabilityBlock
-from agentworks.secrets import SecretDecl, SecretSourceDecl
+from agentworks.secrets import SecretDecl
 from agentworks.secrets.outcomes import ResolutionStatus
-from agentworks.secrets.resolve import ActiveSource, resolve_batch
-from tests._azure_scripted_transport import _Answer, _ScriptedAdapter
-
-_VAULT = "https://agw-test-kv.vault.azure.net"
-_VERSION = "0123456789abcdef0123456789abcdef"
-_CHALLENGE = {
-    "WWW-Authenticate": 'Bearer authorization="https://login.microsoftonline.com/tenant", resource="https://vault.azure.net"'
-}
-
-
-class _Adapter(_ScriptedAdapter):
-    def __init__(self, answers: list[_Answer]) -> None:
-        super().__init__(answers)
-        self.urls: list[str] = []
-        self.closed = False
-
-    def send(self, request: requests.PreparedRequest, *args: object, **kwargs: object) -> requests.Response:
-        self.urls.append(str(request.url))
-        return super().send(request, *args, **kwargs)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _Credential:
-    def __init__(self, error: BaseException | None = None) -> None:
-        self.error = error
-        self.closed = False
-
-    def get_token(self, *scopes: str, **kwargs: object) -> AccessToken:
-        if self.error is not None:
-            raise self.error
-        return AccessToken("test-token", 2**31)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _SDK:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, answers: list[_Answer]) -> None:
-        monkeypatch.delenv("AZURE_TOKEN_CREDENTIALS", raising=False)
-        monkeypatch.delenv("AZURE_CLIENT_CERTIFICATE_PATH", raising=False)
-        monkeypatch.delenv("AZURE_FEDERATED_TOKEN_FILE", raising=False)
-        self.adapter = _Adapter(answers)
-        self.credential_error: BaseException | None = None
-        self.credentials: list[_Credential] = []
-        self.credential_options: list[dict[str, Any]] = []
-        self.principal_inputs: list[tuple[str, str, str]] = []
-        self.client_options: list[dict[str, Any]] = []
-        self.client_error: BaseException | None = None
-        real_client = azure.keyvault.secrets.SecretClient
-
-        def credential(**kwargs: Any) -> _Credential:
-            self.credential_options.append(kwargs)
-            result = _Credential(self.credential_error)
-            self.credentials.append(result)
-            return result
-
-        def client(*args: Any, **kwargs: Any) -> azure.keyvault.secrets.SecretClient:
-            self.client_options.append(kwargs.copy())
-            if self.client_error is not None:
-                raise self.client_error
-            session = requests.Session()
-            session.mount("https://", self.adapter)
-            kwargs["transport"] = RequestsTransport(session=session, session_owner=True)
-            return real_client(*args, **kwargs)
-
-        def principal(tenant_id: str, client_id: str, client_secret: str, **kwargs: Any) -> _Credential:
-            self.principal_inputs.append((tenant_id, client_id, client_secret))
-            result = _Credential(self.credential_error)
-            self.credentials.append(result)
-            return result
-
-        monkeypatch.setattr(azure.identity, "DefaultAzureCredential", credential)
-        monkeypatch.setattr(azure.identity, "InteractiveBrowserCredential", credential)
-        monkeypatch.setattr(azure.identity, "ClientSecretCredential", principal)
-        monkeypatch.setattr(azure.keyvault.secrets, "SecretClient", client)
-
-
-def _request(mapping: object = "npm-token", *, name: str = "token") -> SecretLookupRequest:
-    return SecretLookupRequest(name, AzureKeyVaultMapping.model_validate(mapping))
-
-
-def _context(
-    intent: PreviewIntent | ResolutionIntent,
-    *,
-    config: AzureKeyVaultSourceConfig | None = None,
-) -> AbstractContextManager[SecretSourceClient]:
-    return AzureKeyVaultBackend.create_client(
-        config=config or AzureKeyVaultSourceConfig(name="azure-keyvault", vault_url=_VAULT),
-        intent=intent,
-        tty_access=TtyInteractionAccess.DISABLED,
-        interaction_broker=None,
-    )
-
-
-def _source(config: AzureKeyVaultSourceConfig | None = None) -> ActiveSource:
-    config = config or AzureKeyVaultSourceConfig(name="azure-keyvault", vault_url=_VAULT)
-    return ActiveSource(
-        source=SecretSourceDecl(
-            name="work-kv", backend=CapabilityBlock.of("azure-keyvault", **config.model_dump(exclude={"name"}))
-        ),
-        backend_class=AzureKeyVaultBackend,
-        config=config,
-        readiness=Readiness.ready(),
-    )
+from agentworks.secrets.resolve import resolve_batch
+from tests.plugins._keyvault_sdk_support import (
+    _CHALLENGE,
+    _SDK,
+    _VAULT,
+    _VERSION,
+    _context,
+    _Credential,
+    _request,
+    _resolve_with_fallback,
+    _source,
+)
 
 
 def _principal_config(variable: str | None = None) -> AzureKeyVaultSourceConfig:
@@ -226,25 +122,7 @@ def test_invalid_or_reserved_bootstrap_variables_fail_configuration(variable: st
 
 def test_missing_principal_bootstrap_stops_the_source_chain(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AZURE_CLIENT_SECRET", raising=False)
-    monkeypatch.setenv("AGW_KEYVAULT_FALLBACK", "must-not-be-used")
-    fallback = ActiveSource(
-        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
-        backend_class=EnvVarBackend,
-        config=EnvVarSourceConfig(name="env-var"),
-        readiness=Readiness.ready(),
-    )
-    batch = resolve_batch(
-        [
-            SecretDecl(
-                name="token",
-                description="test",
-                backend_mappings={"work-kv": "npm-token", "env-var": "AGW_KEYVAULT_FALLBACK"},
-            )
-        ],
-        [_source(_principal_config()), fallback],
-        tty_access=TtyInteractionAccess.DISABLED,
-        interaction_broker=None,
-    )
+    batch = _resolve_with_fallback(monkeypatch, "npm-token", config=_principal_config())
     assert batch.outcomes[0].status is ResolutionStatus.FAILED
     assert batch.outcomes[0].reason is FailureReason.AUTHENTICATION
     assert batch.outcomes[0].source == "work-kv"
@@ -284,25 +162,7 @@ def test_only_proven_secret_absence_falls_through(
     monkeypatch: pytest.MonkeyPatch, status: int, code: str, falls_through: bool
 ) -> None:
     _SDK(monkeypatch, [(status, {}, {"error": {"code": code, "message": "sensitive-provider-text"}})])
-    monkeypatch.setenv("AGW_KEYVAULT_FALLBACK", "fallback-value")
-    fallback = ActiveSource(
-        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
-        backend_class=EnvVarBackend,
-        config=EnvVarSourceConfig(name="env-var"),
-        readiness=Readiness.ready(),
-    )
-    batch = resolve_batch(
-        [
-            SecretDecl(
-                name="token",
-                description="test",
-                backend_mappings={"work-kv": "npm-token", "env-var": "AGW_KEYVAULT_FALLBACK"},
-            )
-        ],
-        [_source(), fallback],
-        tty_access=TtyInteractionAccess.DISABLED,
-        interaction_broker=None,
-    )
+    batch = _resolve_with_fallback(monkeypatch, "npm-token")
     if falls_through:
         assert batch.complete_or_raise() == {"token": "fallback-value"}
         assert batch.outcomes[0].source == "env-var"
@@ -349,6 +209,8 @@ def test_construction_readiness_and_description_do_not_start_provider(monkeypatc
     assert AzureKeyVaultBackend.describe_lookup("token", None).identifier is None
     described = AzureKeyVaultBackend.describe_lookup("token", _request({"name": "pinned", "version": _VERSION}).mapping)
     assert described.identifier == f"pinned/{_VERSION}"
+    tagged = _request({"tags": {"sponsor": "jane doe", "agent": "build-bot"}}).mapping
+    assert AzureKeyVaultBackend.describe_lookup("token", tagged).identifier == "tags agent=build-bot,sponsor=jane doe"
 
 
 def test_provider_logs_are_contained_and_logging_is_restored(monkeypatch: pytest.MonkeyPatch) -> None:

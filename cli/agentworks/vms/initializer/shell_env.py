@@ -29,7 +29,25 @@ from agentworks.errors import ExternalError
 from agentworks.execution.errors import PathRefusal, PathRefused
 from agentworks.execution.files import Absent
 from agentworks.execution.requests import Command, Script, Shell
-from agentworks.vms.home_layout import AGENTWORKS_PROFILE, AGENTWORKS_RC
+from agentworks.vms.home_layout import (
+    AGENTWORKS_PROFILE,
+    AGENTWORKS_RC,
+    BASH_LOGIN_FILE,
+    BASH_PROFILE_FILE,
+    BASHRC_FILE,
+    PROFILE_FILE,
+    ZPROFILE_FILE,
+    ZSHRC_FILE,
+)
+from agentworks.vms.system_layout import (
+    AGENTWORKS_IDENTITY_PROFILE_PATH,
+    AGENTWORKS_ZPROFILE_PATH,
+    RETIRED_SSHD_ACCEPT_ENV_PATH,
+    RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH,
+    RETIRED_SUDOERS_FRAGMENTS,
+    SKEL_BASHRC_PATH,
+    SKEL_ZSHRC_PATH,
+)
 
 from .steps import STEP_FAILURES, status, warn, warn_step
 
@@ -39,9 +57,6 @@ if TYPE_CHECKING:
     from agentworks.execution.files import Files
 
     from .steps import InitLog
-
-SKEL_BASHRC_PATH = "/etc/skel/.bashrc"
-SKEL_ZSHRC_PATH = "/etc/skel/.zshrc"
 
 
 def source_files(home: str, shell: str) -> dict[str, tuple[str, ...]]:
@@ -54,8 +69,12 @@ def source_files(home: str, shell: str) -> dict[str, tuple[str, ...]]:
     """
     zsh = shell == "zsh"
     return {
-        AGENTWORKS_PROFILE: (f"{home}/.profile", f"{home}/.bashrc", *((f"{home}/.zprofile",) if zsh else ())),
-        AGENTWORKS_RC: (f"{home}/.bashrc", *((f"{home}/.zshrc",) if zsh else ())),
+        AGENTWORKS_PROFILE: (
+            f"{home}/{PROFILE_FILE}",
+            f"{home}/{BASHRC_FILE}",
+            *((f"{home}/{ZPROFILE_FILE}",) if zsh else ()),
+        ),
+        AGENTWORKS_RC: (f"{home}/{BASHRC_FILE}", *((f"{home}/{ZSHRC_FILE}",) if zsh else ())),
     }
 
 
@@ -137,7 +156,7 @@ def _ensure_fragment_sourced(files: Files, log: InitLog, *, home: str, shell: st
     # Keep the complete managed source statements earlier releases accepted,
     # including in dotfiles reached through links.
     exact_lines = (line, f". {home}/{fragment}", f". $HOME/{fragment}", f". ~/{fragment}") if profile else ()
-    optional = (f"{home}/.bash_profile", f"{home}/.bash_login") if profile else ()
+    optional = (f"{home}/{BASH_PROFILE_FILE}", f"{home}/{BASH_LOGIN_FILE}") if profile else ()
     for rc in (*source_files(home, shell)[fragment], *optional):
         try:
             ensure_source_line(files, rc, fragment, line, log, exact_lines=exact_lines, existing_only=rc in optional)
@@ -355,24 +374,7 @@ def _set_login_shell(files: Files, *, shell: str, admin_username: str, log: Init
 # /etc/ssh/sshd_config.d/50-agentworks-accept-env.conf (`AcceptEnv *`),
 # /etc/sudoers.d/50-agentworks-env-keep (`env_keep += "AGENTWORKS_* AW_*"`)
 # and /etc/sudoers.d/51-agentworks-console-setenv (`Defaults:<admin> setenv`).
-
-AGENTWORKS_IDENTITY_PROFILE_PATH = "/etc/profile.d/agentworks-identity.sh"
-AGENTWORKS_ZPROFILE_PATH = "/etc/zsh/zprofile"
-RETIRED_SSHD_ACCEPT_ENV_PATH = "/etc/ssh/sshd_config.d/50-agentworks-accept-env.conf"
-RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH = "/etc/ssh/agentworks-accept-env.reload-pending"
-"""Where the retired fragment is moved until sshd has reloaded without it, outside sshd's ``Include`` directory."""
-RETIRED_SUDOERS_FRAGMENTS = (
-    "/etc/sudoers.d/50-agentworks-env-keep",
-    "/etc/sudoers.d/51-agentworks-console-setenv",
-    "/etc/sudoers.d/50-agentworks-env-keep.tmp",
-    "/etc/sudoers.d/51-agentworks-console-setenv.tmp",
-)
-"""The sudoers fragments earlier releases installed, and the staging names their installer used.
-
-Initialization removes them all. sudo skips a name with a ``.`` in it, so a
-staging file an interrupted install left was never read, but it is ours to
-clear.
-"""
+# Every one of these paths is a constant in vms.system_layout.
 
 # Marker comment used to find and replace the identity block in
 # /etc/zsh/zprofile across reinit cycles.

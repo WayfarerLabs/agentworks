@@ -25,6 +25,7 @@ from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.capabilities.test_feature_setup_lifecycle import _SHELL, _features, harness_calls, parent, registry
 from tests.capabilities.test_native_setup_lifecycle import native, vm
+from tests.declared_files._apply_support import no_files
 from tests.feature_fixtures import doubles
 from tests.nested_locks_support import holding_vm
 
@@ -108,6 +109,7 @@ def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, r
             template=ResolvedTemplate("default"),
             setup_plan=plan,
             setup_values={"vm-secret": "vm-private"},
+            declared_files=no_files("workspace"),
             held=held,
         )
     assert failures == [] and db.get_workspace("project") is not None
@@ -134,6 +136,7 @@ def _create(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) ->
             credential_redactions=(),
             setup_plan=plan,
             setup_values={"vm-secret": "vm-private"},
+            declared_files=no_files("agent"),
             held=held,
         )
     return failures

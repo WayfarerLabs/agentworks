@@ -39,11 +39,9 @@ through these in order; the sections after this list give the detail.
 4. **Reinit each existing VM once.** `agw vm reinit NAME` removes the sshd and sudoers grants and
    the admin's group access to agent tmux servers that this release no longer uses, which changes
    what your own `ssh` and `sudo` pass on
-   ([Reinit retires grants nothing uses](#reinit-retires-grants-nothing-uses)). It also removes the
-   workspace tmuxinator projects earlier releases generated
-   ([Workspace tmuxinator projects are removed](#workspace-tmuxinator-projects-are-removed)). Read
-   its warnings: it reports settings in `/etc/environment` and other `pam_env` files that commands
-   no longer apply, and login shells Agentworks does not support
+   ([Reinit retires grants nothing uses](#reinit-retires-grants-nothing-uses)). Read its warnings:
+   it reports settings in `/etc/environment` and other `pam_env` files that commands no longer
+   apply, and login shells Agentworks does not support
    ([What behaves differently](#what-behaves-differently)). A VM that reinit reports as unable to
    run Agentworks requests lacks `python3`; `agw vm recover NAME` installs it, then reinit again.
 5. **Restart each running named console** with `agw console restart NAME`, once its VM has been
@@ -67,10 +65,6 @@ through these in order; the sections after this list give the detail.
    - `session attach` no longer carries your SSH environment, such as `SSH_AUTH_SOCK`, into an agent
      session's server
      ([Agent session tmux clients run as the agent](#agent-session-tmux-clients-run-as-the-agent));
-   - workspaces no longer get a generated tmuxinator project, the workspace-template `tmuxinator`
-     setting has no effect and reports a deprecation, and new VMs no longer get the `tmuxinator`
-     package; do not start an old project by hand before reinit removes it
-     ([Workspace tmuxinator projects are removed](#workspace-tmuxinator-projects-are-removed));
    - files an earlier release's interrupted backup or Remote Lima create left under `/var/tmp` are
      no longer cleaned up ([Backups](#backups),
      [Start, recover, rekey and delete](#start-recover-rekey-and-delete));
@@ -217,11 +211,6 @@ then runs the client as the agent with `runuser`. Attach clients run on a termin
   environment, so variables tmux would otherwise copy into the session on attach, such as
   `SSH_AUTH_SOCK`, no longer reach it. Under `sudo`'s default policy `TERM` and the locale variables
   still do.
-- **Workspace tmuxinator projects are no longer generated.** `agw vm reinit` removes what earlier
-  releases left (see
-  [Workspace tmuxinator projects are removed](#workspace-tmuxinator-projects-are-removed)). Until it
-  does, starting one runs plain tmux clients as the VM admin, including against agent sessions'
-  servers. Use named consoles instead.
 - **Rows with a misplaced socket path stop being probed.** A session's stored socket path must sit
   directly inside its agent's socket directory or, for an admin session, the VM admin's, and be
   named for its session. Any other path reports `unknown` status instead of being probed at whatever
@@ -457,8 +446,12 @@ the VM once no backup is running.
   workspace can then be recreated under the same name. A stored path with a `..` component, from an
   absolute value typed with one or a relative value such as `../ws` once rewritten, names its
   directory only once the VM resolves it: the session commands defer delivering MCP servers to its
-  sessions, `workspace delete` removes its directory, `workspace repair` runs its other steps and
-  warns that the parent traversal fix failed, and `workspace rehome` moves it to a path without one.
+  sessions, `workspace repair` runs its other steps and warns that the parent traversal fix failed,
+  and `workspace rehome` moves it to a path without one. If the stored path's parent is unreachable
+  at preflight, delete and rehome refuse before changing workspace state. If the parent becomes
+  unreachable while rehome is removing the old directory, the row already points to the new
+  location. Inspect the location suggested in the error on the VM. Symlinks can make the actual
+  workspace location different.
 - **`paths.vm_workspaces` must be printable.** A value holding a control character (a line break, a
   tab), a format character, or any space but the plain one (such as a no-break space) is refused
   when the configuration loads, since the file program refuses such a path and so cannot write a
@@ -896,19 +889,16 @@ since `agw workspace console` was retired;
 configuration inside workspace content crossed the boundary between the two, so the feature is
 removed rather than repaired.
 
-After upgrading, run `agw vm reinit <vm>` on each VM. Reinit removes the admin's links to the old
-projects and the workspace project files that still start with the generated header, including one a
-repository committed with that header (see
-[Retired workspace tmuxinator projects](idempotency.md#retired-workspace-tmuxinator-projects)). Do
-not start an old project by hand before then.
+In 0.22.0 the workspace-template `tmuxinator` field is removed. Remove it from manifests and command
+instance specs: all explicit values, including `null`, are refused as unknown fields. Opening the
+state database automatically removes the inert key from stored workspace settings, preserving other
+settings. No manual stored-state edit is needed.
 
-The workspace-template `tmuxinator` setting still loads but has no effect, and 0.22.0 stops
-accepting it ([issue #918](https://github.com/WayfarerLabs/agentworks/issues/918)). Setting it to
-`true`, `false` or `null` in a manifest, or to `true` or `false` in a spec you pass to a command,
-reports a deprecation in 0.20.x and 0.21.x, and any other value, such as a string, is refused;
-remove it from both. A workspace created with it keeps the value in its stored settings, which no
-command edits; `agw doctor` lists these for information, and 0.22.0 migrates them, so there is
-nothing to do.
+The temporary 0.20.x and 0.21.x `vm reinit` cleanup of generated project files and admin discovery
+links has also retired. 0.22.0 leaves any remaining files alone. Inspect and remove obsolete
+`.tmuxinator.yml` files and their admin discovery links yourself if they remain; do not start an old
+generated project, since named consoles replace it. Operator-declared files are still managed by
+`files` and are unaffected by retiring this cleanup.
 
 New VMs no longer get the `tmuxinator` package; add it to a vm-template's `apt` list if you use it.
 Existing VMs keep it, because Agentworks never uninstalls packages; remove it yourself if you do not

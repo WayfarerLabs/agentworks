@@ -1,4 +1,4 @@
-# 28. Features: One Capability Kind With Facets, Private Inputs, and Its Own Retirement Operation
+# 29. Features: One Capability Kind With Facets, Private Inputs, and Its Own Retirement Operation
 
 Date: 2026-12-10
 

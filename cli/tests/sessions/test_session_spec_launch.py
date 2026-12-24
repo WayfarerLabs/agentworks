@@ -79,10 +79,13 @@ def test_explicit_job_spec_distinguishes_request_advisories_from_inline_and_defe
     db, make_config, runtime, monkeypatch, captured_output
 ):
     _seed(db)
+    from agentworks.workspaces.template import WorkspaceTemplate
+
+    monkeypatch.setattr(WorkspaceTemplate, "deprecated_fields", lambda self: {"repo": "deprecation-probe"})
     config = make_config(
         manifests=[
+            ManifestDoc("workspace-template", "deprecation-probe", {"repo": "probe"}),
             ManifestDoc("vm-template", "advisory-probe", {"env": {"AGENTWORKS_VM": "synthetic"}}),
-            ManifestDoc("workspace-template", "deprecation-probe", {"tmuxinator": False}),
         ]
     )
     render = instance_specs.render_overlay_outcome
@@ -109,7 +112,7 @@ def test_explicit_job_spec_distinguishes_request_advisories_from_inline_and_defe
     )
     assert _value(db) == {"env": {"INLINE_COLOR_PROBE": {"value": "after"}}}
     emissions = captured_output.emissions
-    for sentinel in ("AGENTWORKS_VM", "tmuxinator"):
+    for sentinel in ("AGENTWORKS_VM", "deprecation-probe"):
         shared = [line for line in emissions if line.role is output.Role.WARNING and sentinel in line.message]
         # One advisory in the caller, one in the fresh worker. Repeated
         # registry builds in either context don't repeat the warning.

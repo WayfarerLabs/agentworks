@@ -16,6 +16,7 @@ from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
+from agentworks.declared_files.entry import AccountFiles, file_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
@@ -48,6 +49,8 @@ def effective_references(
 
     by_env = {key: declared_by for key in effective.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
+    by_file = {key: declared_by for key in effective.files if (declared_by := owner(("files", key))) is not None}
+    refs.extend(file_references(effective.files, source, by_file))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     by_credential = {
         name: declared_by
@@ -196,6 +199,12 @@ class AdminConfig(DeclaredResource):
     env: EnvTable = Field(default_factory=dict)
     """Environment variables exported whenever a shell is opened as the
     admin user."""
+
+    files: AccountFiles = Field(default_factory=dict)
+    """Files written in the admin's home, keyed by path relative to it, each
+    as ``{text: <content>}``, ``{secret: <name>}`` or ``{source: <reference>}``.
+    Mode 0600. A path may not be one Agentworks setup writes. The next vm
+    reinit applies changes and removes files no longer declared."""
 
     @property
     def active_features(self) -> dict[str, CapabilityConfig]:

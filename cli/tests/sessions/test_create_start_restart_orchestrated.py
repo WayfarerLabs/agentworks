@@ -44,6 +44,7 @@ from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFi
 from agentworks.vms import manager as vm_manager
 from tests.conftest import seed_vm_trust
 from tests.vm_access_support import (
+    WRITTEN_IDENTITY,
     AccessRecorder,
     check_result,
     command_line,
@@ -105,7 +106,7 @@ class _Target:
         request = call.request
         if isinstance(request, PythonProgram) and request.args[:1] == ("write",):
             self._events.append(f"write:{json.loads(request.args[1])['path']}")
-            return Result(Completed(0))
+            return Result(Completed(0), WRITTEN_IDENTITY)
         if not is_command_check(request):
             line = command_line(request)
             return (

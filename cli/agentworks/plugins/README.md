@@ -245,7 +245,8 @@ What the base and the markers buy you:
   owner-templated default (`git-token-{owner_name}`). That marker is the single authored place the
   reference semantics live: extraction reads it to build the dependency graph, validation fills the
   default from it, emitted JSON Schema carries it as `x-agw-ref`, and it is what later authorizes an
-  op to read that secret through `ctx.secret(name)`.
+  op to read that secret through `ctx.secret(name)`. A `SecretRef` field must refuse an empty name,
+  so declare it on `NonEmptyStr` (or `NonBlankStr`); registration refuses a plain `str` one.
 - **A capability that accepts no configuration still declares a model**, one with no config fields
   (only its tag, on tagged surfaces). "Accepts nothing" has to be something an author SAYS, not
   something they get by forgetting.

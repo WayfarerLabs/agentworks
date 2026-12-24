@@ -449,7 +449,7 @@ def materialize_grant_all_agents(
     grant, a row with no membership grants no access, and ``workspace
     repair`` adds the membership a grant row lacks. Deleting the row
     instead could delete another command's grant: the table has no
-    uniqueness constraint (#1000) and SQLite reuses a deleted row's id, so
+    uniqueness constraint (#975) and SQLite reuses a deleted row's id, so
     neither the relationship nor the row id says whose row it is.
 
     The pass holds no agent's account, so the agents it lists can change
