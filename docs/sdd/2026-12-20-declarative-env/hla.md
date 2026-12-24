@@ -77,7 +77,7 @@ that plaintext `env` is not sensitive: a value that is belongs in `{secret: ...}
 holds by name only. So an `env` record adds no refusal to `vm backup` on a host that cannot give a
 backup private file permissions, and on 2026-12-23 the operator retired that host's refusal for
 instance overlays too: an overlay holds the same plaintext and secret names. The new ADR records
-both.
+that trade.
 
 **Why only the secret's name (R3).** No value, no digest and no source binding. The secret source is
 chosen per command from the configured chain; pinning it would turn a source reconfiguration into a
@@ -122,46 +122,26 @@ ordering (R9): the runtime families still resolve under their final sets sanctio
 
 Applying needs no guest work, but R10 keeps it inside these verbs: there is no `env`-only apply.
 
-## Workspaces whose template is not in config
-
-A workspace's stored template can be missing from config: the operator removed it, or an earlier
-release's `workspace copy` stored its marker, `copied`, which was never a template. Both are the
-same state and get one rule, with no migration:
-
-- **Repair records nothing** and warns, naming the missing template, as it does for `files`. Its
-  declarations are unknown, and recording an empty table would strip `env` without the operator
-  asking. A workspace that already has a record keeps composing from it.
-- **Without a record, the upgrade fallback applies** ([Upgrade](#upgrade)), so each site behaves as
-  today: `vm shell`, `vm exec` and `env show` compose an empty workspace scope, and the others fail
-  (#946).
-- **From 0.23.0 every site refuses it**, like any unrecorded scope. Its remedy takes two steps:
-  declare a workspace template of the stored name, empty if nothing is wanted from it, then run
-  `agw workspace repair`. The upgrade guide says so, because for `vm shell` and `vm exec` this ends
-  something that works today.
-
-`workspace copy` is removed first, in its own PR (issue #1089), which leaves nothing that writes the
-marker.
-
 ## Other producers
 
-R1 leaves room for producers beyond templates and instance specs, a feature being the first planned
-one, and the operator's aim is that anything can emit `env`. A producer keeps what it emits in its
-own applied record, as references, so this design fixes only where emitted `env` joins and what then
-follows from it:
+The operator's aim is that anything can emit `env`, and a feature is the first planned producer
+([#1031](https://github.com/WayfarerLabs/agentworks/pull/1031)). Emitted `env` that a VM, admin,
+agent or workspace records joins at the [applied reader](#composing), one layer below the same
+scope's declared entries, so a declared entry wins within its scope and the ladder between scopes is
+unchanged. A session's launch record and its stale comparison read the session's ancestors through
+that reader, so a change to an ancestor's emitted `env` reads as stale like any other (R6). Pending
+stays a comparison of declarations (R5).
 
-- **One place to join.** The [applied reader](#composing) places a scope's emitted entries one layer
-  below that scope's declared ones, so a declared entry wins within its scope and the ladder between
-  scopes is unchanged.
-- **What follows with no further rule.** Secret collection, composition, `env show` and a session's
-  launch record all take their entries from that reader. A session therefore records an emitted
-  entry it launched with, naming its producer, and reads as stale when an ancestor's emitted entry
-  changes, exactly as for a declared one (R6).
-- **What stays declared-only.** Pending compares declarations with what was applied (R5), and
-  emitted `env` has no declaration of its own, so it is never pending. Setup's declaration hash
-  describes declarations too.
+Nothing is built for this here. Whichever of the two efforts lands second joins them, and settles
+what the join alone does not:
 
-Nothing is built for this until a producer exists. The later of the two efforts to land adds the
-layer to the reader.
+- the re-check under the lock covers the producer's record as well as the `env` slice;
+- whether emitted text is interpolated, as recorded plaintext is;
+- an owner's apply does not collect the secrets of its own previous emission, and secret collection
+  and composition agree on an entry that another shadows;
+- `env` emitted for one launch and not recorded, as a session's own feature may do, is visible to
+  that launch's record, so an ancestor's entry it replaced never reads as stale;
+- how setup's freshness check treats emitted `env`.
 
 ## Composing
 
@@ -270,12 +250,28 @@ fallback with a fixed end:
 Treating an absent record as an empty set was rejected: it would strip `env` from every existing
 instance at upgrade.
 
+**A workspace whose template is not in config** cannot be recorded, since what it declares is
+unknown: the operator removed the template, or an earlier release's `workspace copy` stored its
+marker, `copied`, which was never a template. Both get one rule, with no migration:
+
+- **Repair leaves its record as it is and always warns**, with or without a record, naming the
+  template and saying to declare a workspace template of that name and repair again. So the ordinary
+  remedy, `agw workspace repair`, leads the operator to the missing step wherever they met it.
+- **What the declared template should hold.** An empty one is enough for `env`, but repair then
+  applies all of it: files recorded from the old template that the new one does not declare are
+  removed if unchanged. The warning and the upgrade guide say to declare what should be kept.
+- **With a record,** its `env` keeps composing. The record covers `env` alone, so a session launch
+  there still needs the template for its artifacts and harness setup, as today (#946).
+- **Without one,** it is on the fallback like any other scope. From 0.23.0 its shells and launches
+  refuse until it is recorded, including those that work today: `vm shell` and `vm exec`, and every
+  launch over a workspace that has an instance spec.
+
 ## Collateral
 
 - `cli/README.md` and the `concept-templating` and `concept-secrets` guide topics, which teach
   `env`: when an `env` change takes effect, pending and stale, and the remedies.
 - An upgrade guide entry: `env` edits now wait for the scope's apply, and a workspace whose template
-  is not in config needs one declared before 0.23.0.
+  is not in config needs one declared before 0.23.0, with the files it should keep.
 - `db/README.md`: the `env` slice, and its evidence wording qualified for a slice that is authority
   for composition.
 - The sample config's `env` comments.
@@ -286,10 +282,11 @@ instance at upgrade.
 
 ## Delivery
 
-Two implementation PRs. The first removes `workspace copy` (issue #1089); it stands on its own and
-need not wait for this design to merge. The second is all of `env`, after the design merges, since
-composing from records without writing them, or writing them without composing from them, is useless
-and misleading on `main`:
+Three implementation PRs. Two stand on their own and need not wait for this design to merge:
+removing `workspace copy` (issue #1089), which leaves nothing that writes the `copied` marker, and
+retiring Windows backup's refusal for instance overlays. The third is all of `env`, after the design
+merges, since composing from records without writing them, or writing them without composing from
+them, is useless and misleading on `main`:
 
 - the `env` slice, its codec, backup and doctor support, and the session kind's new key;
 - the writes in every verb of R1, including batch and nested creates;
