@@ -1793,7 +1793,8 @@ via `--workspace <ws>`). Use these when you just need a terminal without the con
 - **Console lifecycle**: consoles are independent of sessions. Killing or detaching a console does
   not affect running sessions. `console restart` rebuilds from scratch. A running console keeps the
   session windows it was built with, so a change that a new release makes to them reaches it only
-  through `console restart`.
+  through `console restart`. Before closing a console started by a release earlier than 0.22, see
+  [the 0.22 upgrade guide](../docs/guides/upgrading-to-0.22.md#restart-running-consoles-that-show-agent-sessions).
 - **Dropped connections restore your terminal**: an attach reconfigures your local terminal
   (alternate screen, mouse reporting, bracketed paste), and tmux only undoes that on a clean detach.
   When the connection dies instead (laptop suspends, lid closes, Wi-Fi drops), agentworks restores
