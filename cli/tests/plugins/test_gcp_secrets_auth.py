@@ -27,7 +27,7 @@ class Response(io.BytesIO):
     def __init__(self, value: object, status: int = 200, headers: dict[str, str] | None = None) -> None:
         super().__init__(json.dumps(value).encode())
         self.status = status
-        self.headers = headers or {"content-type": "application/json", "metadata-flavor": "Google"}
+        self.headers = headers or {"Content-Type": "application/json", "Metadata-Flavor": "Google"}
 
 
 class HTTP:
@@ -80,7 +80,7 @@ def inputs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> HTTP:
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "getaddrinfo", forbidden)
     http = HTTP()
-    monkeypatch.setattr(urllib.request, "build_opener", lambda: http)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: http)
     return http
 
 

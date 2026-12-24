@@ -45,6 +45,8 @@ dependencies = [
     "google-cloud-secret-manager>=2.34.0",
     "google-crc32c>=1.9.1",
     "grpcio>=1.86.1",
+    # Case-insensitive copies of native auth HTTP response headers.
+    "requests>=2.34.2",
 ]
 
 [project.urls]
@@ -180,9 +182,6 @@ dev = [
     "pytest>=9.0.0",
     "pytest-xdist>=3.8.0",
     "types-pyyaml>=6.0.12.20260518",
-    # Tests import requests directly to drive azure-core's requests transport
-    # over an in-memory adapter; at runtime it is only azure-core's dependency.
-    "requests>=2.34.2",
     "types-requests>=2.33.0.20261030",
     # The reference JSON Schema implementation, for the emission tests only:
     # agentworks/manifests/emit.py has no runtime dependency on it, and
