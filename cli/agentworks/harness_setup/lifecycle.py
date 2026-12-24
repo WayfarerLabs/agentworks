@@ -1,7 +1,7 @@
 """Owning-lifecycle composition of native setup inputs and invocations.
 
 Prepare before the command's single secret-resolution boundary. Execute only
-with those prepared inputs and values, under the core mutation's existing guard.
+with those prepared inputs and values, under the core mutation's held lock set.
 Install commands run without this setup environment.
 """
 
@@ -40,9 +40,9 @@ if TYPE_CHECKING:
     from agentworks.execution.files import Files
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
-    from agentworks.harness_setup.locking import NativeMutationGuard
     from agentworks.harness_setup.model import NativeSetupState, SetupComponent
     from agentworks.harness_setup.outcomes import SetupFailure
+    from agentworks.native_locks import NativeLockSet
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
     from agentworks.vms.admin import AdminConfig
@@ -84,7 +84,7 @@ def require_prepared_setup(
     components: tuple[SetupComponent, ...],
     inputs: tuple[SetupInputs, ...],
 ) -> None:
-    """Under the mutation guard, refuse applied-state records added after an unused plan.
+    """Under the held lock set, refuse applied-state records added after an unused plan.
 
     Active plans can read newer prior claims in dispatch. A previously skipped
     component has no prepared env, so it must retry at the eager boundary.
@@ -213,14 +213,17 @@ def apply_vm_setup(
     vm: VMRow,
     values: Mapping[str, str],
     logger: SetupLog,
-    held: NativeMutationGuard,
+    held: NativeLockSet,
     operation: str,
     failures: list[SetupFailure],
+    reserved: frozenset[str] = frozenset(),
 ) -> None:
     """Apply VM then admin setup as the admin, on Phase B's ``files`` and its access.
 
     ``files`` carries Phase B's bound, so every setup request has the one
-    create and reinit give each of their own.
+    create and reinit give each of their own. ``reserved`` holds the absolute
+    paths of the VM's and the admin's declared files, which both setups
+    leave to the files step.
     """
     access = files.access
     for item in inputs:
@@ -238,6 +241,7 @@ def apply_vm_setup(
                 redactor=Redactor(logger.redactions),
                 prior=None,
                 checkpoint=lambda claims: None,
+                reserved=reserved,
             )
         else:
             invocation = UserSetupInvocation(
@@ -249,6 +253,7 @@ def apply_vm_setup(
                 redactor=Redactor(logger.redactions),
                 prior=None,
                 checkpoint=lambda claims: None,
+                reserved=reserved,
                 username=vm.admin_username,
                 home=managed_home(vm.admin_username),
             )
@@ -274,12 +279,17 @@ def apply_agent_setup(
     username: str,
     values: Mapping[str, str],
     logger: SetupLog,
-    held: NativeMutationGuard,
+    held: NativeLockSet,
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = False,
+    reserved: frozenset[str] = frozenset(),
 ) -> NativeSetupState:
-    """Execute as the actual agent, after core establishes its SSH access."""
+    """Execute as the actual agent, after core establishes its SSH access.
+
+    ``reserved`` holds the absolute paths of the agent's declared files,
+    which setup leaves to the files step.
+    """
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
@@ -298,6 +308,7 @@ def apply_agent_setup(
         redactor=Redactor(logger.redactions),
         prior=None,
         checkpoint=lambda claims: None,
+        reserved=reserved,
         username=username,
         home=managed_home(username),
     )
@@ -325,12 +336,17 @@ def apply_workspace_setup(
     linux_group: str,
     values: Mapping[str, str],
     logger: SetupLog,
-    held: NativeMutationGuard,
+    held: NativeLockSet,
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = True,
+    reserved: frozenset[str] = frozenset(),
 ) -> NativeSetupState:
-    """Execute project setup as admin before publishing the new workspace row."""
+    """Execute project setup as admin before publishing the new workspace row.
+
+    ``reserved`` holds the absolute paths of the workspace's declared files,
+    which setup leaves to the files step.
+    """
     context = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
@@ -350,6 +366,7 @@ def apply_workspace_setup(
         redactor=Redactor(logger.redactions),
         prior=None,
         checkpoint=lambda claims: None,
+        reserved=reserved,
         workspace_name=inputs.name,
         root=root,
         linux_group=linux_group,

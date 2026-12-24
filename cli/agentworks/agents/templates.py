@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
     from agentworks.agents.template import AgentTemplate
     from agentworks.db import Database
+    from agentworks.declared_files.entry import FileEntry
     from agentworks.env.entry import EnvEntry
     from agentworks.execution.requests import AccountShell
     from agentworks.instance_specs import InstanceOverlay
@@ -43,9 +44,13 @@ class ResolvedAgentTemplate:
     mise_allow_unlocked: bool = False
     mise_install_before: str = "7d"
     mise_prune_on_reinit: bool = True
+    npm_enabled: bool = True
+    npm_packages: list[str] = field(default_factory=list)
+    npm_min_release_age_days: int = 7
     harness_integrations: dict[str, CapabilityConfig] = field(default_factory=dict)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     env: dict[str, EnvEntry] = field(default_factory=dict)
+    files: dict[str, FileEntry] = field(default_factory=dict)
 
 
 def resolve_from_dict(

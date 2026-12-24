@@ -30,6 +30,14 @@ if TYPE_CHECKING:
 class AgentworksError(Exception):
     """Base exception for all agentworks business logic errors."""
 
+    rerun_safe: bool = True
+    """Whether running the same command again is a safe way to learn more.
+
+    False for an error whose command already did work that a second run
+    would repeat at a cost, such as a rekey that spent its auth key; the
+    CLI then suggests no debug rerun.
+    """
+
     def __init__(
         self,
         message: str,
@@ -73,7 +81,10 @@ class ValueFreeError(ValueError):
 
     A value-safe report of a model's validation failures
     (``instance_overlay_codec.value_safe_model_validation_error``) shows its
-    message where it shows a generic one for any other ``ValueError``.
+    message where it shows a generic one for any other ``ValueError``. A
+    table's key is a name, not a value: the report's location names a key
+    whose own type refuses it, so a table-wide validator's message may name
+    one too, but never what an entry holds.
     """
 
 
@@ -108,7 +119,12 @@ class StateConflictError(StateError):
     """Persisted state no longer matches the snapshot an operation prepared.
 
     Callers must not continue with that stale selection after this failure.
+    A command that recorded a new intent before this refusal may set
+    ``restore_intent``, the command words that put back the intent it
+    replaced (:mod:`agentworks.intent_restore`).
     """
+
+    restore_intent: tuple[str, ...] | None = None
 
 
 class MigrationBlockedError(StateError):
@@ -155,13 +171,14 @@ class BusyStateError(StateError):
     contract, solve it once across the whole AgentworksError hierarchy
     rather than special-casing this subtype.
 
-    Covers every state-database busy surface: inspect_schema's
+    Raised at these state-database busy surfaces: inspect_schema's
     classification (the writable path and Database.check_schema), the
     read-only constructor's own connect (used directly by
-    open_completion_database, doctor, and the guide service), and the
-    migration lock. ``BackupError`` remains separately scoped to the
-    backup and restore operation boundary (``_raise_sqlite_error``); this
-    type does not cover it.
+    open_completion_database, doctor, and the guide service), the
+    migration lock, and the write lock ``Database.transaction`` waits for.
+    ``BackupError`` remains separately scoped to the backup and restore
+    operation boundary (``_raise_sqlite_error``); this type does not cover
+    it.
     """
 
     def __init__(self) -> None:

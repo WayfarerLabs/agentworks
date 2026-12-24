@@ -23,6 +23,7 @@ delete_agent``) so the patch reaches them too.
 
 from __future__ import annotations
 
+from ._batch import reinit_agents
 from ._common import (
     AGENT_PREFIX,
     MAX_AGENT_NAME_LENGTH,
@@ -50,6 +51,7 @@ from .inspect import (
     render_agent_listing,
 )
 from .lifecycle import create_agent, delete_agent, reinit_agent
+from .scp import scp_agent
 
 __all__ = [
     "AGENT_PREFIX",
@@ -75,7 +77,9 @@ __all__ = [
     "exec_agent",
     "list_agents",
     "reinit_agent",
+    "reinit_agents",
     "render_agent_description",
     "render_agent_listing",
+    "scp_agent",
     "shell_agent",
 ]

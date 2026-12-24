@@ -1,4 +1,22 @@
-# Instance State Store
+# Database identities and instance state
+
+## Agent identity
+
+Agents retain their name primary key and VM/account ownership route. Each row also has a required,
+unique `agent_uuid`, minted only by `insert_agent` when a new row is created. Updating or
+reinitializing an agent preserves that UUID; deleting and recreating the same name and account
+creates a different incarnation. Prepared operations compare it along with their existing
+declaration and route checks. The UUID does not change the native VM/account lock key. Only
+workspaces and consoles still have named-slot identity in the shared recheck helpers.
+
+Migration 41 backfills existing agents once in one transaction, preserving timestamps, names,
+grants, session references and foreign keys. Stored malformed UUIDs refuse typed reads instead of
+receiving replacement identities. Whole-database backup and restore preserve existing identities;
+restoring a schema-40 archive obtains its first agent identities during the normal guarded
+migration. VM backup row exports include `agent_uuid` through their existing dataclass export,
+without adding a new import or rename API or changing agent list/describe JSON projections.
+
+## Instance state store
 
 `Database.instance_state` is the typed persistence boundary for desired instance overlays and
 applied-state slices. It uses the owning `Database` connection, so reads share its snapshot and
@@ -41,11 +59,12 @@ evidence. VM facts record successful checkpoints; native setup also records conf
 mutations and pending cleanup. They use a repository-owned closed key type whose valid
 instance-kind/key pairs are checked on writes and persisted reads. The keys `hardware-provenance`
 and `ssh-identity` are VM-only. `harness-native-setup` and `artifact-inputs` are valid for VM,
-agent, workspace and session owners. VM slices contain distinct `vm` and `admin` components; other
-owners contain their matching component. `replace_applied_slices` replaces only the supplied slice
-keys, with one operation and one timestamp, and preserves all unrelated evidence. Empty replacement
-is a no-op. Existing instances have no synthesized records: absence means not recorded until a
-lifecycle operation establishes evidence.
+agent, workspace and session owners, and `files` for VM, agent and workspace owners. VM slices
+contain distinct `vm` and `admin` components; other owners contain their matching component.
+`replace_applied_slices` replaces only the supplied slice keys, with one operation and one
+timestamp, and preserves all unrelated evidence. Empty replacement is a no-op. Existing instances
+have no synthesized records: absence means not recorded until a lifecycle operation establishes
+evidence.
 
 Operator-facing inspection groups these records under `lifecycle_evidence`. The `applied-state`
 record type and `hardware-provenance` key are private storage vocabulary and do not become public
@@ -81,6 +100,21 @@ malformed supported-version payload. Version skew remains a strict `StateError` 
 operator to a compatible or newer Agentworks release; malformed known payloads retain database
 repair or known-good-backup guidance. Backup uses the same codecs and distinction when it
 canonicalizes selected applied state.
+
+## Declared files applied state
+
+The `files` slice records the files a scope's `files` declarations wrote, version 2, through the
+`declared_files.record` codec. Each component holds its entries sorted by key: the key (absolute for
+`vm`, relative to the account home or workspace root otherwise), the mode written, the declaring
+layer, and a content reference. A `text` or `source` entry records the digest of the bytes written
+and a source its reference; a secret records its name and the written file's device, inode and
+change time, never a digest of its value. A `workspace` component holds no secret. The decoder
+checks each key's form but not the paths a later release reserves, so such a record still decodes.
+
+A secret entry also records `selected_identifier`, the name of the provider item the last
+application read the value from, when its backend named one. It is absent otherwise. Version 1 had
+no such field: a version-1 record still decodes, with the name not recorded, and is written as
+version 2 when the owner's files are next recorded.
 
 ## Harness applied state
 
@@ -135,9 +169,9 @@ unavailable evidence and are preserved for a compatible release.
 Owner deletion uses the existing parent lifecycle and removes its applied state in the same database
 transaction. Native records do not add cleanup prerequisites or change backend failure handling. The
 workspace lifecycle can use those records for best-effort retirement of exact shared Git exclusions;
-unresolved native cleanup warns without vetoing ordinary deletion. The VM-family mutation guard
-prevents parent deletion from racing setup; it is separate from the database transaction. See
-[harness facets](../../../docs/guides/harness-facets.md) for operating guidance.
+unresolved native cleanup warns without vetoing ordinary deletion. The owner's native lock (its VM,
+account or workspace) prevents parent deletion from racing setup; it is separate from the database
+transaction. See [harness facets](../../../docs/guides/harness-facets.md) for operating guidance.
 
 `clear_applied_slice` removes only one supplied registered key for one typed owner. It rejects
 caller-authored strings and keys registered for a different owner kind, treats an already absent key

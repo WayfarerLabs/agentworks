@@ -15,7 +15,8 @@ from agentworks import output
 from agentworks.execution.errors import CommandFailed, PathRefusal, PathRefused
 from agentworks.execution.requests import Command
 from agentworks.remote_presence import TEST_FALSE_STATUS, probe_presence
-from agentworks.vms.home_layout import MISE_CONFIG_DIR
+from agentworks.vms.home_layout import MISE_CONFIG, MISE_LOCKFILE
+from agentworks.vms.system_layout import MISE_GPG_KEY_PATH
 
 from .steps import STEP_FAILURES, describe_failure, status, warn, warn_step
 
@@ -25,9 +26,7 @@ if TYPE_CHECKING:
     from .steps import InitLog
 
 MISE_GPG_KEY_URL = "https://mise.jdx.dev/gpg-key.pub"
-MISE_GPG_KEY_PATH = "/etc/apt/keyrings/mise-archive-keyring.asc"
 MISE_SOURCE_LINE = f"deb [signed-by={MISE_GPG_KEY_PATH}] https://mise.jdx.dev/deb stable main"
-MISE_SOURCE_FILE = "/etc/apt/sources.list.d/mise.list"
 
 
 MISE_ACTIVATE_LINES = (
@@ -45,7 +44,7 @@ MISE_ACTIVATE_LINES = (
 def _has_mise_config(files: Files, home: str) -> bool:
     """Whether the account's home has a mise config (dotfiles may supply one); a probe that cannot run means no."""
     try:
-        probe = Command(("test", "-f", f"{home}/{MISE_CONFIG_DIR}/config.toml"), deadline=files.deadline)
+        probe = Command(("test", "-f", f"{home}/{MISE_CONFIG}"), deadline=files.deadline)
         return status(files.access, probe) == 0
     except STEP_FAILURES:
         return False
@@ -86,7 +85,7 @@ def _write_mise_config(
             tools_lines.append(f'"{pkg}" = "latest"')
 
     mise_config = "\n".join(settings_lines + tools_lines) + "\n"
-    path = f"{home}/{MISE_CONFIG_DIR}/config.toml"
+    path = f"{home}/{MISE_CONFIG}"
     try:
         files.write(path, mise_config.encode(), mode=0o644, parent_mode=0o755)
     except PathRefused as refused:
@@ -118,7 +117,7 @@ def _publish_mise_lockfile(files: Files, lockfile_source: str, home: str, log: I
 
     try:
         ref = parse_source_ref(lockfile_source, default_filename="mise.lock")
-        fetch_file(ref, files, f"{home}/{MISE_CONFIG_DIR}/mise.lock", log=log)
+        fetch_file(ref, files, f"{home}/{MISE_LOCKFILE}", log=log)
     except STEP_FAILURES as error:
         warn_step(log, "mise lockfile was not published, so mise install did not run", error)
         return False
@@ -211,7 +210,7 @@ def _run_mise_install(
     log.step("Mise install")
     access = files.access
 
-    lockfile = Command(("test", "-f", f"{home}/{MISE_CONFIG_DIR}/mise.lock"), deadline=files.deadline)
+    lockfile = Command(("test", "-f", f"{home}/{MISE_LOCKFILE}"), deadline=files.deadline)
     try:
         has_lockfile = probe_presence(access, lockfile, absent_status=TEST_FALSE_STATUS) is not None
     except STEP_FAILURES as error:

@@ -13,7 +13,7 @@ way to obtain a ``module.PLUGIN``", not a new authoring contract.
 
 ``_INSTALLED_MODULES`` ships the installed system plugins (``onepassword``,
 ``claude``, ``proxmox``, ``azure``, ``codex``, ``grok``, ``aws``, ``gcp``,
-``apt``, and ``install-command``); importing this package registers each, seating its
+``antigravity``, ``apt``, and ``install-command``); importing this package registers each, seating its
 capability impls into the core code registries, and indexes it into
 ``SYSTEM_PLUGINS``. A shipped plugin's rows publish present-but-disabled until
 an operator opts in via ``[plugins].system``.
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
+from agentworks.plugins import antigravity as _antigravity
 from agentworks.plugins import apt as _apt
 from agentworks.plugins import aws as _aws
 from agentworks.plugins import azure as _azure
@@ -93,6 +94,7 @@ _INSTALLED_MODULES: tuple[_PluginModule, ...] = (
     _azure,
     _codex,
     _grok,
+    _antigravity,
     _aws,
     _gcp,
     _apt,

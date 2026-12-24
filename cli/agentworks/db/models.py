@@ -154,6 +154,7 @@ class WorkspaceRow:
 @dataclass
 class AgentRow:
     name: str
+    agent_uuid: str
     vm_name: str
     linux_user: str
     template: str | None
@@ -264,6 +265,19 @@ def _canonical_session_identity(value: str) -> str:
         return str(UUID(value))
     except (ValueError, TypeError, AttributeError):
         raise ValueError("session identities must be UUID strings") from None
+
+
+def _canonical_agent_identity(value: object) -> str:
+    """Validate a canonical incarnation UUID crossing the persisted-agent boundary."""
+    if not isinstance(value, str):
+        raise ValueError("agent identities must be canonical UUID strings")
+    try:
+        canonical = str(UUID(value))
+    except (ValueError, TypeError, AttributeError):
+        raise ValueError("agent identities must be canonical UUID strings") from None
+    if canonical != value:
+        raise ValueError("agent identities must be canonical UUID strings")
+    return canonical
 
 
 @overload

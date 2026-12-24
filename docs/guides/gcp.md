@@ -250,6 +250,18 @@ before choosing the operation. An instance that is already running needs no powe
 read verifies the stored provider instance ID; operation responses must match the expected request
 and provider target. Power operations preserve the VM's identity and initialization state.
 
+Start, resume, and stop operation waits run synchronously on their caller with a nominal 300-second
+SDK polling timeout. An in-flight status refresh can exceed that budget, so it is not a total
+command wall-clock bound. These waits create no background SDK waiter that can outlive the caller.
+Ctrl-C propagates when the synchronous SDK call permits it; local interruption does not cancel the
+cloud action or prove it did not happen. A timeout or interruption does not trigger an opposite
+power action or resource cleanup. Inspect the named instance before retrying an uncertain operation.
+
+Create, delete, firewall, and native SSH-route operation waits use the separate hard-wall wait.
+Those waits stop waiting when their wall-clock budget expires, but the underlying SDK call can
+continue on its bounded-call thread. Their existing reconciliation and cleanup rules still apply; a
+local timeout does not establish that the cloud mutation failed without effects.
+
 If Google Cloud reports insufficient zonal instance capacity, Agentworks treats that completed
 operation as a definitive failure, names the selected zone, and rolls back the partial create. Retry
 later or select another zone that is compatible with the configured subnet, network, and machine

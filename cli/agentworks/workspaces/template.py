@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import Field
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
+from agentworks.declared_files.entry import WorkspaceFiles, file_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.schema import CapabilityConfig, NonEmptyStr, ResourceRef
@@ -37,21 +38,19 @@ def effective_references(
     from agentworks.capabilities.harness_integration.activations import activation_references
     from agentworks.value_provenance import longest_prefix_value
 
-    def owner(key: str) -> tuple[str, str] | None:
-        sources = longest_prefix_value(provenance, ("env", key)) or ()
+    def owner(path: ProvenancePath) -> tuple[str, str] | None:
+        sources = longest_prefix_value(provenance, path) or ()
         return None if not sources else (sources[-1].resource_kind, sources[-1].name)
 
-    by_env = {key: declared_by for key in effective.env if (declared_by := owner(key)) is not None}
+    by_env = {key: declared_by for key in effective.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
+    by_file = {key: declared_by for key in effective.files if (declared_by := owner(("files", key))) is not None}
+    refs.extend(file_references(effective.files, source, by_file))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     refs.extend(
         activation_references(effective.harness_integrations, facet="workspace", source=source, provenance=provenance)
     )
     return tuple(refs)
-
-
-TMUXINATOR_FIELD_REMOVAL = "0.22.0"
-"""The release that stops accepting the inert ``tmuxinator`` field (issue #918)."""
 
 
 class WorkspaceTemplate(DeclaredResource):
@@ -73,12 +72,6 @@ class WorkspaceTemplate(DeclaredResource):
     repo: str | None = None
     """The git repository cloned into workspaces built from this template."""
 
-    tmuxinator: bool | None = None
-    """Deprecated, with no effect: Agentworks no longer generates workspace
-    tmuxinator projects. Still accepted so existing declarations load, until
-    0.22.0 removes it; setting it reports a deprecation. Write booleans
-    unquoted; quoted strings such as ``"no"`` are invalid."""
-
     git_user_name: str | None = None
     """``user.name`` for commits made in this workspace's checkout."""
 
@@ -97,17 +90,14 @@ class WorkspaceTemplate(DeclaredResource):
     """Environment variables exported in this workspace, as a plaintext
     value or a ``{secret: <name>}`` reference per key."""
 
-    def deprecated_fields(self) -> dict[str, str]:
-        """An authored ``tmuxinator`` key is a setting with no effect, whatever its
-        value, null included."""
-        if "tmuxinator" not in self.model_fields_set:
-            return {}
-        return {
-            "tmuxinator": (
-                "it has no effect, since workspace tmuxinator projects are no longer generated, and it "
-                f"will be removed in {TMUXINATOR_FIELD_REMOVAL}; remove the setting"
-            )
-        }
+    files: WorkspaceFiles = Field(default_factory=dict)
+    """Files written in the workspace, keyed by path relative to its root,
+    each as ``{text: <content>}`` or ``{source: <reference>}``; a secret is
+    refused, since the workspace's group shares the file. Mode 0660 with the
+    workspace group. A path may not be one Agentworks setup writes. Files are
+    not excluded from Git; one the clone does not ignore draws a warning.
+    Merged by path, child over parent; the next workspace repair applies
+    changes and removes files no longer declared."""
 
     def dependencies(self, context: FinalizeContext) -> list[ResourceReference]:
         """The ``inherits`` edges as declared, plus the runtime needs of

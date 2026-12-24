@@ -79,11 +79,12 @@ def test_unacknowledged_native_spawn_is_recovered_and_finishes_startup(
         raise ExternalError("lost launch acknowledgement")
 
     monkeypatch.setattr(tmux, "create_session", fail_after_native_spawn)
+    config = SimpleNamespace(source_path=tmp_path / "config.toml", session=SimpleNamespace(history_limit=1))
     try:
         with pytest.raises(AgentworksError):
             getattr(manager, operation)(
                 db,
-                SimpleNamespace(session=SimpleNamespace(history_limit=1)),
+                config,
                 name="s1",
                 interaction=TtyInteractionPolicy.REFUSE,
             )
@@ -108,7 +109,6 @@ def test_unacknowledged_native_spawn_is_recovered_and_finishes_startup(
             return _NATIVE_FINALIZE(*args, **kwargs)
 
         monkeypatch.setattr(tmux, "finalize_session_start", finalize)
-        config = SimpleNamespace(session=SimpleNamespace(history_limit=1))
         if recovery == "single":
             manager.start_session(db, config, name="s1", interaction=TtyInteractionPolicy.REFUSE)
         else:
@@ -120,7 +120,7 @@ def test_unacknowledged_native_spawn_is_recovered_and_finishes_startup(
                     for row in rows
                 },
             )
-            manager.start_all_sessions(db, config, interaction=TtyInteractionPolicy.REFUSE)
+            manager.start_all_sessions(db, config, yes=True, interaction=TtyInteractionPolicy.REFUSE)
         recovered = db.get_session("s1")
         assert recovered is not None and recovered.pid == original_pid
         assert recovered.tmux_server_start_ticks is not None

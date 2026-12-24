@@ -14,6 +14,7 @@ from agentworks import output
 from agentworks.artifacts.application import ArtifactApplication
 from agentworks.artifacts.config_files import publish_config
 from agentworks.artifacts.model import ArtifactInputs
+from agentworks.artifacts.native.layout import recorded_roots_outside_home
 from agentworks.artifacts.native.mcp import apply_mcp
 from agentworks.capabilities.harness_integration.settings import (
     PreparedSettings,
@@ -127,6 +128,7 @@ class _MappingPlan:
         destination: str,
         *,
         current: bytes | None,
+        reserved: frozenset[str],
         group: str | None = None,
         overlays: tuple[tuple[tuple[str, str], SettingsValue], ...] = (),
         removed: tuple[tuple[str, str], ...] = (),
@@ -140,7 +142,15 @@ class _MappingPlan:
         """
         content, _ = self.render(destination, current=current, overlays=overlays, removed=removed, protected=protected)
         if content is not None:
-            publish_config(files, destination, content, observed=current, group=group, operation="settings publication")
+            publish_config(
+                files,
+                destination,
+                content,
+                observed=current,
+                group=group,
+                operation="settings publication",
+                reserved=reserved,
+            )
 
     def render(
         self,
@@ -207,7 +217,7 @@ def setup_workspace(
         files = invocation.files
         initial = files.read(destination)
         plan = _MappingPlan.build(prepared, initial, destination)
-        plan.publish(files, destination, current=initial, group=invocation.linux_group)
+        plan.publish(files, destination, current=initial, reserved=invocation.reserved, group=invocation.linux_group)
     return apply_mcp(
         tool,
         invocation,
@@ -284,6 +294,24 @@ def _check_contributions(
             raise ConfigError("mapped settings still request a native association removed from explicit setup")
 
 
+def _drop_claims_outside_home(invocation: UserSetupInvocation, claims: list[NativeClaim]) -> list[NativeClaim]:
+    """``claims`` without those recorded under a native root outside HOME, each such root warned about.
+
+    Such a root is never reconciled: its native CLI writes would fall outside
+    this account's lock. Dropping its claims is the way out for a root an
+    earlier release recorded, which the operator cleans up by hand.
+    """
+    outside = recorded_roots_outside_home(
+        invocation.access, home=invocation.home, roots=(guest_path(claim.destination) for claim in claims)
+    )
+    for root in sorted(outside):
+        output.warn(
+            f"Dropped the plugin and marketplace records under {sanitize_setup_diagnostic(root)!r}, which is "
+            "outside HOME, without reconciling them; remove what they installed there by hand."
+        )
+    return [claim for claim in claims if guest_path(claim.destination) not in outside]
+
+
 def setup_user(
     tool: NativeTool,
     config: NativeUserConfig | None,
@@ -303,7 +331,9 @@ def setup_user(
     root = native_root
     if mapping is None and any(claim.role == "settings" for claim in claims):
         output.info("Removed settings mapping; native settings and their current values are retained.")
-    native_claims = [claim for claim in claims if claim.role in ("plugin", "marketplace")]
+    native_claims = _drop_claims_outside_home(
+        invocation, [claim for claim in claims if claim.role in ("plugin", "marketplace")]
+    )
     if len(native_claims) + len(preserved) != len(claims):
         invocation.checkpoint((*preserved, *native_claims))
     claims = native_claims.copy()
@@ -327,7 +357,7 @@ def setup_user(
         if prepared is not None and not joint_mapping:
             initial = invocation.files.read(destination)
             settings_plan = _MappingPlan.build(prepared, initial, destination)
-            settings_plan.publish(invocation.files, destination, current=initial)
+            settings_plan.publish(invocation.files, destination, current=initial, reserved=invocation.reserved)
         if skip_mcp:
             return ArtifactApplication()
         assert mcp_destination is not None
@@ -702,6 +732,7 @@ def setup_user(
                     files,
                     destination,
                     current=current,
+                    reserved=invocation.reserved,
                     overlays=overlays,
                     removed=removed_keys,
                     protected=tuple(sorted(protected)),

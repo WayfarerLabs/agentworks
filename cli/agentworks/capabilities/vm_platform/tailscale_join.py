@@ -11,13 +11,14 @@ settle here and for ``vm delete``.
 
 from __future__ import annotations
 
+import shlex
 import time
 from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.capabilities.vm_platform.base import parse_tailnet_address
 from agentworks.capabilities.vm_platform.public_ssh import SudoRefused
-from agentworks.errors import ConnectivityError, ProvisioningError
+from agentworks.errors import AgentworksError, ConnectivityError, ProvisioningError
 from agentworks.execution import root_script, ssh_process
 from agentworks.execution.root_script import ChannelUnreachable
 
@@ -55,6 +56,12 @@ LOGOUT_SCRIPT = "\n".join(
 """The one logout: a logout can take the network away from its own channel (Azure's did), so it ignores ``SIGHUP``
 and ``SIGPIPE`` and writes nothing until ``tailscale logout`` is done, then reports its output and status."""
 
+LOGOUT_PENDING_HINT = (
+    "The logout may still be pending: wait for it to finish before checking the node or running anything, "
+    "since a logout that lands after a rejoin undoes it."
+)
+"""Leads the hint of a settle whose logout reached no outcome, ahead of the caller's way forward."""
+
 CREATE_RERUN_HINT = "The join spent the auth key: replace a single-use key before running the create again."
 """The settle's guidance after a create's node was logged out.
 
@@ -85,14 +92,20 @@ def readiness_failure(incomplete: str, result: RootScriptResult) -> str:
     return f"{incomplete} ({outcome})" + (f":\n{reason}" if reason else "")
 
 
+def join_fragment(hostname: str | None = None) -> str:
+    """The credential-on-stdin join, optionally selecting a Tailscale-only name."""
+    return JOIN_FRAGMENT if hostname is None else f"{JOIN_FRAGMENT} --hostname={shlex.quote(hostname)}"
+
+
 def join_tailscale(
     run_as_root: Callable[[bytes, float], RawRun],
     auth_key: str,
     *,
     node: str,
     log: Callable[[RunRequest, Result], None] | None,
+    hostname: str | None = None,
 ) -> None:
-    """Join the VM to the tailnet as ``node`` with ``auth_key``, exactly once.
+    """Join once, naming the requested node in diagnostics, not an observed assignment.
 
     ``log`` records the join in the caller's operation log: its outcome and
     ``tailscale up``'s streams, with the key redacted, never the script. A
@@ -105,7 +118,9 @@ def join_tailscale(
     naming ``node``, since the node may have joined. None retries.
     """
     try:
-        result = root_script.run(run_as_root, JOIN_FRAGMENT, deadline=JOIN_DEADLINE_SECONDS, secret=auth_key, log=log)
+        result = root_script.run(
+            run_as_root, join_fragment(hostname), deadline=JOIN_DEADLINE_SECONDS, secret=auth_key, log=log
+        )
     except ChannelUnreachable as error:
         raise ProvisioningError(f"node '{node}' did not join the tailnet: {error}", hint=error.hint) from error
     except ConnectivityError as error:
@@ -121,8 +136,16 @@ def join_tailscale(
 
 def _join_unknown(node: str) -> ProvisioningError:
     return ProvisioningError(
-        f"the outcome of joining node '{node}' to the tailnet is unknown",
-        hint=f"If '{node}' is listed in the Tailscale admin console, remove it there.",
+        f"the outcome of joining with node name '{node}' is unknown",
+        hint=_node_removal_hint(node),
+    )
+
+
+def _node_removal_hint(node: str) -> str:
+    """A requested name is context for identifying an attempt's device, never removal authority."""
+    return (
+        f"If this join attempt created a device for '{node}', identify it in the Tailscale admin console; "
+        "its assigned name may differ. Confirm it is this VM before removing it."
     )
 
 
@@ -178,7 +201,7 @@ def settle_tailnet_address(
     run_as_root: Callable[[bytes, float], RawRun],
     *,
     node: str,
-    rerun_hint: str,
+    rerun_hint: str | None,
     log: Callable[[RunRequest, Result], None] | None,
 ) -> str:
     """The joined node's address, or the node logged out and ``ConnectivityError``.
@@ -186,13 +209,20 @@ def settle_tailnet_address(
     A node whose address cannot be read is unusable, and nothing else would
     log it out (after a create, core has not even enrolled its host key), so
     when the reads are exhausted :func:`log_out` runs once over the same
-    channel. The error's hint is ``rerun_hint`` (``agw vm recover`` after a
-    rekey or a recover, a fresh key before a create runs again); when the
-    logout ran and failed, it first names ``node`` for removal in the
-    Tailscale admin console. A :class:`ChannelUnreachable` read propagates at
-    once with ``rerun_hint`` and no logout: nothing reaches the VM, so the
-    node may well be healthy. ``log`` records the reads and the logout in the
-    caller's operation log.
+    channel. Every error settle raises or annotates ends with ``rerun_hint``,
+    the caller's way forward (after a recover: ``agw vm recover`` again;
+    before a create runs again: a fresh key), or with nothing when it is
+    ``None`` for a caller that adds its own, as rekey does. Ahead of it, a
+    logout that ran and failed names ``node`` for removal in the Tailscale
+    admin console, and one that may still be pending says to wait for it
+    (:data:`LOGOUT_PENDING_HINT`): no outcome, an error of another kind once
+    it may have started, or an ``OSError`` such as a failed write of its
+    record to ``log``, which leaves its outcome unknown here and is raised
+    as ``ConnectivityError`` naming its reason. A :class:`ChannelUnreachable`, from a read
+    or the logout, propagates with ``rerun_hint`` alone: nothing reached the
+    VM, so no logout is pending and the node may well be healthy. Any other
+    error from a read passes through untouched, since no logout ran. ``log``
+    records the reads and the logout in the caller's operation log.
     """
     try:
         return read_tailnet_address(run_as_root, node=node, log=log)
@@ -203,16 +233,39 @@ def settle_tailnet_address(
         failure = error
     try:
         status = log_out(run_as_root, log=log).status
+    except ChannelUnreachable as error:
+        # Never sent, so nothing is pending. The error stays itself, its own hint first, naming the reads too.
+        error.args = (f"{failure}, and the logout could not reach the VM: {error}",)
+        error.add_hint(rerun_hint)
+        raise
     except ConnectivityError:
         status = None
+    except AgentworksError as error:
+        # A refused token while polling, say: the logout may have started and may still be running. The
+        # error stays itself, so its own repair leads its hint, and its message names the reads too.
+        error.args = (f"{failure}, and the logout failed: {error}",)
+        error.add_hint(_after(LOGOUT_PENDING_HINT, rerun_hint))
+        raise
+    except OSError as error:
+        # Writing its record failed, say, after a deadline left it running: only its outcome is lost.
+        raise ConnectivityError(
+            f"{failure}, and the logout's outcome is unknown: {error}", hint=_after(LOGOUT_PENDING_HINT, rerun_hint)
+        ) from error
     if status == 0:
         raise ConnectivityError(f"{failure}; the node was logged out of the tailnet", hint=rerun_hint) from failure
     if status is None:
-        raise ConnectivityError(f"{failure}, and the logout did not run to an outcome", hint=rerun_hint) from failure
+        raise ConnectivityError(
+            f"{failure}, and the logout did not run to an outcome", hint=_after(LOGOUT_PENDING_HINT, rerun_hint)
+        ) from failure
     raise ConnectivityError(
         f"{failure}, and its logout exited with status {status}",
-        hint=f"Remove '{node}' in the Tailscale admin console. {rerun_hint}",
+        hint=_after(_node_removal_hint(node), rerun_hint),
     ) from failure
+
+
+def _after(lead: str, rerun_hint: str | None) -> str:
+    """``lead``, then the caller's ``rerun_hint`` when it gave one."""
+    return f"{lead} {rerun_hint}" if rerun_hint else lead
 
 
 def log_out(
@@ -229,6 +282,7 @@ def complete_cloud_bootstrap(
     node: str,
     readiness_command: str = DEFAULT_READINESS_COMMAND,
     readiness_label: str = DEFAULT_READINESS_LABEL,
+    hostname: str | None = None,
     log: Callable[[RunRequest, Result], None] | None,
 ) -> str:
     """Finish a cloud VM's key-free bootstrap: wait for it, join as ``node`` once, and return the settled address.
@@ -272,5 +326,5 @@ def complete_cloud_bootstrap(
         output.warn(f"{readiness_label} completed with recoverable errors; continuing")
     elif result.status != 0:
         raise ProvisioningError(readiness_failure(incomplete, result))
-    join_tailscale(target.run_as_root, auth_key, node=node, log=log)
+    join_tailscale(target.run_as_root, auth_key, node=node, log=log, hostname=hostname)
     return settle_tailnet_address(target.run_as_root, node=node, rerun_hint=CREATE_RERUN_HINT, log=log)

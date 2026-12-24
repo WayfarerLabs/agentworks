@@ -23,6 +23,7 @@ from agentworks.execution.requests import Command, Script, Shell
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
 from agentworks.install_commands import SystemInstallCommandEntry, UserInstallCommandEntry
 from agentworks.interpolation import context_values
+from agentworks.vms import system_layout
 from agentworks.vms.initializer import (
     MISE_GPG_KEY_PATH,
     MISE_GPG_KEY_URL,
@@ -33,6 +34,7 @@ from agentworks.vms.initializer import (
 )
 from agentworks.vms.initializer.driver import VMInitializationOperation, _phase_b_setup
 from agentworks.vms.initializer.packages import install_command_paths
+from tests.declared_files._apply_support import no_files
 from tests.phase_b_support import StepGuest, requires_file_program
 
 from ._initializer_support import _make_entries, _make_vm_template
@@ -54,7 +56,7 @@ def _failed() -> CommandFailed:
 
 @pytest.fixture
 def guest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> StepGuest:
-    monkeypatch.setattr(packages, "APT_SOURCES_DIR", str(tmp_path / "sources.list.d"))
+    monkeypatch.setattr(system_layout, "APT_SOURCES_DIR", str(tmp_path / "sources.list.d"))
     guest = StepGuest()
     guest.respond(ARCH, Result(Completed(0), b"arm64\n"))
     return guest
@@ -73,7 +75,7 @@ def _configure(guest: StepGuest, *, apt_packages: list[str]) -> None:
 
 
 def _source_list(name: str = "test.list") -> Path:
-    return Path(packages.APT_SOURCES_DIR) / name
+    return Path(system_layout.APT_SOURCES_DIR) / name
 
 
 # -- Apt sources ------------------------------------------------------------------
@@ -235,6 +237,9 @@ def test_phase_b_resolves_all_release_maps_before_any_guest_call(monkeypatch: py
             MagicMock(),
             debian_release=DebianRelease.BOOKWORM,
             operation=VMInitializationOperation.VM_REINIT,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
+            values={},
         )
 
     assert caught.value.entity_kind == "apt-source"
@@ -283,12 +288,12 @@ def test_a_failed_apt_package_install_warns_without_raising() -> None:
 
 def test_a_failed_system_package_install_stops_initialization(monkeypatch: pytest.MonkeyPatch) -> None:
     guest = StepGuest(local_files=False)
-    guest.respond(_apt_install(*INIT_SYSTEM_PACKAGES), _failed())
+    guest.respond(_apt_install(*INIT_SYSTEM_PACKAGES, "mise"), _failed())
 
     with pytest.raises(CommandFailed):
-        packages._install_system_packages(guest.files, guest.log)
+        packages._install_system_packages(guest.files, guest.log, mise_enabled=True)
 
-    assert guest.commands()[-2:] == [APT_UPDATE, _apt_install(*INIT_SYSTEM_PACKAGES)]
+    assert guest.commands()[-2:] == [APT_UPDATE, _apt_install(*INIT_SYSTEM_PACKAGES, "mise")]
 
 
 def test_a_failed_mise_source_or_update_warns_and_the_install_still_runs() -> None:
@@ -299,10 +304,10 @@ def test_a_failed_mise_source_or_update_warns_and_the_install_still_runs() -> No
     )
     guest.respond(APT_UPDATE, _failed())
 
-    packages._install_system_packages(guest.files, guest.log)
+    packages._install_system_packages(guest.files, guest.log, mise_enabled=True)
 
     assert len(guest.log.warned) == 2
-    assert guest.commands()[-1] == _apt_install(*INIT_SYSTEM_PACKAGES)
+    assert guest.commands()[-1] == _apt_install(*INIT_SYSTEM_PACKAGES, "mise")
 
 
 # -- Install commands -------------------------------------------------------------------

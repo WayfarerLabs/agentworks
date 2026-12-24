@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
 from pydantic import Field, model_validator
 
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.capabilities.vm_platform.base import ProvisionRequest, ProvisionResult, VMPlatform
 from agentworks.capabilities.vm_platform.bootstrap_script import run_bootstrap
 from agentworks.capabilities.vm_platform.debian_release import (
@@ -30,7 +30,7 @@ from agentworks.errors import ConnectivityError, ProvisioningError, StateError
 from agentworks.execution import root_script
 from agentworks.plugins.proxmox import guest_agent
 from agentworks.plugins.proxmox.api import ProxmoxAPI, ProxmoxAPIError
-from agentworks.plugins.proxmox.identity import Gone, find_guest
+from agentworks.plugins.proxmox.identity import Gone, UnauditableGuest, find_guest, remove_by_hand_hint
 from agentworks.plugins.proxmox.teardown import (
     remove_guest,
     rollback_create_on_interrupt,
@@ -431,10 +431,17 @@ class ProxmoxPlatform(VMPlatform):
                 )
                 request.progress.step("Join Tailscale")
                 join_tailscale(
-                    run_as_root, request.tailscale_auth_key, node=request.hostname, log=request.progress.record
+                    run_as_root,
+                    request.tailscale_auth_key,
+                    node=request.tailscale_hostname or request.hostname,
+                    log=request.progress.record,
+                    hostname=request.tailscale_hostname,
                 )
                 tailnet_address = settle_tailnet_address(
-                    run_as_root, node=request.hostname, rerun_hint=CREATE_RERUN_HINT, log=request.progress.record
+                    run_as_root,
+                    node=request.tailscale_hostname or request.hostname,
+                    rerun_hint=CREATE_RERUN_HINT,
+                    log=request.progress.record,
                 )
             except Exception as failure:
                 # Re-raised unwrapped after rollback: the manager preserves
@@ -513,7 +520,12 @@ class ProxmoxPlatform(VMPlatform):
     def delete(self, vm: VMRow, ctx: RunContext) -> None:
         # A guest that is gone is deleted already. One whose VMID another
         # guest now holds is left alone, since only the row is ours.
-        found = self._find_guest(vm, ctx)
+        try:
+            found = self._find_guest(vm, ctx)
+        except UnauditableGuest as error:
+            # Removing the guest is this operation's own aim, so doing it by hand is a way forward here.
+            error.add_hint(remove_by_hand_hint(error.vmid))
+            raise
         if isinstance(found, Gone):
             if found.holder is not None:
                 output.warn(f"{found.describe()}, which is left untouched; removing the row only")
@@ -524,7 +536,9 @@ class ProxmoxPlatform(VMPlatform):
         # A guest that is gone, or whose identity a token cannot audit,
         # refuses; only an API failure reads as UNKNOWN.
         try:
-            result = self._guest(vm, ctx, expires=time.monotonic() + STATUS_DEADLINE_SECONDS)
+            result = self._guest(
+                vm, ctx, expires=time.monotonic() + network_latency.with_allowance(STATUS_DEADLINE_SECONDS)
+            )
         except ProxmoxAPIError:
             return VMStatus.UNKNOWN
         pve_status = result.get("status", "")
@@ -543,7 +557,9 @@ class ProxmoxPlatform(VMPlatform):
         """Run ``script`` as root through the QEMU Guest Agent, which needs no guest sshd, once the guest is ours.
 
         Confirming the guest and waiting for its agent come before the
-        deadline, which starts at dispatch, and each has its own bound: the
+        deadline, which starts at dispatch (``guest_agent.run_as_root``, which
+        create's channel shares, adds the network-latency allowance), and each
+        has its own bound: the
         identity check's reads each wait at most the API's request timeout,
         and the agent's wait is ``guest_agent.AGENT_WAIT_SECONDS``.
         """

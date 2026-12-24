@@ -24,7 +24,7 @@ from agentworks.output import (
 from agentworks.terminal import MOUSE_TRACKING_DISABLE, ensure_cooked_input
 
 if TYPE_CHECKING:
-    from agentworks.output import Progress
+    from agentworks.output import Progress, Target
 
 # StatusStyle -> click.style fg color. NEUTRAL has no entry: it renders
 # unstyled, matching Role.BODY's "no color" treatment.
@@ -33,12 +33,18 @@ _STATUS_COLORS: dict[StatusStyle, str] = {
     StatusStyle.WARN: "yellow",
     StatusStyle.BAD: "red",
 }
+_SEVERITY = {
+    Role.NOTICE: ("Notice:", "cyan"),
+    Role.WARNING: ("Warning:", "yellow"),
+    Role.ERROR: ("Error:", "red"),
+}
+_TARGET_COLORS = ("blue", "magenta", "cyan", "green", "yellow", "red")
 
 
-def _echo(message: str, *, err: bool = False) -> None:
+def _echo(message: str, *, err: bool = False, nl: bool = True) -> None:
     """``typer.echo`` for an output line, carrying on past a dead stream (see :func:`tolerating_dead_sink`)."""
     with tolerating_dead_sink(sys.stderr if err else sys.stdout):
-        typer.echo(message, err=err)
+        typer.echo(message, err=err, nl=nl)
 
 
 class _TyperProgress:
@@ -79,43 +85,40 @@ class TyperHandler:
         """
         return os.environ.get("NO_COLOR") is None and stream.isatty()
 
-    def emit(self, role: Role, message: str, level: int) -> None:
+    def emit(self, role: Role, message: str, level: int, *, target: Target | None = None, batch: bool = False) -> None:
         # Only the styling is gated on _color_enabled; indentation,
         # decoration, and stream are identical to the plain handlers.
-        if role is Role.NOTICE:
-            prefix = "Notice:"
-            if self._color_enabled(sys.stderr):
-                prefix = click.style(prefix, fg="cyan")
-            _echo(f"{_pad(level)}{prefix} {message}", err=True)
-        elif role is Role.WARNING:
-            prefix = "Warning:"
-            if self._color_enabled(sys.stderr):
-                prefix = click.style(prefix, fg="yellow")
-            _echo(f"{_pad(level)}{prefix} {message}", err=True)
-        elif role is Role.ERROR:
-            prefix = "Error:"
-            if self._color_enabled(sys.stderr):
-                prefix = click.style(prefix, fg="red")
-            _echo(f"{_pad(level)}{prefix} {message}", err=True)
+        err = role in _SEVERITY
+        if target is not None and not message:
+            _echo("", err=err)
+            return
+        styled_role = err or role in (Role.HEADER, Role.DETAIL, Role.RESULT)
+        color = (target is not None or (styled_role and not batch)) and self._color_enabled(
+            sys.stderr if err else sys.stdout
+        )
+        prefix = ""
+        if target is not None:
+            accent = _TARGET_COLORS[(target.ordinal - 1) % len(_TARGET_COLORS)]
+            prefix = (click.style(target.prefix, fg=accent) if color else target.prefix) + " "
+        if err:
+            severity, foreground = _SEVERITY[role]
+            severity = click.style(severity, fg=foreground) if color else severity
+            body = f"{_pad(level)}{severity} {message}"
         elif role is Role.HEADER:
             if level in (0, 1):
                 _echo("")
             header = _render_header(message, level)
-            if self._color_enabled(sys.stdout):
-                header = click.style(header, bold=True)
-            _echo(f"{_pad(level)}{header}")
+            body = f"{_pad(level)}{click.style(header, bold=True) if color else header}"
         elif role is Role.DETAIL:
-            text = click.style(message, dim=True) if self._color_enabled(sys.stdout) else message
-            _echo(f"{_pad(level + 1)}{text}")
+            body = f"{_pad(level + 1)}{click.style(message, dim=True) if color else message}"
         elif role is Role.RESULT:
-            text = click.style(message, fg="green", dim=True) if self._color_enabled(sys.stdout) else message
-            _echo(f"{_pad(0)}{text}")
+            body = click.style(message, fg="green", dim=True) if color else message
         else:
-            # BODY renders as a plain, default-colored body line. Reserved
-            # roles fall through here for now: wiring STATUS (the deferred
-            # fast-follow) must add its own explicit branch above, not
-            # lean on this BODY fall-through.
-            _echo(f"{_pad(level)}{message}")
+            body = f"{_pad(level)}{message}"
+        _echo(f"{prefix}{body}", err=err)
+
+    def phase_fragment(self, text: str) -> None:
+        _echo(text, nl=False)
 
     def style_status(self, text: str, style: StatusStyle) -> str:
         # Gated on stdout, matching every other body-stream role above

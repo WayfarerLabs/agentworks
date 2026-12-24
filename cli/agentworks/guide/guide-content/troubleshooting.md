@@ -41,16 +41,21 @@ procedure for a VM that was rebuilt, and an unexpected change is a reason not to
 
 When the failure appears to be below SSH, use `tailscale status` to confirm the workstation is
 connected and can see the VM, then `tailscale ping HOST` with the Tailscale address from
-`agw vm describe NAME`. `agw vm logs NAME` shows the VM's recent operation logs.
+`agw vm describe NAME`. `agw vm logs NAME` shows the VM's recent operation logs. On a slow link
+(in-flight Wi-Fi, a Tailscale DERP relay), requests can run out of time while plain `ssh` still
+works: set `AGW_MAX_NETWORK_LATENCY_SECONDS` to the extra seconds the link needs, such as 30, for
+that shell or one command.
 
-When a VM does not answer after `agw vm start`, or Tailscale itself needs repair, run
-`agw vm recover NAME`, which starts the VM first if it is stopped. It works through the platform's
-own channel, without Tailscale, and changes the VM, in this order: it restores your SSH key,
-restarts a broken SSH server, installs `python3` if missing, starts `tailscaled` if it is not
-running, and rejoins Tailscale with the VM template's auth key only when the node needs a login,
-then waits for SSH. A step that fails stops it and names `agw vm logs NAME`. If you would rather not
-change the VM, delete and recreate it instead. `agw vm shell NAME --platform` remains an interactive
-escape hatch where the platform offers one.
+When a VM does not answer after `agw vm start`, check the path first with `tailscale ping HOST`. If
+it answers, the link is likely slow: retry with `AGW_MAX_NETWORK_LATENCY_SECONDS` set. If it does
+not answer, or more time does not help, or Tailscale itself needs repair, run `agw vm recover NAME`,
+which starts the VM first if it is stopped. It works through the platform's own channel, without
+Tailscale, and changes the VM, in this order: it restores your SSH key, restarts a broken SSH
+server, installs `python3` if missing, starts `tailscaled` if it is not running, and rejoins
+Tailscale with the VM template's auth key only when the node needs a login, then waits for SSH. A
+step that fails stops it and names `agw vm logs NAME`. If you would rather not change the VM, delete
+and recreate it instead. `agw vm shell NAME --platform` remains an interactive escape hatch where
+the platform offers one.
 
 ## Runtime recovery and busy operations
 
@@ -72,12 +77,18 @@ families unless an eligible workload also requires it. Correct the input, inspec
 and retry the intended scope; cancellation does not erase accepted targets or roll back provider
 work.
 
-A busy VM family can be held by reconciliation secret interaction or console deletion consent.
-Finish that operation and retry instead of bypassing the guard. Even diagnostic access to a live VM
-can report busy during hold admission. On WSL2, a live VM with stopped intent has no idle protection
-during access or management work and can disappear mid-command. If the operator intends normal holds
-and future activation, explicitly select `agw vm set-desired-state NAME on-demand` or `running`;
-otherwise retain stopped intent and report that limitation.
+A busy refusal names the operation holding the lock, the entity it holds (such as `session/build` or
+`workspace/api`) and for how long, for example
+``Error: session/build on VM 'dev' is blocked: `agw workspace rehome` has held workspace/api for 3m12s``.
+Finish or wait for that operation and retry; never remove lock files to bypass it. A refusal without
+a holder's name is usually an older `agw` still running. A runtime command asking for workload
+secrets holds its targets meanwhile and prints a line naming them. A command that refuses because
+what it read changed since it asked can be run again; it asks again about the current state.
+Diagnostic access is refused only while a VM-wide operation (stop, delete, rekey, recover, reinit)
+holds the VM. On WSL2, a live VM with stopped intent has no idle protection during access or
+management work and can disappear mid-command. If the operator intends normal holds and future
+activation, explicitly select `agw vm set-desired-state NAME on-demand` or `running`; otherwise
+retain stopped intent and report that limitation.
 
 ## Git authentication
 

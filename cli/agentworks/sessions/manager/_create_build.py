@@ -32,10 +32,11 @@ if TYPE_CHECKING:
     from agentworks.agents.template import AgentTemplate
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config
-    from agentworks.db import Database
-    from agentworks.harness_setup.locking import NativeMutationGuard
+    from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
+    from agentworks.declared_files.prepare import FilesPlan
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.resources.registry import Registry
+    from agentworks.secrets import SecretTarget
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.sessions.template import SessionTemplate
     from agentworks.workspaces.nodes import (
@@ -61,7 +62,6 @@ def _build_session_graph(
     workspace_overlay: InstanceOverlay[BaseModel] | None,
     agent_overlay: InstanceOverlay[BaseModel] | None,
     interaction: TtyInteractionPolicy,
-    held_native_guard: NativeMutationGuard | None = None,
 ) -> SessionGraph:
     """Resolve the template and build the node graph, resolver union, and
     scope into a :class:`SessionGraph` (section S9)."""
@@ -143,42 +143,37 @@ def _build_session_graph(
 
     resolver = Resolver(config, registry, interaction=interaction)
 
-    vm_node = live_vm_node(db, config, registry, vm, held_native_guard=held_native_guard)
+    vm_node = live_vm_node(db, config, registry, vm)
 
     workspace_node: LiveWorkspaceNode | PendingWorkspaceNode
     pending_workspace: PendingWorkspaceNode | None = None
     workspace_tmpl: ResolvedWorkspaceTemplate | None = None
+    workspace_files_plan: FilesPlan | None = None
     if new_workspace:
         # Cheap validation now, before the gate and before any secret
         # is touched: template resolution, the repo advisories
         # (config-only, no tokens), and the VM init-status guard fail
         # with zero prompts and zero VM starts, the bail-early
         # precedence every migrated command keeps.
+        from agentworks.declared_files.prepare import files_plan
         from agentworks.workspaces.manager import _guard_vm_status
         from agentworks.workspaces.templates import (
-            resolve_template as _resolve_ws_tmpl,
+            resolve_template_with_provenance as resolve_workspace_with_provenance,
         )
 
-        workspace_tmpl = _resolve_ws_tmpl(
+        layered_workspace = resolve_workspace_with_provenance(
             registry,
             workspace_template,
             overlay=None if workspace_overlay is None else cast("WorkspaceTemplate", workspace_overlay.declaration),
             instance_name=workspace_name,
         )
+        workspace_tmpl = layered_workspace.value
+        # Declared files that cannot all be applied refuse before anything prompts or resolves.
+        workspace_files_plan = files_plan("workspace", layered_workspace)
         if workspace_overlay is not None:
             from agentworks.instance_specs import ensure_effective_references_enabled
             from agentworks.workspaces.template import effective_references as workspace_effective_references
-            from agentworks.workspaces.templates import (
-                resolve_template_with_provenance as resolve_workspace_with_provenance,
-            )
 
-            layered_workspace = resolve_workspace_with_provenance(
-                registry,
-                workspace_template,
-                overlay=cast("WorkspaceTemplate", workspace_overlay.declaration),
-                instance_name=workspace_name,
-            )
-            workspace_tmpl = layered_workspace.value
             ensure_effective_references_enabled(
                 registry,
                 workspace_effective_references(
@@ -216,33 +211,28 @@ def _build_session_graph(
     agent_node: LiveAgentNode | PendingAgentNode | None = None
     pending_agent: PendingAgentNode | None = None
     agent_tmpl: ResolvedAgentTemplate | None = None
+    agent_files_plan: FilesPlan | None = None
     agent_tmpl_node: AgentTemplateNode | None = None
     if new_agent:
         from agentworks.agents.templates import (
-            resolve_template as _resolve_agent_tmpl,
+            resolve_template_with_provenance as resolve_agent_with_provenance,
         )
+        from agentworks.declared_files.prepare import files_plan
 
         assert agent_name is not None  # defaulted to ``name`` above
-        agent_tmpl = _resolve_agent_tmpl(
+        layered_agent = resolve_agent_with_provenance(
             registry,
             agent_template,
             overlay=None if agent_overlay is None else cast("AgentTemplate", agent_overlay.declaration),
             instance_name=agent_name,
         )
+        agent_tmpl = layered_agent.value
+        # Declared files that cannot all be applied refuse before anything prompts or resolves.
+        agent_files_plan = files_plan("agent", layered_agent)
         if agent_overlay is not None:
             from agentworks.agents.template import effective_references as agent_effective_references
-            from agentworks.agents.templates import (
-                resolve_template_with_provenance as resolve_agent_with_provenance,
-            )
             from agentworks.instance_specs import ensure_effective_references_enabled
 
-            layered_agent = resolve_agent_with_provenance(
-                registry,
-                agent_template,
-                overlay=cast("AgentTemplate", agent_overlay.declaration),
-                instance_name=agent_name,
-            )
-            agent_tmpl = layered_agent.value
             ensure_effective_references_enabled(
                 registry,
                 agent_effective_references(agent_tmpl, ("agent", agent_name), layered_agent.provenance),
@@ -275,8 +265,7 @@ def _build_session_graph(
     # agent-template's recipe too, before any transport work (Phase 7, LLD b).
     # The --new-agent gate is BLOCKING 2: without it a disabled plugin's
     # user-install-command (or an inherited disabled agent-template) would run
-    # ungated on the ephemeral-agent realize path. Drift guard:
-    # tests/agents/test_recipe_gate_drift.py.
+    # ungated on the ephemeral-agent realize path.
     ensure_recipe_enabled(registry, "session-template", template.name)
     if new_agent:
         assert agent_tmpl is not None  # set on the new_agent branch above
@@ -321,24 +310,29 @@ def _build_session_graph(
     # and what rides the shells' own composition roots still does.
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
+
+    def session_secret_target(
+        current_vm: VMRow, current_ws: WorkspaceRow | None, current_agent: AgentRow | None
+    ) -> SecretTarget:
+        """The session's env chain as these rows bind it; the create's lock set builds it again from fresh rows."""
+        return _mgr._session_secret_target_pre_create(
+            db,
+            registry,
+            name=name,
+            context=template_values,
+            vm=current_vm,
+            session_template=template,
+            new_workspace=new_workspace,
+            resolved_workspace_template=workspace_tmpl,
+            existing_workspace=current_ws,
+            new_agent=new_agent,
+            resolved_agent_template=agent_tmpl,
+            existing_agent=current_agent,
+            is_admin_mode=plan.is_admin_mode,
+        )
+
     resolver.register_targets(
-        [
-            _mgr._session_secret_target_pre_create(
-                db,
-                registry,
-                name=name,
-                context=template_values,
-                vm=vm,
-                session_template=template,
-                new_workspace=new_workspace,
-                resolved_workspace_template=workspace_tmpl,
-                existing_workspace=existing_ws,
-                new_agent=new_agent,
-                resolved_agent_template=agent_tmpl,
-                existing_agent=existing_agent,
-                is_admin_mode=plan.is_admin_mode,
-            ),
-        ],
+        [session_secret_target(vm, existing_ws, existing_agent)],
         allow_transient_auto_declare=True,
     )
 
@@ -367,6 +361,14 @@ def _build_session_graph(
         )
         if pending_agent.setup_inputs is not None:
             pending_agent.setup_inputs.register(resolver, registry)
+    from agentworks.declared_files.prepare import prepare_files
+
+    # A workspace's files hold no secret, so they join neither the prompt nor the log's redactions.
+    workspace_files = None if workspace_files_plan is None else prepare_files(workspace_files_plan)
+    agent_files = None
+    if agent_files_plan is not None:
+        agent_files = prepare_files(agent_files_plan)
+        agent_files.plan.register_secrets(resolver)
 
     scope = OperationScope(
         level=ScopeLevel.SESSION,
@@ -379,7 +381,6 @@ def _build_session_graph(
     )
 
     return SessionGraph(
-        held_native_guard=held_native_guard,
         vm_node=vm_node,
         agent_node=agent_node,
         session_node=session_node,
@@ -388,6 +389,8 @@ def _build_session_graph(
         agent_tmpl_node=agent_tmpl_node,
         workspace_tmpl=workspace_tmpl,
         agent_tmpl=agent_tmpl,
+        workspace_files=workspace_files,
+        agent_files=agent_files,
         resolver=resolver,
         registry=registry,
         scope=scope,
@@ -396,4 +399,5 @@ def _build_session_graph(
         session_overlay=session_overlay,
         workspace_overlay=workspace_overlay,
         agent_overlay=agent_overlay,
+        session_secret_target=session_secret_target,
     )

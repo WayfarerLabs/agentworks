@@ -15,8 +15,14 @@ paths, and the partially-initialized package during import is never a problem.
 
 from __future__ import annotations
 
+from ._batch import restart_sessions as restart_sessions
+from ._batch import start_sessions as start_sessions
+from ._batch import stop_sessions as stop_sessions
 from ._create import (
     create_session as create_session,
+)
+from ._delete import (
+    delete_session as delete_session,
 )
 from ._env import (
     _display_harness_integration as _display_harness_integration,
@@ -124,9 +130,6 @@ from ._queries import (
     attach_session as attach_session,
 )
 from ._queries import (
-    delete_session as delete_session,
-)
-from ._queries import (
     describe_session as describe_session,
 )
 from ._queries import (
@@ -203,6 +206,9 @@ from ._tmux_server import (
 )
 
 __all__ = [
+    "start_sessions",
+    "restart_sessions",
+    "stop_sessions",
     "create_session",
     "set_session_desired_runtime_state",
     "describe_session",
@@ -258,6 +264,9 @@ from ._runtime import (
 )
 from ._runtime import (
     prepare_session_stop as prepare_session_stop,
+)
+from ._runtime import (
+    require_launch_inputs_unchanged as require_launch_inputs_unchanged,
 )
 from ._runtime import (
     validate_session_observed_policy as validate_session_observed_policy,

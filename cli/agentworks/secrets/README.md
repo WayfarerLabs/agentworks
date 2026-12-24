@@ -46,7 +46,7 @@ spec:
 ```
 
 Enable the `onepassword` system plugin, add `work-op` to `[secret_config].sources`, and map a secret
-with a scalar native reference:
+with a native reference:
 
 ```yaml
 apiVersion: agentworks/v1
@@ -59,15 +59,163 @@ spec:
     work-op: op://Engineering/npm/token
 ```
 
+For a credential that is reissued as a new item at each rotation, select the item by its tags
+instead:
+
+```yaml
+backend_mappings:
+  work-op:
+    tags: [agent-build-bot]
+    field: credential
+    vault: Engineering
+```
+
+A tag lookup lists the matching items and reads `field` from the most recently created one that
+carries every given tag. Matching is exact, case included, so an item tagged `agents/build-bot` does
+not match `agents`. A tag must not contain a comma or double quote, or start or end with whitespace,
+because `op` takes its tag filter as a comma-separated list. `field` is written as at the end of an
+`op://` reference: a field inside a section is `section/field`. `vault` is a vault name or ID;
+without it, every vault the account can read is searched.
+
+Archived items are never selected. Two matching items created at the same time are refused as a
+rejected lookup rather than guessed between. `op` lists creation times to the second, so items
+created within the same second tie. Only a successful listing with no match is ordinary absence; a
+failed or unreadable listing, or a failed read of the selected item, is a failed lookup. Without
+`vault`, a matching item in a vault the account cannot read is not listed, so it also counts as
+absent; set `vault` where falling through to the next source would be wrong. The listing and the
+read share the source's one `timeout`. The static mapping shows the selector; a definitive preview
+(`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the selected item by its
+ID, because successive items of one credential often share a title. Run `op item get` with that ID
+to see the item.
+
+How `op` is signed in limits tag lookups. 1Password's
+[supported commands for Connect](https://www.1password.dev/connect/cli) do not include
+`op item list`, so do not rely on a tag lookup there. A
+[service account](https://www.1password.dev/service-accounts/use-with-1password-cli) that can read
+more than one vault needs `vault` set in the mapping, and `--vault` on `op item get`.
+
 `app_authentication_impact` affects zero-impact preview only. Its conservative default,
 `operator-action`, returns indeterminate when the backend cannot rule out app authentication without
 starting it. Set `none` only when app authentication is acceptable under no-impact preview. Ambient
 1Password service-account or Connect facts are treated as known unattended modes.
 
-Actual resolution ignores preview impact and always attempts the bounded `op read`. It can therefore
-raise desktop approval, biometric, browser, or device work. Item or field not-found text is treated
-as failed lookup rejection, not ordinary missing, because the supported provider surface has not
-supplied conclusive stable evidence for a narrower absence token.
+Actual resolution ignores preview impact and always attempts the bounded provider read. It can
+therefore raise desktop approval, biometric, browser, or device work. Item or field not-found text
+is treated as failed lookup rejection, not ordinary missing, because the supported provider surface
+has not supplied conclusive stable evidence for a narrower absence token.
+
+The value is read as UTF-8 and delivered as `op` writes it, line endings included. Output that is
+not valid UTF-8 fails as `malformed-value`.
+
+## Configuring Azure Key Vault
+
+Enable the `azure` system plugin and declare a source for an existing vault:
+
+```yaml
+apiVersion: agentworks/v1
+kind: secret-source
+metadata:
+  name: work-kv
+spec:
+  backend:
+    name: azure-keyvault
+    vault_url: https://example-vault.vault.azure.net
+```
+
+Add `work-kv` to `[secret_config].sources` in the desired precedence order. Ambient authentication
+is the default and uses Azure's default credential chain. It needs no Azure VM site or subscription
+configuration. Each source binds one vault; declare another source for a different vault or
+identity.
+
+To select a service principal explicitly, set its tenant and client identifiers and the environment
+variable holding its client secret:
+
+```yaml
+auth:
+  mode: service-principal
+  tenant_id: 00000000-0000-0000-0000-000000000000
+  client_id: 00000000-0000-0000-0000-000000000000
+  client_secret_env: AZURE_CLIENT_SECRET
+```
+
+Place this `auth` table inside the source's `spec.backend`. The environment variable defaults to
+`AZURE_CLIENT_SECRET` when omitted. The backend reads it only when performing the selected lookup;
+it never stores the value in source configuration or falls back to another identity. A missing or
+rejected credential is an authentication failure. Secret sources cannot reference another Agentworks
+secret to authenticate themselves, so this input differs from a VM site's `auth.secret`. Use a
+dedicated variable outside the `AW_SECRET_` prefix; Agentworks quarantines that prefix at startup
+for its env-var secret backend.
+
+Map each Agentworks secret to its Azure secret name:
+
+```yaml
+apiVersion: agentworks/v1
+kind: secret
+metadata:
+  name: npm-token
+  description: npm registry token
+spec:
+  backend_mappings:
+    work-kv: npm-token
+```
+
+The scalar mapping follows the latest Azure version. To pin a version, use an object instead:
+
+```yaml
+backend_mappings:
+  work-kv:
+    name: npm-token
+    version: 0123456789abcdef0123456789abcdef
+```
+
+For a credential whose Azure name changes at rotation, such as a certificate that a platform
+reissues under a new name, select it by tags instead:
+
+```yaml
+backend_mappings:
+  work-kv:
+    tags:
+      agent: build-bot
+```
+
+A tag lookup lists the vault's secret metadata and reads the latest version of the newest secret
+that carries every given tag with exactly that value (matching is exact, case included), is enabled,
+and is inside its activation and expiry window. Certificate-backed (managed) secrets are included.
+`tags` cannot be combined with `name` or `version`. Two matching secrets created at the same time
+are refused as a rejected lookup rather than guessed between. Only the absence of any match is
+ordinary absence; a denied or not-found listing, or a not-found read of the selected secret, is a
+rejected lookup. The static mapping shows the selector; a definitive preview (`agw secret describe`,
+`agw secret verify`, and `agw doctor`) also names the secret it selected. Listing needs metadata
+permission on the vault (`secrets/readMetadata` under Azure RBAC, or `list` under an access policy)
+in addition to read.
+
+For a declared secret file, `agw vm describe` and `agw agent describe` show the secret the last
+application read as `last_selected_identifier` (see the
+[command reference](../../command-reference.md#vm-json-schemas)).
+
+Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
+backend reads secret values and, for tag lookups only, lists secret metadata; it does not create
+resources, write values, or grant access. Confirmed secret absence permits lookup in the next
+source; denied access or failed authentication stops lookup for that secret.
+
+Preview may read and discard a value inside the backend. Ambient no-impact preview uses environment,
+workload, and managed identities. Desktop caches and developer tools, including Azure CLI, are
+deferred because their credential stores may request operator action. Allowing interaction, or
+performing actual resolution, uses the default credential chain with an explicit browser fallback if
+ambient authentication fails. `--non-interactive` controls terminal input independently and does not
+suppress browser authentication. Explicit service principals never use this fallback.
+
+Ambient certificate and workload-token paths must name readable regular files. Agentworks resolves
+ordinary symlinks, then opens and checks the descriptor it will read. Devices, named pipes, and
+direct descriptor aliases such as `/dev/stdin` are refused without reading their contents. Each
+actual workload-token refresh repeats this check, including after a projected volume replaces a
+symlink. An unsafe or unreadable selected file fails the deployed credential chain; ambient browser
+fallback remains available only under the interaction policy above.
+
+Follow Microsoft's documentation for
+[Azure authentication](https://learn.microsoft.com/en-us/azure/developer/python/sdk/authentication/overview),
+[Key Vault permissions](https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide), and
+[Key Vault Secrets](https://learn.microsoft.com/en-us/python/api/overview/azure/keyvault-secrets-readme).
 
 ## Preview and actual resolution
 
@@ -127,9 +275,10 @@ service-account or Connect configuration. Do not rely on `--non-interactive` to 
 approval.
 
 TTY access is one of available, unavailable, or disabled. Prompt blocks before reading when terminal
-input is unavailable or disabled. Env-var and OnePassword declare no TTY support and are independent
-of all three states. Preview `--allow-interaction` and global `--non-interactive` may be used
-together: the former allows out-of-band impact, while the latter still disables prompt.
+input is unavailable or disabled. Env-var, OnePassword, and Azure Key Vault declare no TTY support
+and are independent of all three states. Preview `--allow-interaction` and global
+`--non-interactive` may be used together: the former allows out-of-band impact, while the latter
+still disables prompt.
 
 ## Operator surfaces
 
@@ -154,19 +303,27 @@ together: the former allows out-of-band impact, while the latter still disables 
 
 Resolved values live only in the private operation batch and scoped delivery cache. NUL is rejected
 before resolution succeeds. Carriage returns and line feeds are otherwise opaque value content. Each
-consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale input
-require one logical line, while environment injection, which travels in the request, and structured
-SDK credentials take multiline values whole. Preview or verification proves existence, not
-suitability for every sink.
+secret declaration can set `encoding: base64` in its manifest `spec` to encode the successful source
+value once for every consumer. The default delivers it unchanged. Encoding uses UTF-8 with
+`surrogateescape` to preserve escaped OS bytes, standard base64 padding, and no wrapping, trimming,
+or added newline. Unsupported lone surrogates fail with a value-free diagnostic; encoding never
+bypasses the NUL refusal. Gate and operation caches retain the delivered value.
+
+Each consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale
+input require one logical line, while environment injection, which travels in the request, and
+structured SDK credentials take multiline values whole. Preview or verification proves existence,
+not suitability for every sink.
 
 Operation logs and guest diagnostics redact each secret an operation registers with them as a whole:
-the raw value, its shell-quoted and Python `repr` spellings, the value without leading or trailing
-line breaks, and bash's `$'...'` spelling (`printf %q`, `declare -p`) in the C locale and in the
-guest's `C.UTF-8`. In `C.UTF-8` bash prints a printable non-ASCII character raw, and printable is
-glibc's `iswprint`, which the redaction approximates as Python's `str.isprintable` plus space,
-format and private-use characters; a code point one side's Unicode tables assign and the other's do
-not can still be spelled differently. One line of a multi-line secret shown on its own is not
-redacted: matching each line would also redact common lines such as a PEM `-----END` line.
+the delivered value (encoded when configured), its shell-quoted and Python `repr` spellings, the
+value without leading or trailing line breaks, and bash's `$'...'` spelling (`printf %q`,
+`declare -p`) in the C locale and in the guest's `C.UTF-8`. In `C.UTF-8` bash prints a printable
+non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction approximates as
+Python's `str.isprintable` plus space, format and private-use characters; a code point one side's
+Unicode tables assign and the other's do not can still be spelled differently. One line of a
+multi-line secret shown on its own is not redacted: matching each line would also redact common
+lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary derived
+values printed by workloads.
 
 Factory construction and context entry perform no provider or broker work. Cleanup always runs;
 cleanup failure emits fixed source-only warning text and never masks the primary result or

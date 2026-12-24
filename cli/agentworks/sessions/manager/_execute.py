@@ -31,6 +31,7 @@ def execute_session_start(
     *,
     secret_values: Mapping[str, str],
     graph_secret_values: Mapping[str, str],
+    logger: InitLog | None = None,
 ) -> bool:
     """Launch or recover after the complete workload boundary has succeeded.
 
@@ -40,6 +41,15 @@ def execute_session_start(
     definition = prepared.definition
     redactions = tuple(dict.fromkeys((*graph_secret_values.values(), *secret_values.values())))
     operation = "restart" if definition.replace_running else "start"
+    if logger is not None:
+        with _redacted_launch_errors(redactions):
+            return _execute_session_start(
+                prepared,
+                secret_values=secret_values,
+                graph_secret_values=graph_secret_values,
+                logger=logger,
+                operation=operation,
+            )
     with (
         _redacted_launch_errors(redactions),
         operation_log(definition.vm.name, f"session-{operation}", redactions=redactions) as logger,

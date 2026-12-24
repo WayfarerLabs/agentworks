@@ -1,8 +1,9 @@
 # Model-declared runtime interpolation: plan
 
 Vehicle: one feature PR on `feat/model-declared-interpolation`, initially a draft `review-requested`
-design checkpoint. The operator accepted groups A-D; implementation now continues on the same PR.
-This effort is independent of the test-only cleanup in PR #896 and does not change that PR.
+design checkpoint. The operator accepted groups A-D; implementation merged in PR #903. The final
+regression coverage and SDD closeout use `test/interpolation-sdd-closeout` in one follow-up PR. This
+effort is independent of the test-only cleanup in PR #896 and does not change that PR.
 
 ## Design checkpoint
 
@@ -47,9 +48,20 @@ examples.
       decision, preserving the operator's two-minor-release policy.
 - [x] Run appropriate behavioral tests and required gates; review generated field output.
 - [x] Run independent project, complexity and correctness reviews for implementation.
-- [ ] Hand off the exact green head through the standard PR-level validation process.
-- [ ] Complete the SDD only after implementation, review and accepted validation; add its lockfile
+- [x] Hand off the exact green head through the standard PR-level validation process.
+- [x] Complete the SDD only after implementation, review and accepted validation; add its lockfile
       in the final delivery state.
+
+## Post-merge closeout
+
+- [x] Add behavioral regression cases for hidden nested interpolation, root-model placement and
+      registration after forward-reference resolution.
+- [x] Record the qualified PR-level integration evidence and permanent documentation homes.
+- [x] Validate and independently review the closeout PR, including proving each new case detects
+      removal of its guard.
+
+Definition of done: the closeout PR retains production behavior, covers the three material review
+gaps, preserves the integration report's limitations and delivers the lockfile with this work.
 
 ## Evidence
 
@@ -156,3 +168,36 @@ Implementation is complete for the six migrated declarations and eleven accepted
 handoff records final CI and requests independent integration validation. SDD closeout and its
 lockfile remain open until that PR-level evidence is accepted; neither is claimed by the private
 quality loop.
+
+### 2026-11-29 closeout authorization
+
+The operator directed "Please do #1 and #2 in your list above": the focused regression tests and SDD
+closeout, plus directly related issue housekeeping. The operator also authorized up to three PR
+feedback/fix cycles per PR through the standard development process. The accepted integration
+evidence and remaining limitations are recorded in [validation](validation.md); no new runtime
+feature or broader shell/transport repair is part of this closeout.
+
+PR #903 was handed off at `6444bf58b7f2038a027e3435b898a0dd75e2b9d6`, with all fourteen hosted
+checks passing, and merged on 2026-11-16. Its integration report recommends merge as-is for the
+changes exercised and identifies no new product fix. The final material complexity-review finding
+was missing behavioral coverage for three retained validation guards; this follow-up supplies those
+cases before locking the effort.
+
+At base main `782cdd79d`, the closeout's schema/conformance selection passed 2,248 tests and its
+focused installer/profile selection passed 125 tests. Removing each of the three guards separately
+made its new regression case fail; production source was restored after every experiment. Strict
+Mypy passed across 1,202 source/test files, and the edited Python files pass Ruff lint and format.
+No production source changes are included.
+
+Issue housekeeping closed the original request #426 and the now-resolved setup issue #874 with
+implementation and behavioral evidence. Issue #878 stays open with its stale alignment paragraph
+corrected and shipped 0.20.0/0.20.1/0.20.2 recorded. These patch releases form one warning minor
+line; compatibility remains supported through 0.21.x, with removal planned for 0.22.0 after both
+warning releases actually ship.
+
+Independent project and complexity reviews of closeout head `8fae676f3` found no blocking or
+important findings. Both confirmed that the three tests exercise distinct real validation
+boundaries, preserve production behavior and avoid prose assertions; the complexity review read the
+guard-removal evidence. The final follow-up records those reviews and corrects a spelling-only lint
+finding in the evidence summary. Hosted CI and the PR-level handoff provide the final delivery
+checks.

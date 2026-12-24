@@ -154,6 +154,9 @@ def _resolve_agent_direct_env_scopes(
       The agent pre-exists this call and may have been created under a
       different template than the operator's current ``--template``
       would resolve.
+
+    As a composition root it also warns once per request for each
+    composed scope whose declared files differ from its record.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
@@ -176,6 +179,12 @@ def _resolve_agent_direct_env_scopes(
             workspace_dir=ws.workspace_path if ws else None,
         ),
     )
+    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
+
+    warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files})
+    warn_if_pending(db, "agent", agent.name, {"agent": agent_tmpl.files})
+    if ws is not None:
+        warn_if_workspace_pending(db, registry, ws)
     return scopes
 
 

@@ -16,13 +16,13 @@ import pytest
 from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import Command
 from agentworks.execution.results import Completed, Result
-from agentworks.vms import hardening
+from agentworks.vms import hardening, system_layout
 from tests.phase_b_support import StepGuest, requires_file_program
 
 
 def _load() -> Command:
     """Loading the baseline file alone, at the path the fixture gives it."""
-    return Command(("sysctl", "-p", hardening.HARDENING_SYSCTL_PATH), elevated=True, deadline=60)
+    return Command(("sysctl", "-p", system_layout.HARDENING_SYSCTL_PATH), elevated=True, deadline=60)
 
 
 def _remount(value: int | str) -> Command:
@@ -31,17 +31,17 @@ def _remount(value: int | str) -> Command:
 
 @pytest.fixture
 def guest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> StepGuest:
-    monkeypatch.setattr(hardening, "HARDENING_SYSCTL_PATH", str(tmp_path / "sysctl.d" / "99-agentworks.conf"))
-    monkeypatch.setattr(hardening, "HARDENING_FSTAB_PATH", str(tmp_path / "fstab"))
+    monkeypatch.setattr(system_layout, "HARDENING_SYSCTL_PATH", str(tmp_path / "sysctl.d" / "99-agentworks.conf"))
+    monkeypatch.setattr(system_layout, "HARDENING_FSTAB_PATH", str(tmp_path / "fstab"))
     return StepGuest()
 
 
 def _sysctl() -> Path:
-    return Path(hardening.HARDENING_SYSCTL_PATH)
+    return Path(system_layout.HARDENING_SYSCTL_PATH)
 
 
 def _fstab() -> Path:
-    return Path(hardening.HARDENING_FSTAB_PATH)
+    return Path(system_layout.HARDENING_FSTAB_PATH)
 
 
 # -- The sysctl baseline ---------------------------------------------------------

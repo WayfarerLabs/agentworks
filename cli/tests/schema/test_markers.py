@@ -11,15 +11,18 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 import pytest
-from pydantic import Discriminator, Field
+from pydantic import Discriminator, Field, create_model
 
 from agentworks.errors import StateError
 from agentworks.schema import (
     REF_SCHEMA_KEY,
     AgwModel,
+    NonBlankStr,
+    NonEmptyStr,
     RefOwner,
     ResourceRef,
     SecretRef,
+    reference_marker_error,
 )
 from agentworks.schema.reference import RefRelationship
 from tests._emitted_schema import ref_extension
@@ -194,3 +197,48 @@ def test_the_extension_key_is_ignored_by_conforming_validators() -> None:
     # key is under the reserved ``x-`` prefix, so schema-aware editor
     # tooling shows it without validating against it.
     assert REF_SCHEMA_KEY.startswith("x-")
+
+
+# --- a secret name must refuse the empty string -----------------------
+
+_SECRET = SecretRef(usage="a probe secret")
+
+
+def _holding(annotation: object, default: object = ...) -> type[AgwModel]:
+    """A model whose one field ``secret`` is declared as ``annotation``."""
+    return create_model("Probe", __base__=AgwModel, secret=(annotation, default))
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param(_holding(Annotated[NonEmptyStr, _SECRET]), id="non-empty"),
+        pytest.param(_holding(Annotated[NonBlankStr, _SECRET]), id="non-blank"),
+        pytest.param(_holding(Annotated[str, Field(min_length=1), _SECRET]), id="field-min-length"),
+        pytest.param(_holding(Annotated[NonEmptyStr, _SECRET] | None, None), id="optional"),
+        pytest.param(_holding(Annotated[NonEmptyStr | None, _SECRET], None), id="lifted-optional"),
+        pytest.param(_holding(list[Annotated[NonEmptyStr, _SECRET]], []), id="element"),
+        pytest.param(_holding(dict[Annotated[NonEmptyStr, _SECRET], str], {}), id="mapping-key"),
+    ],
+)
+def test_a_floored_secret_name_is_accepted(model: type[AgwModel]) -> None:
+    assert reference_marker_error(model) is None
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param(_holding(Annotated[str, _SECRET]), id="plain"),
+        pytest.param(_holding(Annotated[str, _SECRET] | None, None), id="optional"),
+        pytest.param(_holding(Annotated[str | None, _SECRET], None), id="lifted-optional"),
+        pytest.param(_holding(list[Annotated[str, _SECRET]], []), id="element"),
+        pytest.param(_holding(dict[Annotated[str, _SECRET], str], {}), id="mapping-key"),
+        pytest.param(
+            _holding(list[Annotated[str, _SECRET]], Field(default_factory=list, min_length=1)), id="list-floor"
+        ),
+    ],
+)
+def test_a_secret_name_that_may_be_empty_is_refused(model: type[AgwModel]) -> None:
+    """The last case floors the LIST, which bounds how many names it holds,
+    not how long one name is, so it does not count."""
+    assert reference_marker_error(model) is not None
