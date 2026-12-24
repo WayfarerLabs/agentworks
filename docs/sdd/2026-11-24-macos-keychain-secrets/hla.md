@@ -53,9 +53,10 @@ missing, failure, or indeterminate status. Resolution may return the validated s
 private result pipe and then the framework's redacted `BackendResolved` boundary. Parse one JSON
 document into the existing closed result types. Check exit status, complete requested result keys
 and preview-versus-resolution legality at this external-process boundary. Truncated, malformed or
-incomplete replies fail as `BACKEND_PROTOCOL` without displaying the reply. Preview workers never
-transmit a value field. Do not add a parallel protocol schema framework or revalidate the typed
-interior after constructing those results.
+incomplete replies fail as backend-returnable `EXTERNAL` without displaying the reply. Core owns
+`BACKEND_PROTOCOL` and `UNEXPECTED`; the IPC decoder rejects both in worker replies. Preview workers
+never transmit a value field. Do not add a parallel protocol schema framework or revalidate the
+typed interior after constructing those results.
 
 Only a specific item-not-found status after a valid source preflight is ordinary missing. Source
 absence, denial, cancellation, native interaction restrictions, timeout, and invalid text remain

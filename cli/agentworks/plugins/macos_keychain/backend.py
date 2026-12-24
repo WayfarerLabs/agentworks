@@ -83,6 +83,8 @@ def _decode_reply(
                 results[name] = PreviewMissing() if preview else BackendMissing()
             case {"kind": "failed", "reason": reason} if set(reply) == {"kind", "reason"} and type(reason) is str:
                 failure = FailureReason(reason)
+                if failure in (FailureReason.BACKEND_PROTOCOL, FailureReason.UNEXPECTED):
+                    raise ValueError("core-owned worker failure")
                 results[name] = PreviewFailed(failure) if preview else BackendFailed(failure)
             case {"kind": "indeterminate", "reason": "operator-impact-limited"} if (
                 set(reply) == {"kind", "reason"} and preview and not allow
@@ -125,12 +127,16 @@ class _KeychainClient:
             ensure_ascii=True,
             allow_nan=False,
         ).encode("utf-8")
+        remaining = self._config.timeout - (_MONOTONIC() - started)
+        if remaining <= 0:
+            results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
+            return results
         try:
             completed = subprocess.run(  # noqa: S603 - own packaged module, explicit argv and no shell
                 [sys.executable, "-I", "-m", "agentworks.plugins.macos_keychain.worker"],
                 input=payload,
                 capture_output=True,
-                timeout=self._config.timeout,
+                timeout=remaining,
                 check=False,
                 start_new_session=os.name == "posix",
             )
@@ -146,12 +152,12 @@ class _KeychainClient:
             results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
             return results
         if completed.returncode != 0:
-            results.update({name: failed(FailureReason.BACKEND_PROTOCOL) for name in lookups})
+            results.update({name: failed(FailureReason.EXTERNAL) for name in lookups})
             return results
         try:
             decoded = _decode_reply(completed.stdout, set(lookups), preview=preview, allow=allow)
         except (ValueError, TypeError, UnicodeError, RecursionError):
-            results.update({name: failed(FailureReason.BACKEND_PROTOCOL) for name in lookups})
+            results.update({name: failed(FailureReason.EXTERNAL) for name in lookups})
             return results
         results.update(decoded)
         return results

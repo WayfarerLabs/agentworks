@@ -164,7 +164,7 @@ def test_single_batch_private_input_and_native_ui_policy(runner, preview: bool, 
     assert len(calls) == 1
     command, options = calls[0]
     assert command == [sys.executable, "-I", "-m", "agentworks.plugins.macos_keychain.worker"]
-    assert options["capture_output"] is True and options["timeout"] == 300
+    assert options["capture_output"] is True and 0 < options["timeout"] <= 300
     assert options["start_new_session"] == (os.name == "posix")
     assert "synthetic\r\nvalue" not in repr(command)
     request = json.loads(options["input"])
@@ -185,6 +185,8 @@ def test_single_batch_private_input_and_native_ui_policy(runner, preview: bool, 
         b'{"token":{"kind":"resolved","value":"bad\\u0000value"}}',
         b'{"token":{"kind":"resolved","value":"\\ud800"}}',
         b'{"token":{"kind":"failed","reason":"made-up"}}',
+        b'{"token":{"kind":"failed","reason":"backend-protocol"}}',
+        b'{"token":{"kind":"failed","reason":"unexpected"}}',
         b'{"token":{"kind":"missing"},"token":{"kind":"resolved","value":"private"}}',
         b'{"token":{"kind":"indeterminate","reason":"operator-impact-limited"}}',
     ],
@@ -193,7 +195,7 @@ def test_malformed_or_wrong_intent_replies_fail_closed(runner, raw: bytes, capsy
     runner(raw, stderr=b"synthetic-private-error")
     with _context() as client:
         result = client.resolve((_request(),))
-    assert result == {"token": BackendFailed(FailureReason.BACKEND_PROTOCOL)}
+    assert result == {"token": BackendFailed(FailureReason.EXTERNAL)}
     assert "synthetic-private" not in repr(result)
     assert capsys.readouterr().out == ""
 
@@ -201,14 +203,14 @@ def test_malformed_or_wrong_intent_replies_fail_closed(runner, raw: bytes, capsy
 def test_preview_refuses_value_bearing_reply(runner) -> None:
     runner(b'{"token":{"kind":"resolved","value":"synthetic-private"}}')
     with _context(PreviewIntent(OperatorImpact.NONE)) as client:
-        assert client.preview((_request(),)) == {"token": PreviewFailed(FailureReason.BACKEND_PROTOCOL)}
+        assert client.preview((_request(),)) == {"token": PreviewFailed(FailureReason.EXTERNAL)}
 
 
 @pytest.mark.parametrize("status", [1, 9, -9])
 def test_failed_child_discards_all_diagnostics(runner, status: int) -> None:
     runner(b"synthetic-private-stdout", stderr=b"synthetic-private-stderr", status=status)
     with _context() as client:
-        assert client.resolve((_request(),)) == {"token": BackendFailed(FailureReason.BACKEND_PROTOCOL)}
+        assert client.resolve((_request(),)) == {"token": BackendFailed(FailureReason.EXTERNAL)}
 
 
 def test_native_cancel_becomes_user_abort(runner) -> None:
@@ -299,7 +301,7 @@ def test_actual_child_protocol_with_synthetic_native_api(
 def test_late_child_success_cannot_escape_the_source_deadline(runner, monkeypatch: pytest.MonkeyPatch, preview) -> None:
     reply = {"kind": "available"} if preview else {"kind": "resolved", "value": "synthetic"}
     runner(json.dumps({"token": reply}).encode())
-    ticks = iter((0.0, 301.0))
+    ticks = iter((0.0, 0.0, 301.0))
     monkeypatch.setattr(backend, "_MONOTONIC", lambda: next(ticks))
     with _context(PreviewIntent(OperatorImpact.NONE) if preview else ResolutionIntent()) as client:
         result = client.preview((_request(),)) if preview else client.resolve((_request(),))
@@ -308,6 +310,30 @@ def test_late_child_success_cannot_escape_the_source_deadline(runner, monkeypatc
         if preview
         else BackendFailed(FailureReason.DEADLINE_EXCEEDED)
     }
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_exhausted_preparation_budget_prevents_worker_launch(runner, monkeypatch: pytest.MonkeyPatch, preview) -> None:
+    calls = runner(b"")
+    ticks = iter((0.0, 3.0))
+    monkeypatch.setattr(backend, "_MONOTONIC", lambda: next(ticks))
+    with _context(PreviewIntent(OperatorImpact.NONE) if preview else ResolutionIntent(), timeout=3) as client:
+        result = client.preview((_request(),)) if preview else client.resolve((_request(),))
+    assert calls == []
+    assert result == {
+        "token": PreviewFailed(FailureReason.DEADLINE_EXCEEDED)
+        if preview
+        else BackendFailed(FailureReason.DEADLINE_EXCEEDED)
+    }
+
+
+def test_worker_receives_only_remaining_source_budget(runner, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = runner(b'{"token":{"kind":"resolved","value":"synthetic"}}')
+    ticks = iter((0.0, 1.5, 2.0))
+    monkeypatch.setattr(backend, "_MONOTONIC", lambda: next(ticks))
+    with _context(timeout=3) as client:
+        assert client.resolve((_request(),)) == {"token": BackendResolved("synthetic")}
+    assert calls[0][1]["timeout"] == 1.5
 
 
 def test_actual_child_timeout_kills_and_reaps_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

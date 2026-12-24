@@ -26,8 +26,6 @@ from agentworks.secrets.resolver import Resolver
 from tests.conftest import ManifestDoc, write_cfg
 from tests.plugins._keychain_support import FakeKeychain
 
-pytestmark = pytest.mark.windows
-
 
 def _config(tmp_path: Path, *, encoding: str | None = None):
     spec: dict[str, object] = {
@@ -127,3 +125,42 @@ def test_only_confirmed_item_absence_falls_through_the_source_chain(
                 resolver.resolve()
     finally:
         resolver.close()
+
+
+@pytest.mark.parametrize(
+    "reply,status",
+    [
+        (b"malformed-private-reply", 0),
+        (b'{"token":{"kind":"failed","reason":"backend-protocol"}}', 0),
+        (b'{"token":{"kind":"failed","reason":"unexpected"}}', 0),
+        (b"private-child-diagnostic", 1),
+    ],
+)
+def test_worker_errors_remain_legal_failures_at_shared_resolver_boundary(
+    monkeypatch: pytest.MonkeyPatch, reply: bytes, status: int
+) -> None:
+    from agentworks.capabilities.secret_backend import FailureReason, TtyInteractionAccess
+    from agentworks.plugins.macos_keychain.backend import MacOSKeychainBackend
+    from agentworks.resources.graph import Readiness
+    from agentworks.schema import CapabilityBlock
+    from agentworks.secrets import SecretDecl, SecretSourceDecl
+    from agentworks.secrets.outcomes import ResolutionFailed
+    from agentworks.secrets.resolve import ActiveSource, resolve_batch
+
+    monkeypatch.setattr(backend, "_native_available", lambda: True)
+    monkeypatch.setattr(
+        subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, status, reply)
+    )
+    source = ActiveSource(
+        source=SecretSourceDecl(name="native", backend=CapabilityBlock.of("macos-keychain")),
+        backend_class=MacOSKeychainBackend,
+        config=MacOSKeychainSourceConfig(name="macos-keychain"),
+        readiness=Readiness.ready(),
+    )
+    declaration = SecretDecl(
+        name="token",
+        description="synthetic fixture",
+        backend_mappings={"native": {"service": "test-service", "account": "test-user"}},
+    )
+    batch = resolve_batch([declaration], [source], tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None)
+    assert batch.outcomes[0].result == ResolutionFailed(FailureReason.EXTERNAL)

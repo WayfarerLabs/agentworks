@@ -90,3 +90,19 @@ shared result types on main. The consumer tests exercise the existing shared res
 base64 encoding once, rotation in a new operation and no dynamic selected identifier for this
 explicit-address backend. Existing declared-file tests retain ownership of persistence and lifecycle
 behavior. Live macOS coverage, its disposition and operator working confirmation remain open.
+
+## Private implementation review, 2026-12-24
+
+At `6fcf7196e`, the project lane reproduced two contract defects: the parent returned a core-only
+failure reason for worker failures, and it did not subtract request preparation time before
+launching the worker. It also found the required Apple administration link missing from permanent
+guidance. The lead corrected all three: worker failures return legal `EXTERNAL`, IPC rejects
+core-only failure reasons, exhausted preparation budgets prevent launch and the child receives only
+the remaining timeout. Permanent guidance now links Apple's Keychain Access guide.
+
+The complexity lane found no additional material issue. Its optional removal of blanket Windows
+selection from mock-only worker and consumer tests is included; native/process cases retain their
+selection. The child clock remains because it prevents additional native lookups after its own batch
+deadline. The corrected code passes 111 focused tests, including shared-resolver validation of
+worker failures and shrinking-budget regressions. Full gates and the private follow-up lanes remain
+open; this private correction is not a published feedback/fix round.

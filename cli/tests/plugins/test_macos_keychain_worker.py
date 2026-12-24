@@ -31,8 +31,6 @@ from agentworks.plugins.macos_keychain.native import (
 )
 from tests.plugins._keychain_support import FakeKeychain
 
-pytestmark = pytest.mark.windows
-
 
 def _run(
     api: FakeKeychain,

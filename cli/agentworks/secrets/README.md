@@ -165,6 +165,9 @@ No value or digest is stored in file records, and these explicit item addresses 
 mapping schema. Static inspection and client construction do not open a keychain. Readiness requires
 macOS; configuration and resource inspection remain available on other hosts.
 
+Manage the selected keychain and its items with Apple's native tools; see the
+[Keychain Access User Guide](https://support.apple.com/guide/keychain-access/welcome/mac).
+
 ## Configuring Azure Key Vault
 
 Enable the `azure` system plugin and declare a source for an existing vault:
