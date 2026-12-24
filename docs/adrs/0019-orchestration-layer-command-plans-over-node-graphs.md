@@ -19,9 +19,8 @@ each returning that identity's `VMAccess` from `agentworks.execution`, in place 
 `ctx.admin_target()` and `ctx.agent_target()` returned. They stay pass-through accessor methods, so
 the decision stands; the layer description below names the current accessors.
 
-Amended: the command that copied a workspace between VMs, the Negative consequences' example of a
-command composed separately for each VM, is gone. The consequence holds for any command composed
-that way, so the decision stands.
+Amended: the command that copied a workspace between VMs, the one command composed separately for
+each VM, is gone, and the Negative consequences below no longer name it. The decision stands.
 
 ## Context
 
@@ -172,9 +171,7 @@ design decision.
 - Preflight is dependency-blind by construction (it runs before anything is created), so checks that
   need mid-command state belong in runup; authors must place checks by stage.
 - Within a boundary pass, prompting order follows the walk's deterministic first-encounter order; it
-  is stable, but it is the graph's order, not an author's. A command composed separately for each of
-  several VMs runs one boundary pass per composition, so its interactivity is per-composition, not
-  one global session.
+  is stable, but it is the graph's order, not an author's.
 
 ## Alternatives Considered
 

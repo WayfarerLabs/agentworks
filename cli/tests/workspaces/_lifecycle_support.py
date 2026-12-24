@@ -299,14 +299,12 @@ class RepairProbeGuest(Guest):
         acl_churn: bool = False,
         getfacl_ok: bool = True,
         path: str = "/srv/ws1",
-        group: str = "ws-ws1",
     ) -> None:
         super().__init__()
         self._damaged = damaged
         self._acl_churn = acl_churn
         self._getfacl_ok = getfacl_ok
         self._path = path
-        self._group = group
         self._getfacl_calls = 0
 
     def _getfacl_snapshot(self) -> str:
@@ -342,7 +340,7 @@ class RepairProbeGuest(Guest):
         elif command[:2] == ("id", "-nG"):
             # The admin membership probe: already in the group, so that
             # detection-based step is a no-op in these scenarios.
-            changed = f"admin {self._group}"
+            changed = "admin ws-ws1"
         return Result(Completed(0), changed.encode()) if changed else super().respond(request)
 
 
@@ -356,8 +354,8 @@ class ConvergingGuest(RepairProbeGuest):
     target is absent until its copy has run.
     """
 
-    def __init__(self, *, path: str = "/srv/ws1", group: str = "ws-ws1", rehome_target: str | None = None) -> None:
-        super().__init__(path=path, group=group)
+    def __init__(self, *, path: str = "/srv/ws1", rehome_target: str | None = None) -> None:
+        super().__init__(path=path)
         self.acl_canonical = False
         self._rehome_target = rehome_target
         self._copied = False

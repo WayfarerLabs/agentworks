@@ -137,8 +137,9 @@ def test_workspace_pin_resolves_env_scopes_without_its_template_in_config(
     vm-level env scopes for such a pinned workspace must NOT raise
     ``unknown_template_error`` (issue #285): the workspace contributes an
     empty template scope while the vm and admin scopes stay intact.
-    Mirrors how ``repair`` tolerates the same template as a quiet no-op. A real workspace template still
-    contributes its env, proving the tolerance is scoped to the failure."""
+    Mirrors how ``repair`` tolerates the same template as a quiet no-op. A
+    real workspace template still contributes its env, proving the
+    tolerance is scoped to the failure."""
     from agentworks.bootstrap import build_registry
 
     config = make_config(manifests=[VM_ENV_TEMPLATE, WORKSPACE_ENV_TEMPLATE])
@@ -218,7 +219,7 @@ def test_vm_workspace_env_does_not_swallow_a_malformed_stored_overlay(
     assert type(caught.value) is StateError
 
 
-def test_exec_copied_workspace_pin_no_longer_crashes(
+def test_exec_runs_in_a_workspace_whose_template_is_not_in_config(
     db: Database,
     make_config,  # noqa: ANN001
     resolve_counter: list[list[str]],

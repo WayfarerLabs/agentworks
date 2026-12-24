@@ -22,20 +22,23 @@ Create workspaces from templates, which give them their repository, Git identity
 
 To duplicate an existing working tree:
 
-- **For a repository, use Git.** Commit what you want to carry over, push the branch, and check it
-  out in the new workspace.
-- **For anything else, or for uncommitted changes, use `scp`.** Create the new workspace, then move
-  the tree through the workstation:
+- **For a repository, use Git,** uncommitted work included: commit it to a branch, push, and check
+  that branch out in the new workspace.
+- **For any other tree, use `scp`.** Create the new workspace from a template that clones no
+  repository, move the tree through the workstation, then repair the new workspace. `./tree` must
+  not exist yet:
 
   ```bash
-  mkdir ./tree
   agw vm scp -r --workspace old-workspace my-vm:. ./tree
   agw vm scp -r --workspace new-workspace ./tree/. my-other-vm:.
+  agw workspace repair new-workspace
   ```
 
-  `agw agent scp -r --workspace` does the same between two workspaces on one VM, as an agent granted
-  both. Unlike the removed command, `scp` follows symbolic links instead of keeping them, refuses
-  broken ones, and overwrites files already in the new workspace. A tree that depends on its links
-  or exact modes is better moved with Git or an archive.
+  The repair matters: uploaded files keep their source permissions, which can leave them read-only
+  for agents in the new workspace. `agw agent scp -r --workspace` moves a tree the same way between
+  two workspaces on one VM, as an agent granted both.
+
+  Unlike the removed command, `scp` follows symbolic links instead of keeping them, and refuses
+  broken links and special files such as sockets.
 
 Workspaces already made by copying are unchanged and need no action.

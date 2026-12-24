@@ -133,8 +133,8 @@ def workspace_scp_request(workspace: WorkspaceRow) -> LockRequest:
     """``vm scp`` or ``agent scp`` using ``workspace``: its tree exclusive, workspace and lookup directories shared.
 
     The workspace hold excludes repair, rehome and delete of this named
-    workspace. The tree hold excludes overlapping path-holding copy,
-    rehome and delete requests. Repair of a differently named overlapping
+    workspace. The tree hold excludes overlapping scp, rehome
+    and delete requests. Repair of a differently named overlapping
     workspace is not excluded. Sessions can keep running.
     """
     return LockRequest(

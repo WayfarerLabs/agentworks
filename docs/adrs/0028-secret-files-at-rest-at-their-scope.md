@@ -14,8 +14,8 @@ A lookup like that can select a different item after a rotation while the declar
 same, so the name shows which one the file on the VM came from. It is the item's name, not its value
 or a digest of it, so the decision stands; the description below includes it.
 
-Amended: the command that copied a workspace is gone, so `vm backup` is the only command that
-archives workspaces. The description below reflects that; the decision stands.
+Amended: the command that copied a workspace is gone, and the description below no longer names it.
+The decision stands.
 
 ## Context
 
