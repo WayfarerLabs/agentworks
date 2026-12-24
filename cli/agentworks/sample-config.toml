@@ -202,7 +202,7 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # from the most recently created item carrying every tag.
 # `agw resource sample secret-source` prints the manifest shape;
 # `agw resource explain secret-backend/onepassword` documents its config
-# and mapping model.
+# fields and describes both mapping forms.
 # For Azure Key Vault, enable `azure`, declare a source selecting
 # `spec.backend.name: azure-keyvault`, and add that source's name to the chain.
 # `agw resource explain secret-backend/azure-keyvault` documents its source

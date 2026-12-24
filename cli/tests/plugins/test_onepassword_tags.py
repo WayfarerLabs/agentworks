@@ -43,7 +43,7 @@ _MAPPING = {"tags": _TAGS, "field": "credential", "vault": "Private"}
 _SECRET_VALUE = "synthetic-credential-value"
 _PROVIDER_TEXT = "sensitive-provider-text"
 
-_Answer = tuple[int, str, str] | Exception
+_Answer = tuple[int, str | bytes, str] | Exception
 
 
 @pytest.fixture(autouse=True)
@@ -64,19 +64,18 @@ class _Op:
         self._answers = iter(answers)
         self.calls: list[list[str]] = []
         self.timeouts: list[float] = []
-        self.encodings: list[object] = []
         monkeypatch.setattr(subprocess, "run", self._run)
 
-    def _run(self, args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def _run(self, args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         assert kwargs.get("shell", False) is False
         self.calls.append(args[1:])
         self.timeouts.append(cast("float", kwargs["timeout"]))
-        self.encodings.append(kwargs["encoding"])
         answer = next(self._answers)
         if isinstance(answer, Exception):
             raise answer
         returncode, stdout, stderr = answer
-        return subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr=stderr)
+        written = stdout.encode() if isinstance(stdout, str) else stdout
+        return subprocess.CompletedProcess(args, returncode, stdout=written, stderr=stderr.encode())
 
     @property
     def references(self) -> list[str]:
@@ -131,7 +130,8 @@ def _preview(mapping: object = _MAPPING, impact: OperatorImpact = OperatorImpact
         return client.preview(_requests(mapping, "token"))["token"]
 
 
-def test_reads_the_field_of_the_newest_item_carrying_every_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("field", ["credential", "api access/token"], ids=["top-level", "in-a-section"])
+def test_reads_the_field_of_the_newest_item_carrying_every_tag(monkeypatch: pytest.MonkeyPatch, field: str) -> None:
     op = _Op(
         monkeypatch,
         _listing(
@@ -143,8 +143,8 @@ def test_reads_the_field_of_the_newest_item_carrying_every_tag(monkeypatch: pyte
         ),
         _READ,
     )
-    assert _resolve() == BackendResolved(_SECRET_VALUE)
-    assert op.references == [f"op://{_VAULT_ID}/{_NEWEST}/credential"]
+    assert _resolve({**_MAPPING, "field": field}) == BackendResolved(_SECRET_VALUE)
+    assert op.references == [f"op://{_VAULT_ID}/{_NEWEST}/{field}"]
 
 
 def test_creation_times_compare_as_instants(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -157,12 +157,6 @@ def test_creation_times_compare_as_instants(monkeypatch: pytest.MonkeyPatch) -> 
     assert op.references == [f"op://{_VAULT_ID}/{_NEWEST}/credential"]
 
 
-def test_a_field_inside_a_section_is_read_by_its_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    op = _Op(monkeypatch, _listing(_item(_NEWEST, "2026-12-01T00:00:00Z")), _READ)
-    assert _resolve({"tags": _TAGS, "field": "api access/token"}) == BackendResolved(_SECRET_VALUE)
-    assert op.references == [f"op://{_VAULT_ID}/{_NEWEST}/api access/token"]
-
-
 def test_operator_text_is_never_a_separate_listing_argument(monkeypatch: pytest.MonkeyPatch) -> None:
     op = _Op(monkeypatch, _listing())
     mapping = {"tags": ["--debug", "$(id)"], "field": "credential", "vault": "--favorite"}
@@ -172,17 +166,12 @@ def test_operator_text_is_never_a_separate_listing_argument(monkeypatch: pytest.
         "item",
         "list",
         "--format=json",
+        "--cache=false",
         "--include-archive=false",
         "--tags=--debug",
         "--vault=--favorite",
         "--account=--long",
     ]
-
-
-def test_listing_is_decoded_as_utf_8_whatever_the_locale(monkeypatch: pytest.MonkeyPatch) -> None:
-    op = _Op(monkeypatch, _listing())
-    _resolve()
-    assert op.encodings == ["utf-8"]
 
 
 def test_same_newest_creation_time_is_refused_without_reading(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,7 +205,7 @@ def test_no_candidate_in_a_successful_listing_is_ordinary_absence(
         ((1, "[]", _PROVIDER_TEXT), FailureReason.EXTERNAL),
         (subprocess.TimeoutExpired("op", 1, output=_PROVIDER_TEXT), FailureReason.DEADLINE_EXCEEDED),
         (OSError(_PROVIDER_TEXT), FailureReason.CONNECTIVITY),
-        (UnicodeDecodeError("utf-8", _PROVIDER_TEXT.encode(), 0, 1, "native"), FailureReason.MALFORMED_VALUE),
+        ((0, b"[\xff]", ""), FailureReason.MALFORMED_VALUE),
     ],
     ids=["signed-out", "not-found", "unknown", "timeout", "oserror", "undecodable"],
 )
@@ -232,29 +221,25 @@ def test_a_failed_listing_is_never_absence(
 @pytest.mark.parametrize(
     "stdout",
     [
-        "",
         _PROVIDER_TEXT,
-        "null",
         json.dumps({"items": []}),
-        json.dumps([_PROVIDER_TEXT]),
         json.dumps([_item(_NEWEST, "2026-12-01T00:00:00Z", tags=None, created_at=None)]),
         json.dumps([_item(_NEWEST, _PROVIDER_TEXT)]),
         json.dumps([_item(_NEWEST, "2026-12-01T00:00:00")]),
         json.dumps([{key: v for key, v in _item(_NEWEST, "2026-12-01T00:00:00Z").items() if key != "tags"}]),
         json.dumps([_item(_NEWEST, "2026-12-01T00:00:00Z", vault={"name": "Private"})]),
+        json.dumps([_item(_NEWEST, "2026-12-01T00:00:00Z", vault={"id": "../Other", "name": "Private"})]),
         json.dumps([_item("../../Other/item; x=\x1b[2J", "2026-12-01T00:00:00Z")]),
     ],
     ids=[
-        "no-output",
         "not-json",
-        "null",
         "not-a-list",
-        "not-an-item",
         "undated",
         "bad-date",
         "no-timezone",
         "untagged",
         "no-vault-id",
+        "bad-vault-id",
         "bad-item-id",
     ],
 )

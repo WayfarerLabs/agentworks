@@ -75,21 +75,24 @@ carries every given tag. Matching is exact, case included, so an item tagged `ag
 not match `agents`. A tag must not contain a comma or double quote, or start or end with whitespace,
 because `op` takes its tag filter as a comma-separated list. `field` is written as at the end of an
 `op://` reference: a field inside a section is `section/field`. `vault` is a vault name or ID;
-without it, every vault the account can read is searched. `tags` cannot be combined with a
-reference, whose own table form is `reference: op://...`.
+without it, every vault the account can read is searched.
 
 Archived items are never selected. Two matching items created at the same time are refused as a
 rejected lookup rather than guessed between. Only a successful listing with no match is ordinary
 absence; a failed or unreadable listing, or a failed read of the selected item, is a failed lookup.
-The listing and the read share the source's one `timeout`. The static mapping shows the selector; a
-definitive preview (`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the
-selected item by its ID, because successive items of one credential often share a title. Run
-`op item get` with that ID to see the item.
+Without `vault`, a matching item in a vault the account cannot read is not listed, so it also counts
+as absent; set `vault` where falling through to the next source would be wrong. How `op` reports a
+named vault the account cannot read has not been confirmed. The listing and the read share the
+source's one `timeout`. The static mapping shows the selector; a definitive preview
+(`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the selected item by its
+ID, because successive items of one credential often share a title. Run `op item get` with that ID
+to see the item; a service account that can read more than one vault also needs `--vault`.
 
-How `op` is signed in limits tag lookups. 1Password Connect
-[does not support listing items](https://www.1password.dev/connect/cli), so a tag lookup through it
-fails. A [service account](https://www.1password.dev/service-accounts/use-with-1password-cli) that
-can read more than one vault needs `vault` set.
+How `op` is signed in limits tag lookups. 1Password's
+[supported commands for Connect](https://www.1password.dev/connect/cli) do not include
+`op item list`, so do not rely on a tag lookup there. A
+[service account](https://www.1password.dev/service-accounts/use-with-1password-cli) that can read
+more than one vault needs `vault` set.
 
 `app_authentication_impact` affects zero-impact preview only. Its conservative default,
 `operator-action`, returns indeterminate when the backend cannot rule out app authentication without
