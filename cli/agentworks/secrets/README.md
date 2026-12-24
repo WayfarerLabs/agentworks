@@ -217,6 +217,82 @@ Follow Microsoft's documentation for
 [Key Vault permissions](https://learn.microsoft.com/en-us/azure/key-vault/general/rbac-guide), and
 [Key Vault Secrets](https://learn.microsoft.com/en-us/python/api/overview/azure/keyvault-secrets-readme).
 
+## Configuring Google Secret Manager
+
+Enable the `gcp` system plugin and declare a source, then put its name in `[secret_config].sources`:
+
+```yaml
+apiVersion: agentworks/v1
+kind: secret-source
+metadata:
+  name: work-gcp
+spec:
+  backend:
+    name: gcp-secret-manager
+    project: example-project
+    # location: us-central1
+```
+
+`project` is an explicit project ID or number. Without `location`, the source uses
+`projects/PROJECT` and `secretmanager.googleapis.com`. A region uses
+`projects/PROJECT/locations/LOCATION` and `secretmanager.LOCATION.rep.googleapis.com`. The source
+address does not come from ADC's detected project, and the endpoint cannot be overridden.
+
+A secret's `backend_mappings.work-gcp` accepts a bare secret name (reads `latest`), a
+`{name: database-password, version: release}` table (numeric version or native alias), or a
+labels-only selector:
+
+```yaml
+backend_mappings:
+  work-gcp:
+    labels:
+      application: build-bot
+      environment: production
+```
+
+Labels are Secret Manager key/value metadata, not Resource Manager tags. Every pair must match
+exactly; empty values and native lowercase Unicode labels are accepted. `labels` cannot be combined
+with `name` or `version`. The backend lists every page in the source's parent, selects the unique
+newest matching **secret item's** creation time, retaining nanoseconds, and accesses its `latest`
+version. It does not choose by version creation time. Distinct items tied at that instant fail; a
+duplicate listing of the same item does not create a tie. A complete listing with no match permits
+fallthrough. Failed or incomplete listing and selected-item access failures stop lookup without
+trying an older item or version. Discovery may lag changes and listing plus access is not atomic.
+
+Grant `secretmanager.versions.access` on the intended secrets and, for label discovery,
+`secretmanager.secrets.list` on the source's parent. Enable the Secret Manager API in that project.
+Agentworks does not create secrets or grant permissions. Direct lookups do not list metadata.
+
+Authentication uses unattended Application Default Credentials in native precedence: selected
+`GOOGLE_APPLICATION_CREDENTIALS` file, local ADC under `CLOUDSDK_CONFIG` (or the normal gcloud
+config directory), then attached identity. Supported files contain service-account credentials,
+stored user or workforce credentials, supported impersonation sources, or AWS/file/URL federation.
+Selected broken or unsupported credentials fail without falling back to another identity. Executable
+and certificate suppliers, Google Distributed Cloud Hosted credentials and gcloud subprocesses are
+unsupported. Agentworks never starts a login flow or answers a challenge to sign in again.
+Agentworks does not read terminal input under any intent. Provision credentials separately following
+[Google's ADC guidance](https://cloud.google.com/docs/authentication/application-default-credentials).
+
+Credential JSON is read once per source operation from a checked regular-file descriptor. File
+subject tokens are rechecked at each actual refresh, supporting ordinary projected-volume symlinks;
+devices, FIFOs and descriptor aliases such as `/dev/stdin` are refused without consuming stdin.
+Native authentication runs synchronously before each service attempt using an operation-owned HTTP
+adapter; gRPC callbacks only apply that attempt's immutable prepared headers. Authentication HTTP
+and service attempts have finite phase limits and retry counts, rather than one source wall
+deadline.
+
+Values must pass the service's CRC32C check, including presence of the checksum for an empty
+payload, and strict UTF-8/NUL validation. Text preserves whitespace and CR/LF exactly. The SDK
+already handles wire encoding; only a secret's explicit `encoding: base64` adds delivery encoding,
+once, for every consumer. Preview reads and validates the value, then discards it. Label preview and
+resolution name the selected secret resource, without claiming a concrete version. Declared
+secret-file records keep that item as `last_selected_identifier`, historical evidence of application
+rather than a provider drift check. Reapplication resolves again through the shared environment/file
+batch.
+
+Use `agw resource explain secret-backend/gcp-secret-manager` for installed fields and
+[the GCP guide](../../../docs/guides/gcp.md) for setup context.
+
 ## Preview and actual resolution
 
 Preview is provider-aware and value-free. Its one impact input is:
