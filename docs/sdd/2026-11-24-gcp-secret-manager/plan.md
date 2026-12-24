@@ -117,6 +117,22 @@ and all private code-review lanes remain open.
 The new dependencies are Secret Manager SDK 2.34.0 and CRC32C 1.9.1, with required gRPC 1.86.1 and
 IAM 0.14.6 transitive changes. Unrelated locked versions, including Google auth 2.61.0, remain
 unchanged. Current main is `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081
-and 1082. PR 1080 remains unmerged at `92a463c4e4d5fbda15df1a2782bbb1277c242e73`; no local taxonomy
+and 1082. PR 1080 remains unmerged at `5c122d2f2caa047688601d3a46afa7fc47345a6f`; no local taxonomy
 substitute is introduced. Shared file/environment encoding and rotation are covered by synthetic
 resolver tests. Live provider evidence, disposition and operator working confirmation remain open.
+
+## Private implementation review, 2026-12-24
+
+The generic lane reproduced two HTTP-boundary defects at `568eb4fc5`: conventional mixed-case
+response headers broke native attached-identity refresh, and non-HTTP URL suppliers could bypass the
+regular-file guard. Repair `ccf6a5f20` keeps copied headers case-insensitive and gates every urllib
+dispatch to HTTP(S), including internal redirects and proxy re-entry. The existing locked Requests
+dependency is declared at runtime for its header container; no package version changes. The repaired
+native-auth/HTTP suite passes 37 tests. The same repair completes plugin inventories, the retained
+secret guide and plugin enablement teaching, with scoped type/style/document checks passing.
+
+The shared-reader correction `08a508a94` is integrated here as `b317ef26e`: check POSIX descriptor
+aliases before dereferencing symlinks, retaining ordinary projected-file resolution and absence
+semantics. Its owning AWS branch reports 73 shared/Azure file tests passing. Exact-head project,
+complexity and generic follow-up reviews and full/live validation remain open. These private
+corrections do not consume another published feedback/fix round.
