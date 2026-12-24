@@ -4,7 +4,7 @@
 
 Research on 2026-11-24 used protected main `1c13df6c1`, official Google documentation, and released
 SDK sources. No live service, operator credential file, or installed dependency was changed.
-Requirements and the supported ADC envelope await acceptance in Agention thread 7.
+Requirements and the supported ADC envelope await acceptance in Agention thread `#161`.
 
 ## Existing integration and packages
 
@@ -26,20 +26,32 @@ documents credential selection from an environment-selected file, local ADC, the
 Plain ADC is not an automatic browser-login operation. Preserve selection order and fail a selected
 unusable credential rather than switching identities.
 
-The released
-[Google-auth source](https://files.pythonhosted.org/packages/db/4c/fa42116a48bab3f7a143cf5042ecff7df9c8b73f8a376203cd534d1dc966/google_auth-2.56.3.tar.gz)
-shows generic loading can perform external-account project discovery and refresh before returning.
-Its executable provider inherits stdin in its nominally unattended mode. Local Cloud SDK project
-discovery can invoke gcloud without a subprocess timeout. Design consequence: select and parse the
-credential file once, use public typed loaders, and avoid project discovery when the source already
-supplies the project.
+Revalidated on December 24 against main's locked google-auth **2.61.0**, replacing the earlier
+2.56.3 inspection as current evidence. The
+[official source distribution](https://files.pythonhosted.org/packages/c7/0b/9788e913f2202da49068c27ce821eebcf96319240a89d7bb11f206d6471f/google_auth-2.61.0.tar.gz)
+is 398,379 bytes with SHA256 `37f0815967322e8c32b12bf422531e8b637cafdaae0acbb9141117cfe6a96f23`,
+matching `cli/uv.lock` and the version-specific PyPI metadata. No installed dependency or actual
+credential was changed. Source anchors below refer to that exact archive.
 
-That same released source supplies public constructors for the proposed service-account,
-stored-user/workforce, identity-pool, AWS and impersonated forms. Stored-user loading leaves
-interactive reauthentication disabled. The impersonation loader supports specified source forms; do
-not assume it accepts every ADC type. Executable providers, certificate sources, GDCH and unknown
-formats are explicit unsupported selections in this proposal. File suppliers need regular file
-enforcement during refresh, not only an initial path check.
+- `_default.py:320` invokes Cloud SDK project discovery; `_cloud_sdk.py:82` calls gcloud with
+  `subprocess.check_output` and no timeout or stdin override. External-account loading calls
+  `get_project_id` (`_default.py:491`), which may refresh before returning
+  (`external_account.py:419`). Supplying `default(request=...)` does not route that request through
+  every file-loading checker.
+- `pluggable.py:413` requires literal `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` before even its
+  cache path. When enabled, unattended execution passes `stdin=None` (`:213`), inheriting stdin. It
+  does have a provider timeout: default 30 seconds, supported unattended range 5 to 120 seconds. The
+  no-stdin guarantee is distinct from that timeout.
+- `identity_pool.py:102` opens a file supplier without checking regularity; refresh invokes it again
+  (`:396`). Public `SubjectTokenSupplier` interfaces allow checked reads at that boundary.
+- `impersonated_credentials.py:471` supports specified authorized-user, service-account and
+  external-account-authorized-user source forms; do not invent arbitrary recursive impersonation.
+  Stored-user loading defaults interactive reauthentication off (`oauth2/credentials.py:95`);
+  required reauthentication raises rather than interacting (`oauth2/reauth.py:349`).
+
+Design consequence: preserve ADC identity precedence and supported scopes/quota projects through
+public typed loaders, without unnecessary project discovery. Explicit unsupported forms remain
+failures without identity substitution. The exact SDK still requires refresh-time file checks.
 
 ## SDK transport and diagnostics
 
@@ -49,7 +61,8 @@ shows the generated client can discover certificate providers before choosing a 
 An explicit REST transport configures mutual TLS only when given a certificate callback. Its public
 access callable avoids high-level certificate discovery while preserving SDK request, response and
 exception handling. Design consequence: provide credentials and endpoint directly, without a
-certificate-command callback or generic client auto-discovery.
+certificate-command callback or generic client auto-discovery. This service-side observation alone
+does not establish safe authentication HTTP; the exact-2.61 finding below also applies.
 
 SDK REST responses and auth refresh responses can appear in debug logging. Containment must cover
 provider logger branches, existing child handlers, credentials and cleanup, not only the exception
@@ -110,3 +123,58 @@ real shipped CLI evidence for supported authentication, regional routing, and fa
 | Released Secret Manager source         | Exact transport, certificate and response behavior at researched version |
 | PyPI metadata                          | Primary distribution/version/dependency facts; recheck at installation   |
 | Protected-main contracts and plugins   | Exact integration, lifecycle, source and result boundaries               |
+
+## Declared-file compatibility, 2026-12-24
+
+The operator requested alignment with PRs #1046, #1080, #1081 and #1082. At main `54ba3adcd`, PRs
+1046, 1081 and 1082 are merged and #1080 is pending at `92a463c4e`. Primary repository evidence:
+
+- [ADR 0028](../../adrs/0028-secret-files-at-rest-at-their-scope.md) and
+  [ADR 0013](../../adrs/0013-cli-side-secret-injection.md) define the explicit file-persistence
+  exception and workstation resolution before guest changes.
+- `cli/agentworks/declared_files/prepare.py` encodes delivered text as UTF-8 and accepts the
+  resolver's selected identifiers. `record.py` stores declared names, file identity and optional
+  selected item identity, not plaintext or a persisted value digest. Transient comparisons may hash
+  content; a prohibition on persisted digests does not mean hashing never occurs.
+- `cli/agentworks/capabilities/secret_backend/README.md` leaves selection metadata unset for an
+  explicit item address. `declared_files/inspection.py` shows historical metadata without provider
+  work. Rotation is observed on reapplication and is not declaration drift.
+- `cli/agentworks/secrets/base.py` and `secrets/resolve.py` own the once-per-secret base64 encoding
+  transform. A file receives the delivered text; it does not decode an encoded value.
+
+Design consequence: use ordinary resolved text for file consumers; add exact-byte, shared-batch,
+reapplication and persistence-containment acceptance evidence. Do not infer a need for provider tag
+selectors, listing permissions, binary payload support or concrete-version provenance from file
+consumption alone. The HLA records the pending #1080 taxonomy boundary.
+
+## Authentication HTTP certificate discovery in 2.61.0
+
+The same official archive's `google/auth/transport/requests.py:258` lazily calls
+`_configure_mtls_if_needed` before auth requests. Matching mTLS endpoints can trigger certificate
+discovery (`:182`). `_mtls_helper.py:819` considers explicit configuration plus workload/GKE
+configuration, independently of the executable-credential allow gate. Context-aware discovery may
+invoke `cert_provider_command` (`:718`); its runner uses inherited stdin and `communicate()` without
+timeout (`:645`). This is conditional behavior, not a claim that every ADC call runs it.
+
+The public auth transport Request/Response protocol (`google/auth/transport/__init__.py:50`) is
+small enough for one operation-owned adapter with finite requests and no certificate discovery. The
+HLA must pass it through both credential refresh and service authentication. A public service
+transport constructor seam must be proven before handoff; changing a private flag or omitting only a
+service callback is insufficient.
+
+## Public service transport seam
+
+Source verification of the released SDK and exact google-auth archive establishes a public gRPC
+route that accepts the controlled auth request. `google/auth/transport/grpc.py:125` defines
+`secure_authorized_channel(credentials, request, target, ssl_credentials=...)`. Its metadata plugin
+retains that request and supplies it to `credentials.before_request` (`:75`, `:105`). Explicit TLS
+credentials bypass the fallback certificate-discovery branch (`:272`).
+
+The released Secret Manager 2.32.0 gRPC transport accepts an existing channel, sets
+`_ignore_credentials` and skips default credential/channel construction (`transports/grpc.py:217`,
+`:258`; `transports/base.py:110`). Its public access callable retains SDK serializers and
+deserializers (`transports/grpc.py:559`). Creating the channel owns a native resource, so this
+construction belongs inside the selected method; do not claim universal zero-network channel
+construction. This route avoids private session replacement and high-level certificate discovery.
+Verify these seams at the versions chosen during implementation, since the current package-install
+rule requires checking latest stable versions then.

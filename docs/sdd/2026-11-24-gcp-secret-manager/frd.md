@@ -2,7 +2,7 @@
 
 ## Status and authority
 
-This proposal awaits authenticated operator acceptance and designation in Agention thread 7.
+This proposal awaits authenticated operator acceptance and designation in Agention thread `#161`.
 Implementation has not started. The operator requested GCP support and directed in thread 3, message
 2 that each backend ship individually. The continuing authenticated goal requires merge-ready PRs
 through the standard development process, with at most three feedback/fix rounds per opened PR.
@@ -44,6 +44,20 @@ Overall completion requires operator confirmation that all secret work is done a
   linking to Google documentation. Do not create, modify, delete, list, or rotate provider secrets
   or change permissions.
 
+## Declared-file consumers
+
+The same complete validated backend text serves every consumer, including declared secret files at
+VM, admin and agent scopes. Shared declared-files behavior owns delivery, permissions, applied
+records, removal and reapplication under ADR 0028; workspace secret files remain unsupported. Values
+may reach the explicitly declared destination file, but logs, inspection and persistent bookkeeping
+contain neither plaintext nor a digest of the secret value.
+
+Resolve once per operation and declared secret, so an environment reference and a file reference use
+the same delivered value. Provider rotation takes effect when the declaring scope is reapplied; it
+does not automatically update files or become pending declaration drift. Existing secret-level
+`encoding: base64` applies once to all consumers; the file sink writes that delivered text and does
+not decode it. This adds no arbitrary binary-payload or local-file secret source.
+
 ## Proposed acceptance
 
 Tests establish configuration/schema behavior, global/regional routing, version semantics, ADC
@@ -53,3 +67,8 @@ clear the handed-off head. A complete published PR-level review and standard int
 exercise the real shipped CLI against authorized GCP fixtures. Record actual workstation,
 authentication and endpoint coverage and remaining gaps; unit doubles are not live confirmation.
 Operator confirmation remains part of the overall secret goal.
+
+File-consumer acceptance additionally covers one declared secret referenced by both environment and
+a declared file, exact UTF-8 bytes, unchanged explicit-address behavior, rotation only on scope
+reapplication, offline inspection and no plaintext/digest in persistent bookkeeping or diagnostics.
+Use the current shared consumer tests for lifecycle guarantees rather than cloning them per backend.

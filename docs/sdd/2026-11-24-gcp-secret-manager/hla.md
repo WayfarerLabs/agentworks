@@ -2,9 +2,9 @@
 
 ## Integration and addressing
 
-Proposed response to the draft requirements, pending acceptance in Agention thread 7.
+Proposed response to the draft requirements, pending acceptance in Agention thread `#161`.
 
-Contribute `gcp-secrets-manager` as a version-3 secret backend from the existing `gcp` plugin. Reuse
+Contribute `gcp-secret-manager` as a version-3 secret backend from the existing `gcp` plugin. Reuse
 the source registry, mapping validation, closed results, preview and source precedence. Do not add a
 provider abstraction or change the generic backend contract.
 
@@ -15,11 +15,12 @@ config. Regional paths and endpoints must remain paired; global paths must not b
 regional endpoints or vice versa.
 
 Use the official Secret Manager SDK and an explicit CRC32C dependency. Create credentials and an
-operation-local native REST transport only inside the selected method. Factory and context entry are
+operation-local native gRPC transport only inside the selected method. Factory and context entry are
 resource-free. The transport uses the selected global/regional public service endpoint, provided
-credentials, and no client-certificate callback. Avoid default certificate-command discovery and
-custom endpoints. Close transport resources within the operation, including failure and cancellation
-paths.
+credentials, and no client-certificate callback. Control authentication HTTP separately as described
+below; omitting only the service callback does not disable every SDK discovery path. Avoid custom
+service endpoints. Close transport resources within the operation, including failure and
+cancellation paths.
 
 ## Credential selection and supported forms
 
@@ -32,8 +33,9 @@ A selected invalid or unsupported credential does not permit identity fallback.
 Support the proposed service-account, stored-user/workforce, impersonation, file/URL federation, AWS
 federation and attached-metadata forms. Retain native scope and quota-project semantics. Reject
 executable, certificate-sourced, GDCH and unknown credentials before their loader can run. Inspect
-nested credential descriptions before constructing impersonated credentials. Do not enable
-interactive reauthentication for stored-user credentials.
+nested credential descriptions before constructing impersonated credentials, retaining only the
+public loader's supported source forms rather than inventing arbitrary recursive impersonation. Do
+not enable interactive reauthentication for stored-user credentials.
 
 Token-file reads must also remain regular-file reads during refresh; a path stat followed by an
 unguarded later SDK read is not sufficient. Use the public subject-token supplier seam where needed,
@@ -73,3 +75,74 @@ precedence, forbidden providers, safe file refresh, mTLS-command suppression, ex
 presence/zero, endpoint routing, closed errors, and resolver fallback. Private project, complexity
 and correctness/security reviews precede ready handoff. Published review and live integration
 evidence independently determine merge readiness.
+
+## Declared files and selection evidence
+
+The merged declared-files consumer registers ordinary secret names in the existing resolution pass
+and UTF-8-encodes the delivered strings. Preserve strict UTF-8-encodable text, including empty
+strings and exact line endings; reject invalid text before it reaches file preparation. This
+prevents a later encoder exception from retaining the plaintext. Backend results precede the shared
+secret-level encoding transformation; do not apply it again in the backend or file sink.
+
+Current mappings address an item explicitly, so preview and resolution leave `selected_identifier`
+unset. A version alias or stage selecting a version of that named item does not change this rule and
+is not concrete-version provenance. If an independently accepted future item selector is added, both
+successful preview and resolution supply its provider-grammar-validated selected item name. Never
+put a value, digest or credential in that field.
+
+The shared resolver and prepared-files handover carry selection metadata into applied record
+version 2. Instance describe exposes it as `last_selected_identifier`: historical evidence of the
+last successful file application, not a new provider lookup. Reapplication observes rotation and may
+update that evidence without rewriting identical bytes. No automatic refresh or provider-drift
+comparison is added. Reuse ADR 0013/0028 and the shared file implementation rather than duplicating
+its lifecycle, redaction or bookkeeping inside each backend.
+
+## Current integration baseline
+
+Design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
+[declared files #1046](https://github.com/WayfarerLabs/agentworks/pull/1046),
+[1Password tags/exact text #1081](https://github.com/WayfarerLabs/agentworks/pull/1081), and
+[selection evidence #1082](https://github.com/WayfarerLabs/agentworks/pull/1082). Azure and
+1Password are available sibling examples. The version-3 backend contract already admits optional
+selection evidence; this design needs no contract-version bump or new file API.
+
+[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080), inspected at `92a463c4e`, is still
+a draft. It proposes the closed `PERMISSION_DENIED` reason and clearer mixed-structural-union
+errors. Before implementation handoff, recheck its disposition and the actual shared enum/schema.
+Use the new reason only after that shared contract lands or with an explicit dependency on its
+owner's branch; otherwise retain the supported closed taxonomy. Do not add a provider-local enum, a
+string fallback or a copy of generic schema error logic. Authentication, access denial, invalid
+version state and ambiguous refusal remain failures, never ordinary absence. A generic HTTP 403 is
+not by itself sufficient evidence of the particular refusal cause.
+
+## Locked authentication transport boundary
+
+The source review is anchored to locked google-auth 2.61.0. Normal `google.auth.default()` is not a
+sufficient operation-local wrapper: project discovery may invoke gcloud without a subprocess
+timeout, and external-account loading may refresh before returning. The executable provider requires
+literal `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1`; when enabled its unattended process inherits
+stdin despite having a provider timeout. These facts justify the stated public typed-loader envelope
+under the secret contract, regardless of the VM plugin's different boundary.
+
+Control both auth HTTP and service HTTP. Version 2.61.0's default auth Requests adapter may lazily
+discover an mTLS certificate provider on matching endpoints; that provider can run a command with
+inherited stdin and no communication timeout. Supply a small operation-owned implementation of the
+public `google.auth.transport.Request`/`Response` protocol with finite requests and no native
+certificate discovery. Pass that request through every credential-refresh and service-auth path.
+Construct a public `secure_authorized_channel` with that request and explicitly supplied ordinary
+TLS channel credentials, then give the channel to `SecretManagerServiceGrpcTransport`. Use the
+transport's public access callable directly, preserving SDK serialization without invoking a
+high-level client that performs default-certificate discovery. The explicit TLS credentials avoid
+Google-auth's fallback certificate discovery, and its auth metadata plugin retains the supplied
+request for `before_request`. Own and close the channel and auth HTTP resources within the method.
+
+The released public constructor seams were source-verified; add a small constructor/request-boundary
+regression against the versions actually installed during implementation. Do not use a private flag
+patch or assume that omitting one callback is enough. Reassess if dependency changes invalidate the
+seam before implementation handoff. This is one local adapter, not a generic credential framework.
+
+The direct transport exposes native gRPC statuses; map structured failures without forwarding
+provider text. Include SDK interceptor logger branches in diagnostic containment. A service RPC
+timeout does not prove its auth callback has stopped: verify callback completion and resource
+lifetime, keeping auth HTTP resources and diagnostic containment alive until that work ends. Finite
+auth HTTP phases and source cleanup remain required without a hard wall-deadline claim.
