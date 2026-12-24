@@ -166,7 +166,8 @@ Grant the source's identity these permissions on the vault:
 The built-in Key Vault Secrets User role includes both data actions. Key Vault Reader includes only
 the listing one, so on its own it cannot read a value. When Key Vault reports that the identity
 lacks a permission, the lookup fails as `permission-denied`. Other refusals, such as a disabled
-secret or a vault firewall, fail as `lookup-rejected`.
+secret or a vault firewall, fail as `lookup-rejected`. Releases before 0.22 reported all of these as
+`lookup-rejected`; see [Upgrading to 0.22](../../../docs/guides/upgrading-to-0.22.md).
 
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
 backend reads secret values and, for tag lookups only, lists secret metadata; it does not create
