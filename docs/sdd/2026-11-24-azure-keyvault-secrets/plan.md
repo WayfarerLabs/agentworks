@@ -76,10 +76,10 @@ record the work that was actually completed and remain unchanged.
 - [x] Publish the ready Azure PR and record its exact head, CI state, and review request.
 - [x] Receive and assess the integration tester's live Azure evidence and disposition.
 - [x] Receive a complete PR-level review separate from the private quality loop.
-- [ ] Batch published feedback after the process reporting window and perform at most three
+- [x] Batch published feedback after the process reporting window and perform at most three
       authorized fix rounds, each with its required checks, reviews, and handoff.
-- [ ] Hand off a merge-ready Azure PR with current CI, review disposition, and live evidence.
-- [ ] Record operator confirmation that Azure secret support is working.
+- [x] Hand off a merge-ready Azure PR with current CI, review disposition, and live evidence.
+- [x] Record operator confirmation that Azure secret support is working.
 
 The overall goal remains active until the operator confirms all secret work is complete and
 everything is working. AWS, GCP, and macOS Keychain each ship separately under that goal. The
@@ -212,7 +212,7 @@ and private review are recorded as they complete. No prose-pinning unit test is 
 - [x] Reproduce F1 through the literal declaration and actual isolated CLI; add the required field.
 - [x] Confirm the corrected literal declaration loads and run applicable file-quality checks.
 - [x] Complete independent project and complexity review of the documentation-only correction.
-- [ ] Publish the coherent round-2 head and summary with green CI, then reapply ready.
+- [x] Publish the coherent round-2 head and summary with green CI, then reapply ready.
 
 Round count: two started of three authorized; round 2 is not yet claimed complete. Later feedback
 belongs to the next batch. The corrected head's pipeline response, merge-ready handoff and operator
@@ -230,3 +230,36 @@ reviewer read the retained exact-head integration report and substantiated recei
 full-delta review. The complexity lane confirmed one required field is the complete correction. This
 final plan update records their completed work only; all source and tests remain unchanged.
 Publication and CI on the new head, the ready handoff and its pipeline response remain pending.
+
+## Final closeout, 2026-12-24
+
+The earlier pending statements above are dated work records. Round 2 completed at
+`acc12aa49862a5b17e541d144a8e87257c0116d6`, with its
+[ready handoff](https://github.com/WayfarerLabs/agentworks/pull/964#issuecomment-7157739898) on
+November 25 at 09:00:01 UTC. All fourteen core/CodeQL checks passed. The
+[final integration report](https://github.com/WayfarerLabs/agentworks/pull/964#issuecomment-7159814507)
+independently verified the corrected literal example in the installed build, passed all twelve
+original gate groups and recommended merge within its stated coverage. Its 15,633 passed and 274
+skipped tests are the tester's measurements. It established the documentation-only delta against the
+previously live-tested runtime, without claiming fresh provider calls for that delta.
+
+PR #964 merged on November 25 at 17:54:37 UTC as `c148f59f2f661a1bf5917b87942530c7f3459d00`. Two of
+the three authorized feedback/fix rounds were used. No material finding remained. The former
+formal-approval blocker is superseded by the verified merge; this does not claim a particular
+reviewer supplied approval.
+
+In Agention thread #183, message 2, on November 27, the operator confirmed the merge and that Azure
+works successfully on their machine. The exact working confirmation is transcribed in the FRD. That
+satisfies this effort's final operator confirmation. The overall multi-provider goal remains open
+for AWS, GCP and macOS Keychain, whose proposals have separate governing-scope decisions.
+
+Live evidence covers the reported Linux Key Vault service-principal paths, exact strings,
+rotation/version pinning and missing-versus-denied fallback. Successful certificate/workload
+identities, sovereign clouds, browser/developer/managed-identity flows and native Windows/macOS
+provider behavior remain outside that live evidence. The tester reported empty soft-deleted vault
+metadata with denied purge permission; this closeout does not claim current residue state or a fresh
+cloud cleanup check. No cloud resource or credential was accessed for closeout.
+
+This lock closes the original Azure implementation effort. Later tag lookups, declared-file
+consumption and provider-selection evidence are separate efforts; their contracts remain current in
+permanent documentation and are being incorporated into the other backend proposals.
