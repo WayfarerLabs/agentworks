@@ -96,7 +96,8 @@ class Example(Feature):
 - **Init operations are idempotent.** A reinit runs them again, and a failed operation is retried.
 - **An init operation that fails undoes what that attempt added.** Core keeps the config that last
   completed in the owner's record until a new attempt completes, so the record must still describe
-  what is on the VM after a failure. What an earlier, completed config set up stays.
+  what is on the VM after a failure. What an earlier, completed config set up stays. Files kept at
+  the owner's scope are core's to place and remove, so this does not cover them.
 
 ## What an Invocation Carries
 
@@ -157,6 +158,47 @@ facet's process while it runs, and a tool may write down what it is given.
 A feature whose own code consumes a secret, where no tool reads it from the environment, declares a
 typed config field with the `SecretRef` marker instead and reads `invocation.secrets`.
 
+## Files Kept at the Owner's Scope
+
+Some of what a feature is given must outlast its run: a tool may store a file's path and read the
+file again on every use. `scope_files()` returns such files, and core joins them to the owner's own
+`files` block:
+
+```python
+def scope_files(self) -> Mapping[str, FileEntry]:
+    config = self._config_as(ExampleUserConfig)
+    return {".config/example/key.pem": FileEntry(SecretFileEntry(secret=config.key))}
+```
+
+Keys and entries are those of the owner's `files` block (`declared_files/entry.py`): absolute paths
+for a `vm` facet, home-relative ones for a `user` facet. The files are declared files in every
+respect, with the same placement rules, modes, records, pending changes and removal, and describe
+names the feature as what declared them. The contract:
+
+- **Only the `vm` and `user` facets may keep files.** Binding refuses a `workspace` or `session`
+  activation whose feature returns any. No operation runs a workspace's features again, so a file
+  could change or go while what the feature set up from it stayed.
+- **Derive them from the bound config alone.** Core asks before any lock, secret or connection, and
+  again when it describes the owner or composes its env, so the same config always returns the same
+  files.
+- **A `secret` entry names one of this activation's own secrets.** Naming that secret in a config
+  field is what lets the operator choose to keep it at rest, so the field's documentation says that
+  the value stays on the VM, and where.
+- **The owner's rules apply.** A path its `files` block could not declare is refused where the
+  activation is bound, before any change. So are two features that keep a file at one path, and
+  paths that nest. An entry the operator authored at the same path wins.
+- **The files are in place when the init runs, and gone when the retire runs.** A retire operation
+  must not need them.
+- **Core owns them.** The facet reads its scope files and never writes them. They are among the
+  owner's declared files, so an invocation's `reserved` paths include them, as expected. An init
+  that fails does not undo them, and they stay for the next attempt.
+
+A changed config has already replaced its files when the init runs, so what the feature last emitted
+may name an identity or a path that is gone. For an activation that keeps files, before or after the
+change, core therefore withholds the previous emission as soon as an attempt with a changed config
+starts, and only success restores it. With an unchanged config, a rotated secret included, a failure
+keeps the emission as it does for any feature.
+
 ## Output That Can Carry a Credential
 
 A request whose output can contain credential material sets `log_streams=False`, so neither of its
@@ -171,9 +213,10 @@ Return `FeatureEmission()` to emit nothing.
 Core stores `env` in the owner's feature record and composes it one step below the authored env of
 the same scope, wherever that scope's env is rendered: the features declared after this one and the
 owner's harness integrations in the same operation, descendants' setup, sessions, exec and shells. A
-successful init replaces the record's emission, a failed one keeps the previous emission, and
-retirement clears it before the retire operation runs. `invocation.environment` therefore already
-holds what earlier features of the same owner emitted.
+successful init replaces the record's emission, a failed one keeps the previous emission (unless the
+activation [keeps files](#files-kept-at-the-owners-scope) and its config changed), and retirement
+clears it before the retire operation runs. `invocation.environment` therefore already holds what
+earlier features of the same owner emitted.
 
 Emitted env is literal and public within its scope. The contract:
 
@@ -202,8 +245,8 @@ emitted one. The contract:
 - Hint text is stable across runs: derive it from config, not from a timestamp, a counter or other
   per-run output. A hint whose text changes is a changed artifact, so everything that delivered the
   old text reads as stale until it is set up again.
-- Emit the hint only from an init that succeeded. A failed init keeps the previous hint, which may
-  then describe a state the failure changed, so say what is true in the failure message.
+- Emit the hint only from an init that succeeded. A failed init can keep the previous hint, which
+  may then describe a state the failure changed, so say what is true in the failure message.
 
 ## Failure
 

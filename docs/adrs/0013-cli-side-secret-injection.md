@@ -1,6 +1,6 @@
 # 13. CLI-side Secret Injection for VM Shells
 
-Date: 2026-06-06 (amended 2026-08-09, 2026-11-18 and 2026-12-16)
+Date: 2026-06-06 (amended 2026-08-09, 2026-11-18, 2026-12-16 and 2026-12-24)
 
 ## Status
 
@@ -19,7 +19,9 @@ that this replaced.
 Amended: the decision holds for `env`. A declared secret file, a `files` entry whose content is a
 secret, holds its value at rest on the VM for the life of its scope, an explicit exception with its
 own bounds ([ADR 0028](0028-secret-files-at-rest-at-their-scope.md)). `env` remains the way to
-deliver a secret that never rests on the VM, and the Decision and Consequences below describe it.
+deliver a secret that never rests on the VM, and the Decision and Consequences below describe it. A
+feature's documented config field may be the declaration of such a file: naming a secret there
+declares the file the feature keeps at its owner's scope, within the same bounds.
 
 ## Context
 

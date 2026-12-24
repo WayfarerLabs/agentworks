@@ -24,12 +24,13 @@ if TYPE_CHECKING:
     from agentworks.schema import CapabilityConfig
     from agentworks.secrets.orchestration import SecretTarget
 
-_FACET: dict[FeatureComponent, FeatureFacet] = {
+COMPONENT_FACET: dict[FeatureComponent, FeatureFacet] = {
     "vm": "vm",
     "admin": "user",
     "agent": "user",
     "workspace": "workspace",
 }
+"""The facet each owner component's features run."""
 
 
 @dataclass(frozen=True)
@@ -44,24 +45,13 @@ class FeatureInputs:
 
     @property
     def facet(self) -> FeatureFacet:
-        return _FACET[self.component]
+        return COMPONENT_FACET[self.component]
 
     def bind(self, registry: Registry) -> dict[str, Feature]:
-        """Validate every activation and bind it to its feature, mutating nothing.
-
-        Refuses an invalid config, a feature whose plugin is disabled, and a
-        facet its feature does not implement.
-        """
-        from agentworks.capabilities.activations import validate_activations
-        from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
-
-        validate_activations(
-            self.activations, field=FEATURE_ACTIVATIONS, facet=self.facet, source=(self.kind, self.name), provenance={}
+        """Bind every activation to its feature (:func:`bind_activations`)."""
+        return bind_activations(
+            registry, self.activations, facet=self.facet, owner_kind=self.kind, owner_name=self.name
         )
-        return {
-            name: bind_feature(registry, name, selected, facet=self.facet, owner_kind=self.kind, owner_name=self.name)
-            for name, selected in self.activations.items()
-        }
 
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
         """Check the scope's and each activation's authored plaintext env before any secret resolves."""
@@ -95,21 +85,45 @@ class FeatureInputs:
         return f"{self.kind}/{self.name}.features.{name}.env"
 
 
-def bind_feature(
+def bind_activations(
+    registry: Registry,
+    activations: Mapping[str, CapabilityConfig],
+    *,
+    facet: FeatureFacet,
+    owner_kind: str,
+    owner_name: str,
+) -> dict[str, Feature]:
+    """Validate one owner's activations and bind each to its feature, in declaration order, mutating nothing.
+
+    Refuses an invalid config, a feature whose plugin is disabled, a facet
+    the feature does not implement, and scope files the owner cannot declare.
+    """
+    from agentworks.capabilities.activations import validate_activations
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
+
+    # First, so a bad field is reported under its feature's path in the owner's ``features`` map.
+    validate_activations(
+        activations, field=FEATURE_ACTIVATIONS, facet=facet, source=(owner_kind, owner_name), provenance={}
+    )
+    return {
+        name: _bind_feature(registry, name, selected, facet=facet, owner_kind=owner_kind, owner_name=owner_name)
+        for name, selected in activations.items()
+    }
+
+
+def _bind_feature(
     registry: Registry, name: str, selected: CapabilityConfig, *, facet: FeatureFacet, owner_kind: str, owner_name: str
 ) -> Feature:
-    """Bind one activation to its feature, for any facet, mutating nothing.
-
-    Refuses a feature whose plugin is disabled, a facet the feature does
-    not implement, and a config the facet's model refuses.
-    """
     from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
+    from agentworks.feature_setup.scope_files import accepted_scope_files
     from agentworks.resources.access import ensure_reference_enabled
 
     ensure_reference_enabled(registry, FEATURE_ACTIVATIONS.kind, name)
     implementation = feature_for(name)
     implementation.require_implementation(facet, owner_kind=owner_kind, owner_name=owner_name)
-    return implementation(owner_name, without_reserved_env(selected.config), facet=facet, owner_kind=owner_kind)
+    feature = implementation(owner_name, without_reserved_env(selected.config), facet=facet, owner_kind=owner_kind)
+    accepted_scope_files(feature, facet)
+    return feature
 
 
 def render_private_environment(

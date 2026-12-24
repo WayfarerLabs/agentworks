@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.feature import Feature
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
-    from agentworks.declared_files.inspection import DeclaredFiles
+    from agentworks.declared_files.features import DeclaresFiles
     from agentworks.declared_files.record import FilesComponent
     from agentworks.env import EnvEntry, ResourceContext
     from agentworks.execution.access import VMAccess
@@ -169,12 +169,12 @@ def _resolve_session_env_scopes(
 
     admin_env: dict[str, EnvEntry] | None
     agent_env: dict[str, EnvEntry] | None
-    vm_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": vm_template.files}
-    agent_files: tuple[str, DeclaredFiles] | None = None
+    vm_declarations: dict[FilesComponent, DeclaresFiles | None] = {"vm": vm_template}
+    agent_declaration: tuple[str, DeclaresFiles] | None = None
     if mode == SessionMode.ADMIN:
         admin_template = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
         admin_env = admin_template.env
-        vm_files["admin"] = admin_template.files
+        vm_declarations["admin"] = admin_template
         agent_env = None
     else:
         assert agent_name is not None  # caller enforces; agent mode requires an agent
@@ -188,7 +188,7 @@ def _resolve_session_env_scopes(
             )
         resolved_agent_template = _resolve_agent_template(db, registry, agent_row.name, agent_row.template)
         agent_env = resolved_agent_template.env
-        agent_files = (agent_row.name, resolved_agent_template.files)
+        agent_declaration = (agent_row.name, resolved_agent_template)
 
     scopes = _SessionEnvScopes(
         vm=vm_template.env,
@@ -204,10 +204,11 @@ def _resolve_session_env_scopes(
     )
     from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
 
-    warn_if_pending(db, "vm", vm.name, vm_files)
+    warn_if_pending(db, registry, "vm", vm.name, vm_declarations)
     warn_if_workspace_pending(db, registry, ws)
-    if agent_files is not None:
-        warn_if_pending(db, "agent", agent_files[0], {"agent": agent_files[1]})
+    if agent_declaration is not None:
+        agent_owner, agent_template = agent_declaration
+        warn_if_pending(db, registry, "agent", agent_owner, {"agent": agent_template})
     return scopes
 
 
@@ -289,19 +290,19 @@ def _session_secret_target_pre_create(
 
     agent_env: dict[str, EnvEntry] | None = None
     admin_scope: dict[str, EnvEntry] | None = None
-    vm_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": vm_template.files}
-    agent_files: tuple[str, DeclaredFiles] | None = None
+    vm_declarations: dict[FilesComponent, DeclaresFiles | None] = {"vm": vm_template}
+    agent_declaration: tuple[str, DeclaresFiles] | None = None
     if is_admin_mode:
         admin_template = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
         admin_scope = admin_template.env
-        vm_files["admin"] = admin_template.files
+        vm_declarations["admin"] = admin_template
     elif new_agent:
         assert resolved_agent_template is not None
         agent_env = resolved_agent_template.env
     elif existing_agent is not None:
         live_agent_template = _resolve_live_agent_tmpl(db, registry, existing_agent.name, existing_agent.template)
         agent_env = live_agent_template.env
-        agent_files = (existing_agent.name, live_agent_template.files)
+        agent_declaration = (existing_agent.name, live_agent_template)
 
     target = SecretTarget(
         vm=vm_template.env,
@@ -314,12 +315,13 @@ def _session_secret_target_pre_create(
     target.validate_context(context)
     from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
 
-    warn_if_pending(db, "vm", vm.name, vm_files)
+    warn_if_pending(db, registry, "vm", vm.name, vm_declarations)
     if not new_workspace:
         assert existing_workspace is not None
         warn_if_workspace_pending(db, registry, existing_workspace)
-    if agent_files is not None:
-        warn_if_pending(db, "agent", agent_files[0], {"agent": agent_files[1]})
+    if agent_declaration is not None:
+        agent_owner, agent_template = agent_declaration
+        warn_if_pending(db, registry, "agent", agent_owner, {"agent": agent_template})
     return target
 
 

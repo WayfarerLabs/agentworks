@@ -24,7 +24,7 @@ if TYPE_CHECKING:
         InstanceStateInspection,
     )
     from agentworks.db.instance_state import JsonObject, JsonValue
-    from agentworks.declared_files.inspection import DeclaredFiles
+    from agentworks.declared_files.features import DeclaresFiles
     from agentworks.resources.access import ResourceIdentity
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -274,13 +274,15 @@ def single_declaration_instance_state[T: BaseModel, R](
     selection: ResourceIdentity,
     inspection: InstanceStateInspection,
     resolve: Callable[[T | None], LayeredResolution[R]] | None,
-    files: Callable[[R], DeclaredFiles] | None = None,
+    registry: Registry | None = None,
+    files: Callable[[R], DeclaresFiles] | None = None,
 ) -> InstanceStateDescription:
     """Collect one non-VM declaration slot from a singular DB inspection.
 
-    ``files`` reads the declared files table from the resolved declaration,
-    for an agent or a workspace, whose files are compared with their record;
-    a session declares none.
+    ``files`` gives the resolved declaration as one that declares files, for
+    an agent or a workspace, whose files are compared with their record;
+    ``registry`` binds the features that keep some of them. A session
+    declares none.
     """
     from agentworks.declared_files.entry import project_file_texts
     from agentworks.errors import NotFoundError, StateError
@@ -410,6 +412,7 @@ def single_declaration_instance_state[T: BaseModel, R](
     return include_declared_files(
         state,
         inspection,
+        registry=registry,
         owner_kind=owner_kind,
         owner_name=instance_name,
         declared={owner_kind: None if layered is None else files(layered.value)},

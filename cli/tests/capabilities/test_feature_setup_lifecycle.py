@@ -230,7 +230,14 @@ def test_vm_initialization_runs_each_components_features_before_its_harness_setu
     admin = AdminConfig(env=_env(ADMIN_ONLY="admin"), features=features("admin"), harness_integrations=_SHELL)
     plans = prepare_vm_setup(db, registry, name=vm.name, template=template, admin=admin)
     core = Mock(return_value=AuthorizedKeysUnproven())
-    monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", core)
+    ran_before_files: list[list[tuple[str, str]]] = []
+
+    def phase_b(*args: Any, **kwargs: Any) -> frozenset[str]:
+        # Phase B applies the VM's and the admin's declared files, a feature's among them.
+        ran_before_files.append(operations())
+        return frozenset()
+
+    monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", phase_b)
     monkeypatch.setattr("agentworks.vms.initializer.driver._reconcile_authorized_keys", core)
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", db.path.parent / "logs")
     logger = _RealOperationLogFile(vm.name, "setup-fixture", redactions=())
@@ -259,6 +266,7 @@ def test_vm_initialization_runs_each_components_features_before_its_harness_setu
         )
     logger.close()
 
+    assert ran_before_files == [[]]
     assert operations() == [
         ("double", "vm_init"),
         ("shell", "vm_init"),

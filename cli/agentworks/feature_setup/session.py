@@ -14,7 +14,7 @@ from agentworks import output
 from agentworks.env.render import render_plaintext
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.feature_setup.emission import accepted_emission
-from agentworks.feature_setup.inputs import bind_feature, private_env, render_private_environment
+from agentworks.feature_setup.inputs import bind_activations, private_env, render_private_environment
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -31,21 +31,12 @@ def bind_session_features(
 ) -> tuple[Feature, ...]:
     """Validate each of a session's activations and bind it to its feature, in declaration order.
 
-    Refuses a feature whose plugin is disabled, an invalid config and a
-    feature that does not implement the session facet. It mutates nothing
-    and resolves no secret, so it runs before the launch's secret boundary.
+    Refuses what :func:`bind_activations` refuses, a feature that keeps scope
+    files among it. It mutates nothing and resolves no secret, so it runs
+    before the launch's secret boundary.
     """
-    from agentworks.capabilities.activations import validate_activations
-    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
-
-    # First, so a bad field is reported under its feature's path in the session's ``features`` map.
-    validate_activations(
-        activations, field=FEATURE_ACTIVATIONS, facet="session", source=("session", session_name), provenance={}
-    )
-    return tuple(
-        bind_feature(registry, name, selected, facet="session", owner_kind="session", owner_name=session_name)
-        for name, selected in activations.items()
-    )
+    bound = bind_activations(registry, activations, facet="session", owner_kind="session", owner_name=session_name)
+    return tuple(bound.values())
 
 
 def validate_session_feature_context(features: tuple[Feature, ...], values: Mapping[str, str]) -> None:

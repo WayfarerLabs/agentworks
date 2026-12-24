@@ -1,6 +1,6 @@
 # 29. Features: One Capability Kind With Facets, Private Inputs, and Its Own Retirement Operation
 
-Date: 2026-12-10
+Date: 2026-12-10 (amended 2026-12-24)
 
 ## Status
 
@@ -54,6 +54,20 @@ configuration.
 
 The boundary core does not provide: isolation from other processes running as the same Linux user
 while the facet runs, or control over what a tool does with what it is given.
+
+### What must outlast a run is kept as the owner's declared files
+
+Some tools store a file's path and read the file again on every use, so a feature that signs such a
+tool in is given something its owner's workloads need too. `scope_files()` returns those files,
+derived from the activation's config alone, and core joins them to the owner's own `files`
+declaration for the VM, the admin or an agent. The files step then places, records, compares and
+removes them like any other, with the feature as the declaring layer. They are in place before the
+init operation runs and gone before the retire operation does. An authored entry at the same path
+wins, as authored env does over emitted env. A workspace or session activation may keep none, since
+no operation runs a workspace's features again and a session has no `files`.
+
+A secret among them rests on the VM while the activation lasts, within the bounds of
+[ADR 0028](0028-secret-files-at-rest-at-their-scope.md).
 
 ### A feature retires through its own operation
 
@@ -110,8 +124,17 @@ feature's setup is an imperative effect, whose undo is a different action and ge
   to the VM if an init that fails removes what that attempt added, which is a rule authors follow
   and core cannot check.
 
+- **A failed change can take the earlier setup down with it.** Files kept at the scope are replaced
+  before the init runs, so when a changed config fails, what the earlier one set up may no longer
+  work. Core withholds the earlier emission in that case rather than advertise it.
+
 ## Alternatives considered
 
+- **An operator setting that keeps a private input at the scope.** Rejected: whether a tool reads a
+  file again is a fact about the tool, which the feature's author knows. An operator who wants a
+  file at the scope regardless can declare it there.
+- **A feature writing its own lasting files.** Rejected: each would need its own placement checks,
+  records, rotation, inspection and removal, which declared files already have.
 - **Independent features per level** (`vm-feature`, `user-feature`, `workspace-feature`). Rejected:
   coupled setup would be split across unrelated capabilities and would need inter-feature
   dependencies from the first use.

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 from agentworks.applied_set import compare, warn_pending
 from agentworks.db import AppliedStateKey
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
+from agentworks.declared_files.features import scope_files_table
 from agentworks.declared_files.record import (
     PlaintextContent,
     SecretContent,
@@ -38,12 +39,12 @@ if TYPE_CHECKING:
 
     from agentworks.db import Database, InstanceStateInspection, WorkspaceRow
     from agentworks.declared_files.entry import FileEntry
+    from agentworks.declared_files.features import DeclaresFiles, EffectiveFile
     from agentworks.declared_files.record import ComponentFiles, FilesComponent, FilesRecord, RecordedFile
     from agentworks.machine_output import JsonObject, JsonValue
     from agentworks.resources import Registry
 
 type FilesOwnerKind = Literal["vm", "agent", "workspace"]
-type DeclaredFiles = Mapping[str, FileEntry]
 
 _KEY = AppliedStateKey.FILES.value
 _COMPARISON_KEYS: dict[FilesComponent, str] = {
@@ -71,9 +72,9 @@ class FileReference(NamedTuple):
         return {"mode": f"{self.mode:04o}", "kind": self.kind, field: self.reference}
 
 
-def declared_references(component: FilesComponent, files: DeclaredFiles) -> dict[str, FileReference]:
+def declared_references(component: FilesComponent, files: Mapping[str, EffectiveFile]) -> dict[str, FileReference]:
     """Each declared key's reference, with the mode it declares or its scope gives it."""
-    return {key: _declared_reference(component, entry) for key, entry in files.items()}
+    return {key: _declared_reference(component, file.entry) for key, file in files.items()}
 
 
 def recorded_references(entries: ComponentFiles) -> dict[str, FileReference]:
@@ -96,24 +97,27 @@ def include_declared_files(
     state: InstanceStateDescription,
     inspection: InstanceStateInspection,
     *,
+    registry: Registry | None,
     owner_kind: FilesOwnerKind,
     owner_name: str,
-    declared: Mapping[FilesComponent, DeclaredFiles | None],
+    declared: Mapping[FilesComponent, DeclaresFiles | None],
 ) -> InstanceStateDescription:
     """Add the ``files`` record as lifecycle evidence and one comparison per component.
 
-    ``declared`` maps each of the owner's components to its current declared
-    table, or ``None`` when the declaration does not resolve. A component is
+    ``declared`` maps each of the owner's components to its current
+    declaration, or ``None`` when that does not resolve. A component is
     ``match`` or ``drift`` against its record, and ``unverifiable`` when either
-    side is unavailable. An unavailable declaration adds no issue of its own:
+    side is unavailable, as the declared side is when a feature it activates
+    cannot be bound. An unavailable declaration adds no issue of its own:
     its slot already reports why, as an unavailable spec, an unavailable
     registry or an unresolved declaration.
     """
     record, state = _inspected_record(state, inspection)
     comparisons: list[InstanceComparison] = []
     remedy = files_remedy(owner_kind, owner_name)
-    for component, files in declared.items():
+    for component, declaration in declared.items():
         key = _COMPARISON_KEYS[component]
+        files = _effective_files(registry, component, owner_name, declaration)
         if files is None or record is None:
             comparisons.append(InstanceComparison(key, "unverifiable"))
             continue
@@ -138,20 +142,23 @@ def include_declared_files(
 
 def warn_if_pending(
     db: Database,
+    registry: Registry,
     owner_kind: FilesOwnerKind,
     owner_name: str,
-    declared: Mapping[FilesComponent, DeclaredFiles | None],
+    declared: Mapping[FilesComponent, DeclaresFiles | None],
 ) -> None:
     """Warn once per request for each composed component whose declared files differ from its record.
 
-    A component whose declaration does not resolve, or an owner whose record
-    does not decode, is left to describe, which reports it as unverifiable.
+    A component whose declaration does not resolve or activates a feature that
+    cannot be bound, or an owner whose record does not decode, is left to
+    describe, which reports it as unverifiable.
     """
     try:
         record = read_files(db, owner_kind, owner_name)
     except StateError:
         return
-    for component, files in declared.items():
+    for component, declaration in declared.items():
+        files = _effective_files(registry, component, owner_name, declaration)
         if files is None:
             continue
         warn_pending(
@@ -166,11 +173,33 @@ def warn_if_pending(
 
 def warn_if_workspace_pending(db: Database, registry: Registry, workspace: WorkspaceRow) -> None:
     """:func:`warn_if_pending` for a composed workspace, whose declared files come from strict selection."""
-    warn_if_pending(db, "workspace", workspace.name, {"workspace": _strict_workspace_files(db, registry, workspace)})
+    warn_if_pending(
+        db,
+        registry,
+        "workspace",
+        workspace.name,
+        {"workspace": _strict_workspace_declaration(db, registry, workspace)},
+    )
 
 
-def _strict_workspace_files(db: Database, registry: Registry, workspace: WorkspaceRow) -> DeclaredFiles | None:
-    """A workspace's declared files by strict selection, or ``None`` when its binding does not resolve.
+def _effective_files(
+    registry: Registry | None, component: FilesComponent, owner_name: str, declaration: DeclaresFiles | None
+) -> Mapping[str, EffectiveFile] | None:
+    """The component's effective files, or ``None`` when they cannot be told.
+
+    Setup refuses a feature that cannot be bound before it changes anything,
+    so its files are still in place: they are unknown here, never removed.
+    """
+    if registry is None or declaration is None:
+        return None
+    try:
+        return scope_files_table(registry, component, owner_name, declaration)
+    except AgentworksError:
+        return None
+
+
+def _strict_workspace_declaration(db: Database, registry: Registry, workspace: WorkspaceRow) -> DeclaresFiles | None:
+    """A workspace's declaration by strict selection, or ``None`` when its binding does not resolve.
 
     Strict selection resolves the selected template with the stored overlay and
     never falls back to the overlay alone, which would leave the template's
@@ -179,7 +208,7 @@ def _strict_workspace_files(db: Database, registry: Registry, workspace: Workspa
     from agentworks.workspaces.templates import resolve_strict_template_with_provenance
 
     try:
-        return resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template).value.files
+        return resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template).value
     except AgentworksError:
         return None
 
@@ -236,13 +265,19 @@ def _with_evidence(state: InstanceStateDescription, evidence: LifecycleEvidence)
 
 
 def _listed(path: str, entry: RecordedFile) -> JsonValue:
-    """A recorded entry as describe lists it.
+    """A recorded entry as describe lists it, with the template, instance or feature that declared it.
 
     A secret's ``last_selected_identifier`` is what the application that
     recorded it read, never a lookup made now, which preview reports as
     ``selected_identifier``.
     """
-    listed: JsonObject = {"path": path, "kind": _recorded_reference(entry).kind, "mode": f"{entry.mode:04o}"}
+    declarer_kind, declarer_name = entry.declared_by
+    listed: JsonObject = {
+        "path": path,
+        "kind": _recorded_reference(entry).kind,
+        "mode": f"{entry.mode:04o}",
+        "declared_by": {"kind": declarer_kind, "name": declarer_name},
+    }
     if isinstance(entry.content, SecretContent) and entry.content.selected_identifier is not None:
         listed["last_selected_identifier"] = entry.content.selected_identifier
     return listed

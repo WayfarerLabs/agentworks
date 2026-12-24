@@ -14,6 +14,17 @@ A lookup like that can select a different item after a rotation while the declar
 same, so the name shows which one the file on the VM came from. It is the item's name, not its value
 or a digest of it, so the decision stands; the description below includes it.
 
+Amended: the operator's explicit declaration of a secret file may be a feature's config field as
+well as a `files` entry. A tool can store a credential file's path and read the file again on every
+use, as the Azure CLI does with a client certificate, so a feature that signs such a tool in must
+keep the file for as long as it is active. The field's documentation says that the secret stays on
+the VM and where, and naming a secret in it is the operator's choice to hold that secret at rest. A
+feature can keep only a secret its own activation names. The file joins the owner's declared files,
+so every bound below holds for it, and the record names the feature as what declared it. Requiring
+the operator to declare the same file a second time under `files` was rejected: the path and the
+lifetime are facts of the tool that the feature's author knows, and two declarations of one
+credential can disagree.
+
 ## Context
 
 Under ADR 0013, a secret reaches a VM only through `env`: the workstation resolves it at each
@@ -33,9 +44,10 @@ finds it. A secret file therefore rests on the VM between applications.
 
 ## Decision
 
-Declaring a secret file is the operator's explicit choice to hold that secret at rest on the VM for
-the life of its scope. `env` remains the way to deliver a secret that never rests on the VM. A
-secret file is bounded as follows.
+Declaring a secret file, in a `files` entry or in a feature's config field documented to keep one,
+is the operator's explicit choice to hold that secret at rest on the VM for the life of its scope,
+or of the activation when a feature keeps it. `env` remains the way to deliver a secret that never
+rests on the VM. A secret file is bounded as follows.
 
 - **Only at the VM, admin and agent scopes.** A workspace's files hold literal text or a source,
   never a secret: a `secret` entry there is refused when the declaration loads, pointing to `env` or
@@ -73,7 +85,8 @@ other existing file at a declared path is refused, and nothing is changed.
 - Tools that read a credential from a path get it through the same declarations, secret sources,
   redaction and cleanup as `env`, rather than through a hand-written file nothing tracks.
 - The exception is explicit and visible: a secret rests on the VM only where a declaration names a
-  secret file, and inspection shows it by path and secret name, never by value.
+  secret file, or a feature's config field that says it keeps one, and inspection shows it by path
+  and by what declared it, never by value.
 - Backups and workspace copies stay free of secret material, as they were under ADR 0013.
 
 ## Negatives

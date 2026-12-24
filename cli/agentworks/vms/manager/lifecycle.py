@@ -215,8 +215,8 @@ def create_vm(
     from agentworks.declared_files.prepare import files_plan
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
-    vm_files_plan = files_plan("vm", layered_vm_tmpl)
-    admin_files_plan = files_plan("admin", layered_admin)
+    vm_files_plan = files_plan(registry, "vm", name, layered_vm_tmpl)
+    admin_files_plan = files_plan(registry, "admin", name, layered_admin)
 
     # Resolve the target site and its declaration. An undeclared site
     # fails here with the stranded-site ConfigError + manifest hint,

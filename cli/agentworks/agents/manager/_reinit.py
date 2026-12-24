@@ -146,7 +146,7 @@ def prepare_candidate(
         overlay=None if candidate is None else cast("AgentTemplate", candidate.declaration),
         instance_name=name,
     )
-    files = files_plan("agent", layered)
+    files = files_plan(registry, "agent", name, layered)
     pending = project_agent_live_resource(
         name=name,
         vm_name=agent.vm_name,

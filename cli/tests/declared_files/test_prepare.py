@@ -25,6 +25,7 @@ from agentworks.declared_files.prepare import (
 from agentworks.errors import ConfigError, NotFoundError
 from agentworks.instance_specs import parse_instance_spec
 from agentworks.package_sources import PackageCapture
+from agentworks.resources.registry import Registry
 from agentworks.sources import SourceRefError
 from tests.conftest import ManifestDoc
 
@@ -41,7 +42,10 @@ def _agent_plan(files: dict[str, object], *, overlay: dict[str, object] | None =
     team = AgentTemplate.model_validate({"name": "team", "files": files})
     instance = None if overlay is None else AgentTemplate.model_validate({"name": "dev", "files": overlay})
     return files_plan(
-        "agent", resolve_from_dict_with_provenance({"team": team}, "team", overlay=instance, instance_name="dev")
+        Registry.empty(),
+        "agent",
+        "dev",
+        resolve_from_dict_with_provenance({"team": team}, "team", overlay=instance, instance_name="dev"),
     )
 
 
