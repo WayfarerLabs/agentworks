@@ -11,7 +11,6 @@ import configparser
 import io
 import json
 import os
-import subprocess
 from typing import TYPE_CHECKING, Any, cast
 
 import boto3
@@ -36,8 +35,10 @@ from botocore.tokens import SSOTokenProvider
 from botocore.utils import JSONFileCache, parse_key_val_file_contents
 
 from agentworks.capabilities.secret_backend.files import read_regular_file
+from agentworks.capabilities.secret_backend.processes import run_private_process
 
 if TYPE_CHECKING:
+    import subprocess
     from contextlib import ExitStack
 
 
@@ -155,17 +156,7 @@ class _CheckedSession(Session):  # type: ignore[misc]
     def _process(self, args: list[str], **kwargs: Any) -> _CapturedProcess:
         if not self._allow_process:
             raise OperatorImpactRequired
-        result = subprocess.run(
-            args,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=10,
-            check=False,
-            start_new_session=os.name == "posix",
-            creationflags=getattr(subprocess, "DETACHED_PROCESS", 0)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
-        )
-        return _CapturedProcess(result)
+        return _CapturedProcess(run_private_process(args, timeout=10))
 
     def _guard(self, providers: list[Any]) -> list[Any]:
         for provider in providers:

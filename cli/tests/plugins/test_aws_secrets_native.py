@@ -112,6 +112,55 @@ def test_real_native_process_parser_with_closed_input(tmp_path: Path, allow: boo
     assert result["remaining"] == "synthetic-stdin-marker"
 
 
+def test_real_native_credential_process_sigint_reaps_child(tmp_path: Path):
+    process = tmp_path / "interrupting_process.py"
+    pid_file = tmp_path / "child-pid"
+    process.write_text(
+        "import os,signal,sys,time\nfrom pathlib import Path\n"
+        "Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+        "time.sleep(0.15)\nos.kill(os.getppid(), signal.SIGINT)\ntime.sleep(30)\n"
+    )
+    script = """
+import json, os, signal
+from contextlib import ExitStack
+from pathlib import Path
+from agentworks.plugins.aws.secrets_auth import _CheckedSession
+cancelled = False
+with ExitStack() as resources:
+    session = _CheckedSession(resources, True, "work")
+    session.guard_credentials("us-east-1")
+    try:
+        session.get_credentials()
+    except KeyboardInterrupt:
+        cancelled = True
+pid = int(Path("child-pid").read_text())
+try:
+    waited, _ = os.waitpid(pid, os.WNOHANG)
+except ChildProcessError:
+    reaped = True
+else:
+    reaped = False
+    # Clean up a regression's owned child before reporting the failed invariant.
+    if waited == 0:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        os.waitpid(pid, 0)
+print(json.dumps({"cancelled": cancelled, "reaped": reaped}))
+"""
+    # The fresh child process uses a synthetic working directory and environment.
+    script = "import os\nos.chdir(" + repr(str(tmp_path)) + ")\n" + script
+    result = native(
+        tmp_path,
+        config=f"[profile work]\ncredential_process = {sys.executable} {process} {pid_file}\n",
+        profile="work",
+        allow=True,
+        script=script,
+    )
+    assert result == {"cancelled": True, "reaped": True}
+
+
 @pytest.mark.parametrize(
     "variable", ["AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "BOTO_CONFIG", "AWS_CREDENTIAL_FILE"]
 )
