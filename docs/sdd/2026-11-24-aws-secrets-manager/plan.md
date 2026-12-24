@@ -3,9 +3,9 @@
 ## Delivery and authority
 
 Use one independent feature branch from `main` and one PR for AWS Secrets Manager. Azure, GCP, and
-macOS Keychain ship separately. This effort's draft requirements await acceptance in Agention thread
-`#157`. The lead owns architecture, sequencing, and this plan; implementation is delegated after
-acceptance. No lockfile is appropriate while acceptance or delivery remains open.
+macOS Keychain ship separately. This effort's requirements were accepted in Agention thread `#157`,
+message 5. The lead owns architecture, sequencing, and this plan; implementation follows that
+acceptance. No lockfile is appropriate while delivery remains open.
 
 ## Definition of done
 
@@ -24,12 +24,12 @@ work is done and working.
 
 ## Implementation
 
-- [ ] Register the capability and typed source/mapping models with schema and offline-inspection
+- [x] Register the capability and typed source/mapping models with schema and offline-inspection
       tests first; then implement version selection and exact text handling.
-- [ ] Add operation-local SDK lifetime, authentication-impact policy, failure taxonomy, and
+- [x] Add operation-local SDK lifetime, authentication-impact policy, failure taxonomy, and
       diagnostic containment without changing credential identity or the core contract.
-- [ ] Update permanent operator collateral with the working backend.
-- [ ] Add meaningful backend, real credential-chain, schema, and resolver-boundary tests.
+- [x] Update permanent operator collateral with the working backend.
+- [x] Add meaningful backend, real credential-chain, schema, and resolver-boundary tests.
 
 ## Validation and delivery
 
@@ -38,7 +38,7 @@ lanes, exact green handoffs, independent PR-level/live validation and feedback b
 operator's continuing goal permits up to three feedback/fix rounds per PR. This checklist records
 backend-specific evidence rather than restating that procedure.
 
-- [ ] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
+- [x] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
       shared closed results and declared-files contracts, or record an explicit predecessor.
 - [ ] Exercise one provider-backed name shared by environment and file references, exact multiline
       UTF-8 bytes, secret-level encoding, rotation on reapplication and unchanged version/address
@@ -91,3 +91,24 @@ Both private design lanes cleared the selector extension at `f79462723`. The lea
 charter grants ownership of provider code, focused tests and permanent collateral in a separate
 implementation branch; the lead retains the architecture and all SDD artifacts. This is design
 clearance and delegation, not implemented behavior or live evidence.
+
+## Implementation evidence, 2026-12-24
+
+The lead integrated worker commit `cb0f938e4e2c823fd5ec329ecd8be21818280020`, preserving the
+operation-owned credential-file architecture recorded after the design review. Its delegate reports
+67 focused tests passing on that exact commit, including real native credential-chain execution in
+fresh subprocesses with synthetic environments. Strict typing, Ruff and scoped pinned documentation
+checks pass. These are local SDK-boundary and synthetic credential tests, not live AWS evidence.
+Full required gates and independent private code reviews remain before a Ready handoff.
+
+The backend shares the checked regular-file reader extracted from Azure in commits `110694554` and
+`12370776e`; the separate shared/Azure regression suite reports 117 passing tests. This preserves
+genuine pre-open absence while keeping post-open read/close failures from triggering credential
+fallback. The AWS tests cover complete tag pagination, duplicate metadata, selected ARN propagation,
+whole text, encoding once and file preparation through existing shared consumers. Native credential
+subprocess tests are POSIX-specific; Windows native-chain evidence remains open.
+
+Current main remains `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081 and 1082.
+PR 1080 is still unmerged at `92a463c4e4d5fbda15df1a2782bbb1277c242e73`. The backend uses actual
+shared result types from main; any newly merged taxonomy must be incorporated at the next freshness
+check. Live provider coverage, disposition and operator confirmation remain open.
