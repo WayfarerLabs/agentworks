@@ -172,9 +172,10 @@ definitive config for one.
 - **`antigravity`** (via the `antigravity` system plugin) drives the native `agy` TUI. An
   invocation-only title callback records the exact conversation ID. Resume verifies that ID's saved
   SQLite state; missing state can select a fresh launch, while unverifiable state refuses
-  replacement. Its user and workspace facets project supported native artifacts, with separate user
-  settings mapping. See the [Antigravity CLI guide](../../../../docs/guides/antigravity-cli.md) for
-  authentication, controls, native setup and recovery boundaries.
+  replacement. Its user and workspace facets project supported native artifacts, with a separate
+  user settings mapping and account-wide native plugin selection. See the
+  [Antigravity CLI guide](../../../../docs/guides/antigravity-cli.md) for authentication, controls,
+  native setup and recovery boundaries.
 
 ## Conversation Resume Policy
 
@@ -420,18 +421,20 @@ consuming integration; it is not a blanket artifact-freshness requirement on eve
 Setup invocations carry prior claims and a callback for the complete remaining claim set after each
 confirmed ownership change. Report an entry skipped because of differing unowned content through
 `report_incomplete(reason)` and continue independent work. Core reports the owning resource and
-integration, and retains incomplete evidence without failing the whole initialization. Matching
-native entries can be adopted after observing their full native-reported association and source;
-adoption is recorded and reported and makes the entry eligible for safe managed cleanup. Installed
-versions are mutable observation metadata, not ownership identity. This does not verify historical
-cache origin. Core persists current-attempt `report_incomplete` reasons with completion and cleanup
-evidence in the owning instance-state slice. Reasons must be credential-free metadata identifying
-the retained entry and needed repair, without settings bodies, artifact content or resolved secrets.
-A new attempt clears prior reasons; successful setup leaves none. Core does not infer native
-ownership from filenames. Removed activations are invoked with absent config for retirement, and
-failed retirement retains evidence for retry. See
-[native harness setup](../../../../docs/guides/native-harness-setup.md) for the shipped cleanup
-rules and the [instance-state contract](../../db/README.md) for persistence and inspection.
+integration, and retains incomplete evidence without failing the whole initialization. Each
+integration records and reports adoption before managing cleanup. Claude Code and Codex match the
+full native-reported association and source, even when the installed version changes. Antigravity
+requires an enabled personal registration and an exact match between the installed and captured
+package trees, including directory and file executable bits. The native registration identifies the
+package format. Neither check authenticates historical package origin. Core persists current-attempt
+`report_incomplete` reasons with completion and cleanup evidence in the owning instance-state slice.
+Reasons must be credential-free metadata identifying the retained entry and needed repair, without
+settings bodies, artifact content or resolved secrets. A new attempt clears prior reasons;
+successful setup leaves none. Core does not infer native ownership from filenames. Removed
+activations are invoked with absent config for retirement, and failed retirement retains evidence
+for retry. See [native harness setup](../../../../docs/guides/native-harness-setup.md) for the
+shipped cleanup rules and the [instance-state contract](../../db/README.md) for persistence and
+inspection.
 
 #### Config: Facet Selection
 

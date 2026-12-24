@@ -34,6 +34,7 @@ from agentworks.schema import (
     AgwModel,
     AgwRootModel,
     Interpolated,
+    NonEmptyStr,
     RefOwner,
     ScalarShorthand,
     SecretRef,
@@ -721,7 +722,7 @@ def test_a_default_template_on_an_element_marker_is_refused() -> None:
 
     class TemplatedElements(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: list[Annotated[str, SecretRef(usage="a token", default_template="tok-{owner_name}")]] = Field(
+        tokens: list[Annotated[NonEmptyStr, SecretRef(usage="a token", default_template="tok-{owner_name}")]] = Field(
             default_factory=list
         )
 
@@ -761,7 +762,7 @@ def test_an_abstract_collection_spelling_is_recognized_rather_than_refused() -> 
 
     class AbstractlySpelled(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: Sequence[Annotated[str, SecretRef(usage="a token")]] = ()
+        tokens: Sequence[Annotated[NonEmptyStr, SecretRef(usage="a token")]] = ()
 
     assert reference_marker_error(AbstractlySpelled) is None
     assert conformance_error(VM_PLATFORM, _impl(AbstractlySpelled)) is None
@@ -775,8 +776,8 @@ def test_a_well_placed_marker_is_left_alone() -> None:
 
     class WellPlaced(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: list[Annotated[str, SecretRef(usage="a token")]] = Field(default_factory=list)
-        token: Annotated[str, SecretRef(usage="the token", default_template="tok-{owner_name}")] | None = None
+        tokens: list[Annotated[NonEmptyStr, SecretRef(usage="a token")]] = Field(default_factory=list)
+        token: Annotated[NonEmptyStr, SecretRef(usage="the token", default_template="tok-{owner_name}")] | None = None
 
     assert reference_marker_error(WellPlaced) is None
     assert conformance_error(VM_PLATFORM, _impl(WellPlaced)) is None

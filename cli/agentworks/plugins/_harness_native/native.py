@@ -128,6 +128,7 @@ class _MappingPlan:
         destination: str,
         *,
         current: bytes | None,
+        reserved: frozenset[str],
         group: str | None = None,
         overlays: tuple[tuple[tuple[str, str], SettingsValue], ...] = (),
         removed: tuple[tuple[str, str], ...] = (),
@@ -141,7 +142,15 @@ class _MappingPlan:
         """
         content, _ = self.render(destination, current=current, overlays=overlays, removed=removed, protected=protected)
         if content is not None:
-            publish_config(files, destination, content, observed=current, group=group, operation="settings publication")
+            publish_config(
+                files,
+                destination,
+                content,
+                observed=current,
+                group=group,
+                operation="settings publication",
+                reserved=reserved,
+            )
 
     def render(
         self,
@@ -208,7 +217,7 @@ def setup_workspace(
         files = invocation.files
         initial = files.read(destination)
         plan = _MappingPlan.build(prepared, initial, destination)
-        plan.publish(files, destination, current=initial, group=invocation.linux_group)
+        plan.publish(files, destination, current=initial, reserved=invocation.reserved, group=invocation.linux_group)
     return apply_mcp(
         tool,
         invocation,
@@ -348,7 +357,7 @@ def setup_user(
         if prepared is not None and not joint_mapping:
             initial = invocation.files.read(destination)
             settings_plan = _MappingPlan.build(prepared, initial, destination)
-            settings_plan.publish(invocation.files, destination, current=initial)
+            settings_plan.publish(invocation.files, destination, current=initial, reserved=invocation.reserved)
         if skip_mcp:
             return ArtifactApplication()
         assert mcp_destination is not None
@@ -723,6 +732,7 @@ def setup_user(
                     files,
                     destination,
                     current=current,
+                    reserved=invocation.reserved,
                     overlays=overlays,
                     removed=removed_keys,
                     protected=tuple(sorted(protected)),

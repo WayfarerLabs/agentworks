@@ -35,7 +35,7 @@ from agentworks.schema.shorthand import (
 from agentworks.schema.structural import StructuralUnion
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 #: The runtime class behind ``SkipJsonSchema[X]``, which expands to
 #: ``Annotated[X, SkipJsonSchema()]``, so the metadata item a field
@@ -240,6 +240,49 @@ class FieldShape:
         return self.item_model or self.item_union_model
 
 
+#: The constraint keys presenters may rely on, normalized to plain names
+#: and plain values so nobody has to know that pydantic stores them as
+#: ``annotated_types`` objects.
+_CONSTRAINT_KEYS: Final = (
+    "ge",
+    "gt",
+    "le",
+    "lt",
+    "min_length",
+    "max_length",
+    "multiple_of",
+    "pattern",
+)
+
+
+def constraints_in(metadata: list[object]) -> dict[str, object]:
+    """The normalized constraints one metadata list carries, such as
+    :func:`spine_metadata` or :func:`element_metadata` returns."""
+    constraints: dict[str, object] = {}
+    for item in _constraint_carriers(metadata):
+        if isinstance(item, RefMarker):
+            continue
+        for key in _CONSTRAINT_KEYS:
+            value = getattr(item, key, None)
+            if value is not None:
+                constraints[key] = value
+    return constraints
+
+
+def _constraint_carriers(metadata: list[object]) -> Iterator[object]:
+    """Every metadata object that could carry a constraint.
+
+    A ``Field(...)`` written inside an ``Annotated`` (rather than as the
+    assigned default) survives as a nested ``FieldInfo`` holding its own
+    metadata list, so that one level is flattened here.
+    """
+    for item in metadata:
+        if isinstance(item, FieldInfo):
+            yield from item.metadata
+        else:
+            yield item
+
+
 def spine_metadata(field: FieldInfo) -> list[object]:
     """Every ``Annotated`` metadata item attached to the field's OWN
     value, wherever the author spelled it.
@@ -281,6 +324,13 @@ def element_metadata(field: FieldInfo) -> list[object]:
     _kind, element = found
     _element, _element_optional, metadata = _unwrapped_annotation(element)
     return metadata
+
+
+def mapping_key_metadata(field: FieldInfo) -> list[object]:
+    """Every ``Annotated`` metadata item on the keys of a mapping field, or
+    nothing when the field is not a mapping."""
+    inner, _optional, _metadata = _unwrapped_annotation(field.annotation)
+    return _mapping_key_metadata(inner)
 
 
 def marker_of(field: FieldInfo) -> RefMarker | None:

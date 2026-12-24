@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from agentworks.agents import initializer as agent_initializer
+from agentworks.declared_files.apply import buffered_checkpoint
 from agentworks.execution.errors import CommandFailed, ExecutionIncomplete
 from agentworks.execution.requests import Command, Script
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
+from tests.declared_files._apply_support import no_files
 from tests.vm_access_support import AccessRecorder, install_access_recorder
 
 if TYPE_CHECKING:
@@ -107,11 +109,15 @@ def test_reinit_raises_when_the_account_probe_goes_unanswered(
             SimpleNamespace(),  # type: ignore[arg-type]
             SimpleNamespace(shell="bash"),  # type: ignore[arg-type]
             LINUX_USER,
+            db=SimpleNamespace(),  # type: ignore[arg-type]
             agent_name="dev",
             credential_requests=(),
             logger=SimpleNamespace(record=lambda *a: None),  # type: ignore[arg-type]
             admin_git_force_safe_directory=False,
             mise_enabled=True,
+            declared_files=no_files("agent"),
+            values={},
+            files_checkpoint=buffered_checkpoint,
         )
 
     assert _useradds(recorder) == []

@@ -19,7 +19,6 @@ import yaml
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.vm_platform import ProvisionRequest
 from agentworks.capabilities.vm_platform.bootstrap_script import (
-    REBOOT_SENTINEL_PATH,
     generate_bootstrap_script,
     run_once_script,
 )
@@ -35,6 +34,7 @@ from agentworks.capabilities.vm_platform.lima_host import LimaCommandFailed, Lim
 from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT, LOGOUT_SCRIPT
 from agentworks.debian import DebianRelease
 from agentworks.errors import ConnectivityError, ProvisioningError
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 from tests._root_channel_fakes import (
     ADDRESS,
     Answer,

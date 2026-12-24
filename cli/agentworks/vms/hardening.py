@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.execution.requests import Command
+from agentworks.vms import system_layout
 from agentworks.vms.initializer.steps import STEP_FAILURES, update_and_apply, warn, warn_step
 
 if TYPE_CHECKING:
@@ -32,7 +33,6 @@ if TYPE_CHECKING:
     from agentworks.vms.initializer.steps import InitLog
 
 
-HARDENING_SYSCTL_PATH = "/etc/sysctl.d/99-agentworks.conf"
 HARDENING_SYSCTL_CONTENT = """\
 # Managed by agentworks. Do not edit; this file is rewritten on vm reinit.
 # Defense-in-depth baseline for shared multi-user VMs: restrict kernel log
@@ -49,7 +49,6 @@ fs.protected_regular = 2
 kernel.unprivileged_bpf_disabled = 1
 """
 
-HARDENING_FSTAB_PATH = "/etc/fstab"
 HARDENING_FSTAB_COMMENT = "# hidepid managed by agentworks"
 # Used only when appending a brand-new /proc line (no existing entry).
 HARDENING_FSTAB_NEW_LINE = f"proc  /proc  proc  defaults,hidepid=1  0  0  {HARDENING_FSTAB_COMMENT}"
@@ -183,7 +182,7 @@ def _apply_hardening_sysctl(files: Files, log: InitLog) -> None:
     lacking one fails the load, which warns on each reinit rather than
     dropping the key silently.
     """
-    current = files.read(HARDENING_SYSCTL_PATH, elevated=True)
+    current = files.read(system_layout.HARDENING_SYSCTL_PATH, elevated=True)
     desired = HARDENING_SYSCTL_CONTENT.encode()
     if current == desired:
         output.info("Sysctl baseline already applied; no change.")
@@ -192,13 +191,14 @@ def _apply_hardening_sysctl(files: Files, log: InitLog) -> None:
     update_and_apply(
         files,
         log,
-        HARDENING_SYSCTL_PATH,
+        system_layout.HARDENING_SYSCTL_PATH,
         desired,
         observed=current,
         mode=0o644,
         parent_mode=0o755,
         apply=lambda: files.access.run(
-            Command(("sysctl", "-p", HARDENING_SYSCTL_PATH), elevated=True, deadline=files.deadline), check=True
+            Command(("sysctl", "-p", system_layout.HARDENING_SYSCTL_PATH), elevated=True, deadline=files.deadline),
+            check=True,
         ),
     )
 
@@ -214,9 +214,10 @@ def _apply_hardening_fstab(files: Files, log: InitLog) -> None:
     """
     output.info("Ensuring hidepid=1 on /proc...")
 
-    current = files.read(HARDENING_FSTAB_PATH, elevated=True)
+    fstab = system_layout.HARDENING_FSTAB_PATH
+    current = files.read(fstab, elevated=True)
     if current is None:
-        msg = f"could not read {HARDENING_FSTAB_PATH}; skipping hidepid edit"
+        msg = f"could not read {fstab}; skipping hidepid edit"
         warn(log, msg)
         return
 
@@ -224,12 +225,12 @@ def _apply_hardening_fstab(files: Files, log: InitLog) -> None:
     new_content, action, effective = _ensure_proc_hidepid_in_fstab(current.decode("utf-8", "surrogateescape"))
 
     if action == "malformed":
-        msg = f"{HARDENING_FSTAB_PATH} /proc line did not parse cleanly; leaving fstab unchanged. Will still remount."
+        msg = f"{fstab} /proc line did not parse cleanly; leaving fstab unchanged. Will still remount."
         warn(log, msg)
     elif action == "preserved-stricter":
         output.detail(f"/proc already mounted with hidepid={effective} (stricter than agentworks default); preserved.")
     elif action == "preserved-unrecognized":
-        output.detail(f"/proc has hidepid={effective} in {HARDENING_FSTAB_PATH}, a value Agentworks leaves as it is.")
+        output.detail(f"/proc has hidepid={effective} in {fstab}, a value Agentworks leaves as it is.")
     elif action != "no-op":
         # action in {"appended", "added-option", "upgraded"}: the content changed.
         output.detail(
@@ -241,7 +242,7 @@ def _apply_hardening_fstab(files: Files, log: InitLog) -> None:
         )
     # Every action but an edit returns the content unchanged, which writes nothing.
     files.update(
-        HARDENING_FSTAB_PATH,
+        fstab,
         new_content.encode("utf-8", "surrogateescape"),
         observed=current,
         mode=0o644,

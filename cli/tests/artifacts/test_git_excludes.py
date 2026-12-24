@@ -12,7 +12,7 @@ import pytest
 
 from agentworks.artifacts.application import ArtifactFile, OwnedArtifactFile
 from agentworks.artifacts.git_excludes import _METADATA, reconcile_workspace_excludes
-from agentworks.errors import ExternalError, StateError
+from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.files import program_source
 from agentworks.execution.requests import PythonProgram
 from agentworks.execution.results import Completed, Result
@@ -542,3 +542,31 @@ def test_external_metadata_destination_is_validated_before_native_paths(reposito
     with pytest.raises(ExternalError):
         apply(target, workspace, (), claims)
     assert exclude.read_bytes() == before
+
+
+def test_a_declared_file_at_a_gitfile_s_exclude_destination_is_refused_and_left_as_it_is(tmp_path):
+    """A ``.git`` gitfile can put Git's exclude file anywhere, a declared workspace file's path included."""
+    target = Guest(tmp_path / "guest")
+    workspace = target.home / "project"
+    git("init", "-q", "--separate-git-dir", workspace / "meta", workspace)
+    declared = workspace / "meta/info/exclude"
+    declared.write_bytes(b"declared\n")
+    checkpoints: list[tuple[NativeClaim, ...]] = []
+
+    with pytest.raises(ConfigError) as refused:
+        reconcile_workspace_excludes(
+            target.access(),
+            str(workspace),
+            "codex",
+            (file(workspace / ".agents/skills/policy/data.txt"),),
+            (),
+            checkpoints.append,
+            group="",
+            report_incomplete=pytest.fail,
+            redactor=Redactor(()),
+            reserved=frozenset({str(declared)}),
+        )
+
+    assert str(declared) in str(refused.value)
+    assert declared.read_bytes() == b"declared\n"
+    assert checkpoints == []

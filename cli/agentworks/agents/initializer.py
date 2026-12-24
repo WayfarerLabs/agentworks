@@ -38,10 +38,15 @@ from agentworks.vms.initializer.steps import STEP_FAILURES, describe_failure
 from agentworks.workspaces.guest import REQUEST_FAILURES
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config
-    from agentworks.db import VMRow
+    from agentworks.db import Database, VMRow
+    from agentworks.declared_files.apply import AppliedComponent, Checkpoint
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.execution.access import VMAccess
+    from agentworks.execution.files import Files
     from agentworks.execution.requests import AccountShell
     from agentworks.git_credentials import CredentialRequest
     from agentworks.resources import Registry
@@ -165,12 +170,16 @@ def create_agent_on_vm(
     agent_tmpl: ResolvedAgentTemplate,
     linux_user: str,
     *,
+    db: Database,
     agent_name: str,
     credential_requests: tuple[CredentialRequest, ...],
     logger: InitLog,
     admin_git_force_safe_directory: bool,
     mise_enabled: bool,
-) -> None:
+    declared_files: PreparedFiles,
+    values: Mapping[str, str],
+    files_checkpoint: Checkpoint,
+) -> AppliedComponent:
     """Create an agent Linux user on a VM and configure their environment.
 
     Workspace group membership is NOT set here; it is managed by the
@@ -189,8 +198,9 @@ def create_agent_on_vm(
        admin work in agent create / reinit, and a failure in it raises.
     2. **Self-configure (agent)**: every subsequent step runs on the
        agent's own access, which refuses any elevated request before
-       dispatch. In order: the profile and rc fragments and their source
-       lines, the mise config, git config + credentials, dotfiles, the
+       dispatch. In order: the agent's declared files, the profile and rc
+       fragments and their source lines, the mise config, git config +
+       credentials, dotfiles, the
        mise lockfile and install when enabled, the source lines again, npm
        when enabled, the user install commands, and a final pass over the source lines; the admin's order.
        The agent owns its home, so no root or cross-uid writes are needed
@@ -199,6 +209,12 @@ def create_agent_on_vm(
     Keeping these two phases disjoint by access minimizes the code surface
     that runs as root on the agent's behalf and matches the rule that
     operations whose target user is the agent run as the agent's Linux user.
+
+    The declared files are applied with ``values``, which hold every secret
+    they registered, against the agent's ``files`` record, each change
+    handed to ``files_checkpoint``; a refusal raises, and so does a dotfiles
+    checkout outside the home that a recorded VM file would share. Returns
+    what the files step left, whose paths the agent's setup leaves alone.
     """
     # Each command entry (agent create/reinit, session create --new-agent)
     # gates the recipe before any guest work reaches this initializer.
@@ -310,20 +326,6 @@ def create_agent_on_vm(
     agent_access = execution.vm_access(vm, config, Agent(agent_name, linux_user), log=logger.record)
     agent_files = agent_access.files()
 
-    # Provisioning is hermetic: no operator env from [agent_templates.*.env]
-    # or [vm_templates.*.env] is injected into the agent's install runners.
-    # Static identity (AGENTWORKS_VM via /etc/profile.d/, AGENTWORKS_AGENT
-    # via the per-user ~/.agentworks-profile.sh written below, before the
-    # dotfiles installer, mise and the install commands run) reaches them
-    # through login-shell sourcing. Integration setup receives operator env
-    # through its own runner.
-
-    # Write the agent's per-user profile fragment first, as the admin's is, so
-    # that AGENTWORKS_AGENT and the declared PATH entries reach every later
-    # login shell: enabled mise and npm paths, with the user install
-    # commands' own paths ahead of them on PATH. The entries are declarations, written in full
-    # here so every install command sees them, which lets reinit clear
-    # previously set paths; a command that fails is dropped after the batch.
     from agentworks.env import ResourceContext, per_user_identity_env
     from agentworks.resources.access import kind_dict
     from agentworks.vms.initializer.mise import _mise_shims_path
@@ -336,8 +338,49 @@ def create_agent_on_vm(
         user=linux_user,
         agent_name=agent_name,
     )
-    agent_identity = per_user_identity_env(agent_identity_ctx)
     context = runtime_values(agent_identity_ctx)
+    dotfiles_destination = None
+    if agent_tmpl.dotfiles_source:
+        from agentworks.agents.template import AgentTemplate
+
+        dotfiles_destination = render_scalar_field(
+            AgentTemplate,
+            "dotfiles_destination",
+            agent_tmpl.dotfiles_destination,
+            context,
+            location=f"agent/{agent_name}.dotfiles_destination",
+        )
+
+    # The declared files come first, as the agent: no later step runs before
+    # them, and a refusal stops setup before it changes anything else. Root
+    # observes them, kept off the agent's dotfiles checkout.
+    applied = _apply_agent_files(
+        db,
+        admin_files,
+        agent_files,
+        agent_name,
+        linux_user,
+        declared_files,
+        values,
+        files_checkpoint,
+        dotfiles_destination=dotfiles_destination,
+    )
+
+    # Provisioning is hermetic: no operator env from [agent_templates.*.env]
+    # or [vm_templates.*.env] is injected into the agent's install runners.
+    # Static identity (AGENTWORKS_VM via /etc/profile.d/, AGENTWORKS_AGENT
+    # via the per-user ~/.agentworks-profile.sh written below, before the
+    # dotfiles installer, mise and the install commands run) reaches them
+    # through login-shell sourcing. Integration setup receives operator env
+    # through its own runner.
+
+    # Write the agent's per-user profile fragment next, as the admin's is, so
+    # that AGENTWORKS_AGENT and the declared PATH entries reach every later
+    # login shell: enabled mise and npm paths, with the user install
+    # commands' own paths ahead of them on PATH. The entries are declarations, written in full
+    # here so every install command sees them, which lets reinit clear
+    # previously set paths; a command that fails is dropped after the batch.
+    agent_identity = per_user_identity_env(agent_identity_ctx)
     user_install_commands = kind_dict(registry, "user-install-command")
 
     def write_profile(failed: list[str]) -> None:
@@ -398,20 +441,17 @@ def create_agent_on_vm(
         target_role="agent",
     )
 
-    # Dotfiles: the same sync as the admin's, as the agent.
+    # Dotfiles: the same sync as the admin's, as the agent, never into a VM file.
     if agent_tmpl.dotfiles_source:
         from agentworks.agents.template import AgentTemplate
+        from agentworks.declared_files.places import check_agent_dotfiles_destination
 
+        assert dotfiles_destination is not None
+        check_agent_dotfiles_destination(db, vm.name, destination=dotfiles_destination, home=home)
         sync_dotfiles(
             agent_files,
             source=agent_tmpl.dotfiles_source,
-            destination=render_scalar_field(
-                AgentTemplate,
-                "dotfiles_destination",
-                agent_tmpl.dotfiles_destination,
-                context,
-                location=f"agent/{agent_name}.dotfiles_destination",
-            ),
+            destination=dotfiles_destination,
             install_cmd=render_scalar_field(
                 AgentTemplate,
                 "dotfiles_install_cmd",
@@ -472,6 +512,38 @@ def create_agent_on_vm(
     # Last pass: an install command can replace a shell rc file too. A file
     # that already names a fragment is left alone.
     _ensure_agentworks_files_sourced(agent_files, logger, home=home, shell=agent_shell)
+    return applied
+
+
+def _apply_agent_files(
+    db: Database,
+    admin_files: Files,
+    agent_files: Files,
+    agent_name: str,
+    linux_user: str,
+    declared: PreparedFiles,
+    values: Mapping[str, str],
+    checkpoint: Checkpoint,
+    *,
+    dotfiles_destination: str | None,
+) -> AppliedComponent:
+    """Apply the agent's declared files in its home, written as the agent and observed as root."""
+    from agentworks.declared_files.apply import apply_files
+    from agentworks.declared_files.places import account_place
+    from agentworks.declared_files.record import read_files
+
+    recorded = read_files(db, "agent", agent_name).get("agent", {})
+    if declared.plan.files or recorded:
+        output.info("Applying the agent's declared files...")
+    return apply_files(
+        agent_files,
+        admin_files,
+        account_place("agent", linux_user, dotfiles_destination=dotfiles_destination),
+        declared,
+        values,
+        recorded,
+        checkpoint,
+    )
 
 
 ACCOUNT_STOP_SECONDS = 5.0

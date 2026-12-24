@@ -4,8 +4,10 @@ QGA always starts commands as root, so there is no elevation. The agent is
 pinged every two seconds until it answers, since a VM that has just started
 has none running yet; a ping carries no script, so asking again is safe. The
 pinging has its own bound, ``AGENT_WAIT_SECONDS``, so a VM with no agent at
-all fails in about two minutes whatever the script's deadline. The deadline
-starts when the agent has answered: one ``exec`` dispatches the script as
+all fails in about two minutes whatever the script's deadline. The deadline,
+plus the network-latency allowance since every dispatch and poll crosses
+the link to the API, starts when the agent has answered: one ``exec``
+dispatches the script as
 ``input-data`` (limited to 65,536 characters), then ``exec-status`` is polled
 every two seconds until the guest reports an exit or the deadline passes.
 Each request's wait is bounded by what remains of the deadline, or of the
@@ -28,6 +30,7 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, cast
 
+from agentworks import network_latency
 from agentworks.errors import AgentworksError, ConnectivityError, TokenRejectedError
 from agentworks.execution import ssh_process
 from agentworks.execution.root_script import ChannelUnreachable, RawRun
@@ -47,8 +50,8 @@ _ROOT_SHELL = ["/bin/bash", "-s"]
 def run_as_root(api: ProxmoxAPI, node: str, vmid: int, script: bytes, deadline: float) -> RawRun:
     """Run ``script`` through QGA once and return what the guest reported, or empty streams at the deadline.
 
-    ``deadline`` seconds count from the dispatch, once the guest agent has
-    answered its ping; a guest agent that does not answer within
+    ``deadline`` seconds, plus the network-latency allowance, count from the
+    dispatch, once the guest agent has answered its ping; a guest agent that does not answer within
     ``AGENT_WAIT_SECONDS`` raises ``ChannelUnreachable`` before anything is
     dispatched. A dispatch failure, or status polls failing for
     ``STATUS_RETRY_SECONDS``, raises ``ConnectivityError`` saying how far the
@@ -63,6 +66,7 @@ def run_as_root(api: ProxmoxAPI, node: str, vmid: int, script: bytes, deadline: 
     if len(text) > INPUT_DATA_LIMIT:
         raise ConnectivityError(f"a root script for Proxmox VM {where} exceeds QGA's {INPUT_DATA_LIMIT} characters")
     _await_agent(api, node, vmid, where, time.monotonic() + AGENT_WAIT_SECONDS)
+    deadline = network_latency.with_allowance(deadline)
     expires = time.monotonic() + deadline
     remaining = deadline
     # Each failure is raised after its handler, so the original is not even the context.

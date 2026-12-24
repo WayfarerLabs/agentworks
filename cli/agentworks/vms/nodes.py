@@ -320,7 +320,7 @@ class LiveVMNode:
         output.info(f"VM '{row.name}' is {observed.value}. Starting...")
         platform.start(row, ctx)
         self._db.record_vm_started(row.name)
-        # A VM that does not answer fails naming 'agw vm recover'.
+        # A VM that does not answer fails with VMNotAnswering, whose hint starts from 'tailscale ping'.
         with platform.vm_active(row, config=self._config):
             _await_tailnet(self._db, self._config, row, already_running=False)
 

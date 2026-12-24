@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import concurrent.futures
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -130,6 +131,15 @@ class ResolutionBatch:
     @property
     def outcomes(self) -> tuple[ResolutionOutcome, ...]:
         return self._outcomes
+
+    @property
+    def selected_identifiers(self) -> dict[str, str]:
+        """The provider item each resolved name was read from, for the names whose backend named one."""
+        return {
+            outcome.name: outcome.result.selected_identifier
+            for outcome in self._outcomes
+            if isinstance(outcome.result, ResolutionResolved) and outcome.result.selected_identifier is not None
+        }
 
     def complete_or_raise(self) -> dict[str, str]:
         if all(outcome.status is ResolutionStatus.RESOLVED for outcome in self._outcomes):
@@ -476,7 +486,7 @@ def _validate_result_map(
             normalized: BackendPreview | BackendResolution
             if preview:
                 if type(result) is PreviewAvailable:
-                    normalized = PreviewAvailable()
+                    normalized = PreviewAvailable(result.selected_identifier)
                 elif type(result) is PreviewMissing:
                     normalized = PreviewMissing()
                 elif type(result) is PreviewIndeterminate:
@@ -500,7 +510,7 @@ def _validate_result_map(
                 else:
                     raise _BackendProtocolError
             elif type(result) is BackendResolved:
-                normalized = BackendResolved(result.value)
+                normalized = BackendResolved(result.value, result.selected_identifier)
             elif type(result) is BackendMissing:
                 normalized = BackendMissing()
             elif type(result) is BackendBlocked:
@@ -795,8 +805,27 @@ def _resolve_batch(
                 "backend": source.backend_class.name,
             }
             if isinstance(result, BackendResolved):
-                values[request.name] = result.value
-                outcomes[request.name] = _resolution_outcome(request.name, ResolutionResolved(), **identity)
+                value = result.value
+                if declarations[request.name].encoding == "base64":
+                    encoded: bytes | None
+                    try:
+                        encoded = value.encode("utf-8", "surrogateescape")
+                    except UnicodeEncodeError:
+                        # The codec exception holds the plaintext. Keep it out of
+                        # retained diagnostics by finishing outside its handler.
+                        encoded = None
+                    if encoded is None:
+                        outcomes[request.name] = _resolution_outcome(
+                            request.name,
+                            ResolutionFailed(FailureReason.MALFORMED_VALUE),
+                            **identity,
+                        )
+                        continue
+                    value = base64.b64encode(encoded).decode("ascii")
+                values[request.name] = value
+                outcomes[request.name] = _resolution_outcome(
+                    request.name, ResolutionResolved(result.selected_identifier), **identity
+                )
             elif isinstance(result, BackendMissing):
                 evidence[request.name].missing.append(
                     (source.name, identifiers[request.name], source.backend_class.name)

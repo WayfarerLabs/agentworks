@@ -33,7 +33,7 @@ import shlex
 from functools import partial
 from typing import TYPE_CHECKING
 
-from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT
+from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT, join_fragment
 from agentworks.errors import ConnectivityError, StateError
 from agentworks.execution import root_script, ssh_process
 
@@ -218,6 +218,7 @@ def rekey(
     ctx: RunContext,
     *,
     auth_key: str,
+    hostname: str | None = None,
     log: Callable[[RunRequest, Result], None] | None,
 ) -> RootScriptResult:
     """Run the rekey script once: restart ``tailscaled``, log out, join with ``auth_key``, restart.
@@ -226,7 +227,7 @@ def rekey(
     rekeyed node that peers cannot reach; :data:`STABILIZE_SECONDS` after
     each step lets the daemon and the network settle.
     """
-    payload = _CAPTURED + _REKEY_STEPS.format(join=JOIN_FRAGMENT, pause=STABILIZE_SECONDS)
+    payload = _CAPTURED + _REKEY_STEPS.format(join=join_fragment(hostname), pause=STABILIZE_SECONDS)
     return root_script.run(
         partial(platform.run_as_root, vm, ctx), payload, deadline=REKEY_DEADLINE_SECONDS, secret=auth_key, log=log
     )

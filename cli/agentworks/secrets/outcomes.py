@@ -32,7 +32,17 @@ class ResolutionStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ResolutionResolved:
-    """The private batch holds the corresponding value."""
+    """The private batch holds the corresponding value.
+
+    ``selected_identifier`` names the provider item the value was read from,
+    when its backend named one (:class:`BackendResolved`).
+    """
+
+    selected_identifier: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.selected_identifier is not None:
+            safe_identity(self.selected_identifier)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +143,7 @@ _FAILURE_HINTS: dict[FailureReason, str] = {
     FailureReason.CONNECTIVITY: "check connectivity to the configured secret provider",
     FailureReason.DEADLINE_EXCEEDED: "retry the provider request",
     FailureReason.EXTERNAL: "retry after checking the configured secret provider",
-    FailureReason.MALFORMED_VALUE: "remove NUL characters from the provider value",
+    FailureReason.MALFORMED_VALUE: "check the provider value for NUL characters or unsupported encoding",
     FailureReason.BACKEND_PROTOCOL: "report the secret backend protocol violation",
     FailureReason.UNEXPECTED: "report the unexpected secret backend failure",
 }

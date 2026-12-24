@@ -20,6 +20,7 @@ from agentworks.sessions.manager import create_session
 from agentworks.vms.nodes import LiveVMNode, VMSiteNode
 from agentworks.workspaces.nodes import PendingWorkspaceNode, pending_workspace_node
 from tests.conftest import _StubPlatform, stub_build_registry
+from tests.declared_files._apply_support import applying_no_files
 from tests.sessions.test_create_start_restart_orchestrated import _create_stubs
 
 if TYPE_CHECKING:
@@ -46,7 +47,7 @@ def test_session_failure_unwinds_actual_realized_owners_through_real_delete_serv
     logger.sanitize.side_effect = lambda message: message
     monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", lambda *a, **k: logger)
     monkeypatch.setattr("agentworks.agents.initializer.create_new_agent_user", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", applying_no_files(lambda *a, **k: None))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.workspaces.backends.vm.create_vm_workspace", lambda *a, **k: "/srv/s1")
     monkeypatch.setattr(

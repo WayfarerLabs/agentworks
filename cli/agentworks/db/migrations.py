@@ -421,6 +421,34 @@ def _anchor_relative_workspace_paths(conn: sqlite3.Connection, _context: Migrati
         conn.execute("UPDATE workspaces SET workspace_path = ? WHERE name = ?", (anchored, name))
 
 
+def _remove_workspace_tmuxinator(conn: sqlite3.Connection, _context: MigrationContext) -> None:
+    """Retire the inert key from persisted workspace final layers, without rewriting other records."""
+    from agentworks.db.instance_state import VersionedPayload, _decode_common, _encode_payload
+    from agentworks.errors import StateError
+
+    conn.execute("BEGIN IMMEDIATE")
+    rows = conn.execute(
+        "SELECT * FROM instance_records "
+        "WHERE instance_kind = 'workspace' AND record_type = 'desired-overlay' AND record_key = 'spec'"
+    ).fetchall()
+    for row in rows:
+        if row["payload_version"] != 1:
+            continue
+        try:
+            _, name, payload, _ = _decode_common(row)
+        except (StateError, ValueError):
+            # Keep unreadable layers per-row, including JSON integer-limit refusals.
+            continue
+        if "tmuxinator" in payload.value:
+            value = {key: item for key, item in payload.value.items() if key != "tmuxinator"}
+            conn.execute(
+                "UPDATE instance_records SET value_json = ? "
+                "WHERE instance_kind = 'workspace' AND instance_name = ? "
+                "AND record_type = 'desired-overlay' AND record_key = 'spec'",
+                (_encode_payload(VersionedPayload(1, value)), name),
+            )
+
+
 MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], None]] = {
     1: """
         CREATE TABLE vm_hosts (
@@ -900,6 +928,7 @@ MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], Non
             ON agent_workspace_grants (agent_name, workspace_name, grant_type, session_name)
             WHERE session_name IS NOT NULL;
     """,
+    43: _remove_workspace_tmuxinator,
 }
 
 LATEST_VERSION = max(MIGRATIONS)
