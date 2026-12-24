@@ -32,6 +32,7 @@ from agentworks.vms.initializer.ssh_keys import (
     AuthorizedKeysUnproven,
     _reconcile_authorized_keys,
 )
+from tests.declared_files._apply_support import no_files
 from tests.nested_locks_support import holding_vm
 from tests.ssh_fixtures import write_test_ssh_keypair
 from tests.vm_access_support import Admin, RecordingVMAccess
@@ -92,7 +93,7 @@ def _run(
     def run_phase_b(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         return phase_b() if phase_b is not None else outcome
 
-    monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", lambda *args, **kwargs: None)
+    monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", lambda *args, **kwargs: frozenset())
     monkeypatch.setattr("agentworks.vms.initializer.driver._reconcile_authorized_keys", run_phase_b)
     active_logger = logger or _Logger()
     with holding_vm(db, "box") as held:
@@ -112,6 +113,8 @@ def _run(
             operation=operation,
             setup_failures=[] if setup_failures is None else setup_failures,
             setup_plans=setup_plans,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
             legacy_conversion=legacy_conversion,
             held=held,
         )

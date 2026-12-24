@@ -41,16 +41,21 @@ procedure for a VM that was rebuilt, and an unexpected change is a reason not to
 
 When the failure appears to be below SSH, use `tailscale status` to confirm the workstation is
 connected and can see the VM, then `tailscale ping HOST` with the Tailscale address from
-`agw vm describe NAME`. `agw vm logs NAME` shows the VM's recent operation logs.
+`agw vm describe NAME`. `agw vm logs NAME` shows the VM's recent operation logs. On a slow link
+(in-flight Wi-Fi, a Tailscale DERP relay), requests can run out of time while plain `ssh` still
+works: set `AGW_MAX_NETWORK_LATENCY_SECONDS` to the extra seconds the link needs, such as 30, for
+that shell or one command.
 
-When a VM does not answer after `agw vm start`, or Tailscale itself needs repair, run
-`agw vm recover NAME`, which starts the VM first if it is stopped. It works through the platform's
-own channel, without Tailscale, and changes the VM, in this order: it restores your SSH key,
-restarts a broken SSH server, installs `python3` if missing, starts `tailscaled` if it is not
-running, and rejoins Tailscale with the VM template's auth key only when the node needs a login,
-then waits for SSH. A step that fails stops it and names `agw vm logs NAME`. If you would rather not
-change the VM, delete and recreate it instead. `agw vm shell NAME --platform` remains an interactive
-escape hatch where the platform offers one.
+When a VM does not answer after `agw vm start`, check the path first with `tailscale ping HOST`. If
+it answers, the link is likely slow: retry with `AGW_MAX_NETWORK_LATENCY_SECONDS` set. If it does
+not answer, or more time does not help, or Tailscale itself needs repair, run `agw vm recover NAME`,
+which starts the VM first if it is stopped. It works through the platform's own channel, without
+Tailscale, and changes the VM, in this order: it restores your SSH key, restarts a broken SSH
+server, installs `python3` if missing, starts `tailscaled` if it is not running, and rejoins
+Tailscale with the VM template's auth key only when the node needs a login, then waits for SSH. A
+step that fails stops it and names `agw vm logs NAME`. If you would rather not change the VM, delete
+and recreate it instead. `agw vm shell NAME --platform` remains an interactive escape hatch where
+the platform offers one.
 
 ## Runtime recovery and busy operations
 

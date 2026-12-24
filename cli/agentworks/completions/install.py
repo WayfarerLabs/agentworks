@@ -51,6 +51,11 @@ def install_completions(shell: str, script: str) -> None:
 
 def _install_bash(script: str) -> None:
     """Install bash completions to the standard user directory."""
+    typer.echo(
+        "Note: Bash completions need compopt and the loaded bash-completion library. "
+        "Enable your system's bash-completion loader in .bashrc before loading Agentworks completions. "
+        "Older Bash can still run agw; use a newer Bash or Zsh for completions."
+    )
     target_dir = Path.home() / ".local" / "share" / "bash-completion" / "completions"
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / "agentworks"
@@ -64,14 +69,6 @@ def _install_bash(script: str) -> None:
     alias_link = target_dir / "agw"
     _link_alias(alias_link, "agentworks")
     typer.echo(f"Linked    {format_host_path(alias_link)} -> agentworks")
-
-    # Check if bash-completion is likely available
-    bashrc = Path.home() / ".bashrc"
-    if bashrc.exists():
-        content = bashrc.read_text()
-        if "bash-completion" in content or "bash_completion" in content:
-            return
-    typer.echo("Note: ensure bash-completion is installed and loaded in your .bashrc")
 
 
 def _install_zsh(script: str) -> None:

@@ -102,6 +102,42 @@ agw session delete s1                      # Reports that my-console still refer
 agw console delete my-console              # Extra shells are lost but sessions are preserved
 ```
 
+## Copy files
+
+Use one local operand and one managed `NAME:path` operand. VM copies use the admin account; agent
+copies use the agent account directly.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+agw agent scp -r --workspace my-workspace my-agent:. ./workspace-copy
+```
+
+Both operands are required. Relative remote paths use the account home or the selected workspace;
+absolute paths remain absolute. For home downloads, use `NAME:~/.` for contents or an explicit named
+home path; bare `NAME:~` and `NAME:~/` sources refuse. Source links are followed. Existing files are
+overwritten with their destination permissions retained. New entries honor destination creation
+policy (remote umask `022` and default ACLs, local workstation policy). POSIX creation modes honor
+ordinary source mode bits; new Windows directories inherit native parent ACLs. Uploads reject
+invalid local source roots before activation or secret preparation, with entries checked again
+during packing. Directory-only download spellings require `-r` before preparation. Downloads reject
+a missing or non-directory local destination parent before activation; a new final name under an
+existing directory is valid. Transfers use private local archive staging proportional to the copy
+size; failures can leave partial destination changes. See
+[Copying files](command-reference.md#copying-files) for placement, path and cleanup details.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
+
+Selecting a workspace coordinates the bounded transfer with repair, rehome and delete of that named
+workspace using the same local state database. Its stored-tree hold also excludes overlapping
+path-holding copies, rehome and delete. Repair of a differently named overlapping workspace is not
+covered. It does not stop guest file writers or lock arbitrary operand paths outside the workspace's
+stored tree.
+
 ## Prerequisites
 
 - Python 3.12+ (uv will install one for you if needed)
@@ -423,6 +459,7 @@ agw secret describe tailscale-auth-key
 #   Kind: secret
 #   Description: (auto) the Tailscale auth key for vm-template:default (and 1 more)
 #   Origin: auto-declared (vm-template:default)
+#   Encoding: none
 #
 # Referenced by:
 #   - vm-template:default -- the Tailscale auth key
@@ -525,14 +562,90 @@ implementation in `spec.backend`. The chain and every `backend_mappings` key nam
 implementations. The synthesized `env-var` and `prompt` source names remain valid unchanged. For
 1Password, enable the plugin, declare a source with `backend.name: onepassword`, move the old
 mapping account to that source, optionally set the new source timeout, and map each secret's source
-key to one scalar `op://` reference. A direct configured-backend reference such as `onepassword`
-breaks in 0.14 with an exact source declaration and mapping rewrite; no compatibility row is
-created.
+key to an `op://` reference, or
+[select an item by its tags](agentworks/secrets/README.md#configuring-1password). A direct
+configured-backend reference such as `onepassword` breaks in 0.14 with an exact source declaration
+and mapping rewrite; no compatibility row is created.
 
 The `azure` plugin also supplies the `azure-keyvault` secret backend. Declare a source for the
 vault, add its name to `[secret_config].sources`, and map secrets to that source. See the
 [Key Vault source examples](agentworks/secrets/README.md#configuring-azure-key-vault) and
 `agw resource explain secret-backend/azure-keyvault` for the installed configuration contract.
+
+### Declared Files
+
+A `files` map beside `env` on a vm-template, admin-template, agent-template or workspace-template
+writes whole files at that scope. Each key is a path and each entry holds exactly one of `text`,
+`secret` or `source`, and optionally the file's `mode`:
+
+```yaml
+apiVersion: agentworks/v1
+kind: agent-template
+metadata:
+  name: default
+spec:
+  files:
+    .config/tool/config.toml:
+      text: |
+        endpoint = "https://tool.example.invalid"
+    .kube/config: { secret: kubeconfig }
+    .config/tool/team.toml: { source: "file::~/team/tool.toml" }
+    bin/team-tool:
+      source: "git::https://git.example.invalid/team/tools.git//bin/team-tool?ref=v1.4.0"
+      mode: "0755"
+```
+
+| Template           | Key                                        | Default mode and owner                          | Applied by                             |
+| ------------------ | ------------------------------------------ | ----------------------------------------------- | -------------------------------------- |
+| vm-template        | absolute path, outside `/home` and `/root` | 0644, or 0600 for a secret; root's              | `vm create`, `vm reinit`               |
+| admin-template     | relative to the admin's home               | 0600; the admin and its primary group           | `vm create`, `vm reinit`               |
+| agent-template     | relative to the agent's home               | 0600; the agent and its primary group           | `agent create`, `agent reinit`         |
+| workspace-template | relative to the workspace root             | 0660; the admin, in the workspace's Linux group | `workspace create`, `workspace repair` |
+
+- `mode` is the file's permission bits as a quoted octal string, `"0755"` or `"755"`; without it,
+  the file takes its scope's mode from the table. It must let the file's owner read it and may not
+  set setuid, setgid or sticky, a secret file's mode grants its group and others nothing, and a
+  workspace file's mode must be one the workspace's ACL keeps: the group's bits `rw-`, or `rwx` when
+  any execute bit is set, and others' none (`"0660"`, `"0770"`). Owners are fixed by scope, as the
+  table gives, and a parent directory a write creates is 0755 and root's for a VM file, 0700 and the
+  account's for an admin or agent file, and 2770 and the admin's, in the workspace's group, for a
+  workspace file.
+- An [instance spec](command-reference.md#instance-specs) declares files too, and its entry for a
+  key replaces the template's whole entry, so it restates the content beside the mode it chooses. A
+  supplied spec on `agent reinit` (or `--admin-spec` on `vm reinit`) replaces the stored one whole,
+  so it restates the rest of that spec too, from the spec as authored, since describe shows each
+  `text` entry by its digest rather than its content; a VM's own spec and a workspace's are set only
+  at create, so change their files' modes in the template:
+
+  ```bash
+  agw agent reinit dev --spec '{"files": {"bin/team-tool": {"source": "file::~/bin/team-tool", "mode": "0700"}}}'
+  ```
+
+- Applying the files warns, naming the paths, when it changes the mode or owner of an existing file
+  that was not as last applied (one found there, or changed on the VM since), or writes a file from
+  an executable source that declares no `mode`, since no scope's mode has an execute bit. Each
+  warning ends by saying how to declare a `mode`. Applying a changed `mode` draws no warning.
+- `text` is literal: it takes no `${agw:...}` references. `source` is a workstation file
+  (`file::~/path`) or a Git file (`git::<repo>//<path>?ref=<ref>`), captured as artifact sources
+  are. `secret` names a declared secret whose value is written and kept at rest on the VM; see
+  `agw guide show concept-secrets`. A workspace-template takes no `secret` entry, since the
+  workspace's group shares its files.
+- `text` and `source` content is not secret: a VM file is world-readable, Agentworks records the
+  content's digest in its database, and a workspace file travels in `workspace copy` archives.
+  Declare anything private as a `secret`.
+- A key may not be a path Agentworks setup writes, and a VM secret file may not lie under the
+  skeleton directories new accounts are copied from. `agw resource explain <kind>` gives each
+  scope's path rules.
+- A file already at a declared path with the same content is adopted: Agentworks records it as its
+  own and removes it when its declaration goes. A file with other content is refused before anything
+  is written.
+- A file no longer declared is removed while it still holds what Agentworks wrote; one changed on
+  the VM since is left in place with a warning.
+- Workspace files are not excluded from Git, unlike workspace artifacts. A written file the
+  workspace's clone does not ignore draws a warning naming it.
+
+`agw vm describe`, `agw agent describe` and `agw workspace describe` compare each scope's declared
+files with what was last applied.
 
 ### System Plugins
 
@@ -645,6 +758,26 @@ work.
 
 ## VM Initialization
 
+### Tailscale routes and node names
+
+`agw vm create`, `agw vm reinit`, and `agw vm rekey` enable Tailscale subnet-route acceptance by
+default. The command warns and lists the subnet routes currently reported to the VM. Later approved
+routes are also accepted automatically; the list is an observation, not a reachability check. No
+local-network overlap check is performed. Pass `--no-accept-routes` to any of these commands to
+disable acceptance, including when it was previously enabled. This preference is applied by
+initialization after the provisioning join, or after rekey; reinit changes it without logging out or
+joining again.
+
+`vm create` and `vm rekey` also accept `--hostname-prefix PREFIX`: the Tailscale node name becomes
+`PREFIX-NAME`, or the bare VM name when the prefix is blank. The OS and platform hostname retain
+their existing system-slug naming. A warning reports an assigned Tailscale name that differs from
+the requested one, such as a collision suffix when an old device still holds the name.
+
+**Existing VMs:** a rekey now requests the bare VM name by default. Update clients that address an
+older system-slug MagicDNS name, or provide a prefix matching the name you want. Reinit changes
+route acceptance but leaves the node name alone. These options apply to the current operation, not a
+stored profile; repeat the opt-out or prefix on later invocations when needed.
+
 VM creation follows a two-phase lifecycle tracked by separate status columns:
 
 1. **Provisioning** (`provisioning_status`): one-time and platform-specific: create user, install
@@ -660,7 +793,7 @@ VM creation follows a two-phase lifecycle tracked by separate status columns:
    credentials, sync dotfiles, fetch mise lockfile, run mise install when enabled, install npm
    packages, run user install commands for the admin user
 
-Initialization is fully declarative. `vm create` accepts a name, `--template`, `--spec`,
+Initialization converges template settings. `vm create` accepts a name, `--template`, `--spec`,
 `--admin-template`, `--admin-spec`, and `--site`. Immutable hardware starts with the VM template and
 may be refined by `--spec`; the admin user starts with the selected admin template and may be
 refined by `--admin-spec`. `vm reinit` re-runs initialization using the current config and both
@@ -710,6 +843,13 @@ per-leaf Value sources; JSON describe and template `resource show` retain full p
 
 ## Shell Completion
 
+Bash completions require `compopt` (Bash 4.0 or newer) and the standard bash-completion library
+loaded in that shell, providing `_init_completion`. Install bash-completion with your system's
+package manager and enable its loader in `.bashrc` before loading Agentworks completions. Common
+loader paths are `/usr/share/bash-completion/bash_completion` and `/etc/bash_completion`. The CLI
+itself still works from older Bash, including macOS's bundled Bash 3.2. For completions, open a
+newer Bash with bash-completion loaded, or use Zsh, then install for that shell:
+
 ```bash
 agw completion install
 ```
@@ -720,6 +860,18 @@ standard location for that shell. For PowerShell it also appends a dot-source li
 `$PROFILE`. For bash and zsh, if your rc file is missing the loader (`bash-completion` for bash,
 `fpath=(~/.zfunc $fpath)` for plain zsh without a plugin manager), the installer prints a one-line
 note telling you what to add.
+
+The installer writes a script for the target shell; it does not check the version of your current
+interactive shell. Loading the Bash script without `compopt` or `_init_completion` prints guidance
+and returns a failure status, leaving existing completions intact.
+
+With `errexit` (`set -e`), use conditional `eval` for optional loading; conditional `source` can
+still terminate older Bash. The condition handles the script's failure without changing the caller's
+shell options:
+
+```bash
+if eval "$(agw completion show --shell bash)"; then :; fi
+```
 
 To print the script without installing, use `agw completion show` (handy for piping into your own
 config-management flow). To remove completions installed here, use
@@ -819,3 +971,18 @@ your own user and to root (`/proc/<pid>/environ`, `ps eww`).
 Use `agw secret list` to see the exact env var name for each declared or auto-declared secret, and
 `agw secret describe <name>` for the full per-secret view (origin, usages, backend mappings,
 resolution preview).
+
+`AGW_MAX_NETWORK_LATENCY_SECONDS` is the extra time, in seconds, that a slow link needs on top of
+deadlines sized for a fast one. It defaults to 0 and accepts 0 to 3600. A slow, high-latency link
+(in-flight Wi-Fi, a Tailscale DERP relay) can make attach fail at "Verifying Tailscale
+connectivity..." or a status read while plain `ssh` to the VM works; set the variable for that shell
+or one command, for example `AGW_MAX_NETWORK_LATENCY_SECONDS=30 agw console attach my-console`, and
+unset it once the link is back to normal.
+
+A VM that really is unreachable takes about the allowance longer to report: the connectivity check
+waits about four minutes plus the allowance, in fewer, longer attempts. An invalid value is an error
+before the command does anything. The local listings shell completion calls ignore the variable, so
+a bad value is reported by the next command that uses it
+([`completions/README.md`](agentworks/completions/README.md)).
+[`execution/README.md`](agentworks/execution/README.md) lists where the allowance applies and what
+it leaves alone.

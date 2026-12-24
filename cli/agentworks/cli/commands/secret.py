@@ -107,7 +107,7 @@ def secret_describe(
     """Show the full per-secret detail view.
 
     Five sections: header (name,
-    kind, origin, description, hint); ``Referenced by:`` (one row per
+    kind, origin, description, hint, encoding); ``Referenced by:`` (one row per
     matching config reference); ``Used by (per current config):`` (one
     row per session whose effective environment reaches this secret, from
     the finalized resource graph); ``Backend mappings:`` (per-active-source

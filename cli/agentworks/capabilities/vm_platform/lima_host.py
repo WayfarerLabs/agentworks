@@ -5,7 +5,9 @@
 the detached create that must survive the workstation's connection. A remote
 command runs under the host user's login shell (``$SHELL -lc``), which is
 what puts Homebrew's ``limactl`` on its ``PATH``, through the host policy
-argv, so the operator's SSH configuration for the host applies.
+argv, so the operator's SSH configuration for the host applies. A remote
+command's timeout or deadline also gets the operator's network-latency
+allowance (:mod:`agentworks.network_latency`); a local one crosses no network.
 """
 
 from __future__ import annotations
@@ -17,10 +19,10 @@ import shlex
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, overload
 
 import agentworks.execution as execution
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.errors import ExternalError, ValidationError
 from agentworks.execution import root_script, ssh_process
 
@@ -111,7 +113,7 @@ class LimaHost:
     def run_as_root(self, instance: str, script: bytes, deadline: float) -> RawRun:
         """The VM's root channel: ``limactl shell <instance> sudo -n /bin/bash -s`` with ``script`` on stdin."""
         return root_script.run_process(
-            self._argv(f"limactl shell {shlex.quote(instance)} sudo -n /bin/bash -s"), script, deadline
+            self._argv(f"limactl shell {shlex.quote(instance)} sudo -n /bin/bash -s"), script, self._remote(deadline)
         )
 
     def shell(self, instance: str) -> int:
@@ -166,7 +168,7 @@ class LimaHost:
         if self._returncode(_launch_wrapper(files)) == _SSH_CONNECTION_FAILED:
             raise LimaCommandFailed(f"the placement host '{self.host}' did not answer when starting: {command}")
         time.sleep(0.5)
-        self._poll_until_done(files, timeout=timeout)
+        self._poll_until_done(files, timeout=self._remote(timeout))
         captured = self._read_with_retries(f"cat {files.output} 2>/dev/null")
         if captured is None:
             output.warn("unable to retrieve the detached command's output after repeated connection failures")
@@ -227,7 +229,7 @@ class LimaHost:
             raise LimaCommandFailed(f"the placement host '{self.host}' returned an invalid temporary directory")
         return directory
 
-    def _poll_until_done(self, files: _DetachedFiles, *, timeout: int) -> None:
+    def _poll_until_done(self, files: _DetachedFiles, *, timeout: float) -> None:
         """Wait for the status file, warning on a long silence and killing the command at ``timeout``."""
         started = last_output = time.monotonic()
         size = 0
@@ -244,7 +246,7 @@ class LimaHost:
         while True:
             time.sleep(_DETACHED_POLL_SECONDS)
             if time.monotonic() - started > timeout:
-                output.warn(f"the detached command timed out after {timeout}s; killing it")
+                output.warn(f"the detached command timed out after {timeout:g}s; killing it")
                 with contextlib.suppress(LimaCommandFailed):
                     self._returncode(_kill_wrapper(files))
                 return
@@ -306,6 +308,14 @@ class LimaHost:
             remote = ssh_process.nul_first_on_a_windows_console(remote)
         return ssh_process.build_host_argv(execution.resolve_ssh(), self.host, mode, remote)
 
+    @overload
+    def _remote(self, seconds: float) -> float: ...
+    @overload
+    def _remote(self, seconds: None) -> None: ...
+    def _remote(self, seconds: float | None) -> float | None:
+        """``seconds`` with the network-latency allowance when the host is remote, else as it is."""
+        return network_latency.with_allowance(seconds) if self.is_remote else seconds
+
     def _execute(self, command: str, *, input: str | None, timeout: float | None) -> _Completed:
         """Run ``command`` once, here or on the host; the one place this module starts a process.
 
@@ -314,6 +324,7 @@ class LimaHost:
         operator's terminal input. ``input`` is encoded before anything
         starts, so a payload that cannot be sent starts nothing.
         """
+        timeout = self._remote(timeout)
         payload = _stdin_bytes(input)
         if input is not None:
             stdin: int | None = subprocess.PIPE
@@ -326,7 +337,7 @@ class LimaHost:
             process.kill()
             process.communicate()
             where = f" on '{self.host}'" if self.is_remote else ""
-            raise LimaCommandFailed(f"limactl command timed out{where} after {timeout}s: {command}") from None
+            raise LimaCommandFailed(f"limactl command timed out{where} after {timeout:g}s: {command}") from None
         except BaseException:
             process.kill()
             process.wait()

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from agentworks.db import Database
+    from agentworks.declared_files.entry import FileEntry
     from agentworks.env.entry import EnvEntry
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -36,6 +37,7 @@ class ResolvedTemplate:
     harness_integrations: dict[str, CapabilityConfig] = field(default_factory=dict)
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     env: dict[str, EnvEntry] = field(default_factory=dict)
+    files: dict[str, FileEntry] = field(default_factory=dict)
 
 
 def resolve_from_dict(
@@ -156,6 +158,28 @@ def resolve_live_template_with_provenance(
             overlay=declaration,
             instance_name=instance_name,
         )
+
+
+def resolve_strict_template_with_provenance(
+    db: Database,
+    registry: Registry,
+    instance_name: str,
+    template_name: str | None,
+) -> LayeredResolution[ResolvedTemplate]:
+    """Resolve a persisted workspace's binding strictly: its selected template with its stored overlay.
+
+    Unlike :func:`resolve_live_template_with_provenance`, a selected template
+    that no longer exists is ``NotFoundError``, never the overlay alone, which
+    would leave the template's declared files undeclared and so removed.
+    """
+    from agentworks.instance_specs import get_instance_overlay
+    from agentworks.workspaces.template import WorkspaceTemplate
+
+    overlay = get_instance_overlay(db, "workspace", instance_name)
+    declaration = None if overlay is None else overlay.declaration
+    if declaration is not None and not isinstance(declaration, WorkspaceTemplate):
+        raise AssertionError("a workspace overlay must decode to a workspace template")
+    return resolve_template_with_provenance(registry, template_name, overlay=declaration, instance_name=instance_name)
 
 
 def resolve_ws_template_env_or_empty(

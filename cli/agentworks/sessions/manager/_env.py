@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
+    from agentworks.declared_files.inspection import DeclaredFiles
+    from agentworks.declared_files.record import FilesComponent
     from agentworks.env import EnvEntry
     from agentworks.resources.registry import Registry
     from agentworks.secrets import SecretTarget
@@ -150,6 +152,9 @@ def _resolve_session_env_scopes(
     a ``SecretTarget`` for resolve_for_command, before any state
     mutation). Sharing this helper avoids duplicate template resolution
     and guarantees the two consumers see identical scope state.
+
+    As a composition root it also warns once per request for each
+    composed scope whose declared files differ from its record.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
     from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
@@ -161,8 +166,12 @@ def _resolve_session_env_scopes(
 
     admin_env: dict[str, EnvEntry] | None
     agent_env: dict[str, EnvEntry] | None
+    vm_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": vm_template.files}
+    agent_files: tuple[str, DeclaredFiles] | None = None
     if mode == SessionMode.ADMIN:
-        admin_env = _resolve_admin_template(db, registry, vm.name, vm.admin_template).env
+        admin_template = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
+        admin_env = admin_template.env
+        vm_files["admin"] = admin_template.files
         agent_env = None
     else:
         assert agent_name is not None  # caller enforces; agent mode requires an agent
@@ -176,6 +185,7 @@ def _resolve_session_env_scopes(
             )
         resolved_agent_template = _resolve_agent_template(db, registry, agent_row.name, agent_row.template)
         agent_env = resolved_agent_template.env
+        agent_files = (agent_row.name, resolved_agent_template.files)
 
     scopes = _SessionEnvScopes(
         vm=vm_template.env,
@@ -189,6 +199,12 @@ def _resolve_session_env_scopes(
     SecretTarget(**scopes._asdict(), label=f"session={session_name}").validate_context(
         _session_context_values(db, vm, ws, session_name, mode, agent_name)
     )
+    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
+
+    warn_if_pending(db, "vm", vm.name, vm_files)
+    warn_if_workspace_pending(db, registry, ws)
+    if agent_files is not None:
+        warn_if_pending(db, "agent", agent_files[0], {"agent": agent_files[1]})
     return scopes
 
 
@@ -243,6 +259,10 @@ def _session_secret_target_pre_create(
     template-name inputs (for ephemeral resources) and existing rows. Used
     once at the top of ``create_session`` so the eager-resolve runs before
     any of the optional ephemeral creates.
+
+    As a composition root it also warns once per request for each
+    composed scope whose declared files differ from its record; a
+    workspace or agent this command creates has no row yet and is skipped.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_live_agent_tmpl
     from agentworks.secrets import SecretTarget
@@ -266,13 +286,19 @@ def _session_secret_target_pre_create(
 
     agent_env: dict[str, EnvEntry] | None = None
     admin_scope: dict[str, EnvEntry] | None = None
+    vm_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": vm_template.files}
+    agent_files: tuple[str, DeclaredFiles] | None = None
     if is_admin_mode:
-        admin_scope = _resolve_admin_template(db, registry, vm.name, vm.admin_template).env
+        admin_template = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
+        admin_scope = admin_template.env
+        vm_files["admin"] = admin_template.files
     elif new_agent:
         assert resolved_agent_template is not None
         agent_env = resolved_agent_template.env
     elif existing_agent is not None:
-        agent_env = _resolve_live_agent_tmpl(db, registry, existing_agent.name, existing_agent.template).env
+        live_agent_template = _resolve_live_agent_tmpl(db, registry, existing_agent.name, existing_agent.template)
+        agent_env = live_agent_template.env
+        agent_files = (existing_agent.name, live_agent_template.files)
 
     target = SecretTarget(
         vm=vm_template.env,
@@ -283,6 +309,14 @@ def _session_secret_target_pre_create(
         label=f"session={name}",
     )
     target.validate_context(context)
+    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
+
+    warn_if_pending(db, "vm", vm.name, vm_files)
+    if not new_workspace:
+        assert existing_workspace is not None
+        warn_if_workspace_pending(db, registry, existing_workspace)
+    if agent_files is not None:
+        warn_if_pending(db, "agent", agent_files[0], {"agent": agent_files[1]})
     return target
 
 

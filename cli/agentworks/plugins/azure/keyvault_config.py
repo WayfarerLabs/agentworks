@@ -6,9 +6,10 @@ import re
 from typing import Annotated, ClassVar, Literal
 from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, ConfigDict, Field
 
-from agentworks.schema import AgwModel, AgwRootModel, NonBlankStr, ScalarShorthand
+from agentworks.capabilities.secret_backend.client import safe_identity
+from agentworks.schema import AgwModel, AgwRootModel, NonBlankStr, ScalarShorthand, StructuralUnion
 
 _VAULT_AUTHORITIES = {
     "vault.azure.net": "login.microsoftonline.com",
@@ -38,7 +39,8 @@ def _validate_vault_url(value: str) -> str:
 
 
 VaultUrl = Annotated[str, AfterValidator(_validate_vault_url)]
-SecretName = Annotated[str, Field(pattern=r"^[a-zA-Z0-9-]{1,127}$")]
+SECRET_NAME_PATTERN = r"^[a-zA-Z0-9-]{1,127}$"
+SecretName = Annotated[str, Field(pattern=SECRET_NAME_PATTERN)]
 SecretVersion = Annotated[str, Field(pattern=r"^[a-fA-F0-9]{32}$")]
 
 
@@ -90,8 +92,32 @@ class AzureKeyVaultSourceConfig(AgwModel):
     """Authentication for this source; defaults to the ambient credential chain."""
 
 
-class AzureKeyVaultLookup(AgwModel):
-    """The Azure secret to read, optionally pinned to one version."""
+def _validate_tag_text(value: str) -> str:
+    """Refuse tag text that cannot be shown as part of a lookup identifier.
+
+    Boundary: operator-authored mapping input. A tag selector is the
+    lookup's displayed identifier, which the secret-backend contract
+    accepts only as terminal-safe text, so it is checked here against that
+    same contract rather than failing later at description time.
+    """
+    try:
+        safe_identity(value)
+    except ValueError:
+        raise ValueError("tag keys and values must not contain control or format characters") from None
+    return value
+
+
+# Key Vault's documented limits: at most 15 tags per secret, each with a name
+# and a value of at most 512 characters. A selector outside them could never
+# match a secret, so it is refused as configuration.
+TagText = Annotated[NonBlankStr, Field(max_length=512), AfterValidator(_validate_tag_text)]
+SecretTags = Annotated[dict[TagText, TagText], Field(min_length=1, max_length=15)]
+
+
+class AzureKeyVaultNameLookup(AgwModel):
+    """The Azure secret to read by name, optionally pinned to one version."""
+
+    model_config = ConfigDict(title="name")
 
     scalar_shorthand: ClassVar = ScalarShorthand(annotation=str, field="name")
 
@@ -101,8 +127,33 @@ class AzureKeyVaultLookup(AgwModel):
     """The Azure version identifier; omitted means the latest version."""
 
 
-class AzureKeyVaultMapping(AgwRootModel[AzureKeyVaultLookup]):
-    """A secret name or a table with name and optional version."""
+class AzureKeyVaultTagLookup(AgwModel):
+    """The Azure secret to read by its tags, at its latest version."""
+
+    model_config = ConfigDict(title="tags")
+
+    tags: SecretTags = Field(examples=[{"agent": "build-bot"}])
+    """Tags a secret must all carry, with these exact values. The newest
+    enabled, currently valid secret that matches is read; certificate-backed
+    secrets are included. Listing needs vault metadata permission."""
+
+
+class AzureKeyVaultMapping(
+    AgwRootModel[
+        Annotated[
+            AzureKeyVaultNameLookup | AzureKeyVaultTagLookup,
+            StructuralUnion(),
+        ]
+    ]
+):
+    """A secret name, a table with name and optional version, or a table of tags.
+
+    ``tags`` is exclusive with ``name`` and ``version``: each arm is a
+    closed table, so a mapping mixing them matches neither.
+    """
+
+    scalar_shorthand: ClassVar = AzureKeyVaultNameLookup.scalar_shorthand
+    """Treat a bare string as the secret name."""
 
 
 def vault_authority(vault_url: str) -> str:

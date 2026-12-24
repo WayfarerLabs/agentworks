@@ -3,18 +3,28 @@
 from __future__ import annotations
 
 import sys
+from uuid import uuid4
 
 import pytest
 
 from agentworks import output
 from agentworks.db import VMStatus
-from agentworks.errors import ConfigError, ExternalError, NotFoundError, ValidationError
+from agentworks.errors import (
+    AgentworksError,
+    ConfigError,
+    ConnectivityError,
+    ExternalError,
+    NotFoundError,
+    ValidationError,
+)
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager
+from agentworks.vms.manager.tailscale import rekeyed_unknown_outcome_hint, rekeyed_unread_address_hint
 from tests.conftest import ManifestDoc
 from tests.vms.test_remaining_commands_orchestrated import (
     _fake_rekey_channel,
     _fake_status,
+    _proxmox,
     _reachable,
     _seed_vm,
 )
@@ -291,3 +301,146 @@ def test_forced_prompt_cancellation_preserves_intent_and_holds_no_lock(db, make_
         closed[0].get("tailscale-auth-key")
     with native_locks(db.path, vm_exclusive("box")):
         pass
+
+
+@pytest.mark.parametrize("accept_routes", [True, False])
+def test_rekey_selects_node_name_and_applies_routes_after_join(db, make_config, monkeypatch, accept_routes):
+    import agentworks.execution as execution
+    from agentworks.execution.access import Admin
+    from agentworks.execution.requests import Command
+    from tests.vm_access_support import RecordingVMAccess
+
+    config = make_config()
+    _seed_vm(db)
+    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "fresh-key")
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    guest = _fake_rekey_channel(monkeypatch)
+    access = execution.vm_access(db.get_vm("box"), config, Admin())
+    assert isinstance(access, RecordingVMAccess)
+
+    manager.rekey_vm(
+        db, config, "box", hostname_prefix="work", accept_routes=accept_routes, interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    assert "--hostname=work-box" in guest.payloads[0]
+    assert access.requests()[0] == Command(
+        ("tailscale", "set", f"--accept-routes={str(accept_routes).lower()}"), elevated=True, deadline=60
+    )
+    assert db.get_vm("box").hostname == "box"
+
+
+@pytest.mark.parametrize("failure", ["join-failed", "join-unknown", "settle-failed"])
+def test_rekey_failure_retains_requested_tailnet_identity(db, make_config, monkeypatch, failure):
+    from agentworks.capabilities.vm_platform.tailscale_join import LOGOUT_SCRIPT
+    from agentworks.errors import AgentworksError
+    from tests._root_channel_fakes import Answer
+
+    config = make_config()
+    _seed_vm(db)
+    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "fresh-key")
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    prefix = "requested-" + uuid4().hex[:8]
+    guest = _fake_rekey_channel(
+        monkeypatch,
+        rekey=Answer(status=None if failure == "join-unknown" else 1 if failure == "join-failed" else 0),
+        read=Answer(status=1),
+    )
+    respond = guest.respond
+    assert respond is not None
+    guest.respond = lambda payload, seen: Answer(status=1) if payload == LOGOUT_SCRIPT else respond(payload, seen)
+
+    with pytest.raises(AgentworksError) as caught:
+        manager.rekey_vm(db, config, "box", hostname_prefix=prefix, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert f"{prefix}-box" in str(caught.value) + (caught.value.hint or "")
+    assert sum(b"fresh-key" in script for script in guest.scripts) == 1
+
+
+@pytest.mark.parametrize(
+    ("key", "key_option"),
+    [("template", None), ("secret", "--secret replacement-key"), ("prompt", "--prompt")],
+)
+@pytest.mark.parametrize(
+    "failure", ["script-raised", "script-failed", "script-unknown", "address-read", "address-unreachable"]
+)
+def test_guidance_before_the_record_follows_what_is_known_of_the_node(
+    db, make_config, monkeypatch, captured_output, key, key_option, failure
+) -> None:
+    """A script that failed or has no known outcome gets look-first guidance whatever the key; a joined node
+    whose address could not be read, logged out or not, gets the way forward for the key it used."""
+    error = _rekey_failing_before_the_record(db, make_config, monkeypatch, key=key, failure=failure)
+
+    hint = error.hint or ""
+    unread = {
+        option: rekeyed_unread_address_hint(
+            _proxmox(), "box", accept_routes=True, key_option=option, wait_for_share=False
+        )
+        for option in {None, key_option}
+    }
+    unknown = rekeyed_unknown_outcome_hint(_proxmox(), "box")
+    if failure.startswith("address"):
+        # The guidance for the key that was used, and not the template key's when it chose its own.
+        assert unread[key_option] in hint
+        assert all(text not in hint for option, text in unread.items() if option != key_option)
+        assert unknown not in hint
+    else:
+        assert unknown in hint
+        assert all(text not in hint for text in unread.values())
+    assert error.rerun_safe is False
+
+
+@pytest.mark.parametrize(("key", "key_option"), [("template", None), ("secret", "--secret replacement-key")])
+def test_an_unread_address_after_wait_for_share_says_to_share_back_once_the_node_has_joined(
+    db, make_config, monkeypatch, captured_output, key, key_option
+) -> None:
+    """The rekey stopped before its pause, and recover waits for the VM over the tailnet."""
+    error = _rekey_failing_before_the_record(
+        db, make_config, monkeypatch, key=key, failure="address-read", wait_for_share=True
+    )
+
+    shared = rekeyed_unread_address_hint(
+        _proxmox(), "box", accept_routes=True, key_option=key_option, wait_for_share=True
+    )
+    assert shared in (error.hint or "")
+
+
+def _rekey_failing_before_the_record(
+    db, make_config, monkeypatch, *, key: str, failure: str, wait_for_share: bool = False
+) -> AgentworksError:
+    """Run a rekey with ``key`` whose ``failure`` comes before the new address is recorded, and return its error."""
+    from agentworks.execution.root_script import ChannelUnreachable
+    from tests._root_channel_fakes import Answer
+
+    config = make_config(
+        '[secret_config]\nsources = ["env-var"]\n',
+        manifests=[ManifestDoc("secret", "replacement-key", description="replacement")],
+    )
+    monkeypatch.setenv("AW_SECRET_REPLACEMENT_KEY", "replacement-value")
+    monkeypatch.setenv("AW_SECRET_TAILSCALE_AUTH_KEY", "template-value")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(output, "prompt_secret", lambda label, **kwargs: "typed-value")
+    monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(
+        monkeypatch,
+        rekey_status={"script-failed": 1, "script-unknown": None}.get(failure, 0),
+        rekey=Answer(raises=ConnectivityError("lost mid-script")) if failure == "script-raised" else None,
+        read={
+            "address-read": Answer(status=1),
+            "address-unreachable": Answer(raises=ChannelUnreachable("VM 'box' did not answer")),
+        }.get(failure),
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        manager.rekey_vm(
+            db,
+            config,
+            "box",
+            secret="replacement-key" if key == "secret" else None,
+            prompt=key == "prompt",
+            interaction=TtyInteractionPolicy.ALLOW if key == "prompt" else TtyInteractionPolicy.REFUSE,
+            wait_for_share=wait_for_share,
+        )
+    return caught.value

@@ -8,6 +8,11 @@ from pathlib import PurePosixPath
 _SUDOERS_DIRECTORY = "/etc/sudoers.d"
 
 
+def admin_sudoers_path(admin_username: str) -> str:
+    """The path of the admin's sudo grant, a file named for the admin."""
+    return f"{_SUDOERS_DIRECTORY}/{admin_username}"
+
+
 def sudoers_install_script(path: str, body: str) -> str:
     """Stage, validate and atomically install a sudoers fragment as root.
 
@@ -28,14 +33,12 @@ mv -fT -- "$staging" {shlex.quote(path)}
 
 def admin_sudoers_script(admin_username: str) -> str:
     """Install the canonical admin grant during root-side bootstrap."""
-    return sudoers_install_script(
-        f"{_SUDOERS_DIRECTORY}/{admin_username}", f"{admin_username} ALL=(ALL) NOPASSWD:ALL\n"
-    )
+    return sudoers_install_script(admin_sudoers_path(admin_username), f"{admin_username} ALL=(ALL) NOPASSWD:ALL\n")
 
 
 def repair_admin_sudoers_script(admin_username: str) -> str:
     """Validate an existing regular grant and repair its mode without replacing it."""
-    path = shlex.quote(f"{_SUDOERS_DIRECTORY}/{admin_username}")
+    path = shlex.quote(admin_sudoers_path(admin_username))
     return f"""\
 set -eu
 test -f {path}

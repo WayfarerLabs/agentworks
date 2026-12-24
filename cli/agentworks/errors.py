@@ -30,6 +30,14 @@ if TYPE_CHECKING:
 class AgentworksError(Exception):
     """Base exception for all agentworks business logic errors."""
 
+    rerun_safe: bool = True
+    """Whether running the same command again is a safe way to learn more.
+
+    False for an error whose command already did work that a second run
+    would repeat at a cost, such as a rekey that spent its auth key; the
+    CLI then suggests no debug rerun.
+    """
+
     def __init__(
         self,
         message: str,
@@ -73,7 +81,10 @@ class ValueFreeError(ValueError):
 
     A value-safe report of a model's validation failures
     (``instance_overlay_codec.value_safe_model_validation_error``) shows its
-    message where it shows a generic one for any other ``ValueError``.
+    message where it shows a generic one for any other ``ValueError``. A
+    table's key is a name, not a value: the report's location names a key
+    whose own type refuses it, so a table-wide validator's message may name
+    one too, but never what an entry holds.
     """
 
 

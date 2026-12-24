@@ -38,6 +38,7 @@ from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.capabilities.test_native_setup_lifecycle import native, vm
+from tests.declared_files._apply_support import no_files
 from tests.feature_fixtures import DoubleFeature, doubles, operations
 from tests.nested_locks_support import holding_vm
 
@@ -151,6 +152,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
                 credential_redactions=(),
                 setup_plan=plan,
                 setup_values=_VALUES,
+                declared_files=no_files("agent"),
                 held=held,
             )
         else:
@@ -164,6 +166,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
                 template=ResolvedTemplate("default"),
                 setup_plan=plan,
                 setup_values=_VALUES,
+                declared_files=no_files("workspace"),
                 held=held,
             )
         raise_setup_failures(failures)
@@ -246,6 +249,8 @@ def test_vm_initialization_runs_each_components_features_before_its_harness_setu
             debian_release=DebianRelease.TRIXIE,
             operation=VMInitializationOperation.VM_REINIT,
             setup_plans=plans,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
             setup_values={},
             setup_failures=failures,
             held=held,
@@ -373,6 +378,7 @@ def test_a_feature_record_appearing_after_an_empty_preparation_refuses_before_co
             credential_requests=(),
             credential_redactions=(),
             setup_plan=None,
+            declared_files=no_files("agent"),
             held=held,
         )
     exclusive.assert_not_called()

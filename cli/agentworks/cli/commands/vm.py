@@ -59,6 +59,16 @@ def vm_create(
             ),
         ),
     ] = None,
+    accept_routes: Annotated[
+        bool,
+        typer.Option(
+            "--accept-routes/--no-accept-routes",
+            help="Accept Tailscale subnet routes (including future approved routes)",
+        ),
+    ] = True,
+    hostname_prefix: Annotated[
+        str, typer.Option("--hostname-prefix", help="Prefix the Tailscale node name; default: bare VM name")
+    ] = "",
 ) -> None:
     """Create a new VM (provision + initialize).
 
@@ -81,6 +91,8 @@ def vm_create(
         admin_spec=admin_spec,
         site=site,
         interaction=interaction,
+        accept_routes=accept_routes,
+        hostname_prefix=hostname_prefix,
     )
 
 
@@ -359,6 +371,16 @@ def vm_rekey(
             help="Prompt for the replacement auth key instead of using a configured secret source.",
         ),
     ] = False,
+    accept_routes: Annotated[
+        bool,
+        typer.Option(
+            "--accept-routes/--no-accept-routes",
+            help="Accept Tailscale subnet routes (including future approved routes)",
+        ),
+    ] = True,
+    hostname_prefix: Annotated[
+        str, typer.Option("--hostname-prefix", help="Prefix the Tailscale node name; default: bare VM name")
+    ] = "",
 ) -> None:
     """Assign a new Tailscale auth key to a VM (logout + rejoin)."""
     interaction = ordinary_tty_interaction_policy()
@@ -373,6 +395,8 @@ def vm_rekey(
         secret=secret,
         prompt=prompt,
         interaction=interaction,
+        accept_routes=accept_routes,
+        hostname_prefix=hostname_prefix,
     )
 
 
@@ -417,6 +441,13 @@ def vm_reinit(
             ),
         ),
     ] = None,
+    accept_routes: Annotated[
+        bool,
+        typer.Option(
+            "--accept-routes/--no-accept-routes",
+            help="Accept Tailscale subnet routes (including future approved routes)",
+        ),
+    ] = True,
 ) -> None:
     """Re-run initialization on a provisioned VM using its stored templates and final specs."""
     interaction = ordinary_tty_interaction_policy()
@@ -430,6 +461,7 @@ def vm_reinit(
         admin_template=admin_template,
         admin_spec=admin_spec,
         interaction=interaction,
+        accept_routes=accept_routes,
     )
 
 
@@ -545,3 +577,30 @@ def vm_logs(
         # The log is written as UTF-8, whatever the workstation's locale.
         output.info(log.read_text(encoding="utf-8", errors="replace").rstrip("\n"))
         output.info("")
+
+
+@vm_app.command("scp")
+def vm_scp(
+    source: Annotated[str, typer.Argument(help="Source path (local or NAME:path)")],
+    destination: Annotated[str, typer.Argument(help="Destination path (local or NAME:path)")],
+    recursive: Annotated[bool, typer.Option("--recursive", "-r", help="Copy directories recursively")] = False,
+    workspace: Annotated[
+        str | None, typer.Option("--workspace", help="Base remote relative paths in a workspace")
+    ] = None,
+) -> None:
+    """Copy files between this workstation and the VM's admin account; use NAME:~/. for home contents."""
+    interaction = ordinary_tty_interaction_policy()
+    from agentworks.config import load_config
+    from agentworks.vms.manager import scp_vm
+
+    raise typer.Exit(
+        scp_vm(
+            get_db(),
+            load_config(),
+            source,
+            destination,
+            recursive=recursive,
+            workspace_name=workspace,
+            interaction=interaction,
+        )
+    )
