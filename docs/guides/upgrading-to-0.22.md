@@ -27,7 +27,9 @@ The new reason appears wherever the old one did:
 - `agw secret describe NAME --output json`: the `reason` of `data.secret.resolution.preview`, and of
   each entry in its `attempts`;
 - `agw doctor --output json`: the same two fields in the `secret_preview` of each check under
-  `data.groups`, and the check's `message`; and
+  `data.groups`, and the check's `message`;
+- `agw resource show secret/NAME --output json`: the same fields of the check in
+  `data.resource.diagnostics`; and
 - the human output of those commands and of `agw secret verify`, and the error of any command that
   could not resolve the secret.
 
