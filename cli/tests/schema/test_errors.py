@@ -16,7 +16,7 @@ so the multi-error case is asserted explicitly.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 import pytest
 from pydantic import Field, model_validator
@@ -29,6 +29,7 @@ from agentworks.schema import (
     AgwModel,
     AgwRootModel,
     RefOwner,
+    StructuralUnion,
     config_error_from,
     filled_defaults,
 )
@@ -139,6 +140,79 @@ def test_structural_collapse_uses_unknown_field_state_not_rendered_wording(
     assert [(problem.path, problem.message) for problem in problems] == [
         ("secrit", "unknown field; expected one of: secret, value")
     ]
+
+
+class LookupByName(AgwModel):
+    """One arm, with an optional field of its own and one every arm has."""
+
+    name: str
+    version: str | None = None
+    note: str | None = None
+
+
+class LookupByTags(AgwModel):
+    """The other arm, whose own field is a table."""
+
+    tags: dict[str, str]
+    note: str | None = None
+
+
+class LookupHolder(AgwModel):
+    """Structural union values under operator-written keys."""
+
+    lookups: dict[str, Annotated[LookupByName | LookupByTags, StructuralUnion()]]
+
+
+@pytest.mark.parametrize(
+    ("lookup", "paths"),
+    [
+        ({"name": "n", "tags": {"agent": "SENTINEL"}}, ["lookups.kv"]),
+        ({"name": "SENTINEL", "version": "SENTINEL", "tags": {"agent": "SENTINEL"}}, ["lookups.kv"]),
+        ({"version": "SENTINEL", "tags": {"agent": "SENTINEL"}, "note": "SENTINEL"}, ["lookups.kv"]),
+        ({"name": {"nested": "SENTINEL"}, "tags": {"agent": "SENTINEL"}}, ["lookups.kv"]),
+        ({"name": "n", "tags": {"agent": "a"}, "other": {"deep": "SENTINEL"}}, ["lookups.kv.other", "lookups.kv"]),
+        ({"name": "n", "other": {"deep": "SENTINEL"}}, ["lookups.kv.other"]),
+        ({"a.b": "SENTINEL"}, ["lookups.kv.a.b"]),
+        ({"name": {"nested": "SENTINEL"}}, ["lookups.kv.name"]),
+    ],
+    ids=[
+        "both-arms",
+        "both-arms-with-optional",
+        "optional-of-one-arm",
+        "both-arms-one-malformed",
+        "both-arms-and-unknown",
+        "unknown-holding-a-table",
+        "unknown-with-a-dot",
+        "one-arm-malformed",
+    ],
+)
+def test_a_structural_table_is_blamed_at_its_own_keys_never_at_keys_inside_a_value(
+    lookup: dict[str, object], paths: list[str]
+) -> None:
+    """A field that is itself a table is not the union's table, and a set
+    of keys no arm accepts together is the table's problem, not one key's."""
+    problems = _problems(_fails(LookupHolder, {"lookups": {"kv": lookup}}), LookupHolder, OWNER)
+
+    assert [problem.path for problem in problems] == paths
+    assert not any("SENTINEL" in problem.render() for problem in problems)
+
+
+@pytest.mark.parametrize(
+    ("keys", "conflict"),
+    [
+        ({"name", "tags"}, [("name",), ("tags",)]),
+        ({"name", "version", "tags"}, [("name", "version"), ("tags",)]),
+        ({"name", "tags", "note"}, [("name",), ("tags",)]),
+        ({"name", "version", "note"}, []),
+        ({"version"}, []),
+        ({"note"}, []),
+        (set(), []),
+    ],
+)
+def test_conflicting_keys_are_only_those_no_arm_accepts_together(
+    keys: set[str], conflict: list[tuple[str, ...]]
+) -> None:
+    assert schema_errors._conflicting_keys((LookupByName, LookupByTags), keys) == conflict
 
 
 def test_a_wrong_type_says_what_the_field_must_be() -> None:

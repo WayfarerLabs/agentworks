@@ -44,7 +44,7 @@ here as ``PydanticValidationError`` and this module produces
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -227,11 +227,19 @@ class _Problem:
     union_member: type[BaseModel] | None = None
     """The model arm whose validation produced this problem."""
 
-    union_input: object = None
-    """The raw value all member reports of this union share."""
+    arm_key: str | None = None
+    """The key this problem names directly inside the structural union's
+    table, or ``None`` when it is about the table itself or something
+    deeper. Only such a problem says anything about the table's own keys."""
 
     unknown_field: bool = False
     """Whether this came from Pydantic's structured unknown-field error."""
+
+    union_table: object = None
+    """The structural union's raw value, on a report that carries it: a
+    field missing from an arm. Every other report's input is a value INSIDE
+    the table, which must never be read as the table: a tag mapping's own
+    keys would then be blamed as unknown fields."""
 
     def render(self) -> str:
         text = f"{self.path}: {self.message}" if self.path else self.message
@@ -265,8 +273,9 @@ def _problem(
         union_path=address.union_path,
         structural_arms=address.structural_arms,
         union_member=address.union_member,
-        union_input=detail.get("input"),
+        arm_key=address.arm_key,
         unknown_field=detail["type"] == "extra_forbidden",
+        union_table=detail.get("input") if detail["type"] == "missing" and address.arm_key is not None else None,
     )
 
 
@@ -358,41 +367,59 @@ def _collapsed_structural(problems: list[_Problem]) -> list[_Problem]:
             continue
         emitted.add(key)
         group = groups[key]
-        raw = next((item.union_input for item in group if isinstance(item.union_input, Mapping)), problem.union_input)
-        problem = replace(problem, union_input=raw)
-        if not isinstance(problem.union_input, Mapping):
-            inferred = {item.path.rsplit(".", 1)[-1] for item in group if item.unknown_field}
-            allowed = {name for arm in problem.structural_arms for name in arm.model_fields}
-            if inferred and inferred <= allowed and len(inferred) == len(group):
-                collapsed.extend(_structural_shape_problems(replace(problem, union_input=dict.fromkeys(inferred))))
-                continue
+        table = _structural_table(group)
+        if table is None:
             collapsed.extend(group)
             continue
-        selected = structural_arm_for(problem.structural_arms, problem.union_input)
+        selected = structural_arm_for(problem.structural_arms, table)
         if selected is not None:
             collapsed.extend(item for item in group if item.union_member is selected)
             continue
-        collapsed.extend(_structural_shape_problems(problem))
+        collapsed.extend(_structural_shape_problems(problem, table))
     return collapsed
 
 
-def _structural_shape_problems(problem: _Problem) -> list[_Problem]:
-    """Useful errors for a table whose keys identify no structural arm."""
-    fields = {name for arm in problem.structural_arms for name in arm.model_fields}
-    value = problem.union_input
-    keys = set(value) if isinstance(value, Mapping) and all(isinstance(key, str) for key in value) else set()
+def _structural_table(group: list[_Problem]) -> Mapping[object, object] | None:
+    """The raw table a structural union rejected, or ``None`` when its value
+    was no table.
+
+    Pydantic hands over the table itself only with a missing field. When no
+    arm misses one, the table is rebuilt from the keys the arms refused:
+    any other key is one every arm accepts, so it has no part in which arm
+    the table addresses. The rebuilt table carries keys and no values.
+    """
+    for item in group:
+        if isinstance(item.union_table, Mapping):
+            return item.union_table
+    refused: dict[object, object] = {
+        item.arm_key: None for item in group if item.unknown_field and item.arm_key is not None
+    }
+    return refused or None
+
+
+def _structural_shape_problems(problem: _Problem, table: Mapping[object, object]) -> list[_Problem]:
+    """Useful errors for a table whose keys identify no structural arm.
+
+    An unknown key is reported at that key. Known keys that no single arm
+    accepts together are reported once, at the table: each is valid alone,
+    so blaming any one of them would be a guess.
+    """
+    arms = problem.structural_arms
+    fields = {name for arm in arms for name in arm.model_fields}
+    keys = {key for key in table if isinstance(key, str)} if all(isinstance(key, str) for key in table) else set()
     unknown = sorted(keys - fields)
-    if unknown:
-        expected = ", ".join(sorted(fields))
-        return [
-            _Problem(
-                path=".".join(filter(None, (problem.union_path, name))),
-                message=f"unknown field; expected one of: {expected}",
-                inherited_from=problem.inherited_from,
-                unknown_field=True,
-            )
-            for name in unknown
-        ]
+    problems = [
+        _Problem(
+            path=".".join(filter(None, (problem.union_path, name))),
+            message=f"unknown field; expected one of: {', '.join(sorted(fields))}",
+            inherited_from=problem.inherited_from,
+            unknown_field=True,
+        )
+        for name in unknown
+    ]
+    conflict = _conflicting_keys(arms, keys)
+    if problems and not conflict:
+        return problems
     alternatives = []
     for arm in problem.structural_arms:
         required = []
@@ -401,8 +428,25 @@ def _structural_shape_problems(problem: _Problem) -> list[_Problem]:
             if field.is_required() and not (marker is not None and marker.default_template is not None):
                 required.append(name)
         alternatives.append(" + ".join(required) or "no required fields")
-    message = "must match exactly one table shape; required fields by alternative: " + " or ".join(alternatives)
-    return [_Problem(path=problem.union_path or "", message=message, inherited_from=problem.inherited_from)]
+    if conflict:
+        groups = [" + ".join(group) for group in conflict]
+        refusal = f"{_joined(groups, 'and')} cannot be used together"
+    else:
+        refusal = "must match exactly one table shape"
+    message = f"{refusal}; required fields by alternative: {' or '.join(alternatives)}"
+    return [*problems, _Problem(path=problem.union_path or "", message=message, inherited_from=problem.inherited_from)]
+
+
+def _conflicting_keys(arms: tuple[type[BaseModel], ...], keys: set[str]) -> list[tuple[str, ...]]:
+    """The written keys that no single arm accepts together, grouped by the
+    arm that accepts them, or nothing when one arm accepts them all. A key
+    every arm accepts is in no conflict."""
+    known = [[name for name in arm.model_fields if name in keys] for arm in arms]
+    shared = set(known[0]).intersection(*known[1:])
+    groups = [group for names in known if (group := tuple(name for name in names if name not in shared))]
+    maximal = [group for group in groups if not any(set(group) < set(other) for other in groups)]
+    distinct = list(dict.fromkeys(maximal))
+    return distinct if len(distinct) > 1 else []
 
 
 def _merged_alternatives(problems: list[_Problem]) -> list[_Problem]:
@@ -421,7 +465,7 @@ def _merged_alternatives(problems: list[_Problem]) -> list[_Problem]:
         )
         collapsed[-1] = _Problem(
             path=previous.path,
-            message="must be " + _one_of(merged),
+            message="must be " + _joined(merged, "or"),
             inherited_from=previous.inherited_from,
             alternatives=merged,
             union_path=previous.union_path,
@@ -441,13 +485,13 @@ def _alternatives(detail: ErrorDetails) -> tuple[str, ...]:
     return (phrase,) if phrase is not None else ()
 
 
-def _one_of(items: Sequence[str]) -> str:
+def _joined(items: Sequence[str], conjunction: str) -> str:
     """``items`` as prose: "a", "a or b", "a, b, or c"."""
     if len(items) <= 1:
         return "".join(items)
     if len(items) == 2:
-        return f"{items[0]} or {items[1]}"
-    return ", ".join(items[:-1]) + f", or {items[-1]}"
+        return f"{items[0]} {conjunction} {items[1]}"
+    return ", ".join(items[:-1]) + f", {conjunction} {items[-1]}"
 
 
 def _normalized_provenance(
@@ -948,6 +992,8 @@ class _Address:
 
     structural_arms: tuple[type[BaseModel], ...] = ()
     union_member: type[BaseModel] | None = None
+    arm_key: str | None = None
+    """See :attr:`_Problem.arm_key`."""
 
 
 def _resolve_path(
@@ -971,6 +1017,8 @@ def _resolve_path(
     union_path: str | None = None
     structural_arms: tuple[type[BaseModel], ...] = ()
     union_member: type[BaseModel] | None = None
+    member_index: int | None = None
+    arm_key: str | None = None
     after_mapping_key = False
     terminal_key_marker = False
     last = len(loc) - 1
@@ -997,9 +1045,12 @@ def _resolve_path(
             # wins: see ``_Problem.union_path`` for why outermost.
             union_path = ".".join(parts)
             structural_arms = cursor.structural_arms
+            member_index = index
         if isinstance(cursor, _AtUnion) and isinstance(segment, str) and union_member is None:
             candidate = next((m for m in cursor.members if getattr(m, "__name__", None) == segment), None)
             union_member = candidate if is_model(candidate) else None
+        if index == last and member_index is not None and index == member_index + 1 and isinstance(segment, str):
+            arm_key = segment
         if provenance_open:
             provenance_open = _append_provenance_segment(provenance_parts, cursor, segment)
         after_mapping_key = isinstance(cursor, _AtElement) and cursor.mapping
@@ -1025,6 +1076,7 @@ def _resolve_path(
         discriminator=cursor.discriminator if isinstance(cursor, _AtTag) else None,
         structural_arms=structural_arms,
         union_member=union_member,
+        arm_key=arm_key,
     )
 
 
