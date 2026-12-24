@@ -81,18 +81,17 @@ Archived items are never selected. Two matching items created at the same time a
 rejected lookup rather than guessed between. Only a successful listing with no match is ordinary
 absence; a failed or unreadable listing, or a failed read of the selected item, is a failed lookup.
 Without `vault`, a matching item in a vault the account cannot read is not listed, so it also counts
-as absent; set `vault` where falling through to the next source would be wrong. How `op` reports a
-named vault the account cannot read has not been confirmed. The listing and the read share the
-source's one `timeout`. The static mapping shows the selector; a definitive preview
+as absent; set `vault` where falling through to the next source would be wrong. The listing and the
+read share the source's one `timeout`. The static mapping shows the selector; a definitive preview
 (`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the selected item by its
 ID, because successive items of one credential often share a title. Run `op item get` with that ID
-to see the item; a service account that can read more than one vault also needs `--vault`.
+to see the item.
 
 How `op` is signed in limits tag lookups. 1Password's
 [supported commands for Connect](https://www.1password.dev/connect/cli) do not include
 `op item list`, so do not rely on a tag lookup there. A
 [service account](https://www.1password.dev/service-accounts/use-with-1password-cli) that can read
-more than one vault needs `vault` set.
+more than one vault needs `vault` set in the mapping, and `--vault` on `op item get`.
 
 `app_authentication_impact` affects zero-impact preview only. Its conservative default,
 `operator-action`, returns indeterminate when the backend cannot rule out app authentication without
