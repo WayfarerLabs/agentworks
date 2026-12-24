@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 import time
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from agentworks.capabilities.secret_backend import (
@@ -100,6 +100,37 @@ def _decode_reply(
     return results
 
 
+def _execute_worker(command: list[str], *, input: bytes, timeout: float) -> subprocess.CompletedProcess[bytes]:
+    """Own the private child and reap it before propagating any exceptional exit."""
+    started = _MONOTONIC()
+    process = subprocess.Popen(
+        command,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=os.name == "posix",
+    )
+    try:
+        remaining = timeout - (_MONOTONIC() - started)
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(command, timeout)
+        stdout, stderr = process.communicate(input=input, timeout=remaining)
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    except BaseException:
+        # Popen's KeyboardInterrupt handling can return before waitpid has reaped
+        # the killed child. Explicit wait completes ownership before cancellation.
+        with suppress(Exception):
+            process.kill()
+        with suppress(Exception):
+            process.wait()
+        raise
+    finally:
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                with suppress(Exception):
+                    stream.close()
+
+
 class _KeychainClient:
     def __init__(self, config: MacOSKeychainSourceConfig, intent: SecretClientIntent) -> None:
         self._config = config
@@ -132,13 +163,10 @@ class _KeychainClient:
             results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
             return results
         try:
-            completed = subprocess.run(  # noqa: S603 - own packaged module, explicit argv and no shell
+            completed = _execute_worker(
                 [sys.executable, "-I", "-m", "agentworks.plugins.macos_keychain.worker"],
                 input=payload,
-                capture_output=True,
                 timeout=remaining,
-                check=False,
-                start_new_session=os.name == "posix",
             )
         except subprocess.TimeoutExpired:
             results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})

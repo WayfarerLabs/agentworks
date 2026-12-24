@@ -64,7 +64,7 @@ def _provider(monkeypatch: pytest.MonkeyPatch, api: FakeKeychain) -> list[dict[s
         stdout = json.dumps({name: worker._encode(result) for name, result in results.items()}).encode()
         return subprocess.CompletedProcess(command, 0, stdout, b"")
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(backend, "_execute_worker", run)
     return calls
 
 
@@ -149,7 +149,7 @@ def test_worker_errors_remain_legal_failures_at_shared_resolver_boundary(
 
     monkeypatch.setattr(backend, "_native_available", lambda: True)
     monkeypatch.setattr(
-        subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, status, reply)
+        backend, "_execute_worker", lambda command, **options: subprocess.CompletedProcess(command, status, reply)
     )
     source = ActiveSource(
         source=SecretSourceDecl(name="native", backend=CapabilityBlock.of("macos-keychain")),

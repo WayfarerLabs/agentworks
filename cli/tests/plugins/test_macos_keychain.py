@@ -103,7 +103,7 @@ def test_factory_static_inspection_and_context_entry_do_no_provider_work(monkeyp
     def forbidden(*args, **kwargs):
         pytest.fail("provider started outside selected operation")
 
-    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(backend, "_execute_worker", forbidden)
     MacOSKeychainBackend.backend_readiness()
     MacOSKeychainBackend.describe_lookup("token", _request().mapping)
     with _context():
@@ -141,7 +141,7 @@ def runner(monkeypatch: pytest.MonkeyPatch):
             calls.append((command, kwargs))
             return subprocess.CompletedProcess(command, status, stdout, stderr)
 
-        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(backend, "_execute_worker", run)
         return calls
 
     return install
@@ -164,8 +164,7 @@ def test_single_batch_private_input_and_native_ui_policy(runner, preview: bool, 
     assert len(calls) == 1
     command, options = calls[0]
     assert command == [sys.executable, "-I", "-m", "agentworks.plugins.macos_keychain.worker"]
-    assert options["capture_output"] is True and 0 < options["timeout"] <= 300
-    assert options["start_new_session"] == (os.name == "posix")
+    assert 0 < options["timeout"] <= 300
     assert "synthetic\r\nvalue" not in repr(command)
     request = json.loads(options["input"])
     assert request["preview"] is preview and request["allow"] is allow
@@ -229,7 +228,7 @@ def test_launch_and_timeout_failures_are_closed(monkeypatch: pytest.MonkeyPatch,
     def run(*args, **kwargs):
         raise error
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(backend, "_execute_worker", run)
     with _context() as client:
         result = client.resolve((_request(),))
     reason = (
@@ -245,7 +244,7 @@ def test_parent_cancellation_is_not_converted(monkeypatch: pytest.MonkeyPatch, e
     def run(*args, **kwargs):
         raise error
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(backend, "_execute_worker", run)
     with _context() as client, pytest.raises(type(error)) as captured:
         client.resolve((_request(),))
     assert captured.value is error
@@ -263,7 +262,7 @@ def test_client_intent_cannot_be_reused_as_other_operation() -> None:
 def test_actual_child_protocol_with_synthetic_native_api(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: bool
 ) -> None:
-    original_run = subprocess.run
+    original_popen = subprocess.Popen
     cli_root = Path(__file__).resolve().parents[2]
     bootstrap = (
         f"import sys; sys.path.insert(0, {str(cli_root)!r}); "
@@ -283,13 +282,19 @@ def test_actual_child_protocol_with_synthetic_native_api(
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     seen = []
 
-    def run(command, **kwargs):
-        completed = original_run([sys.executable, "-I", "-c", bootstrap], env=environment, **kwargs)
+    original_execute = backend._execute_worker
+
+    def popen(command, **kwargs):
+        return original_popen([sys.executable, "-I", "-c", bootstrap], env=environment, **kwargs)
+
+    def execute(command, **kwargs):
+        completed = original_execute(command, **kwargs)
         seen.append(completed)
         return completed
 
     monkeypatch.setattr(backend, "_native_available", lambda: True)
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(backend, "_execute_worker", execute)
     with _context(PreviewIntent(OperatorImpact.NONE) if preview else ResolutionIntent()) as client:
         result = client.preview((_request(),)) if preview else client.resolve((_request(),))
     assert seen[0].returncode == 0 and seen[0].stderr == b"", seen[0].stderr
@@ -337,29 +342,25 @@ def test_worker_receives_only_remaining_source_budget(runner, monkeypatch: pytes
 
 
 def test_actual_child_timeout_kills_and_reaps_the_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original_run = subprocess.run
+    original_popen = subprocess.Popen
     environment = {"HOME": str(tmp_path), "USERPROFILE": str(tmp_path), "PATH": os.defpath}
     if sys.platform == "win32":
         environment["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-    pids: list[int] = []
+    children = []
 
-    def run(command, **kwargs):
-        try:
-            return original_run(
-                [sys.executable, "-I", "-c", "import os, time; print(os.getpid(), flush=True); time.sleep(30)"],
-                env=environment,
-                **kwargs,
-            )
-        except subprocess.TimeoutExpired as failure:
-            assert failure.stdout is not None
-            pids.append(int(failure.stdout.strip()))
-            raise
+    def popen(command, **kwargs):
+        process = original_popen([sys.executable, "-I", "-c", "import time; time.sleep(30)"], env=environment, **kwargs)
+        children.append(process)
+        return process
 
     monkeypatch.setattr(backend, "_native_available", lambda: True)
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     with _context(timeout=1) as client:
         assert client.resolve((_request(),)) == {"token": BackendFailed(FailureReason.DEADLINE_EXCEEDED)}
-    assert len(pids) == 1
+    assert len(children) == 1 and children[0].returncode is not None
+    assert all(
+        stream is not None and stream.closed for stream in (children[0].stdin, children[0].stdout, children[0].stderr)
+    )
     if os.name == "posix":
-        with pytest.raises(ProcessLookupError):
-            os.kill(pids[0], 0)
+        with pytest.raises(ChildProcessError):
+            os.waitpid(children[0].pid, os.WNOHANG)
