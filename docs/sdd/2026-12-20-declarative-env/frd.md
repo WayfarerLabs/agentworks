@@ -1,7 +1,7 @@
 # Declarative env
 
 Status: accepted by the operator on 2026-12-20, with Q1 ruled (R10); R1, R6 and R9 amended by the
-operator's rulings of 2026-12-21.
+operator's rulings of 2026-12-21, and R1, R6 and Out of scope by those of 2026-12-24.
 
 ## Purpose
 
@@ -44,11 +44,12 @@ specs, and uses secrets from their configured sources.
 
 The VM, the admin, a workspace, an agent and a session each record the `env` they applied. A scope's
 `env` is applied when the scope is: `vm create` and `vm reinit` for the VM and the admin,
-`agent create` and `agent reinit` for an agent, `workspace create`, `workspace repair` and
-`workspace copy` for a workspace, and every launch of a session: `session create`, `session start`,
-`session restart` and `session reconcile`, and `vm reconcile` when it starts a child session.
-Between applications, a change to the declarations changes nothing any operation uses. Templates and
-instance specs are the only producers, as for files.
+`agent create` and `agent reinit` for an agent, `workspace create` and `workspace repair` for a
+workspace, and every launch of a session: `session create`, `session start`, `session restart` and
+`session reconcile`, and `vm reconcile` when it starts a child session. Between applications, a
+change to the declarations changes nothing any operation uses. Templates and instance specs are the
+only producers of declared `env`. A future producer, a feature, hands `env` on to its scope; that
+`env` is kept in the feature's own record, and the features effort owns it.
 
 ### R2. Launches use applied env
 
@@ -85,9 +86,10 @@ secret.
 
 A session records the env it was launched with, as references, per variable and winning scope. A
 change to its own declaration since launch is pending, as for any scope (R5). When its ancestors'
-applied env has changed since launch, describe reports the running session as stale. Both name
-`session restart` as the remedy. Attaching to a session does not change its env. "Pending"
-(declared, not applied) and "stale" (applied, not in a running session) stay distinct terms.
+applied env has changed since launch, whichever producer it came from, describe reports the running
+session as stale. Both name `session restart` as the remedy. Attaching to a session does not change
+its env. "Pending" (declared, not applied) and "stale" (applied, not in a running session) stay
+distinct terms.
 
 ### R7. Inspection
 
@@ -116,7 +118,8 @@ scope's reinit or repair.
 
 - Writing authored `env` to the VM's disk, and any change to how `env` delivers secrets.
 - A general `agw apply` across kinds.
-- Producers other than templates and instance specs.
+- Producers of declared `env` other than templates and instance specs, and how a feature hands `env`
+  on.
 
 ## Rulings
 
@@ -198,3 +201,27 @@ rather than at resolve as today, the operator chose "File it" and wrote:]
 [Filed as #1072. Asked whether to keep Windows `vm backup`'s refusal for instance overlays,
 restating its reason as other overlay plaintext such as file text, or to retire it too, the operator
 chose "Retire it".]
+
+[Asked the same day about existing copies in the #1048 design, the operator wrote:]
+
+> Honestly, does `workspace copy` even make sense still? There was a time when Agentworks was all
+> about workspaces. We've since moved on. Is there an opportunity to simplify here?
+
+### 2026-12-24
+
+[Asked whether to remove `agw workspace copy`, with its removal PR as the first implementation PR
+and the no-template design dropped, the operator chose "Remove it". R1 no longer names the command,
+and the 2026-12-21 rulings on copied workspaces are superseded. Filed as #1089.]
+
+[Asked whether to amend R1 and Out of scope so a feature may hand `env` on under its own effort, the
+operator chose "Amend as proposed" and wrote:]
+
+> I mean, features don't technically exist yet. But they can be mentioned as a future producer.
+>
+> And really, the ultimate goal is that anything can emit env.
+
+[Asked whether a running session should read as stale when `env` handed on by a feature changes, the
+operator chose "Report stale" (R6) and wrote:]
+
+> Yep, please keep this 100% consistent. We need to do everything we can to keep this understandable
+> and intuitive.

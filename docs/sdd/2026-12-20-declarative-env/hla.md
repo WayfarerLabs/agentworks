@@ -1,8 +1,9 @@
 # Declarative env: high-level architecture
 
 Status: draft. The [FRD](./frd.md) is accepted (2026-12-20), with R1, R6 and R9 amended by the
-operator's rulings of 2026-12-21, which also fold #1048 into this effort and rule plaintext `env`
-not sensitive. "Today" below describes the code at `44da527f7`; paths are under `cli/agentworks/`.
+operator's rulings of 2026-12-21 and 2026-12-24, which also rule plaintext `env` not sensitive and
+remove `workspace copy`. "Today" below describes the code at `44da527f7`; paths are under
+`cli/agentworks/`.
 
 ## Today
 
@@ -46,7 +47,7 @@ from what the config says now.
 
 ```mermaid
 flowchart LR
-  decl["declared env<br/>(templates + instance spec)"] -- "vm create/reinit<br/>agent create/reinit<br/>workspace create/repair/copy<br/>session launch" --> rec["applied env record<br/>(references)"]
+  decl["declared env<br/>(templates + instance spec)"] -- "vm create/reinit<br/>agent create/reinit<br/>workspace create/repair<br/>session launch" --> rec["applied env record<br/>(references)"]
   rec -- "compose at each launch" --> req["request env<br/>(secrets resolved now)"]
   decl -. "compare" .-> pend["pending (describe, env show, warning)"]
   rec -. "compare" .-> pend
@@ -100,7 +101,7 @@ ordering (R9): the runtime families still resolve under their final sets sanctio
 | -------------------------------------- | ----------------------------- | ------------------------------ |
 | `vm create`, `vm reinit`               | `vm` and `admin`              | the VM, exclusive              |
 | `agent create`, `agent reinit` (batch) | the agent                     | the agent's account, exclusive |
-| `workspace create`, `repair`, `copy`   | the workspace                 | the workspace, exclusive       |
+| `workspace create`, `repair`           | the workspace                 | the workspace, exclusive       |
 | every session launch                   | the session and its ancestors | the session, exclusive         |
 
 - **When in the operation.** Harness setup's inputs are prepared before the lock, from the same
@@ -118,56 +119,49 @@ ordering (R9): the runtime families still resolve under their final sets sanctio
   `reconcile`, and under `vm reconcile` for a child session whose stored target is running. Each
   records the launch at the checkpoint before its tmux spawn, at `session create`'s spawn or at the
   shared start path's, whichever orchestrator reached it.
-- **`workspace copy`** (R1, as amended on 2026-12-21). The copy records the workspace's `env`. A
-  copy has no template ([below](#workspaces-with-no-template)), so copy and repair record its
-  instance overlay's `env` alone, which is empty today, since nothing gives a copy an overlay. A
-  copied workspace is declarative from the start, `agw workspace repair` is a working remedy for it,
-  and it keeps composing after 0.23.0.
 
 Applying needs no guest work, but R10 keeps it inside these verbs: there is no `env`-only apply.
 
-## Workspaces with no template
+## Workspaces whose template is not in config
 
-The operator folded issue #1048 into this effort on 2026-12-21. `workspace copy` stores the marker
-`copied` in the column that holds template names (`workspaces/manager/copy.py:324`). A real template
-named `copied` therefore binds every copy, and without one the strict resolvers fail on a copy
-(issue #946: `session create` on a copied workspace). The marker goes:
+A workspace's stored template can be missing from config: the operator removed it, or an earlier
+release's `workspace copy` stored its marker, `copied`, which was never a template. Both are the
+same state and get one rule, with no migration:
 
-- **Representation.** A workspace's `template` is a template name, or NULL for no template, and
-  `workspace copy` stores NULL. `workspace create` already stores a concrete name, `default`
-  included (`workspaces/realize.py:192-198`), so NULL is free to carry this meaning. It differs from
-  `vms.admin_template`, whose NULL deliberately means `default`, because a workspace can be made
-  from copied content while every other instance is made from a template.
-- **Why NULL.** #1048 also offers snapshotting the source's resolved template as the copy's instance
-  spec. That changes what a copy gets (repair would start applying the source template's files and
-  Git identity), fails when the source's template has left config, and still sits on some template,
-  so it needs "no template" anyway. A provenance column beside a marker adds a second field every
-  reader must check without settling what the template column holds.
-- **Resolution.** Every reader of a persisted workspace's template reads NULL as no template layer:
-  the persisted resolvers (`workspaces/templates.py:121-183`) resolve the stored overlay alone, or
-  nothing, and the sites that read the column themselves (describe, `workspace list` and live
-  publication) follow. `env`, `files`, Git identity, harness readiness and artifact routing then all
-  give a copy what its overlay declares. Because the create-time resolvers keep reading `None` as
-  `default`, a site that misses this binds a copy to `default` silently, so the test that guards the
-  split declares a `default` workspace template and checks that no copy takes anything from it.
-- **Migration.** One migration, in order: legacy NULL rows become `default`, which is what they
-  resolve to today, then `copied` rows become NULL unless the state database proves the workspace
-  was created. A copy never gets a proof, while a create can leave one of three: a session that
-  created the workspace (`created_workspace`, set only by `session create --new-workspace` or its
-  legacy `task create` predecessor, and deleted with the workspace), a stored instance overlay,
-  which only a create with a spec writes, or a record a create applied, whose operation stays
-  `workspace-create` until a later operation rewrites that record. A proven create keeps `copied`, a
-  real template name, and changes nothing (R8). The rest are copies or creates without a proof, and
-  the migration treats them as copies. Each loses the `env` a template named `copied` gave it, and
-  its recorded `files` read as pending removal, so a later `agw workspace repair` removes those it
-  finds unchanged, including where that template has since left config, whose files repair leaves in
-  place today. That departs from R8, but only where a template literally named `copied` is or was
-  declared: for a copy that inherited one, which is #1048's bug, and for an unproven create. The
-  upgrade guide says so. That treatment, and showing a copy's template as none in describe, are the
-  lead's assumptions, put to the operator on 2026-12-21.
-- **Delivery.** It ships first, as its own PR, and closes issue #1048 and #946's copy case; `env`
-  then reads a durable binding. #946's other case, a named template gone from config, is not this
-  design's and stays with that issue.
+- **Repair records nothing** and warns, naming the missing template, as it does for `files`. Its
+  declarations are unknown, and recording an empty table would strip `env` without the operator
+  asking. A workspace that already has a record keeps composing from it.
+- **Without a record, the upgrade fallback applies** ([Upgrade](#upgrade)), so each site behaves as
+  today: `vm shell`, `vm exec` and `env show` compose an empty workspace scope, and the others fail
+  (#946).
+- **From 0.23.0 every site refuses it**, like any unrecorded scope. Its remedy takes two steps:
+  declare a workspace template of the stored name, empty if nothing is wanted from it, then run
+  `agw workspace repair`. The upgrade guide says so, because for `vm shell` and `vm exec` this ends
+  something that works today.
+
+`workspace copy` is removed first, in its own PR (issue #1089), which leaves nothing that writes the
+marker.
+
+## Other producers
+
+R1 leaves room for producers beyond templates and instance specs, a feature being the first planned
+one, and the operator's aim is that anything can emit `env`. A producer keeps what it emits in its
+own applied record, as references, so this design fixes only where emitted `env` joins and what then
+follows from it:
+
+- **One place to join.** The [applied reader](#composing) places a scope's emitted entries one layer
+  below that scope's declared ones, so a declared entry wins within its scope and the ladder between
+  scopes is unchanged.
+- **What follows with no further rule.** Secret collection, composition, `env show` and a session's
+  launch record all take their entries from that reader. A session therefore records an emitted
+  entry it launched with, naming its producer, and reads as stale when an ancestor's emitted entry
+  changes, exactly as for a declared one (R6).
+- **What stays declared-only.** Pending compares declarations with what was applied (R5), and
+  emitted `env` has no declaration of its own, so it is never pending. Setup's declaration hash
+  describes declarations too.
+
+Nothing is built for this until a producer exists. The later of the two efforts to land adds the
+layer to the reader.
 
 ## Composing
 
@@ -280,24 +274,20 @@ instance at upgrade.
 
 - `cli/README.md` and the `concept-templating` and `concept-secrets` guide topics, which teach
   `env`: when an `env` change takes effect, pending and stale, and the remedies.
-- An upgrade guide entry: `env` edits now wait for the scope's apply.
+- An upgrade guide entry: `env` edits now wait for the scope's apply, and a workspace whose template
+  is not in config needs one declared before 0.23.0.
 - `db/README.md`: the `env` slice, and its evidence wording qualified for a slice that is authority
   for composition.
 - The sample config's `env` comments.
 - `docs/guides/idempotency.md`, beside its declared-files section.
-- For the first PR, `cli/command-reference.md`'s `workspace copy` text (`:1131-1137`) and its
-  `workspace list` and `describe` JSON contract (`:394-399`, with the instance-state `selection`
-  shapes at `:310` and `:323`), where a null `template` or `selection` now means no template, and an
-  upgrade guide entry: existing copies show no template, in JSON as null, and where a template named
-  `copied` is or was declared, the repair consequence the migration bullet states.
 - An ADR recording that operations compose `env` from applied records, so the slice is authority
   rather than evidence alone, and that authored plaintext rests in the state database because
   plaintext `env` is not sensitive; ADR 0013's amendment already says it holds for `env`.
 
 ## Delivery
 
-Two implementation PRs after the design merges. The first gives copies
-[no template](#workspaces-with-no-template), with its migration. The second is all of `env`, since
+Two implementation PRs. The first removes `workspace copy` (issue #1089); it stands on its own and
+need not wait for this design to merge. The second is all of `env`, after the design merges, since
 composing from records without writing them, or writing them without composing from them, is useless
 and misleading on `main`:
 
