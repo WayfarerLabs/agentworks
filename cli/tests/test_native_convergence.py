@@ -17,6 +17,8 @@ from agentworks.plugins._harness_native.native_cli import NativeCLI, NativeTool,
 from agentworks.plugins._harness_native.native_config import NativeUserConfig
 from tests.native_setup_fixtures import (
     LocalFixtureAccount,
+    ambient_plugins,
+    assert_plugin_inventory,
     invocation,
     market_fixture,
     native_cli,
@@ -178,7 +180,9 @@ def test_unowned_market_source_conflict_does_not_block_independent_market(accoun
         assert observed_source is not None
         assert str(market) in observed_source
         assert str(alternate) not in observed_source
-        assert {item.identifier for item in cli.plugins(tuple(current.values()))} == {"two@independent"}
+        assert_plugin_inventory(
+            cli.plugins(tuple(current.values())), ambient_plugins(account, tool), ("two@independent", "user")
+        )
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
@@ -282,7 +286,7 @@ def test_market_replacement_retains_ownership_when_dependent_cannot_retire(accou
     with native_cli(account, tool, root) as cli:
         current = cli.markets()
         assert current[0].source == next(item.source for item in previous if item.role == "marketplace")
-        assert {item.identifier for item in cli.plugins(current)} == {"one@fixture-market"}
+        assert_plugin_inventory(cli.plugins(current), ambient_plugins(account, tool), ("one@fixture-market", "user"))
 
 
 def git_market(account: LocalFixtureAccount, tool: NativeTool) -> tuple[Path, str]:
@@ -344,7 +348,7 @@ def test_unowned_git_market_optional_identity_is_not_adopted_for_bare_url(accoun
     setup_fixture_user(tool, None, invocation(account, claims, prior=record((), tool)))
     with native_cli(account, tool, root) as cli:
         assert cli.markets() == before
-        assert {item.identifier for item in cli.plugins(before)} == {"one@fixture-market"}
+        assert_plugin_inventory(cli.plugins(before), ambient_plugins(account, tool), ("one@fixture-market", "user"))
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
@@ -381,7 +385,13 @@ def test_native_plugin_update_keeps_ownership_for_repeat_and_retirement(account,
             assert isinstance(payload, dict)
             payload = payload["installed"]
         assert isinstance(payload, list)
-        assert payload[0]["version"] == "2.0.0"
+        (updated,) = (
+            item
+            for item in payload
+            if item["pluginId" if tool == "codex" else "id"] == "one@fixture-market"
+            and (tool == "codex" or item["scope"] == "user")
+        )
+        assert updated["version"] == "2.0.0"
     reports: list[str] = []
     incomplete: list[str] = []
     monkeypatch.setattr("agentworks.plugins._harness_native.native.output.info", reports.append)
@@ -403,7 +413,7 @@ def test_native_plugin_update_keeps_ownership_for_repeat_and_retirement(account,
     assert len(reports) == 2
     with native_cli(account, tool, root) as cli:
         assert cli.markets() == ()
-        assert cli.plugins(()) == ()
+        assert_plugin_inventory(cli.plugins(()), ambient_plugins(account, tool))
 
 
 @pytest.mark.parametrize("missing", ["extraKnownMarketplaces", "enabledPlugins"])
@@ -482,4 +492,4 @@ def test_legacy_plugin_ownership_still_protects_the_full_parent_source(account, 
     with native_cli(account, tool, root) as cli:
         markets = cli.markets()
         assert markets[0].source == market_claim.source
-        assert {item.identifier for item in cli.plugins(markets)} == {"one@fixture-market"}
+        assert_plugin_inventory(cli.plugins(markets), ambient_plugins(account, tool), ("one@fixture-market", "user"))

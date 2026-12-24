@@ -16,10 +16,12 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import Field, field_validator, model_validator
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
+from agentworks.declared_files.entry import AccountFiles, file_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
 from agentworks.git_credentials.credential import credential_references
+from agentworks.npm import NpmPackageSpec
 from agentworks.schema import CapabilityConfig, Interpolated, NonEmptyStr, ResourceRef
 from agentworks.schema.reference import RefRelationship
 
@@ -49,6 +51,8 @@ def effective_references(
 
     by_env = {key: declared_by for key in effective.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
+    by_file = {key: declared_by for key in effective.files if (declared_by := owner(("files", key))) is not None}
+    refs.extend(file_references(effective.files, source, by_file))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     by_credential = {
         name: declared_by
@@ -163,6 +167,20 @@ class AgentTemplate(DeclaredResource):
     """Whether re-running init removes mise tools no longer declared.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
+    npm_enabled: bool | None = None
+    """Whether to install declared npm packages and expose their executable directory.
+    False skips npm checks and installs without removing existing packages."""
+
+    npm_packages: list[NpmPackageSpec] | None = None
+    """Registry CLI packages to install per user with native npm, such as
+    `typescript@latest` or `@scope/tool@1.2.3`. Node.js and npm must already be
+    installed; npm 11.10.0 or newer is required. Files, Git, URLs, and aliases
+    are not supported."""
+
+    npm_min_release_age_days: int | None = Field(default=None, ge=0)
+    """Minimum release age in days for npm packages and registry-resolved dependencies,
+    including explicitly pinned versions. Zero disables the age restriction."""
+
     harness_integrations: dict[NonEmptyStr, CapabilityConfig | None] | None = None
     """Integrations explicitly activated for native user setup.
     Entries merge by integration name and facet config; an empty map inherits.
@@ -174,6 +192,13 @@ class AgentTemplate(DeclaredResource):
     env: EnvTable = Field(default_factory=dict)
     """Environment variables exported for this agent, as a plaintext value
     or a ``{secret: <name>}`` reference per key."""
+
+    files: AccountFiles = Field(default_factory=dict)
+    """Files written in the agent's home, keyed by path relative to it, each
+    as ``{text: <content>}``, ``{secret: <name>}`` or ``{source: <reference>}``.
+    Mode 0600. A path may not be one Agentworks setup writes. Merged by path,
+    child over parent; the next agent reinit applies changes and removes
+    files no longer declared."""
 
     @model_validator(mode="after")
     def _check_mise(self) -> AgentTemplate:

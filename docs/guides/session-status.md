@@ -32,10 +32,11 @@ requires additional bounded reads to verify its native attempt identity and stab
 fingerprint. These reads do not adopt the runtime or repair its row. Incomplete or indeterminate
 evidence stays `UNKNOWN`. Every read runs on the VM admin's access as one request, sent once, with a
 10-second deadline; the batched request adds 6 seconds, the most one session's clients can take,
-however many sessions it checks. A legacy row on the shared server is always an admin session, so
-its read runs on that same access. Every read reaches a session's dedicated server only as the
-account that owns it (below). A listing that cannot read a VM shows its sessions as `UNKNOWN` and
-warns once with the reason.
+however many sessions it checks. Both take the operator's network-latency allowance on top
+(`AGW_MAX_NETWORK_LATENCY_SECONDS`, 0 unless set). A legacy row on the shared server is always an
+admin session, so its read runs on that same access. Every read reaches a session's dedicated server
+only as the account that owns it (below). A listing that cannot read a VM shows its sessions as
+`UNKNOWN` and warns once with the reason.
 
 The listings, `session describe` and the reads that prepare a start or restart write no operation
 log. A command that reads status inside its own operation (`session attach`, `logs`, `delete`,
@@ -68,10 +69,9 @@ native observations. Learning a boot, recovering a fingerprint, and recording ab
 conditional writes with the existing runtime-shape validation. A changed or removed row produces a
 conflict without overwriting it or announcing successful repair. Batch preparation stops on that
 conflict before status or teardown proceeds. A failed repair database write also stops preparation
-and preserves its original driver error, including a stale SQLite snapshot inside an enclosing
-transaction; ordinary unrecoverable or unreachable repairs retain their existing refusal behavior.
-This is a persistence fence, not whole-command serialization: another command can still change a row
-after a successful repair and before the next refetch or phase.
+and preserves its original driver error; ordinary unrecoverable or unreachable repairs retain their
+existing refusal behavior. This is a persistence fence, not whole-command serialization: another
+command can still change a row after a successful repair and before the next refetch or phase.
 
 A provably absent runtime can be recorded as stopped. Older failed admin rows with no socket address
 can recover after exact-session absence, dedicated-server absence and evidence that the old runtime
@@ -93,11 +93,11 @@ fallback does not establish identity or authorize recovery mutations.
 Named `session start` and `session restart` accept `--spec` to replace the complete stored instance
 spec before launching. Omission retains the current spec; an explicit `{}` clears all instance
 overrides. The selected template still supplies inherited defaults. This option is refused with
-`--all`. Inspect `agw session describe NAME --output json` before replacing the spec, and include
-any existing instance fields you want to keep. A valid replacement is retained as desired state if
-subsequent launch work fails; invalid input or cancelled restart confirmation preserves the prior
-spec. Changing a running session's spec through `start` does not itself replace its runtime; use
-`restart` when the running workload must use the replacement immediately.
+`--all` or multiple names. Inspect `agw session describe NAME --output json` before replacing the
+spec, and include any existing instance fields you want to keep. A valid replacement is retained as
+desired state if subsequent launch work fails; invalid input or cancelled restart confirmation
+preserves the prior spec. Changing a running session's spec through `start` does not itself replace
+its runtime; use `restart` when the running workload must use the replacement immediately.
 
 A tmux client carries out requests from the server it connects to with the client's own rights, so
 every tmux client Agentworks starts runs as the account that owns the server. One rule, applied to a
@@ -119,13 +119,6 @@ never read and shows as `UNKNOWN`, and `session attach` refuses it with a one-li
 batched status request reads the boot ID and process presence as root, which runs no tmux client. A
 legacy row without a socket path needs no switch: its session lives on the connecting account's own
 default tmux server, into which an agent cannot plant a server.
-
-Agentworks no longer generates workspace tmuxinator projects. `agw vm reinit` removes the projects
-and admin discovery links earlier releases left (see
-[Retired workspace tmuxinator projects](idempotency.md#retired-workspace-tmuxinator-projects)).
-Until it does, do not start one by hand: starting one runs plain tmux clients as the VM admin,
-including against agent sessions' servers. Named consoles are the supported way to view several
-sessions together.
 
 Interactive clients, `session attach` and the attach in a named console window, run as the agent on
 a pseudo-terminal of their own (`runuser --pty`) rather than on the admin's terminal, where the
@@ -152,20 +145,28 @@ survived; a changed boot follows the ordinary safe absence/recovery path. Retain
 imply that a session is currently running or that process death was verified while the guest was
 unreachable.
 
-`agw session stop --all` runs complete-fingerprint dedicated teardown operations concurrently, with
-a fixed ceiling of eight active sessions. Each worker sends its requests on its VM's admin access,
-as root, each with a 10-second deadline, and performs only remote identity validation, tmux
-teardown, absence proof, and exact socket cleanup. The VM's requests from every worker are written
-to one `session-stop-all` operation log per VM. The invoking thread retains database and output
-ownership, persists verified results before announcing success, and runs incomplete dedicated or
-shared-server compatibility work serially after the concurrent lane. A failure in one session does
-not cancel its siblings.
+`session start`, `session stop`, and `session restart` accept multiple space-separated names or
+`--all`, not both. Multiple names, `--all`, or an explicit positive `--jobs N` use one batch
+confirmation and one bounded execution budget. One name without `--jobs` retains ordinary behavior;
+`--yes` alone does not change that mode. Filters require `--all`. Use `--jobs 1` for serial batch
+execution and `--yes` to approve the selected set without a TTY prompt. See the
+[session command reference](../../cli/command-reference.md#sessions) for selection and launch
+policy.
+
+Batch stop retains each target's independent native authority through teardown and persistence.
+Complete-fingerprint dedicated runtimes can overlap when their native requests do not conflict;
+legacy shared-server work remains ordered and exact-session only. Named selections retain the
+session owner's access route; `--all` retains the VM admin route. Remote workers receive immutable
+teardown authority and perform identity validation, tmux teardown, absence proof, and exact socket
+cleanup. The invoking thread owns database reconciliation, persists verified results, and
+acknowledges completion before releasing that target's authority. Each target has its own operation
+log. `--jobs` bounds the whole invocation without another nested teardown pool.
 
 Before submission, an actionable unknown runtime refuses the entire destructive batch. Stopped
 intent accepted by the command remains recorded for retry. Safe PID repair and fresh observation
 precede that decision after shared workload preparation; a failed repair write prevents status or
-teardown from continuing with stale identity. Named stop remains synchronous, and an off parent is
-never activated solely to stop its children.
+teardown from continuing with stale identity. Ordinary one-name stop remains synchronous, and an off
+parent is never activated solely to stop its children.
 
 Named and batch teardown share the same remote protocol for complete-fingerprint runtimes. Every
 teardown stopped-state update, including incomplete-runtime recovery, stopped-row socket cleanup,
@@ -174,11 +175,17 @@ copied before remote observations. A changed identity causes a conflict instead 
 newer state. Recording incomplete or absent identity for persistence does not authorize native
 cleanup or make a row eligible for parallel teardown.
 
-An interrupt cancels teardown that has not started but cannot terminate a running worker safely.
-Agentworks visibly drains bounded in-flight work, persists every verified result, and then exits as
-interrupted. Known native, persistence and completion-recording failures remain failed even when a
-sibling is interrupted. Queued work that never ran remains blocked. During a quiet concurrent wait
-it reports completed, active, and queued counts every five seconds.
+Common setup failure aborts before target dispatch. Once dispatch begins, a failed or externally
+blocked target does not cancel its peers: every selected branch is attempted. Target-labelled
+progress and an ordered final summary report each outcome and its actual log path, or why no log
+exists. A non-successful target makes the batch nonzero.
+
+An interrupt stops new dispatch and requests cooperative cancellation of active work. Agentworks
+drains submitted work and persists verified results before releasing resources and exiting as
+interrupted. Killing a local SSH client does not prove that a delivered remote mutation did not
+happen; uncertain effects retain their normal recovery evidence. Completed successes and known
+native, persistence, and completion-recording failures remain truthful when a sibling is
+interrupted.
 
 `--force` is intentionally narrow. It permits stale dedicated-socket cleanup only after the stored
 boot/PID/start-time fingerprint proves the old server process is absent. It does not turn a request

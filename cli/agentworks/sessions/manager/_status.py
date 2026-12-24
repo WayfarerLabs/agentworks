@@ -549,7 +549,8 @@ def observe_session_statuses(
             server = resolve_session_tmux_server(db, s)
         except StateError as exc:
             # Never probed: a row the owner rule refuses stays UNKNOWN.
-            output.warn(f"Session status is unavailable: {exc}.")
+            with output.target_output(f"session:{s.name}"):
+                output.warn(f"Session status is unavailable: {exc}.")
             continue
         if ws.vm_name in unavailable_vms:
             continue
@@ -637,4 +638,5 @@ def observe_session_statuses(
 def _warn_unavailable(vm_name: str, error: AgentworksError) -> None:
     """Say once why a VM's session statuses, or some of them, read as unknown in a listing."""
     hint = f" {error.hint}" if error.hint else ""
-    output.warn(f"Session status on VM '{vm_name}' is unavailable: {error}.{hint}")
+    with output.target(None):
+        output.warn(f"Session status on VM '{vm_name}' is unavailable: {error}.{hint}")

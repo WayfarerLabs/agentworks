@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import importlib
-import sys
-from types import ModuleType
 from typing import TYPE_CHECKING
 
 import pytest
 from typer.testing import CliRunner
 
+from agentworks import runtime_state
 from agentworks.cli import app
 from agentworks.completions.spec import build_spec
 from agentworks.db import DesiredRuntimeState, SessionMode
@@ -88,7 +87,48 @@ def test_unsupported_target_fails_parse_before_database_access(monkeypatch: pyte
         ("vm", ["--all", "--dry-run"], {"name": None, "all_vms": True, "dry_run": True}),
         ("vm", [], {"name": None, "all_vms": False, "dry_run": False}),
         ("vm", ["box", "--all"], {"name": "box", "all_vms": True, "dry_run": False}),
-        ("session", ["work", "--dry-run"], {"name": "work", "dry_run": True}),
+        (
+            "session",
+            ["work", "--dry-run"],
+            {
+                "name": "work",
+                "all_sessions": False,
+                "vm_name": None,
+                "workspace_name": None,
+                "agent_name": None,
+                "harness_integration_name": None,
+                "console_name": None,
+                "admin_only": False,
+                "dry_run": True,
+            },
+        ),
+        (
+            "session",
+            [
+                "--all",
+                "--vm",
+                "box, peer",
+                "--workspace",
+                "project, other",
+                "--agent",
+                "one, two",
+                "--harness-integration",
+                "shell, claude-code",
+                "--console",
+                "first, second",
+            ],
+            {
+                "name": None,
+                "all_sessions": True,
+                "vm_name": ["box", "peer"],
+                "workspace_name": ["project", "other"],
+                "agent_name": ["one", "two"],
+                "harness_integration_name": ["shell", "claude-code"],
+                "console_name": ["first", "second"],
+                "admin_only": False,
+                "dry_run": False,
+            },
+        ),
         ("console", ["view"], {"name": "view", "dry_run": False}),
     ],
 )
@@ -105,13 +145,11 @@ def test_reconcile_forwards_parsed_selection_and_policy_once(
     calls: list[tuple[object, object, dict[str, object]]] = []
     monkeypatch.setattr(command, "get_db", lambda: database)
     monkeypatch.setattr("agentworks.config.load_config", lambda: config)
-    service = ModuleType("agentworks.runtime_state")
 
     def reconcile(actual_db: object, actual_config: object, **kwargs: object) -> None:
         calls.append((actual_db, actual_config, kwargs))
 
-    setattr(service, f"reconcile_{kind}", reconcile)
-    monkeypatch.setitem(sys.modules, "agentworks.runtime_state", service)
+    monkeypatch.setattr(runtime_state, f"reconcile_{kind}", reconcile)
     argv = ["--non-interactive"] if non_interactive else []
     result = CliRunner().invoke(app, [*argv, kind, "reconcile", *arguments])
 
@@ -128,9 +166,8 @@ def test_reconcile_forwards_parsed_selection_and_policy_once(
     ]
 
 
-@pytest.mark.parametrize("kind", ["session", "console"])
-def test_child_reconcile_requires_name_at_parse_boundary(kind: str):
-    result = CliRunner().invoke(app, [kind, "reconcile", "--dry-run"])
+def test_console_reconcile_requires_name_at_parse_boundary():
+    result = CliRunner().invoke(app, ["console", "reconcile", "--dry-run"])
     assert result.exit_code == 2
 
 
@@ -144,9 +181,22 @@ def test_completion_metadata_carries_names_and_kind_specific_state_choices(kind:
     assert setter["state"].required
     reconcile = {parameter.name: parameter for parameter in commands["reconcile"].params}
     assert reconcile["name"].dynamic_completer == completer
-    assert reconcile["name"].required is (kind != "vm")
+    assert reconcile["name"].required is (kind == "console")
     assert reconcile["dry_run"].is_flag
     assert reconcile["dry_run"].opts == ["--dry-run"]
     if kind == "vm":
         assert reconcile["all_vms"].is_flag
         assert reconcile["all_vms"].opts == ["--all"]
+    if kind == "session":
+        assert reconcile["all_sessions"].is_flag
+        assert reconcile["all_sessions"].opts == ["--all"]
+        assert reconcile["admin"].is_flag
+        assert reconcile["admin"].opts == ["--admin"]
+        for parameter, dynamic_completer in {
+            "vm": "vms",
+            "workspace": "workspaces",
+            "agent": "agents",
+            "harness_integration": "harness_integrations",
+            "console": "consoles",
+        }.items():
+            assert reconcile[parameter].dynamic_completer == dynamic_completer

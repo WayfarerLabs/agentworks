@@ -36,12 +36,14 @@ from agentworks.linux_users import managed_home
 
 from . import phase_a
 from .dotfiles import sync_dotfiles
+from .files_step import apply_admin_files, apply_vm_files
 from .mise import (
     MISE_ACTIVATE_LINES,
     _mise_shims_path,
     _write_mise_config,
     install_mise,
 )
+from .npm import run_npm_install
 from .packages import (
     _configure_apt_sources,
     _install_apt_packages,
@@ -81,12 +83,13 @@ if TYPE_CHECKING:
     from agentworks.db import Database, DesiredOverlayRecord
     from agentworks.db.instance_state import VersionedPayload
     from agentworks.debian import DebianRelease
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import Files
     from agentworks.git_credentials import CredentialRequest
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.locking import NativeMutationGuard
     from agentworks.harness_setup.outcomes import SetupFailure
+    from agentworks.native_locks import NativeLockSet
     from agentworks.resources.registry import Registry
     from agentworks.vms.admin import AdminConfig
     from agentworks.vms.templates import ResolvedVMTemplate
@@ -165,8 +168,12 @@ def run_initialization(
     operation: VMInitializationOperation,
     setup_failures: list[SetupFailure],
     setup_inputs: tuple[SetupInputs, ...] = (),
-    setup_guard: NativeMutationGuard | None = None,
+    declared_vm_files: PreparedFiles,
+    declared_admin_files: PreparedFiles,
+    held: NativeLockSet,
     setup_values: Mapping[str, str] | None = None,
+    accept_routes: bool = True,
+    requested_hostname: str | None = None,
     legacy_conversion: tuple[DesiredOverlayRecord, VersionedPayload] | None = None,
 ) -> None:
     """Run Phase B (initialization) with status tracking and event logging.
@@ -180,135 +187,129 @@ def run_initialization(
     reports them after its remaining command bookkeeping.
 
     ``access`` is the admin's, and every step's requests run on it, bounded
-    by ``STEP_DEADLINE`` through one ``Files``.
+    by ``STEP_DEADLINE`` through one ``Files``. Initialization runs under
+    the caller's ``held`` set, which must hold the vm exclusive.
+
+    ``declared_vm_files`` and ``declared_admin_files`` are the prepared
+    files of the VM and the admin, applied first with ``setup_values``,
+    which hold every secret they registered; native setup leaves their
+    paths alone.
     """
-    from agentworks.harness_setup.locking import native_mutation_guard
+    from agentworks.native_locks.rows import vm_exclusive
 
-    with native_mutation_guard(db.path, vm_name, held=setup_guard) as guard:
-        from agentworks.harness_setup.lifecycle import require_prepared_setup
+    held.require(vm_exclusive(vm_name), database_path=db.path)
+    from agentworks.harness_setup.lifecycle import require_prepared_setup
 
-        require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_inputs)
-        db.insert_vm_event(vm_name, "init_started")
+    require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_inputs)
+    db.insert_vm_event(vm_name, "init_started")
 
-        files = access.files(deadline=STEP_DEADLINE)
-        try:
-            _phase_b_setup(
+    files = access.files(deadline=STEP_DEADLINE)
+    try:
+        reserved = _phase_b_setup(
+            db,
+            config,
+            registry,
+            vm_template,
+            admin,
+            vm_name,
+            files,
+            credential_requests,
+            home,
+            admin_username,
+            logger,
+            debian_release=debian_release,
+            operation=operation,
+            accept_routes=accept_routes,
+            requested_hostname=requested_hostname,
+            declared_vm_files=declared_vm_files,
+            declared_admin_files=declared_admin_files,
+            values=setup_values or {},
+        )
+        if setup_inputs:
+            from agentworks.harness_setup.lifecycle import apply_vm_setup
+
+            vm = db.get_vm(vm_name)
+            assert vm is not None
+            apply_vm_setup(
                 db,
-                config,
-                registry,
-                vm_template,
-                admin,
-                vm_name,
                 files,
-                credential_requests,
-                home,
-                admin_username,
-                logger,
-                debian_release=debian_release,
-                operation=operation,
+                registry,
+                inputs=setup_inputs,
+                vm=vm,
+                values=setup_values or {},
+                logger=logger,
+                held=held,
+                operation=operation.value,
+                failures=setup_failures,
+                reserved=reserved,
             )
-            if setup_inputs:
-                from agentworks.harness_setup.lifecycle import apply_vm_setup
-
-                vm = db.get_vm(vm_name)
-                assert vm is not None
-                apply_vm_setup(
-                    db,
-                    files,
-                    registry,
-                    inputs=setup_inputs,
-                    vm=vm,
-                    values=setup_values or {},
-                    logger=logger,
-                    held=guard,
-                    operation=operation.value,
-                    failures=setup_failures,
-                )
-            # Terminal guest mutation follows every integration's setup.
-            authorized_keys = _reconcile_authorized_keys(files, config, home, logger)
-        except Exception as e:
-            with db.transaction():
-                db.update_vm_init_status(vm_name, InitStatus.FAILED)
-                db.insert_vm_event(vm_name, "init_failed", logger.sanitize(str(e)))
-            raise
-
-        if isinstance(authorized_keys, AuthorizedKeysUnproven):
-            output.warn(
-                f"SSH identity evidence for VM '{vm_name}' is unknown, so ordinary SSH commands "
-                "will refuse to connect. If the configured key still works, retry with "
-                f"'agw vm reinit {vm_name}'. Otherwise, run 'agw vm recover {vm_name}', which "
-                "restores the configured key through the platform's own channel, then reinitialize. "
-                "If recovery cannot reach the VM, recreate it."
-            )
-
-        from agentworks.db.instance_state import AppliedStateKey
-        from agentworks.vms.applied_state import build_vm_initialization_slices
-
-        applied_proof = authorized_keys if isinstance(authorized_keys, AuthorizedKeysApplied) else None
-        slices = build_vm_initialization_slices(
-            applied_proof,
-            include_hardware=operation is VMInitializationOperation.VM_CREATE,
-        )
-        ssh_identity_proven = AppliedStateKey.SSH_IDENTITY in slices
-        if applied_proof is not None and not ssh_identity_proven:
-            # File-system identity cannot be checkpointed atomically with the
-            # remote write. A changed or unreadable carrier leaves the remote
-            # result unknown, so remove any older proof.
-            msg = "configured SSH identity changed or became unavailable after authorized_keys update"
-            logger.warning(msg)
-            output.warn(msg)
-
-        partial = bool(setup_failures) or logger.has_warnings
-        final_status = InitStatus.PARTIAL if partial else InitStatus.COMPLETE
-        final_event = "init_partial" if partial else "init_complete"
-        details = []
-        if setup_failures:
-            details.append(f"{len(setup_failures)} setup failure(s)")
-        if logger.has_warnings:
-            details.append(f"{len(logger.warnings)} warning(s)")
-        final_detail = "; ".join(details) or None
-
-        # Do not include this checkpoint in the Phase B exception arm above: a
-        # local database failure must roll back the complete terminal result and
-        # propagate, leaving the earlier in-progress evidence intact.
+        # Terminal guest mutation follows every integration's setup.
+        authorized_keys = _reconcile_authorized_keys(files, config, home, logger)
+    except Exception as e:
         with db.transaction():
-            if legacy_conversion is not None and final_status is InitStatus.COMPLETE:
-                from agentworks.legacy_claude import checkpoint_conversion
+            db.update_vm_init_status(vm_name, InitStatus.FAILED)
+            db.insert_vm_event(vm_name, "init_failed", logger.sanitize(str(e)))
+        raise
 
-                checkpoint_conversion(db, *legacy_conversion)
-            db.update_vm_init_status(vm_name, final_status)
-            db.insert_vm_event(vm_name, final_event, final_detail)
-            if slices:
-                db.instance_state.replace_applied_slices(
-                    "vm",
-                    vm_name,
-                    operation.value,
-                    slices,
-                )
-            if not ssh_identity_proven:
-                db.instance_state.clear_applied_slice(
-                    "vm",
-                    vm_name,
-                    AppliedStateKey.SSH_IDENTITY,
-                )
-
-
-def _retire_workspace_tmuxinator_projects(db: Database, vm_name: str, files: Files, log: InitLog) -> None:
-    """Remove the workspace tmuxinator projects and admin discovery links earlier
-    releases generated, for every workspace on this VM. Non-fatal: a failure
-    warns once and reinit continues."""
-    from agentworks.workspaces.retired_tmuxinator import retire_tmuxinator_projects
-
-    log.step("Remove leftover workspace tmuxinator projects")
-    failures = retire_tmuxinator_projects(
-        files.access, [workspace.workspace_path for workspace in db.list_workspaces(vm_name=vm_name)]
-    )
-    if failures:
-        warn(
-            log,
-            f"Leftover workspace tmuxinator projects were not all removed ({'; '.join(failures)}); what "
-            f"could not be checked or removed stays in place. Inspect it, then rerun 'agw vm reinit {vm_name}'.",
+    if isinstance(authorized_keys, AuthorizedKeysUnproven):
+        output.warn(
+            f"SSH identity evidence for VM '{vm_name}' is unknown, so ordinary SSH commands "
+            "will refuse to connect. If the configured key still works, retry with "
+            f"'agw vm reinit {vm_name}'. Otherwise, run 'agw vm recover {vm_name}', which "
+            "restores the configured key through the platform's own channel, then reinitialize. "
+            "If recovery cannot reach the VM, recreate it."
         )
+
+    from agentworks.db.instance_state import AppliedStateKey
+    from agentworks.vms.applied_state import build_vm_initialization_slices
+
+    applied_proof = authorized_keys if isinstance(authorized_keys, AuthorizedKeysApplied) else None
+    slices = build_vm_initialization_slices(
+        applied_proof,
+        include_hardware=operation is VMInitializationOperation.VM_CREATE,
+    )
+    ssh_identity_proven = AppliedStateKey.SSH_IDENTITY in slices
+    if applied_proof is not None and not ssh_identity_proven:
+        # File-system identity cannot be checkpointed atomically with the
+        # remote write. A changed or unreadable carrier leaves the remote
+        # result unknown, so remove any older proof.
+        msg = "configured SSH identity changed or became unavailable after authorized_keys update"
+        logger.warning(msg)
+        output.warn(msg)
+
+    partial = bool(setup_failures) or logger.has_warnings
+    final_status = InitStatus.PARTIAL if partial else InitStatus.COMPLETE
+    final_event = "init_partial" if partial else "init_complete"
+    details = []
+    if setup_failures:
+        details.append(f"{len(setup_failures)} setup failure(s)")
+    if logger.has_warnings:
+        details.append(f"{len(logger.warnings)} warning(s)")
+    final_detail = "; ".join(details) or None
+
+    # Do not include this checkpoint in the Phase B exception arm above: a
+    # local database failure must roll back the complete terminal result and
+    # propagate, leaving the earlier in-progress evidence intact.
+    with db.transaction():
+        if legacy_conversion is not None and final_status is InitStatus.COMPLETE:
+            from agentworks.legacy_claude import checkpoint_conversion
+
+            checkpoint_conversion(db, *legacy_conversion)
+        db.update_vm_init_status(vm_name, final_status)
+        db.insert_vm_event(vm_name, final_event, final_detail)
+        if slices:
+            db.instance_state.replace_applied_slices(
+                "vm",
+                vm_name,
+                operation.value,
+                slices,
+            )
+        if not ssh_identity_proven:
+            db.instance_state.clear_applied_slice(
+                "vm",
+                vm_name,
+                AppliedStateKey.SSH_IDENTITY,
+            )
 
 
 def _converge_agent_sockets(files: Files, linux_users: list[str], log: InitLog, *, warn_if_missing: bool) -> None:
@@ -387,8 +388,19 @@ def _phase_b_setup(
     *,
     debian_release: DebianRelease,
     operation: VMInitializationOperation,
-) -> None:
-    """Phase B: setup on the admin's ``files.access``. Non-fatal steps warn and continue."""
+    declared_vm_files: PreparedFiles,
+    declared_admin_files: PreparedFiles,
+    values: Mapping[str, str],
+    accept_routes: bool = True,
+    requested_hostname: str | None = None,
+) -> frozenset[str]:
+    """Phase B: setup on the admin's ``files.access``. Non-fatal steps warn and continue.
+
+    The VM's declared files and then the admin's are applied first, once
+    the selected APT sources resolve, and a refusal raises. Returns the
+    paths of both components' declared files, which native setup leaves
+    alone.
+    """
     with output.section("VM Initialization"):
         from agentworks.resources.access import kind_dict
 
@@ -413,8 +425,61 @@ def _phase_b_setup(
             debian_release=debian_release,
         )
 
+        # The declared files come before every other step, so nothing a later
+        # step installs runs before them, and a refusal stops initialization
+        # before it changes anything else. The VM's place is kept off the
+        # selected sources' lists and the admin's dotfiles checkout.
+        setup_context = context_values(vm_name=vm_name, user=admin_username)
+        admin_dotfiles_destination = (
+            render_scalar_field(
+                type(admin),
+                "dotfiles_destination",
+                admin.dotfiles_destination,
+                setup_context,
+                location=f"admin/{admin_username}.dotfiles_destination",
+            )
+            if admin.dotfiles_source
+            else None
+        )
+        vm_files = apply_vm_files(
+            db,
+            config,
+            files,
+            vm_name,
+            declared_vm_files,
+            values,
+            logger,
+            apt_sources=[source for source, _ in resolved_apt_sources.values()],
+            admin_dotfiles_destination=admin_dotfiles_destination,
+            operation=operation.value,
+        )
+        admin_files = apply_admin_files(
+            db,
+            files,
+            vm_name,
+            admin_username,
+            declared_admin_files,
+            values,
+            logger,
+            dotfiles_destination=admin_dotfiles_destination,
+            operation=operation.value,
+        )
+
+        # Routing belongs to initialization, after provisioning has joined.
+        from agentworks.vms.tailscale_settings import configure_tailscale
+
+        try:
+            configure_tailscale(
+                files.access,
+                accept_routes=accept_routes,
+                requested_hostname=requested_hostname,
+                log=logger,
+            )
+        except STEP_FAILURES as error:
+            warn_step(logger, "Tailscale preference or status update failed", error)
+
         # Non-fatal: ensure cloud-init won't regenerate SSH host keys on reboot.
-        # Runs first so VMs predating the create-time bootstrap step are
+        # Runs early so VMs predating the create-time bootstrap step are
         # repaired on reinit even if a later step warns. Idempotent overwrite
         # with identical content.
         _preserve_ssh_host_keys(files, logger)
@@ -491,7 +556,7 @@ def _phase_b_setup(
         # consoles), never build-time install machinery.
 
         # Required system packages must succeed before dependent setup runs.
-        _install_system_packages(files, logger)
+        _install_system_packages(files, logger, mise_enabled=vm_template.mise_enabled)
 
         # Non-fatal: apt sources required by selected apt_packages
         _configure_apt_sources(
@@ -506,6 +571,24 @@ def _phase_b_setup(
 
         # Non-fatal: apt packages (direct list + apt-package entries)
         _install_apt_packages(files, vm_template, apt_packages, logger)
+
+        # The VM's declared files again: apt's `--force-confnew` replaces a
+        # declared file a package ships, keeping ours as `.dpkg-old`, so this
+        # pass rewrites it, and warns of that copy beside a secret file. It
+        # changes nothing when no installation touched a declared file.
+        apply_vm_files(
+            db,
+            config,
+            files,
+            vm_name,
+            declared_vm_files,
+            values,
+            logger,
+            apt_sources=[source for source, _ in resolved_apt_sources.values()],
+            admin_dotfiles_destination=admin_dotfiles_destination,
+            operation=operation.value,
+            after_packages=True,
+        )
 
         # Identity profile fragments. Runs AFTER apt install because apt uses
         # `--force-confnew`, which would replace the agentworks block in
@@ -541,7 +624,6 @@ def _phase_b_setup(
         # commands below (which run in it) so they stay in the VM section; the
         # login-shell usermod is a separate admin step further down.
         admin_shell = admin.shell
-        setup_context = context_values(vm_name=vm_name, user=admin_username)
 
         # Non-fatal: system install commands (VM-level, system-wide). Kept in
         # the VM section: they run via ``{admin_shell} -lc`` explicitly, so
@@ -591,7 +673,7 @@ def _phase_b_setup(
         # Non-fatal: the profile and rc fragments, written early as the agent's
         # are, so every later login shell (the dotfiles installer, mise, the user
         # install commands) reads them. The profile's entries are declarations:
-        # mise's shims, with the user install commands' own paths taking
+        # enabled mise and npm paths, with user install commands' paths taking
         # precedence over them. A system install command that failed above
         # contributes none; a user install command that fails is dropped after
         # the batch, below.
@@ -602,7 +684,8 @@ def _phase_b_setup(
                     system_install_commands,
                     context=setup_context,
                 )
-                + _mise_shims_path(home)
+                + (_mise_shims_path(home) if vm_template.mise_enabled else [])
+                + (["~/.local/bin"] if admin.npm_enabled and admin.npm_packages else [])
                 + install_command_paths(
                     [name for name in admin.user_install_commands if name not in failed_user],
                     user_install_commands,
@@ -611,11 +694,15 @@ def _phase_b_setup(
             )
 
         _write_agentworks_profile(files, profile_paths([]), logger, home=home, shell=admin_shell)
-        rc_snippets = [MISE_ACTIVATE_LINES] if admin.mise_activate else ["# mise activation disabled"]
+        rc_snippets = (
+            [MISE_ACTIVATE_LINES]
+            if vm_template.mise_enabled and admin.mise_activate
+            else ["# mise activation disabled"]
+        )
         _write_agentworks_rc(files, rc_snippets, logger, home=home, shell=admin_shell)
 
         # Non-fatal: mise config (written before dotfiles so dotfiles can override)
-        if admin.mise_packages:
+        if vm_template.mise_enabled and admin.mise_packages:
             _write_mise_config(files, admin.mise_packages, admin.mise_install_before, home, logger)
 
         # Non-fatal: git safe.directory wildcard (disables ownership checks for the
@@ -638,16 +725,11 @@ def _phase_b_setup(
 
         # Non-fatal: dotfiles (can override mise config, can provide lockfile).
         if admin.dotfiles_source:
+            assert admin_dotfiles_destination is not None
             sync_dotfiles(
                 files,
                 source=admin.dotfiles_source,
-                destination=render_scalar_field(
-                    type(admin),
-                    "dotfiles_destination",
-                    admin.dotfiles_destination,
-                    setup_context,
-                    location=f"admin/{admin_username}.dotfiles_destination",
-                ),
+                destination=admin_dotfiles_destination,
                 install_cmd=render_scalar_field(
                     type(admin),
                     "dotfiles_install_cmd",
@@ -662,22 +744,33 @@ def _phase_b_setup(
 
         # Non-fatal: the mise lockfile and install (after git creds and dotfiles;
         # an explicit lockfile overrides the dotfiles').
-        install_mise(
-            files,
-            packages=admin.mise_packages,
-            lockfile=admin.mise_lockfile,
-            allow_unlocked=admin.mise_allow_unlocked,
-            prune=admin.mise_prune_on_reinit,
-            shell=admin_shell,
-            home=home,
-            log=logger,
-        )
+        if vm_template.mise_enabled:
+            install_mise(
+                files,
+                packages=admin.mise_packages,
+                lockfile=admin.mise_lockfile,
+                allow_unlocked=admin.mise_allow_unlocked,
+                prune=admin.mise_prune_on_reinit,
+                shell=admin_shell,
+                home=home,
+                log=logger,
+            )
 
         # A dotfiles installer can replace an rc file, so the fragments' source
         # lines are ensured again before the install commands' login shells.
         _ensure_agentworks_files_sourced(files, logger, home=home, shell=admin_shell)
 
-        # Non-fatal: user install commands for admin user (may depend on mise tools)
+        if admin.npm_enabled:
+            run_npm_install(
+                files.access,
+                admin.npm_packages,
+                admin_shell,
+                home,
+                admin.npm_min_release_age_days,
+                logger,
+            )
+
+        # Non-fatal: user install commands for admin user (may depend on mise and npm tools)
         failed_user = _run_install_commands(
             files,
             admin.user_install_commands,
@@ -692,10 +785,6 @@ def _phase_b_setup(
             # A failed install command keeps no PATH entry in the profile.
             _write_agentworks_profile(files, profile_paths(failed_user), logger, home=home, shell=admin_shell)
 
-        # Non-fatal, reinit only (a new VM has none): runs after dotfiles and the
-        # install commands so nothing installed above can restore a link.
-        if operation is VMInitializationOperation.VM_REINIT:
-            _retire_workspace_tmuxinator_projects(db, vm_name, files, logger)
-
         # An install command can replace an rc file too.
         _ensure_agentworks_files_sourced(files, logger, home=home, shell=admin_shell)
+    return vm_files.reserved | admin_files.reserved

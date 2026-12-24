@@ -15,6 +15,8 @@ from agentworks.harness_setup.model import NativeClaim
 from agentworks.plugins._harness_native.native_config import NativeUserConfig
 from tests.native_setup_fixtures import (
     LocalFixtureAccount,
+    ambient_plugins,
+    assert_plugin_inventory,
     invocation,
     market_fixture,
     native_cli,
@@ -114,8 +116,10 @@ def test_incomplete_or_differing_git_source_survives_mapping(account, tool, decl
     with native_cli(account, tool, root) as cli:
         observed = cli.markets()
         assert next(item for item in observed if item.name == "fixture-market") == before[0]
-        expected_plugin_identifiers = {"one@fixture-market"} | ({"two@independent"} if tool == "codex" else set())
-        assert {item.identifier for item in cli.plugins(observed)} == expected_plugin_identifiers
+        extras = (("two@independent", "user"),) if tool == "codex" else ()
+        assert_plugin_inventory(
+            cli.plugins(observed), ambient_plugins(account, tool), ("one@fixture-market", "user"), *extras
+        )
 
 
 @pytest.mark.parametrize("source_kind", ["local", "git"])
@@ -167,10 +171,10 @@ def test_claude_missing_user_declaration_blocks_removal_before_dependent_uninsta
     else:
         assert "one@fixture-market" not in document.get("enabledPlugins", {})
     with native_cli(account, "claude", destination.parent) as cli:
-        assert {item.name for item in cli.markets()} == {"fixture-market"}
-        assert {item.identifier for item in cli.plugins(cli.markets())} == (
-            {"one@fixture-market"} if dependent else set()
-        )
+        markets = cli.markets()
+        assert {item.name for item in markets} == {"fixture-market"}
+        extras = (("one@fixture-market", "user"),) if dependent else ()
+        assert_plugin_inventory(cli.plugins(markets), ambient_plugins(account, "claude"), *extras)
 
 
 @pytest.mark.parametrize("tool", ["codex", "claude"])
@@ -206,7 +210,12 @@ def test_ambiguous_plugin_preserves_claims_and_mapping_while_unique_selection_co
     with native_cli(account, tool, root) as cli:
         observed = cli.markets()
         assert {item.name for item in observed} == {"fixture-market", "operator-market"}
-        assert {item.identifier for item in cli.plugins(observed)} == {"one@fixture-market", "two@operator-market"}
+        assert_plugin_inventory(
+            cli.plugins(observed),
+            ambient_plugins(account, tool),
+            ("one@fixture-market", "user"),
+            ("two@operator-market", "user"),
+        )
     qualified = NativeUserConfig(marketplaces=[str(market)], plugins=["one@fixture-market"])
     incomplete.clear()
     setup_fixture_user(
@@ -265,8 +274,9 @@ def test_ambiguous_selection_retains_both_previously_owned_marketplaces(account,
     assert claims[-1] == previous
     root = account.home / (".codex" if tool == "codex" else ".claude")
     with native_cli(account, tool, root) as cli:
-        assert {item.name for item in cli.markets()} == {"fixture-market", "second-market"}
-        assert cli.plugins(cli.markets()) == ()
+        markets = cli.markets()
+        assert {item.name for item in markets} == {"fixture-market", "second-market"}
+        assert_plugin_inventory(cli.plugins(markets), ambient_plugins(account, tool))
 
 
 @pytest.mark.parametrize("declaration", [False, {"source": {"source": "directory", "path": "/missing-stale-market"}}])
@@ -324,7 +334,12 @@ def test_claude_invalid_named_declaration_holds_unsafe_native_writes_but_not_oth
         assert markets["fixture-market"].source is None
         assert markets["fixture-market"].unavailable_reason is not None
         assert set(markets) == {"fixture-market"}
-        assert {item.identifier for item in cli.plugins(tuple(markets.values()))} == {"one@fixture-market"}
+        installed = cli.plugins(tuple(markets.values()))
+        assert_plugin_inventory(installed, ambient_plugins(account, "claude"), ("one@fixture-market", "user"))
+        (fixture_plugin,) = (
+            item for item in installed if item.identifier == "one@fixture-market" and item.scope == "user"
+        )
+        assert fixture_plugin.source is None
 
 
 @pytest.mark.parametrize(

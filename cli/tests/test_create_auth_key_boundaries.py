@@ -21,12 +21,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.vm_platform import ProvisionRequest, ssh_exposure, wsl2
-from agentworks.capabilities.vm_platform.bootstrap_script import REBOOT_SENTINEL_PATH
 from agentworks.capabilities.vm_platform.lima import _REBOOT_CLEAR_MARKER, LimaPlatform
 from agentworks.capabilities.vm_platform.lima_host import LimaHost
 from agentworks.capabilities.vm_platform.tailscale_join import CREATE_RERUN_HINT, JOIN_FRAGMENT, LOGOUT_SCRIPT
@@ -36,6 +36,7 @@ from agentworks.errors import AgentworksError
 from agentworks.plugins.aws.platform import EC2Platform
 from agentworks.plugins.azure.platform import AzureVMPlatform
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 from tests._aws_fakes import install_fakes as install_aws_fakes
 from tests._azure_platform_support import _install_fakes as install_azure_fakes
 from tests._gcp_platform_fakes import gce_ctx, gce_platform
@@ -71,6 +72,8 @@ class Create:
 def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setattr(ssh_exposure, "_egress_ip_cache", None)
     monkeypatch.setattr(ssh_exposure, "detect_egress_ip", lambda: "198.18.0.7")
     monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
@@ -286,3 +289,46 @@ def test_a_failed_join_or_address_rolls_back_without_a_second_join(
         assert "lab-vm1" in str(caught.value)
     assert_key_free(caught.value)
     assert_key_only_in_the_join(create, req, tmp_path, captured_output)
+
+
+@pytest.mark.parametrize("name", PLATFORMS)
+def test_each_platform_honors_a_separate_tailscale_name_without_route_policy(name, monkeypatch):
+    create = BUILDERS[name](monkeypatch, FakeGuest())
+    req = request()
+    req.tailscale_hostname = "work-vm1"
+
+    result = create.run(req)
+
+    assert result.tailnet_address == "100.64.0.9"
+    joins = [payload for payload in create.guest.payloads if JOIN_FRAGMENT in payload]
+    assert len(joins) == 1
+    assert shlex.split(joins[0])[-1] == "--hostname=work-vm1"
+    assert "--accept-routes" not in joins[0]
+    assert req.hostname == "lab-vm1"
+
+
+@pytest.mark.parametrize("name", PLATFORMS)
+@pytest.mark.parametrize("failure", ["join-failed", "join-unknown", "settle-failed"])
+def test_failed_enrollment_identifies_requested_node_instead_of_backend(name, failure, monkeypatch):
+    from agentworks.capabilities.vm_platform.tailscale_join import join_fragment
+
+    req = request()
+    req.hostname = "backend-" + uuid4().hex[:8]
+    req.tailscale_hostname = "requested-" + uuid4().hex[:8]
+    join = join_fragment(req.tailscale_hostname)
+    failures = {
+        "join-failed": {join: Answer(status=1)},
+        "join-unknown": {join: Answer(status=None)},
+        "settle-failed": {READ: Answer(status=1), LOGOUT_SCRIPT: Answer(status=1)},
+    }
+    create = BUILDERS[name](monkeypatch, FakeGuest(answer_by_payload(answers=failures[failure])))
+
+    with pytest.raises(AgentworksError) as caught:
+        create.run(req)
+
+    context = str(caught.value) if failure == "join-failed" else caught.value.hint
+    assert context is not None
+    assert req.tailscale_hostname in context
+    assert req.hostname not in context
+    assert sum(JOIN_FRAGMENT in payload for payload in create.guest.payloads) == 1
+    assert create.rolled_back()

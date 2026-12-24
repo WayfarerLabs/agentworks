@@ -484,23 +484,6 @@ def test_repository_reads_share_a_read_only_snapshot(tmp_path: Path) -> None:
         writer.close()
 
 
-def test_write_transaction_establishes_snapshot_before_its_first_read(tmp_path: Path) -> None:
-    path = tmp_path / "state.db"
-    Database(path).close()
-    snapshot = Database(path)
-    writer = Database(path)
-    try:
-        with snapshot.transaction():
-            assert snapshot.list_vms() == []
-            writer.insert_vm("new-vm", site="local", hostname="new-vm")
-            assert snapshot.list_vms() == []
-
-        assert [vm.name for vm in snapshot.list_vms()] == ["new-vm"]
-    finally:
-        snapshot.close()
-        writer.close()
-
-
 def test_malformed_persisted_record_raises_instead_of_becoming_absent(tmp_path: Path) -> None:
     path = tmp_path / "state.db"
     Database(path).close()

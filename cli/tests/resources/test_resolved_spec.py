@@ -32,6 +32,7 @@ def test_projection_is_complete_ordered_and_maps_layer_roles() -> None:
         "memory",
         "disk",
         "swap",
+        "mise_enabled",
         "apt",
         "apt_packages",
         "snap",
@@ -39,6 +40,7 @@ def test_projection_is_complete_ordered_and_maps_layer_roles() -> None:
         "harness_integrations",
         "artifacts",
         "env",
+        "files",
         "tailscale_auth_key",
     ]
     by_path = {item.path: item.sources for item in projected.provenance}

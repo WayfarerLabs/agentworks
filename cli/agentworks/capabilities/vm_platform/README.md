@@ -282,7 +282,14 @@ the VM is running or was just started:
 - `vm_active(vm, *, config=None) -> context manager` (default `nullcontext()`). WSL2 returns a
   keepalive that holds the distro against Windows' idle-shutdown for the span of a command, with
   Win32 Job-Object orphan-proofing for a hard-killed `agw`. No `ctx`: every hold that exists is
-  local and makes no backend call. A cloud hold that did would take `ctx` as the ops do.
+  local and makes no backend call. A cloud hold that did would take `ctx` as the ops do. WSL2 create
+  reads the Windows user's `.wslconfig` and warns once if either configured or default idle timer is
+  below 60000ms (60s): `[general] instanceIdleTimeout` defaults to 15000ms, while
+  `[wsl2] vmIdleTimeout` defaults to 60000ms. A distro value of `-1` or a negative VM value disables
+  that timer. Unreadable or malformed configuration gives an uncertainty warning and provisioning
+  continues. This advisory neither changes settings nor proves what WSL has loaded; support varies
+  by WSL and Windows version. See
+  [Microsoft's configuration reference](https://learn.microsoft.com/en-us/windows/wsl/wsl-config#wslconfig).
 - `close_provisioning_access(vm, ctx) -> None` (default no-op). Phase A calls it once, from a
   `finally` around its span, so it runs whether the VM contract passed, Phase A failed (the row is
   marked FAILED) or the operator interrupted it (the row stays incomplete). The clouds' base calls
@@ -622,15 +629,18 @@ and the operator-facing command banners that the rest of the codebase calls "pha
   mutation and sets it only after the payload succeeds: a later boot changes nothing in the guest.
   GCE's wrapper is rejected when its exact UTF-8 value exceeds 256 KiB. After the payload installs
   Tailscale, `create()` joins through its own `run_as_root` with `tailscale_join.join_tailscale`
-  (the clouds through `complete_cloud_bootstrap`, which first waits for the provider's bootstrap),
-  the only script that carries the key. The key travels inside that script on the channel's stdin
-  and reaches Tailscale through `--auth-key=file:/dev/stdin`, so it is in no argv on the workstation
-  or the guest and absent from provider-retained configuration. `create()` then reads the address
-  with `settle_tailnet_address`, which retries a failed read and, when the reads are exhausted, logs
-  the node out over the same channel and raises: core never enrolled its host key, so nothing could
-  log it out later. `create()` returns only after bootstrap succeeds, Tailscale joins and the
-  address is read, or it raises after rolling back partial backend resources. **This stage runs
-  once, at create.**
+  (the clouds through `complete_cloud_bootstrap`, which first waits for the provider's bootstrap).
+  That join is the only script that carries the key. Pass `hostname=request.tailscale_hostname` for
+  the Tailscale-only node name; `request.hostname` remains the OS/backend hostname. The join does
+  not apply route policy: core configures subnet-route acceptance during create/reinit
+  initialization and after rekey. The key travels inside the join script on the channel's stdin and
+  reaches Tailscale through `--auth-key=file:/dev/stdin`, so it is in no argv on the workstation or
+  the guest and absent from provider-retained configuration. `create()` then reads the address with
+  `settle_tailnet_address`, which retries a failed read and, when the reads are exhausted, logs the
+  node out over the same channel and raises: core never enrolled its host key, so nothing could log
+  it out later. `create()` returns only after bootstrap succeeds, Tailscale joins and the address is
+  read, or it raises after rolling back partial backend resources. **This stage runs once, at
+  create.**
 - **Phase A** (`agentworks.vms.initializer.phase_a`) receives the returned `tailnet_address`. It
   validates and records the address, makes the first contact over SSH there in Enroll mode (the only
   connections that may record the VM's host key), and runs the VM contract's base checks, release
@@ -728,7 +738,7 @@ any future platform:
 #### A Create-Time Step That Needs a Reboot: The Restart Sentinel
 
 Some bootstrap steps only take effect after a reboot, and rebooting mid-provision is unreliable.
-Currently only the Apple-vz SVE grub mask needs this. The convention (`bootstrap_script.py`'s
+Currently only the Apple-vz SVE grub mask needs this. The convention (`vms/system_layout.py`'s
 `REBOOT_SENTINEL_PATH`) is that such a step drops a sentinel file on tmpfs; the platform's
 `create()` probes for it after provisioning and restarts the instance once if present (Lima does
 this). The probe stays why-agnostic: the host restarts on the sentinel without needing to know which

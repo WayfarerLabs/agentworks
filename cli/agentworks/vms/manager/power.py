@@ -3,37 +3,62 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from functools import partial
 from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.db import DesiredRuntimeState, VMStatus
-from agentworks.errors import AgentworksError, StateError, UserAbort, ValidationError
+from agentworks.errors import (
+    AgentworksError,
+    StateConflictError,
+    StateError,
+    UserAbort,
+    ValidationError,
+)
 from agentworks.execution import trust
 from agentworks.naming import MAX_SECRET_NAME_LENGTH, NAME_RE, validate_name
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
-from ._helpers import _guard_incomplete_vm, _require_known_power_state, _require_vm, operation_log
+from ._helpers import (
+    _guard_incomplete_vm,
+    _require_known_power_state,
+    _require_vm,
+    keeping_primary_error,
+    operation_log,
+)
 from .boundary import _auth_key_boundary, _live_vm_boundary, _warn_legacy_release
-from .tailscale import VMNotAnswering
+from .tailscale import (
+    VMNotAnswering,
+    rekeyed_recorded_hint,
+    rekeyed_unknown_outcome_hint,
+    rekeyed_unread_address_hint,
+    rekeyed_unwritten_address_hint,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.vms.nodes import LiveVMNode
+
+    from .runtime import VMRuntimeContext
 
 
 def set_vm_desired_runtime_state(db: Database, *, name: str, state: str | DesiredRuntimeState) -> None:
     """Record VM intent without registry, credentials, or runtime work."""
     from agentworks.errors import ValidationError
-    from agentworks.harness_setup.locking import native_mutation_guard
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
 
     try:
         target = DesiredRuntimeState(state)
     except (ValueError, TypeError):
         raise ValidationError("invalid VM desired runtime state", entity_kind="vm", entity_name=name) from None
     selected = _require_vm(db, name)
-    with native_mutation_guard(db.path, name):
+    with native_locks(db.path, vm_exclusive(name)):
         db.set_vm_desired_runtime_state(name, target, expected_vm_uuid=selected.vm_uuid)
 
 
@@ -51,17 +76,14 @@ def start_vm(
     asked to run. A VM with no host-key record is refused before that, since
     the wait could only fail; the refusal names ``agw vm recover``, which
     starts a stopped VM and reads its keys through the platform. A VM that
-    does not answer fails naming recover too, which repairs what a start
-    cannot.
+    does not answer fails with :class:`VMNotAnswering`, whose hint has the
+    operator check the path with ``tailscale ping`` before allowing more
+    time or running recover.
     """
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
-    from agentworks.bootstrap import load_request_registry
-    from agentworks.harness_setup.locking import native_mutation_guard
-    from agentworks.secrets.resolver import Resolver
-    from agentworks.vms.nodes import live_vm_node
 
-    from .runtime import prepare_vm_runtime, start_vm_runtime
+    from .runtime import start_vm_runtime
 
     require_exact_tty_interaction_policy(interaction)
     selected = _require_vm(db, name)
@@ -70,31 +92,14 @@ def start_vm(
     # client refuses before anything is resolved or started.
     _mgr.verify_tailscale_available()
     execution.resolve_ssh()
-    with native_mutation_guard(db.path, name) as guard:
-        registry = load_request_registry(config, live_database=db)
-        vm_node = live_vm_node(db, config, registry, selected, held_native_guard=guard)
-        # Before the intent write; prepared runtime's own check comes after it.
-        _guard_incomplete_vm(vm_node.reload_row())
+
+    def accept() -> None:
         trust.require_record(name)
         db.set_vm_desired_runtime_state(name, DesiredRuntimeState.RUNNING, expected_vm_uuid=selected.vm_uuid)
-        vm = _require_vm(db, name)
-        resolver = Resolver(config, registry, interaction=interaction)
-        context = None
-        try:
-            context = prepare_vm_runtime(
-                db,
-                config,
-                registry,
-                vm,
-                resolve_secret=resolver.resolve_gate,
-                held_native_guard=guard,
-                vm_node=vm_node,
-            )
-            start_vm_runtime(context)
-        finally:
-            if context is not None:
-                context.clear_values()
-            resolver.close()
+
+    _run_power_change(
+        db, config, selected, DesiredRuntimeState.RUNNING, accept, start_vm_runtime, interaction=interaction
+    )
 
 
 def stop_vm(
@@ -105,43 +110,84 @@ def stop_vm(
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Accept stopped intent before provider work, preserving it on failure."""
-    from agentworks.bootstrap import load_request_registry
-    from agentworks.harness_setup.locking import native_mutation_guard
-    from agentworks.secrets.resolver import Resolver
-    from agentworks.vms.nodes import live_vm_node
-
-    from .runtime import prepare_vm_runtime, stop_vm_runtime
+    from .runtime import stop_vm_runtime
 
     require_exact_tty_interaction_policy(interaction)
     selected = _require_vm(db, name)
-    with native_mutation_guard(db.path, name) as guard:
-        registry = load_request_registry(config, live_database=db)
-        vm_node = live_vm_node(db, config, registry, selected, held_native_guard=guard)
-        # Before the intent write; prepared runtime's own check comes after it.
-        _guard_incomplete_vm(vm_node.reload_row())
+
+    def accept() -> None:
         db.set_vm_desired_runtime_state(name, DesiredRuntimeState.STOPPED, expected_vm_uuid=selected.vm_uuid)
-        vm = _require_vm(db, name)
-        resolver = Resolver(config, registry, interaction=interaction)
-        context = None
-        try:
-            context = prepare_vm_runtime(
-                db,
-                config,
-                registry,
-                vm,
-                resolve_secret=resolver.resolve_gate,
-                held_native_guard=guard,
-                vm_node=vm_node,
-            )
-            changed = stop_vm_runtime(context)
-        finally:
-            if context is not None:
-                context.clear_values()
-            resolver.close()
-        if changed:
-            output.result(f"VM '{name}' stopped")
-        else:
-            output.info(f"VM '{name}' is already stopped")
+
+    changed = _run_power_change(
+        db, config, selected, DesiredRuntimeState.STOPPED, accept, stop_vm_runtime, interaction=interaction
+    )
+    if changed:
+        output.result(f"VM '{name}' stopped")
+    else:
+        output.info(f"VM '{name}' is already stopped")
+
+
+def _run_power_change(
+    db: Database,
+    config: Config,
+    selected: VMRow,
+    target: DesiredRuntimeState,
+    accept: Callable[[], None],
+    apply: Callable[[VMRuntimeContext], bool],
+    *,
+    interaction: TtyInteractionPolicy,
+) -> bool:
+    """Run a power change: record its ``target`` intent briefly, prepare unlocked, then apply under the vm exclusive.
+
+    The intent is recorded under a brief vm exclusive of its own before any
+    secret resolves, so it survives a failure in the preparation, as it did
+    when the whole command ran under one lock. The gate secrets resolve and
+    the provider is observed with nothing locked (step 5); the change itself
+    runs under the vm exclusive, after the row the preparation last read is
+    compared with the database. A refusal of that final set, busy or
+    changed, says how to restore the intent the brief write replaced, while
+    the VM stored under its name is still the one it recorded, with that
+    intent.
+    """
+    from contextlib import ExitStack
+
+    from agentworks.bootstrap import load_request_registry
+    from agentworks.intent_restore import refused_after_intent, replaced_intent, while_recorded
+    from agentworks.native_locks import NativeLockBusyError, native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.recheck import require_vm_unchanged
+    from agentworks.secrets.resolver import Resolver
+    from agentworks.vms.nodes import live_vm_node
+
+    from .runtime import prepare_vm_runtime
+
+    request = vm_exclusive(selected.name)
+    registry = load_request_registry(config, live_database=db)
+    vm_node = live_vm_node(db, config, registry, selected)
+    with native_locks(db.path, request):
+        # Before the intent write; prepared runtime's own check comes after it.
+        current = vm_node.reload_row()
+        _guard_incomplete_vm(current)
+        accept()
+        # The VM as the write left it, under the same set: the one this command recorded its intent on.
+        vm = _require_vm(db, selected.name)
+    restore = replaced_intent("vm", selected.name, current.desired_runtime_state, target)
+    resolver = Resolver(config, registry, interaction=interaction)
+    context = None
+    try:
+        context = prepare_vm_runtime(db, config, registry, vm, resolve_secret=resolver.resolve_gate, vm_node=vm_node)
+        with ExitStack() as final:
+            try:
+                final.enter_context(vm_node.locked(request))
+                require_vm_unchanged(db, vm_node.row)
+            except (NativeLockBusyError, StateConflictError) as refused:
+                refused_after_intent(refused, while_recorded(restore, recorded=vm, stored=db.get_vm(selected.name)))
+                raise
+            return apply(context)
+    finally:
+        if context is not None:
+            context.clear_values()
+        resolver.close()
 
 
 def delete_vm(
@@ -158,7 +204,10 @@ def delete_vm(
     Child-count and confirmation checks run before binding or secret
     resolution, so a refused or declined delete prompts for and resolves
     nothing; ``interaction`` is checked before binding, whose failures are
-    handled below and must not swallow a malformed argument. Once the binding
+    handled below and must not swallow a malformed argument. The binding
+    resolves its secrets before the VM is locked; under
+    the lock the VM row and the child counts the confirmation showed are
+    read again, and a change refuses. Once the binding
     holds, the node is logged out of the tailnet through the platform's root
     channel, best effort, and the provider delete follows: whoever deletes a
     VM wants it gone, and ``vm rekey`` rejoins one whose delete then fails.
@@ -178,9 +227,15 @@ def delete_vm(
     identifiers. ``UserAbort`` always propagates and keeps the row.
     """
     import agentworks.vms.manager as _mgr
+    from agentworks.native_locks import probe_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.vms.nodes import lock_through
 
     require_exact_tty_interaction_policy(interaction)
     vm = _require_vm(db, name)
+    request = vm_exclusive(name)
+    # A conflict refuses before the confirmation.
+    probe_locks(db.path, request)
 
     # Check for workspaces (which contain agents and sessions)
     ws_count = db.count_workspaces_on_vm(name)
@@ -213,37 +268,50 @@ def delete_vm(
         if not output.confirm(msg):
             raise UserAbort("delete cancelled")
 
-    from agentworks.harness_setup.locking import native_mutation_guard
+    from agentworks.recheck import require_unchanged, require_vm_unchanged
 
-    with native_mutation_guard(db.path, vm.name) as guard:
-        selected = _require_vm(db, name)
-        if selected.vm_uuid != vm.vm_uuid:
-            raise StateError("selected VM was replaced", entity_kind="vm", entity_name=name)
-        vm = selected
+    # The binding resolves the site's secrets, so it runs before the lock.
+    vm_node: LiveVMNode | None = None
+    try:
+        vm_node, ops_ctx = _live_vm_boundary(db, config, vm, interaction=interaction)
+    except UserAbort:
+        raise
+    except Exception as e:
+        # Preflight or build failure (unreachable API, missing tool,
+        # stranded site, unset or unresolvable secret): nothing can reach
+        # the backend, which may still run.
+        if not force:
+            refusal = StateError(
+                f"VM '{name}' was not deleted: vm-site '{vm.site}' cannot be bound: {e}",
+                entity_kind="vm",
+                entity_name=name,
+                hint=getattr(e, "hint", None),
+            )
+            refusal.add_hint(_finish_delete_hint(vm, fix="Fix the site", logged_out=False))
+            raise refusal from e
+        bind_failure: Exception | None = e
+    else:
+        bind_failure = None
+
+    # A VM whose site could not be bound (``--force``) has no node to lock through.
+    with lock_through(vm_node, db.path, request):
+        # What the confirmation showed: the VM and the children it counted.
+        require_vm_unchanged(db, vm)
+        require_unchanged(
+            "vm",
+            name,
+            (ws_count, ag_count, ts_count),
+            (db.count_workspaces_on_vm(name), db.count_agents_on_vm(name), db.count_sessions_on_vm(name)),
+        )
+        vm = _require_vm(db, name)
         backend_left = False
         # Why a row with a tailnet address was not logged out, reported once the
         # row goes; None while nothing kept it from that. A row without one is
         # never logged out.
         not_logged_out: str | None = None
-        try:
-            vm_node, ops_ctx = _live_vm_boundary(db, config, vm, interaction=interaction, held_native_guard=guard)
-        except UserAbort:
-            raise
-        except Exception as e:
-            # Preflight or build failure (unreachable API, missing tool,
-            # stranded site, unset or unresolvable secret): nothing can reach
-            # the backend, which may still run.
+        if vm_node is None:
             not_logged_out = f"vm-site '{vm.site}' cannot be bound"
-            if not force:
-                refusal = StateError(
-                    f"VM '{name}' was not deleted: vm-site '{vm.site}' cannot be bound: {e}",
-                    entity_kind="vm",
-                    entity_name=name,
-                    hint=getattr(e, "hint", None),
-                )
-                refusal.add_hint(_finish_delete_hint(vm, fix="Fix the site", logged_out=False))
-                raise refusal from e
-            _warn_backend_left(vm, f"vm-site '{vm.site}' cannot be bound: {e}")
+            _warn_backend_left(vm, f"vm-site '{vm.site}' cannot be bound: {bind_failure}")
             backend_left = True
         else:
             platform = vm_node.site.platform
@@ -311,16 +379,17 @@ def delete_vm(
         # Remove from DB (cascades workspaces and agents), then rebuild SSH config
         db.delete_vm(name)
 
-        from agentworks.ssh_config import sync_ssh_config
+        from agentworks.ssh_config import sync_ssh_config_or_warn
 
-        # The store file goes whenever the VM's row goes, even if the SSH config
-        # rebuild raises. Reaching here means the platform delete succeeded (it
-        # raises, keeping the row and the record, when it cannot remove the
+        # The store file goes whenever the VM's row goes, and the SSH config is
+        # rebuilt even if that removal raises; a failed rebuild only warns, as
+        # the delete is done. Reaching here means the platform delete succeeded
+        # (it raises, keeping the row and the record, when it cannot remove the
         # backend VM) or --force removed a row whose backend was not deleted.
         try:
             trust.remove(name)
         finally:
-            sync_ssh_config(config, db)
+            sync_ssh_config_or_warn(config, db)
         output.result(f"VM '{name}' removed; its backend was not deleted" if backend_left else f"VM '{name}' deleted")
 
 
@@ -340,9 +409,12 @@ def _finish_delete_hint(vm: VMRow, *, fix: str, logged_out: bool) -> str:
 
 def _warn_not_logged_out(vm: VMRow, reason: str) -> None:
     """The warning for a deleted VM whose Tailscale node was not logged out, so may still be listed."""
+    context = f"VM '{vm.name}'"
+    if vm.tailscale_host:
+        context += f" at recorded tailnet address '{vm.tailscale_host}'"
     output.warn(
-        f"Tailscale node {vm.hostname} was not logged out: {reason}; "
-        f"remove '{vm.hostname}' in the Tailscale admin console if it is listed there."
+        f"Tailscale logout for {context} was not confirmed: {reason}. Its assigned node name is not recorded; "
+        "identify and confirm this VM's device in the Tailscale admin console before removing it."
     )
 
 
@@ -361,6 +433,24 @@ def _backend_named(vm: VMRow) -> str:
     return f"on vm-site '{vm.site}' ({', '.join(identifiers)})"
 
 
+def _give_rekey_guidance(error: AgentworksError, guidance: str | None) -> None:
+    """Mark ``error`` unsafe to rerun and give it the rekey's ``guidance``, if there is any.
+
+    The guidance replaces a request's retry guidance, which is about that one
+    request and would contradict it, and follows any other hint (a refused
+    key's repair, say).
+    """
+    from agentworks.execution.errors import ExecutionIncomplete
+
+    error.rerun_safe = False
+    if guidance is None:
+        return
+    if isinstance(error, ExecutionIncomplete) and error.hint_is_retry_guidance:
+        error.hint = guidance
+    else:
+        error.add_hint(guidance)
+
+
 def rekey_vm(
     db: Database,
     config: Config,
@@ -369,6 +459,8 @@ def rekey_vm(
     wait_for_share: bool = False,
     secret: str | None = None,
     prompt: bool = False,
+    accept_routes: bool = True,
+    hostname_prefix: str = "",
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Assign a new Tailscale auth key to a VM (logout + rejoin).
@@ -388,7 +480,10 @@ def rekey_vm(
 
     ``secret`` selects a declared replacement key for this operation only;
     ``prompt`` forces terminal entry of the template's key instead. Both are
-    checked here, before anything is touched, and applied in the boundary.
+    checked here, before anything is touched, and applied in the boundary,
+    which resolves before the VM is locked. Only
+    ``--wait-for-share``'s pause asks anything under the lock: it is about
+    the rekey in progress.
     """
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
@@ -397,101 +492,166 @@ def rekey_vm(
     from agentworks.execution.access import Admin
     from agentworks.execution.root_script import ChannelUnreachable
     from agentworks.orchestration.activation import activation_gate
-    from agentworks.ssh_config import sync_ssh_config
+    from agentworks.ssh_config import sync_ssh_config_or_warn
     from agentworks.vms import recovery
 
     require_exact_tty_interaction_policy(interaction)
+    from agentworks.vms.tailscale_settings import configure_tailscale, node_name
+
+    tailscale_hostname = node_name(name, hostname_prefix)
     if secret is not None and prompt:
         raise ValidationError("--secret and --prompt are mutually exclusive")
     if secret is not None:
         validate_name(secret, max_length=MAX_SECRET_NAME_LENGTH)
 
+    from agentworks.native_locks import probe_locks
+    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.recheck import require_vm_unchanged
+
     vm = _require_vm(db, name)
-    from agentworks.harness_setup.locking import native_mutation_guard
+    probe_locks(db.path, vm_exclusive(name))
+    _guard_incomplete_vm(vm)
+    _warn_legacy_release(vm)
+    # Before the auth key resolves: a rekey with no host-key record would spend
+    # the new key and record the new address before its reconnect check raised.
+    trust.require_record(name)
+    # The settle reads the new address from the VM, but the final wait reaches
+    # it over the tailnet, so a workstation off Tailscale is refused before the
+    # key is spent, as recover refuses it.
+    _mgr.verify_tailscale_available()
+    # The final wait runs through agentworks.execution: an unsupported client
+    # refuses before a secret or the platform is touched.
+    execution.resolve_ssh()
 
-    with native_mutation_guard(db.path, name) as guard, contextlib.ExitStack() as cleanup:
-        selected = _require_vm(db, name)
-        if selected.vm_uuid != vm.vm_uuid:
-            raise StateError("selected VM was replaced", entity_kind="vm", entity_name=name)
-        vm = selected
-        _guard_incomplete_vm(vm)
-        _warn_legacy_release(vm)
-        # Before the auth key resolves: a rekey with no host-key record would spend
-        # the new key and record the new address before its reconnect check raised.
-        trust.require_record(name)
-        # The settle reads the new address from the VM, but the final wait reaches
-        # it over the tailnet, so a workstation off Tailscale is refused before the
-        # key is spent, as recover refuses it.
-        _mgr.verify_tailscale_available()
-        # The final wait runs through agentworks.execution: an unsupported client
-        # refuses before a secret or the platform is touched.
-        execution.resolve_ssh()
-
-        vm_node, resolver, ops_ctx, auth_key = _auth_key_boundary(
-            db, config, vm, secret=secret, prompt=prompt, interaction=interaction, held_native_guard=guard
-        )
-        cleanup.callback(resolver.close)
-        platform = vm_node.site.platform
-        status = platform.status(vm, ops_ctx)
-        _require_known_power_state(status, name)
-        if status != VMStatus.RUNNING:
-            raise StateError(
-                f"VM '{name}' is not running (status: {status.value})",
-                entity_kind="vm",
-                entity_name=name,
+    # Once the script may have run, the auth key may be spent, so every failure from there is unsafe to
+    # rerun and gets the way forward for how far the rekey got, added once at the boundary below: the
+    # steps it calls carry their own reasons, never this guidance. ``reached`` says what is known of
+    # the node and ``guidance`` what to do next; both are None while nothing is spent.
+    reached: str | None = None
+    guidance: str | None = None
+    try:
+        with contextlib.ExitStack() as cleanup:
+            # The auth key and the site's secrets resolve, with ``--prompt``'s entry,
+            # before the VM is locked; under the lock the VM row is read again.
+            vm_node, resolver, ops_ctx, auth_key = _auth_key_boundary(
+                db, config, vm, secret=secret, prompt=prompt, interaction=interaction
             )
-
-        recover_hint = f"Run 'agw vm recover {name}' to rejoin it."
-        # The log has the key in its redaction set before its first write. The
-        # activation gate converges power state (a race from the running check
-        # above), then holds the VM for the rekey's duration (WSL2 anchors the
-        # distro against vmIdleTimeout through the script's pauses). A VM whose
-        # intent is stopped admits no hold, since a hold could boot it, so a
-        # running one is rekeyed without a hold: on WSL2 it can idle out between calls.
-        # Boundary-then-gate means the gate callback SERVES the boundary's cached
-        # values, never resolves or seeds: the union covers the gate secrets, and
-        # ``Resolver.get`` refuses anything outside it.
-        with (
-            operation_log(name, "rekey", redactions=(auth_key,)) as logger,
-            output.section(f"Rekeying '{name}'"),
-            activation_gate(vm_node, resolver.get),
-        ):
-            output.info("Logging out and joining the tailnet with the new key (about a minute)...")
-            logger.step("Rekey")
-            try:
-                result = recovery.rekey(platform, vm, ops_ctx, auth_key=auth_key, log=logger.record)
-            except ChannelUnreachable as error:
-                # The script never ran, so the node is as it was: once the channel's own hint gets the VM
-                # answering, the rekey itself is what is left to do.
-                # Not a rebuilt command line: one that dropped any option, a global one included, would
-                # change the key, the pause or the interaction policy of the retry.
-                error.add_hint(
-                    f"Once it answers, run the same 'agw vm rekey {name}' command again, with every option you gave it."
+            cleanup.callback(resolver.close)
+            # Sanctioned to prompt: --wait-for-share pauses about the rekey in progress. The lock's release
+            # runs inside the boundary below, so a failing one after the script may have run is still the
+            # rekey's, and one while an error unwinds never replaces that error.
+            cleanup.enter_context(
+                keeping_primary_error(vm_node.locked(vm_exclusive(name), prompts=True), label="the VM's lock")
+            )
+            require_vm_unchanged(db, vm)
+            vm = _require_vm(db, name)
+            _guard_incomplete_vm(vm)
+            platform = vm_node.site.platform
+            status = platform.status(vm, ops_ctx)
+            _require_known_power_state(status, name)
+            if status != VMStatus.RUNNING:
+                raise StateError(
+                    f"VM '{name}' is not running (status: {status.value})",
+                    entity_kind="vm",
+                    entity_name=name,
                 )
-                raise
-            recovery.require_success(
-                result,
-                script="rekey",
-                vm_name=name,
-                hint=f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}'.",
-            )
-            new_ip = settle_tailnet_address(
-                partial(platform.run_as_root, vm, ops_ctx), node=vm.hostname, rerun_hint=recover_hint, log=logger.record
+
+            # Recovery rejoins with the template's key, so the way forward from an unread address depends on
+            # which key this was.
+            key_option = f"--secret {secret}" if secret is not None else "--prompt" if prompt else None
+            unread_hint = rekeyed_unread_address_hint(
+                platform, name, accept_routes=accept_routes, key_option=key_option, wait_for_share=wait_for_share
             )
 
-            # Update DB and SSH config with the new IP (correct regardless of
-            # reachability: the old IP is definitely dead after logout)
-            db.update_vm_tailscale(name, new_ip)
-            sync_ssh_config(config, db)
-            db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
+            # The log has the key in its redaction set before its first write. The
+            # activation gate converges power state (a race from the running check
+            # above), then holds the VM for the rekey's duration (WSL2 anchors the
+            # distro against vmIdleTimeout through the script's pauses). A VM whose
+            # intent is stopped admits no hold, since a hold could boot it, so a
+            # running one is rekeyed without a hold: on WSL2 it can idle out between calls.
+            # Boundary-then-gate means the gate callback SERVES the boundary's cached
+            # values, never resolves or seeds: the union covers the gate secrets, and
+            # ``Resolver.get`` refuses anything outside it.
+            with (
+                operation_log(name, "rekey", redactions=(auth_key,)) as logger,
+                output.section(f"Rekeying '{name}'"),
+                activation_gate(vm_node, resolver.get),
+            ):
+                output.info("Logging out and joining the tailnet with the new key (about a minute)...")
+                logger.step("Rekey")
+                reached = f"the rekey script on VM '{name}' may have run"
+                guidance = rekeyed_unknown_outcome_hint(platform, name)
+                try:
+                    result = recovery.rekey(
+                        platform, vm, ops_ctx, auth_key=auth_key, hostname=tailscale_hostname, log=logger.record
+                    )
+                except ChannelUnreachable as error:
+                    # The one failure taken to prove the script never ran (others can too, such as a refused
+                    # key over a public address, but are treated as having spent the key), so the node is as
+                    # it was: once the channel's own hint gets the VM answering, the rekey itself is what is
+                    # left to do. Not a rebuilt command line: one that dropped any option, a global one
+                    # included, would change the key, the pause or the interaction policy of the retry.
+                    reached = guidance = None
+                    error.add_hint(
+                        f"Once it answers, run the same 'agw vm rekey {name}' command again, "
+                        "with every option you gave it."
+                    )
+                    raise
+                # A failed or unknown result says nothing certain about the node, so its guidance is to look first.
+                recovery.require_success(
+                    result,
+                    script="rekey",
+                    vm_name=name,
+                    hint=f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ.",
+                )
+                reached, guidance = f"the rekey script on VM '{name}' succeeded", unread_hint
+                new_ip = settle_tailnet_address(
+                    partial(platform.run_as_root, vm, ops_ctx),
+                    node=tailscale_hostname,
+                    rerun_hint=None,
+                    log=logger.record,
+                )
+                reached = f"VM '{name}' rejoined the tailnet at {new_ip}"
+                guidance = rekeyed_unwritten_address_hint(
+                    name, new_ip, accept_routes=accept_routes, wait_for_share=wait_for_share
+                )
+                # Update DB and SSH config with the new IP (correct regardless of
+                # reachability: the old IP is definitely dead after logout)
+                db.update_vm_tailscale(name, new_ip)
+                reached = f"VM '{name}' rejoined the tailnet at {new_ip}, which is recorded"
+                guidance = rekeyed_recorded_hint(name, new_ip, accept_routes=accept_routes)
+                sync_ssh_config_or_warn(config, db)
+                db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
 
-            # If the operator needs to share the VM back, pause before connectivity check
-            if wait_for_share:
-                output.pause("Share the VM back to your tailnet, then press Enter to verify connectivity...")
+                # If the operator needs to share the VM back, pause before connectivity check
+                if wait_for_share:
+                    output.pause("Share the VM back to your tailnet, then press Enter to verify connectivity...")
 
-            output.info(f"Verifying SSH to {new_ip}...")
-            access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
-            # The new address is recorded either way: the old one died with the logout.
-            if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
-                raise VMNotAnswering(name, new_ip)
-            output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")
+                output.info(f"Verifying SSH to {new_ip}...")
+                access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
+                # The new address is recorded either way: the old one died with the logout. VMNotAnswering's
+                # own hint would offer a retry, so the rekey's guidance is its hint instead.
+                if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
+                    raise VMNotAnswering(name, new_ip, hint=guidance)
+                configure_tailscale(
+                    access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger
+                )
+                reached, guidance = f"VM '{name}' was rekeyed to {new_ip}", None
+                output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")
+    except AgentworksError as error:
+        if reached is not None:
+            # The rekey's own VMNotAnswering already carries the guidance as its hint.
+            _give_rekey_guidance(error, None if isinstance(error, VMNotAnswering) else guidance)
+        raise
+    except (sqlite3.Error, OSError) as error:
+        # Before the script may have run nothing is spent, so the CLI's own handling stays. After it, the
+        # cause's own reason is in the message: a locked database and a full disk call for different
+        # fixes, and an OSError may as well be a provider's dropped connection.
+        if reached is None:
+            raise
+        failure = StateError(
+            f"{reached}, but the command then failed: {error}", entity_kind="vm", entity_name=name, hint=guidance
+        )
+        # The key may be spent, which is the case ``rerun_safe`` names, whatever a client makes of it.
+        failure.rerun_safe = False
+        raise failure from error

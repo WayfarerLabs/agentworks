@@ -7,9 +7,10 @@ from typing import Annotated
 
 import typer
 
-from agentworks.cli._app import app
+from agentworks.cli._app import CommandPathGroup, app
 
 completion_app = typer.Typer(
+    cls=CommandPathGroup,
     name="completion",
     help="Generate or install shell completions.",
     no_args_is_help=True,
@@ -51,7 +52,7 @@ def completion_show(
         typer.Option("--shell", help="Shell type (autodetected if omitted)"),
     ] = None,
 ) -> None:
-    """Print the completion script to stdout."""
+    """Print completions to stdout (Bash requires compopt and loaded bash-completion)."""
     from agentworks.completions import generate
 
     typer.echo(generate(_resolve_shell(shell)), nl=False)
@@ -64,7 +65,7 @@ def completion_install(
         typer.Option("--shell", help="Shell type (autodetected if omitted)"),
     ] = None,
 ) -> None:
-    """Install the completion script to the appropriate location."""
+    """Install completions for the target shell (Bash requires compopt and loaded bash-completion)."""
     from agentworks.completions import generate
     from agentworks.completions.install import install_completions
 

@@ -29,7 +29,7 @@ from agentworks.errors import StateError
 from agentworks.execution.errors import CommandFailed, ExecutionIncomplete
 from agentworks.execution.requests import Command
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
-from agentworks.vms import tailscale_dns
+from agentworks.vms import system_layout, tailscale_dns
 from tests.phase_b_support import StepGuest, requires_file_program
 
 RELOAD = Command(("systemctl", "daemon-reload"), elevated=True, deadline=60)
@@ -40,14 +40,13 @@ RESOLVED_ACTIVE = Command(("systemctl", "is-active", "--quiet", "systemd-resolve
 
 @pytest.fixture
 def guest(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> StepGuest:
-    directory = tmp_path / "tailscaled.service.d"
-    monkeypatch.setattr(tailscale_dns, "TAILSCALED_DROPIN_DIR", str(directory))
-    monkeypatch.setattr(tailscale_dns, "TAILSCALED_DROPIN_PATH", str(directory / "10-after-network-online.conf"))
+    path = tmp_path / "tailscaled.service.d" / "10-after-network-online.conf"
+    monkeypatch.setattr(system_layout, "TAILSCALED_DROPIN_PATH", str(path))
     return StepGuest()
 
 
 def _dropin() -> Path:
-    return Path(tailscale_dns.TAILSCALED_DROPIN_PATH)
+    return Path(system_layout.TAILSCALED_DROPIN_PATH)
 
 
 # -- Drop-in content semantics (the load-bearing piece of the fix) ------------

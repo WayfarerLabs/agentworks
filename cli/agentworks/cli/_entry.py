@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import sys
+from typing import TYPE_CHECKING
 
 import click
 import typer
@@ -12,6 +13,12 @@ from agentworks.cli._app import _seed_debug_from_pre_callback, debug_enabled
 from agentworks.cli._errors import echo_hint, record_unhandled_error
 from agentworks.cli._typer_output import TyperHandler
 from agentworks.path_rendering import format_host_path
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+RERUN_WITH_DEBUG = "rerun with --debug or AGW_DEBUG=1 to print on stderr"
+"""The footer's suggestion, left out for an error whose command must not run again (``rerun_safe``)."""
 
 
 def _reconfigure_std_streams() -> None:
@@ -43,13 +50,24 @@ def _reconfigure_std_streams() -> None:
 
 def main() -> None:
     """CLI entrypoint. Sets up output handler and catches business logic errors."""
+    from agentworks.capabilities.secret_backend.env_var import withhold_carriers
+    from agentworks.output import command_presentation, set_handler
+
+    # Before anything can start a child process: none inherits a secret carrier.
+    withhold_carriers()
+    _reconfigure_std_streams()
+    set_handler(TyperHandler())
+    with command_presentation():
+        _invoke_app()
+
+
+def _invoke_app() -> None:
     # Resolve `app` through the package namespace at call time so tests that
     # monkeypatch `agentworks.cli.app` to swap in a minimal test app actually
     # affect the invocation. A module-level `from agentworks.cli import app`
     # (or any other module-level import of `app`) would bind the name to the
     # original Typer instance and silently ignore the monkeypatch.
     from agentworks import cli as _cli
-    from agentworks.capabilities.secret_backend.env_var import withhold_carriers
     from agentworks.errors import (
         AgentworksError,
         AlreadyExistsError,
@@ -62,12 +80,7 @@ def main() -> None:
         UserAbort,
         ValidationError,
     )
-    from agentworks.output import error, set_handler
-
-    # Before anything can start a child process: none inherits a secret carrier.
-    withhold_carriers()
-    _reconfigure_std_streams()
-    set_handler(TyperHandler())
+    from agentworks.output import error
 
     # -- Run app ---------------------------------------------------------------
 
@@ -112,18 +125,7 @@ def main() -> None:
         echo_hint(e)
         if debug_enabled():
             raise
-        log_path = record_unhandled_error(e)
-        if log_path is not None:
-            typer.echo(
-                f"(full traceback written to {format_host_path(log_path)}; "
-                "rerun with --debug or AGW_DEBUG=1 to print on stderr)",
-                err=True,
-            )
-        else:
-            typer.echo(
-                "(could not write traceback to log; rerun with --debug or AGW_DEBUG=1 to print on stderr)",
-                err=True,
-            )
+        _echo_traceback_footer(record_unhandled_error(e), rerun=e.rerun_safe)
         raise SystemExit(1) from None
     except AgentworksError as e:
         # Safety net for any AgentworksError subclass that doesn't match the
@@ -176,17 +178,7 @@ def main() -> None:
             raise
         log_path = record_unhandled_error(e)
         error(f"{type(e).__name__}: {e}")
-        if log_path is not None:
-            typer.echo(
-                f"(full traceback written to {format_host_path(log_path)}; "
-                "rerun with --debug or AGW_DEBUG=1 to print on stderr)",
-                err=True,
-            )
-        else:
-            typer.echo(
-                "(could not write traceback to log; rerun with --debug or AGW_DEBUG=1 to print on stderr)",
-                err=True,
-            )
+        _echo_traceback_footer(log_path, rerun=True)
         raise SystemExit(1) from None
     finally:
         _flush_quietly()
@@ -206,3 +198,13 @@ def _flush_quietly() -> None:
         if stream is not None:
             with tolerating_dead_sink(stream):
                 stream.flush()
+
+
+def _echo_traceback_footer(log_path: Path | None, *, rerun: bool) -> None:
+    """Say where the traceback went, and suggest a debug rerun only when running the command again is safe."""
+    where = (
+        f"full traceback written to {format_host_path(log_path)}"
+        if log_path is not None
+        else "could not write traceback to log"
+    )
+    typer.echo(f"({where}; {RERUN_WITH_DEBUG})" if rerun else f"({where})", err=True)

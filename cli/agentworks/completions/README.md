@@ -36,6 +36,16 @@ hashes it, and hands both to one of the three shell backends.
    recognizer on the completion-shaped stream pair (stdin a tty, stderr not) so an ordinary
    interactive run of the same command is never mistaken for a completion probe.
 
+   Every callback also skips the CLI's entry validation of `AGW_MAX_NETWORK_LATENCY_SECONDS`: a
+   callback is a local read that sends no remote request, so a wrong value must not cost Tab its
+   candidates. What counts is the marker, the pre-0.14 shapes above, or one of the exact
+   Registry-backed or static shapes (`is_marker_free_completion_callback`), however it is invoked:
+   those listings never use the allowance, so a bad value is reported by the next command that does.
+   Any other option or argument makes the command an ordinary one that validates. The validation
+   stays at entry, rather than where a remote timer first reads the value, because an invalid value
+   must fail before any work: read late, it could fail a rekey after its auth key was spent. This
+   exact list is what that costs Tab.
+
    Resource and secret completers are Registry-backed and may need database-published live
    references. Their marker-free names-only callbacks use the shared `load_completion_registry`
    helper, which owns the bounded read-only opener and declared-candidate fallback when state is
@@ -50,6 +60,16 @@ hashes it, and hands both to one of the three shell backends.
    differ.
 
 ## The three backends
+
+Bash scripts require `compopt` (Bash 4.0 or newer) and the standard bash-completion library loaded
+in the executing shell, providing `_init_completion`. The initializer normalizes words with
+`_init_completion -n :`, including managed `NAME:path` operands. A load-time guard checks both
+prerequisites before defining or registering completions. Unsupported loads print guidance and fail
+for both sourced files and `eval` without replacing existing completions or explicitly exiting the
+caller. An unhandled failure can terminate a caller using `errexit` (`set -e`); use conditional
+`eval` for optional loads as shown in the [installation guidance](../../README.md#shell-completion).
+The CLI can still run from older Bash. File candidates stay raw so Bash and Readline own quoting and
+directory handling.
 
 Each backend is a module-level function with the same `(spec, version) -> str` signature, which is
 what lets `generate` treat them interchangeably. The shared shape is a convention, not a declared
@@ -104,3 +124,10 @@ the `list` and `show` subcommands. Guide-global `--agent/--human` may precede ei
 options are accepted on each subcommand; only the single topic on `show` attaches the dynamic topic
 completer. The list service validates the complete shell catalog first, so an unrelated malformed or
 duplicate shell suppresses topic completion rather than producing a partial candidate stream.
+
+The `vm scp` and `agent scp` operands combine native local file completion with managed `NAME:`
+prefixes from the same read-only inventory probes. `--workspace` completes workspace names. No
+callback connects to a VM or lists a remote directory.
+
+Native Windows PowerShell SCP completion omits alphabetic one-letter managed names because native
+Windows operand parsing reserves those prefixes for drive paths. POSIX PowerShell retains them.

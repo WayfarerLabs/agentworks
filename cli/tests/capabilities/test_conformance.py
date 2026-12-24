@@ -22,10 +22,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, ForwardRef, Literal
 
 import pytest
-from pydantic import Discriminator, Field
+from pydantic import Discriminator, Field, create_model
 
 from agentworks.capabilities.conformance import conformance_error
 from agentworks.capabilities.descriptor import descriptor_for
@@ -33,6 +33,8 @@ from agentworks.manifests.spec_model import metadata_model, spec_model
 from agentworks.schema import (
     AgwModel,
     AgwRootModel,
+    Interpolated,
+    NonEmptyStr,
     RefOwner,
     ScalarShorthand,
     SecretRef,
@@ -64,6 +66,22 @@ def _impl(config_model: type[AgwModel], *, name: str = "fixture-platform") -> ty
         (ConformingVMPlatform,),
         {"name": name, "description": "a platform under conformance test", "config_model": config_model},
     )
+
+
+def test_registration_rejects_invalid_interpolation_after_forward_reference_resolution() -> None:
+    class NamedConfig(AgwModel):
+        name: Literal["fixture-platform"] = "fixture-platform"
+
+    config = create_model(
+        "DeferredInterpolation",
+        __base__=NamedConfig,
+        value=(ForwardRef("InterpolationValue"), ...),
+    )
+    assert not config.__pydantic_complete__
+    config.model_rebuild(_types_namespace={"InterpolationValue": Annotated[int, Interpolated()]})
+    assert config.__pydantic_complete__
+
+    assert conformance_error(VM_PLATFORM, _impl(config)) is not None
 
 
 class _MisplacedMarker(AgwModel):
@@ -704,7 +722,7 @@ def test_a_default_template_on_an_element_marker_is_refused() -> None:
 
     class TemplatedElements(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: list[Annotated[str, SecretRef(usage="a token", default_template="tok-{owner_name}")]] = Field(
+        tokens: list[Annotated[NonEmptyStr, SecretRef(usage="a token", default_template="tok-{owner_name}")]] = Field(
             default_factory=list
         )
 
@@ -744,7 +762,7 @@ def test_an_abstract_collection_spelling_is_recognized_rather_than_refused() -> 
 
     class AbstractlySpelled(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: Sequence[Annotated[str, SecretRef(usage="a token")]] = ()
+        tokens: Sequence[Annotated[NonEmptyStr, SecretRef(usage="a token")]] = ()
 
     assert reference_marker_error(AbstractlySpelled) is None
     assert conformance_error(VM_PLATFORM, _impl(AbstractlySpelled)) is None
@@ -758,8 +776,8 @@ def test_a_well_placed_marker_is_left_alone() -> None:
 
     class WellPlaced(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: list[Annotated[str, SecretRef(usage="a token")]] = Field(default_factory=list)
-        token: Annotated[str, SecretRef(usage="the token", default_template="tok-{owner_name}")] | None = None
+        tokens: list[Annotated[NonEmptyStr, SecretRef(usage="a token")]] = Field(default_factory=list)
+        token: Annotated[NonEmptyStr, SecretRef(usage="the token", default_template="tok-{owner_name}")] | None = None
 
     assert reference_marker_error(WellPlaced) is None
     assert conformance_error(VM_PLATFORM, _impl(WellPlaced)) is None

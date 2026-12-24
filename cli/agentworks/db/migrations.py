@@ -177,6 +177,32 @@ def _add_session_identity(conn: sqlite3.Connection, _context: MigrationContext) 
     conn.execute("ALTER TABLE sessions_new RENAME TO sessions")
 
 
+def _add_agent_identity(conn: sqlite3.Connection, _context: MigrationContext) -> None:
+    """Assign each legacy agent one durable incarnation while retaining name-based relationships."""
+    # The runner disables foreign keys before the rebuild and validates them
+    # before committing this same transaction with its schema checkpoint.
+    conn.execute("BEGIN IMMEDIATE")
+    conn.execute("""
+        CREATE TABLE agents_new (
+            name           TEXT PRIMARY KEY,
+            agent_uuid     TEXT NOT NULL UNIQUE,
+            vm_name        TEXT NOT NULL REFERENCES vms(name) ON DELETE CASCADE,
+            linux_user     TEXT NOT NULL UNIQUE,
+            template       TEXT,
+            grant_all      INTEGER NOT NULL DEFAULT 0,
+            created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+        )
+    """)
+    columns = "name, vm_name, linux_user, template, grant_all, created_at"
+    for row in conn.execute(f"SELECT {columns} FROM agents"):
+        conn.execute(
+            f"INSERT INTO agents_new ({columns}, agent_uuid) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (*row, str(uuid4())),
+        )
+    conn.execute("DROP TABLE agents")
+    conn.execute("ALTER TABLE agents_new RENAME TO agents")
+
+
 def _migrate_vm_sites(conn: sqlite3.Connection, context: MigrationContext) -> None:
     """v27 (the vm-site refactor): ``vms`` grows ``platform_metadata`` /
     ``operator_stopped`` / ``hostname``; remote-Lima rows re-point at
@@ -393,6 +419,34 @@ def _anchor_relative_workspace_paths(conn: sqlite3.Connection, _context: Migrati
             continue
         anchored = normalized_guest_path(f"{managed_home(admin_username)}/{path}")
         conn.execute("UPDATE workspaces SET workspace_path = ? WHERE name = ?", (anchored, name))
+
+
+def _remove_workspace_tmuxinator(conn: sqlite3.Connection, _context: MigrationContext) -> None:
+    """Retire the inert key from persisted workspace final layers, without rewriting other records."""
+    from agentworks.db.instance_state import VersionedPayload, _decode_common, _encode_payload
+    from agentworks.errors import StateError
+
+    conn.execute("BEGIN IMMEDIATE")
+    rows = conn.execute(
+        "SELECT * FROM instance_records "
+        "WHERE instance_kind = 'workspace' AND record_type = 'desired-overlay' AND record_key = 'spec'"
+    ).fetchall()
+    for row in rows:
+        if row["payload_version"] != 1:
+            continue
+        try:
+            _, name, payload, _ = _decode_common(row)
+        except (StateError, ValueError):
+            # Keep unreadable layers per-row, including JSON integer-limit refusals.
+            continue
+        if "tmuxinator" in payload.value:
+            value = {key: item for key, item in payload.value.items() if key != "tmuxinator"}
+            conn.execute(
+                "UPDATE instance_records SET value_json = ? "
+                "WHERE instance_kind = 'workspace' AND instance_name = ? "
+                "AND record_type = 'desired-overlay' AND record_key = 'spec'",
+                (_encode_payload(VersionedPayload(1, value)), name),
+            )
 
 
 MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], None]] = {
@@ -857,6 +911,24 @@ MIGRATIONS: dict[int, str | Callable[[sqlite3.Connection, MigrationContext], Non
     39: _add_desired_runtime_state,
     # Relative workspace paths, from a relative paths.vm_workspaces. --------
     40: _anchor_relative_workspace_paths,
+    41: _add_agent_identity,
+    42: """
+        -- Keep the first stored row and its timestamp for each grant.
+        DELETE FROM agent_workspace_grants
+        WHERE rowid NOT IN (
+            SELECT MIN(rowid) FROM agent_workspace_grants
+            GROUP BY agent_name, workspace_name, grant_type, session_name
+        );
+
+        -- SQLite treats NULLs as distinct in unique indexes.
+        CREATE UNIQUE INDEX idx_agent_workspace_grants_without_session
+            ON agent_workspace_grants (agent_name, workspace_name, grant_type)
+            WHERE session_name IS NULL;
+        CREATE UNIQUE INDEX idx_agent_workspace_grants_with_session
+            ON agent_workspace_grants (agent_name, workspace_name, grant_type, session_name)
+            WHERE session_name IS NOT NULL;
+    """,
+    43: _remove_workspace_tmuxinator,
 }
 
 LATEST_VERSION = max(MIGRATIONS)
@@ -992,6 +1064,7 @@ _SCHEMA_SENTINEL_ADDITIONS: dict[int, dict[str, tuple[str, ...]]] = {
         "sessions": ("desired_runtime_state",),
         "consoles": ("desired_runtime_state",),
     },
+    41: {"agents": ("agent_uuid",)},
 }
 
 _SCHEMA_SENTINEL_REMOVED_TABLES: dict[int, tuple[str, ...]] = {
