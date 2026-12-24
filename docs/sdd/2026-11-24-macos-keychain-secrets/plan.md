@@ -2,9 +2,9 @@
 
 ## Delivery and definition of done
 
-One independent feature branch from `main` and one PR deliver this backend. Requirements acceptance
-is pending in Agention thread `#159`. The lead owns architecture, sequencing, and this plan;
-implementation is delegated only after acceptance. Keep the SDD unlocked while work remains.
+One independent feature branch from `main` and one PR deliver this backend. Requirements were
+accepted in Agention thread `#159`, message 5. The lead owns architecture, sequencing, and this
+plan; implementation follows that acceptance. Keep the SDD unlocked while work remains.
 
 Completion requires accepted behavior, matching permanent collateral, green required checks, clean
 private review, a complete published PR-level review, live macOS evidence and disposition, and
@@ -20,13 +20,13 @@ separately delivered backends and final operator confirmation.
 
 ## Implementation
 
-- [ ] Add portable plugin registration, typed source/mapping models, offline readiness, and lookup
+- [x] Add portable plugin registration, typed source/mapping models, offline readiness, and lookup
       description through the current backend contract.
-- [ ] Add the isolated native worker, exact ABI bindings and ownership, interaction policy, typed
+- [x] Add the isolated native worker, exact ABI bindings and ownership, interaction policy, typed
       native outcomes, and exact text handling.
-- [ ] Add bounded parent execution, strict value-free preview/result protocol, cancellation, pipe
+- [x] Add bounded parent execution, strict value-free preview/result protocol, cancellation, pipe
       containment, and cleanup.
-- [ ] Update permanent operator collateral and add meaningful portability, protocol, deadline,
+- [x] Update permanent operator collateral and add meaningful portability, protocol, deadline,
       resolver, and native-boundary tests.
 
 ## Validation and delivery
@@ -36,9 +36,9 @@ lanes, exact green handoffs, independent PR-level/live validation and feedback b
 operator's continuing goal permits up to three feedback/fix rounds per PR. This checklist records
 backend-specific evidence rather than restating that procedure.
 
-- [ ] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
+- [x] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
       shared closed results and declared-files contracts, or record an explicit predecessor.
-- [ ] Exercise one provider-backed name shared by environment and file references, exact multiline
+- [x] Exercise one provider-backed name shared by environment and file references, exact multiline
       UTF-8 bytes, secret-level encoding, rotation on reapplication and unchanged version/address
       behavior. Reuse shared declared-files tests for lifecycle and selected-identifier persistence.
 - [ ] Confirm static inspection performs no provider work and records/logs contain no plaintext or
@@ -73,3 +73,20 @@ The operator accepted this SDD in authenticated Agention thread `#159`, message 
 interpreter-level native approval consequences. The earlier acceptance-pending text records the
 checkpoint before that decision. The accepted requirements and current architecture now govern
 implementation under the continuing separate-PR and feedback/fix-round authorization.
+
+## Implementation evidence, 2026-12-24
+
+The implementation is integrated at `3aedcb68c4ab9dfdfc3c043812adb18133110811`. The delegate reports
+102 focused backend, protocol, native-boundary and consumer tests passing, plus 304 shared plugin,
+conformance, guide and sample tests. Full CLI typing, Ruff and formatting checks pass. These are
+portable tests using synthetic native results and real child-process boundaries, not evidence of a
+live macOS lookup. Full required lead gates and the independent private code-review lanes remain in
+progress before a Ready handoff.
+
+Current main is `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081 and 1082. PR
+1080 remains unmerged at `92a463c4e4d5fbda15df1a2782bbb1277c242e73`; the backend uses the actual
+shared result types on main. The consumer tests exercise the existing shared resolver and
+`PreparedFiles` directly, including one lookup for environment/file references, exact UTF-8 bytes,
+base64 encoding once, rotation in a new operation and no dynamic selected identifier for this
+explicit-address backend. Existing declared-file tests retain ownership of persistence and lifecycle
+behavior. Live macOS coverage, its disposition and operator working confirmation remain open.
