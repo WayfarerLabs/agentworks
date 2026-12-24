@@ -169,7 +169,8 @@ secret's value:
 
 - **Files, before the facet runs.** `Feature.scope_files()` derives file entries from the
   activation's config. Core joins them to the owner's declared files, so the files step places,
-  records, rotates and removes them like any other (R13).
+  records, rotates and removes them like any other (R13). Only the vm and user facets may, since
+  nothing runs a workspace's features again.
 - **Env, after the facet succeeds.** The emission below. An entry is a literal, or the name of one
   of the activation's own secrets.
 
@@ -282,7 +283,8 @@ the top-level composition; its README says which module is which.
 
 A failed feature does not stop harness setup for the same owner: facets are independent and the
 failure is collected. On failure a feature's previously recorded emission stays in effect, since the
-effect it describes is usually still there, and the record shows incomplete.
+effect it describes is usually still there, and the record shows incomplete;
+[`emission-lld.md`](emission-lld.md) lists the exceptions.
 
 ## Session facet
 

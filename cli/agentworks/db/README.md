@@ -59,12 +59,12 @@ evidence. VM facts record successful checkpoints; native setup also records conf
 mutations and pending cleanup. They use a repository-owned closed key type whose valid
 instance-kind/key pairs are checked on writes and persisted reads. The keys `hardware-provenance`
 and `ssh-identity` are VM-only. `harness-native-setup` and `artifact-inputs` are valid for VM,
-agent, workspace and session owners, and `files` for VM, agent and workspace owners. VM slices
-contain distinct `vm` and `admin` components; other owners contain their matching component.
-`replace_applied_slices` replaces only the supplied slice keys, with one operation and one
-timestamp, and preserves all unrelated evidence. Empty replacement is a no-op. Existing instances
-have no synthesized records: absence means not recorded until a lifecycle operation establishes
-evidence.
+agent, workspace and session owners, and `files` and `feature-setup` for VM, agent and workspace
+owners. VM slices contain distinct `vm` and `admin` components; other owners contain their matching
+component. `replace_applied_slices` replaces only the supplied slice keys, with one operation and
+one timestamp, and preserves all unrelated evidence. Empty replacement is a no-op. Existing
+instances have no synthesized records: absence means not recorded until a lifecycle operation
+establishes evidence.
 
 Operator-facing inspection groups these records under `lifecycle_evidence`. The `applied-state`
 record type and `hardware-provenance` key are private storage vocabulary and do not become public

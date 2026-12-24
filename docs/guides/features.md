@@ -56,10 +56,10 @@ Features run inside the operation that owns the resource:
 - Creating a workspace runs its `workspace` facets. A workspace has no reinit, so a workspace facet
   runs once.
 
-Within one owner the order is: core prepares the environment and captures artifacts, then the
-owner's features run in the order the template declares them, then its harness integrations run.
-Features cannot declare dependencies on each other. A facet that needs something another facet
-provides checks for it and reports what is missing.
+Within one owner the order is: core writes the owner's declared `files`, prepares the environment
+and captures artifacts, then the owner's features run in the order the template declares them, then
+its harness integrations run. Features cannot declare dependencies on each other. A facet that needs
+something another facet provides checks for it and reports what is missing.
 
 Setup is repeatable. A reinit runs every activated feature again, so a feature converges on its
 config each time.
