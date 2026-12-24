@@ -7,7 +7,6 @@ quoting multiplies those. Plain syntax and the standard library only: the guest
 may run any python3 a supported Debian ships.
 """
 
-import contextlib
 import fcntl
 import os
 import signal
@@ -35,11 +34,14 @@ def copy(source: int, target: int) -> bool:
 
 
 def main(command: list[str]) -> int:
-    # Blocked from here on, so none is lost before sigwait takes it.
+    # Taken one at a time by sigwait below. Blocked, a signal waits its turn even if it comes
+    # during setup; handlers can interrupt each other, and a burst of resizes could then
+    # leave the command at a size that is not the last.
     events = {signal.SIGCHLD, signal.SIGHUP, signal.SIGTERM, signal.SIGWINCH}
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, events)
     modes = termios.tcgetattr(0)
     master, slave = os.openpty()
+    # tmux reads the erase key here: without it, a caller whose key is Ctrl-H loses Backspace.
     termios.tcsetattr(slave, termios.TCSANOW, modes)
 
     def resize() -> None:
@@ -74,8 +76,8 @@ def main(command: list[str]) -> int:
         output.join(5)
         return child.returncode if child.returncode >= 0 else 128 - child.returncode
     finally:
-        with contextlib.suppress(termios.error):
-            termios.tcsetattr(0, termios.TCSADRAIN, modes)
+        # Not TCSADRAIN, which would wait for a terminal that nobody reads.
+        termios.tcsetattr(0, termios.TCSANOW, modes)
 
 
 if __name__ == "__main__":

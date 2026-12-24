@@ -8,6 +8,14 @@ test's account.
 
 from __future__ import annotations
 
+import sys
+
+import pytest
+
+if sys.platform != "linux":
+    # Skipped before ``fcntl`` and ``termios``, which Windows lacks, are imported.
+    pytest.skip("the relay runs on a Linux guest", allow_module_level=True)
+
 import contextlib
 import fcntl
 import json
@@ -18,20 +26,15 @@ import shutil
 import signal
 import struct
 import subprocess
-import sys
 import termios
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
-
-import pytest
 
 from agentworks.sessions.tmux import terminal_relay
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
-    from pathlib import Path
-
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the relay runs on a Linux guest")
 
 TIMEOUT = 20
 
@@ -64,9 +67,15 @@ def _until(condition: Callable[[], bool]) -> None:
 
 
 class Outer:
-    """The relay on an outer terminal, whose controlling side the test holds."""
+    """The relay on an outer terminal, whose controlling side the test holds.
 
-    def __init__(self, command: str, *, size: tuple[int, int] = (24, 80), prefix: str = "") -> None:
+    Unless ``signalled``, the terminal is not the relay's controlling one, so the
+    kernel sends the relay no signal when it closes.
+    """
+
+    def __init__(
+        self, command: str, *, size: tuple[int, int] = (24, 80), prefix: str = "", signalled: bool = True
+    ) -> None:
         self.controller, terminal = os.openpty()
         self.name = os.ttyname(terminal)
         self.resize(*size)
@@ -77,7 +86,7 @@ class Outer:
             stdout=terminal,
             stderr=terminal,
             start_new_session=True,
-            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
+            preexec_fn=(lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if signalled else None,
         )
         os.close(terminal)
 
@@ -98,13 +107,6 @@ class Outer:
                     shown += os.read(self.controller, 65536)
                 except OSError:
                     assert done(shown), f"the terminal closed after {shown[-200:]!r}"
-        return shown
-
-    def read_to_end(self) -> bytes:
-        shown = b""
-        with contextlib.suppress(OSError):  # EIO: the relay has exited
-            while data := os.read(self.controller, 65536):
-                shown += data
         return shown
 
     def hang_up(self) -> None:
@@ -132,26 +134,47 @@ def relay() -> Iterator[Callable[..., Outer]]:
         outer.wait()
 
 
-@pytest.mark.parametrize("ending", ["terminal closed", signal.SIGHUP, signal.SIGTERM])
+@pytest.mark.parametrize("ending", ["closed", "closed without a signal", signal.SIGHUP, signal.SIGTERM])
 def test_the_end_of_the_relay_hangs_the_command_up_and_types_nothing(
     relay: Callable[..., Outer], tmp_path: Path, ending: str | signal.Signals
 ) -> None:
-    log = tmp_path / "log"
-    outer = relay(_python(RECORDER, log))
-    outer.read_until(lambda shown: shown.endswith(b"ready"))
-    os.write(outer.controller, b"typed")
-    _until(lambda: log.read_bytes() == b"typed")
+    # Repeated, since the closing terminal sometimes discards a last byte before the command reads it.
+    for attempt in range(5):
+        log = tmp_path / f"log{attempt}"
+        outer = relay(_python(RECORDER, log), signalled=ending != "closed without a signal")
+        outer.read_until(lambda shown: shown.endswith(b"ready"))
+        os.write(outer.controller, b"typed")
+        _until(lambda log=log: log.read_bytes() == b"typed")  # type: ignore[misc]
 
-    if isinstance(ending, signal.Signals):
-        outer.process.send_signal(ending)
-        assert outer.wait() == 128 + ending
-        assert termios.tcgetattr(outer.controller) == outer.modes
-    else:
-        outer.hang_up()
-        outer.wait()
+        if isinstance(ending, signal.Signals):
+            outer.process.send_signal(ending)
+            assert outer.wait() == 128 + ending
+            assert termios.tcgetattr(outer.controller) == outer.modes
+        else:
+            outer.hang_up()
+            outer.wait()
 
-    _until(lambda: log.read_bytes().endswith(b"<hangup>"))
-    assert log.read_bytes() == b"typed<hangup>"
+        _until(lambda log=log: log.read_bytes().endswith(b"<hangup>"))  # type: ignore[misc]
+        assert log.read_bytes() == b"typed<hangup>"
+
+
+def test_a_relay_whose_output_nobody_reads_still_ends_and_hangs_up(relay: Callable[..., Outer], tmp_path: Path) -> None:
+    ended = tmp_path / "ended"
+    program = (
+        "import os, signal, sys; signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP})\n"
+        "try:\n"
+        "    while True: os.write(1, b'z' * 4096)\n"
+        "except OSError: pass\n"
+        "signal.sigwait({signal.SIGHUP}); open(sys.argv[1], 'w').close()"
+    )
+    outer = relay(_python(program, ended))
+    _until(lambda: bool(select.select([outer.controller], [], [], 0)[0]))
+    time.sleep(0.5)  # the output fills every buffer up to the unread terminal
+
+    outer.process.send_signal(signal.SIGTERM)
+
+    assert outer.wait() == 128 + signal.SIGTERM
+    _until(ended.exists)
 
 
 def test_a_command_that_stopped_reading_is_still_hung_up(relay: Callable[..., Outer], tmp_path: Path) -> None:
@@ -163,8 +186,14 @@ def test_a_command_that_stopped_reading_is_still_hung_up(relay: Callable[..., Ou
     outer = relay(_python(program, ended))
     outer.read_until(lambda shown: shown.endswith(b"ready"))
     # Type until the relay itself is stuck writing to the command's full terminal.
-    while select.select([], [outer.controller], [], 1)[1]:
-        os.write(outer.controller, b"x" * 512)
+    os.set_blocking(outer.controller, False)
+    for _ in range(4096):
+        if not select.select([], [outer.controller], [], 1)[1]:
+            break
+        with contextlib.suppress(BlockingIOError):
+            os.write(outer.controller, b"x" * 512)
+    else:
+        pytest.fail("the relay never stopped taking input")
 
     outer.hang_up()
 
@@ -196,7 +225,7 @@ def test_typing_reaches_a_command_whose_output_nobody_reads(relay: Callable[...,
     os.write(outer.controller, b"typed\n")
 
     _until(lambda: log.exists() and log.read_text() == "typed\n")
-    assert outer.read_to_end().count(b"z") == 1_000_000
+    outer.read_until(lambda shown: shown.count(b"z") == 1_000_000)
     assert outer.wait() == 0
 
 
@@ -214,18 +243,28 @@ def test_the_command_starts_at_the_terminals_size_and_follows_it(relay: Callable
     assert outer.read_until(lambda shown: shown.endswith(b">")) == b"<45 160>"
 
 
+def test_the_commands_terminal_has_the_callers_erase_key(relay: Callable[..., Outer]) -> None:
+    outer = relay("stty -a", prefix="stty erase '^H'; ")
+
+    outer.read_until(lambda shown: b"erase = ^H;" in shown)
+
+
 @pytest.mark.parametrize(("script", "status"), [("exit 0", 0), ("exit 7", 7), ("kill -TERM $$", 143)])
 def test_the_relay_shows_all_output_then_exits_with_the_commands_status(
     relay: Callable[..., Outer], script: str, status: int
 ) -> None:
-    outer = relay(f"/bin/sh -c {shlex.quote(f'seq 20000; {script}')}")
-    outer.read_until(lambda shown: b"\n" in shown)
-    assert termios.tcgetattr(outer.controller) != outer.modes
-    time.sleep(0.3)  # the command has long finished by the time the rest is read
-
-    assert outer.read_until(lambda shown: b"20000\r\n" in shown).endswith(b"20000\r\n")
-    assert outer.wait() == status
-    assert termios.tcgetattr(outer.controller) == outer.modes
+    lines = b"".join(b"%d\r\n" % number for number in range(1, 1001))
+    durations = []
+    # Repeated, since output still on its way when the command exits is lost only some of the time.
+    for _ in range(20):
+        started = time.monotonic()
+        outer = relay(f"/bin/sh -c {shlex.quote(f'seq 1000; {script}')}")
+        assert outer.wait() == status
+        durations.append(time.monotonic() - started)
+        assert termios.tcgetattr(outer.controller) == outer.modes
+        assert outer.read_until(lambda shown: len(shown) >= len(lines)) == lines
+    # The relay saw the output end rather than giving up on it after five seconds.
+    assert min(durations) < 2.5
 
 
 def test_a_stray_process_on_the_commands_terminal_does_not_hold_the_relay(relay: Callable[..., Outer]) -> None:
@@ -234,18 +273,23 @@ def test_a_stray_process_on_the_commands_terminal_does_not_hold_the_relay(relay:
     assert outer.wait() == 3
 
 
-def test_a_stopped_command_does_not_end_the_relay(relay: Callable[..., Outer], tmp_path: Path) -> None:
+def test_the_relay_goes_on_resizing_after_its_command_stops(relay: Callable[..., Outer], tmp_path: Path) -> None:
     pid = tmp_path / "pid"
     outer = relay(f"/bin/sh -c {shlex.quote(f'echo $$ > {pid}; read line; exit 4')}")
     _until(lambda: pid.exists() and pid.read_text().endswith("\n"))
     command = int(pid.read_text())
-
     os.kill(command, signal.SIGSTOP)
-    time.sleep(0.2)
-    outer.resize(50, 100)
-    os.kill(command, signal.SIGCONT)
-    os.write(outer.controller, b"\r")
+    _until(lambda: Path(f"/proc/{command}/stat").read_text().rsplit(")", 1)[1].split()[0] == "T")
 
+    outer.resize(50, 100)
+
+    terminal = os.open(f"/proc/{command}/fd/0", os.O_RDWR | os.O_NOCTTY)
+    try:
+        _until(lambda: os.get_terminal_size(terminal) == (100, 50))
+    finally:
+        os.close(terminal)
+        os.kill(command, signal.SIGCONT)
+    os.write(outer.controller, b"\r")
     assert outer.wait() == 4
 
 
