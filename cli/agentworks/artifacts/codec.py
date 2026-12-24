@@ -180,7 +180,7 @@ def decode_inputs(payload: object) -> tuple[int, ArtifactGroup]:
     source credentials or artifact bodies. The caller supplies owning-state context.
     """
     try:
-        _bound_payload(payload)
+        bound_payload(payload)
         envelope = (
             _EnvelopeV4.model_validate(payload)
             if isinstance(payload, dict) and payload.get("version") in (4, 5)
@@ -307,7 +307,7 @@ def _validate_metadata(text: str) -> None:
             pending.extend((child, depth + 1) for child in current)
 
 
-def _bound_payload(payload: object) -> None:
+def bound_payload(payload: object) -> None:
     pending: list[tuple[object, int]] = [(payload, 0)]
     size = 0
     nodes = 0

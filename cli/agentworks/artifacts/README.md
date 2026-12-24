@@ -315,10 +315,12 @@ collision handling.
 
 ### MCP servers
 
-An MCP artifact registers a connection for a harness. It does not install the server or its
-dependencies, start a service, authenticate, connect to an endpoint, discover tools or grant tool
-permissions. Native clients own those later actions and their existing approval/trust policies. Use
-existing provisioning for executables and ordinary env/secret declarations for credentials.
+An MCP artifact registers a connection for a harness. Ordinary definitions do not install server
+executables or dependencies. An imported plugin can include managed package files, while runtime
+dependencies remain the operator's responsibility. Setup does not start a service, authenticate,
+connect to an endpoint, discover tools or grant tool permissions. Native clients own those later
+actions and their existing approval/trust policies. Use existing provisioning for executables and
+ordinary env/secret declarations for credentials.
 
 Each `mcp_servers` entry has exactly one `definition` or `source`. For example:
 
@@ -494,11 +496,13 @@ without fetching again. VM and admin capture share the same reference resolution
 operation. Pin a commit for reproducible updates. Do not put credentials in source URLs.
 
 Packages contain regular files and directories only. Capture rejects symbolic links, Windows reparse
-points, special files and `.git` path components; selected Git submodules are unsupported. Local
-capture checks file and directory identities before and after reading and rejects observed
-concurrent changes. Git capture reads the selected commit's objects without a checkout, hooks,
-checkout filters or export substitutions. Workstation Git credential helpers remain available for
-fetch authentication; capture does not use guest credentials or interactive input.
+points, special files and `.git` path components; selected Git submodules are unsupported. Portable
+plugin runtime capture deliberately omits workstation root `.git` metadata before traversal; all
+other selected package path checks still apply. Local capture checks file and directory identities
+before and after reading and rejects observed concurrent changes. Git capture reads the selected
+commit's objects without a checkout, hooks, checkout filters or export substitutions. Workstation
+Git credential helpers remain available for fetch authentication; capture does not use guest
+credentials or interactive input.
 
 One capture operation allows 120 seconds, 4,096 members, 16 MiB per member, 64 MiB of content and
 128 MiB of acquisition storage. VM/admin preparation shares that operation budget; other owning
@@ -564,6 +568,10 @@ content and files changed since publication require resolution rather than silen
 except for the explicitly generated instruction sections described below. Removing an activation
 with retained effects still needs the owning cleanup operation before passthrough can be considered
 current. Deleting a VM retains the ordinary VM deletion behavior: its filesystem disappears with it.
+
+Bundles can discover directories, import a remote bundle definition, or consume portable Agent
+Plugins skills and MCP connections. See [Bundle sources](bundle-sources.md) for the supported
+profiles, declaring-file-relative path rules, migration and offline collection inspection.
 
 ## Native delivery
 

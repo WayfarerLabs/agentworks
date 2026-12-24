@@ -41,9 +41,11 @@ def merge_resolved_template_layer[T](
     domain meaning of absence.
     """
     from agentworks.artifacts.declarations import ArtifactsConfig
+    from agentworks.artifacts.source_projection import project_declaration
     from agentworks.capabilities.harness_integration.activations import merge_activation_layer
     from agentworks.instance_overlay_codec import OVERLAY_EXCLUDED_FIELDS
 
+    declaration = project_declaration(declaration)
     declaration_fields = type(declaration).model_fields
     merge_fields = tuple(
         field

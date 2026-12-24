@@ -36,6 +36,8 @@ support sections below before authorizing setup or native authentication.
 
 <!-- agw:include path="artifacts/README.md" heading="Sources and refresh" -->
 
+<!-- agw:include path="artifacts/bundle-sources.md" heading="Bundle sources" heading-offset="1" -->
+
 <!-- agw:include path="artifacts/README.md" heading="Native delivery" -->
 
 Native-home overrides for user artifact files must stay beneath that user's `HOME`. For example,

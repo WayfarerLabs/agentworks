@@ -61,6 +61,8 @@ class _PluginStdio(AgwModel):
     @classmethod
     def _command(cls, value: str) -> str:
         _public_string(value)
+        if "=" in value:
+            raise ValueError("plugin command cannot contain an assignment separator")
         if value.startswith("./"):
             normalized = plugin_path(value)
             if normalized == "./":

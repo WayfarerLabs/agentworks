@@ -438,8 +438,10 @@ def _merge_template(
     _source: object,
 ) -> tuple[ResolvedSessionTemplate, tuple[LayerContribution, ...]]:
     """Merge the session-owned fields after applying authored absence rules."""
+    from agentworks.artifacts.source_projection import project_declaration
     from agentworks.env.entry import EnvEntry
 
+    tmpl = project_declaration(tmpl)
     previous: dict[str, object] = {
         "description": target.description,
         "artifacts": target.artifacts.model_dump(mode="python"),

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import Field
 
 from agentworks.artifacts.declarations import ArtifactDefinitions
+from agentworks.artifacts.source_selector import BundleSource
 from agentworks.declared_resource import DeclaredResource
 from agentworks.schema import ResourceRef
 from agentworks.schema.reference import RefRelationship
@@ -21,6 +22,12 @@ if TYPE_CHECKING:
 
 class ArtifactBundle(DeclaredResource, ArtifactDefinitions):
     """Named artifact definitions; each type map merges by key with whole-entry replacement."""
+
+    source: BundleSource | None = None
+    """Optional collection source. Omission inherits, a value replaces, null clears."""
+
+    def __bool__(self) -> bool:
+        return self.source is not None or super().__bool__()
 
     inherits: list[
         Annotated[
@@ -37,6 +44,7 @@ class ArtifactBundle(DeclaredResource, ArtifactDefinitions):
 
 def resolve_bundle(registry: Registry, name: str) -> LayeredResolution[ArtifactBundle]:
     """Resolve declared bundles with the shared inheritance order and schema merge."""
+    from agentworks.artifacts.source_projection import project_declaration
     from agentworks.resources.inheritance import (
         DeclarationLayer,
         LayeredResolution,
@@ -68,7 +76,9 @@ def resolve_bundle(registry: Registry, name: str) -> LayeredResolution[ArtifactB
         merged, changes = merge_model(
             ArtifactBundle,
             previous,
-            incoming.model_dump(exclude_unset=True, exclude={"name", "declared_at", "origin", "inherits"}),
+            project_declaration(incoming).model_dump(
+                exclude_unset=True, exclude={"name", "declared_at", "origin", "inherits"}
+            ),
         )
 
         assert isinstance(merged, dict)

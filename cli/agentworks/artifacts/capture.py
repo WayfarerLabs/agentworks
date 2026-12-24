@@ -34,9 +34,10 @@ from agentworks.package_sources import (
 from agentworks.sources import SourceRefError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from agentworks.artifacts.bundle import ArtifactBundle
+    from agentworks.artifacts.collection_evidence import CollectionEvidence
     from agentworks.artifacts.declarations import ArtifactDefinitions
     from agentworks.package_sources import CapturedPackage
 
@@ -69,6 +70,7 @@ def capture_artifacts(
     declare: ArtifactDefinitions | None = None,
     limits: CaptureLimits | None = None,
     operation: PackageCapture | None = None,
+    evidence: list[CollectionEvidence] | None = None,
 ) -> ArtifactGroup:
     """Capture selected bundles in order, then the owner's direct declarations.
 
@@ -85,55 +87,37 @@ def capture_artifacts(
     with nullcontext(operation) if operation is not None else PackageCapture(limits or CaptureLimits()) as active:
         declarations = chain(bundles, (("", declare),) if declare is not None else ())
         for bundle_name, declaration in declarations:
-            for artifact_type, entries in declaration.type_maps():
-                selected = result[artifact_type.map_name]
-                for entry, spec in entries.items():
-                    try:
-                        active.check()
-                        source = spec.source
-                        if isinstance(spec, MCPServerArtifactSpec) and spec.definition is not None:
-                            content = content_from_definition(entry, spec.definition)
-                            active.account(len(content.metadata_json.encode("utf-8")))
-                            provenance = ArtifactProvenance()
-                        elif source is None:
-                            assert isinstance(spec, (HintArtifactSpec, RuleArtifactSpec))
-                            assert spec.text is not None
-                            encoded = spec.text.encode("utf-8")
-                            active.account(len(encoded))
-                            content = text_content(artifact_type, entry, normalize_text(encoded))
-                            provenance = ArtifactProvenance()
-                        else:
-                            package = active.capture(source)
-                            if isinstance(spec, MCPServerArtifactSpec):
-                                if package.is_directory or len(package.members) != 1:
-                                    raise SourceRefError("an MCP source must select one JSON/JSONC file")
-                                content = content_from_source(entry, normalize_text(package.members[0].data))
-                                active.check()
-                                if len(content.metadata_json.encode("utf-8")) > active.limits.member_bytes:
-                                    raise SourceRefError("normalized MCP definition exceeds its member size limit")
-                            else:
-                                content = _content(artifact_type, entry, package, spec.preserve_bytes)
-                            provenance = ArtifactProvenance(
-                                package.source, package.requested_ref, package.selected_path, package.commit
-                            )
-                        validate_provenance(provenance)
-                        previous = selected.get(entry)
-                        replacements: tuple[ArtifactReplacement, ...] = ()
-                        if previous is not None:
-                            replacements = (
-                                *previous.replacements,
-                                ArtifactReplacement(previous.origin, previous.provenance, previous.content.digest),
-                            )
-                            if previous.content.digest != content.digest:
-                                changed.append((artifact_type.value, entry, bundle_name))
-                        selected[entry] = ArtifactInput(
-                            content, provenance, replace(origin, bundle=bundle_name, entry=entry), replacements
+            try:
+                from agentworks.artifacts.bundle import ArtifactBundle
+                from agentworks.artifacts.collections import capture_collection
+
+                prepared: list[tuple[ArtifactContent, ArtifactProvenance]] = []
+                if isinstance(declaration, ArtifactBundle) and declaration.source is not None:
+                    discovered, record = capture_collection(bundle_name, declaration, active)
+                    prepared.extend((item.content, item.provenance) for item in discovered)
+                    if evidence is not None:
+                        evidence.append(record)
+                prepared.extend(capture_explicit(declaration, active))
+                for content, provenance in prepared:
+                    artifact_type, entry = content.type, content.name
+                    selected = result[artifact_type.map_name]
+                    previous = selected.get(entry)
+                    replacements: tuple[ArtifactReplacement, ...] = ()
+                    if previous is not None:
+                        replacements = (
+                            *previous.replacements,
+                            ArtifactReplacement(previous.origin, previous.provenance, previous.content.digest),
                         )
-                    except SourceRefError as error:
-                        label = replace(origin, bundle=bundle_name).declaration_label
-                        raise SourceRefError(
-                            f"artifact {entry} in {label} for {origin.component} {origin.resource_name}: {error}"
-                        ) from None
+                        if previous.content.digest != content.digest:
+                            changed.append((artifact_type.value, entry, bundle_name))
+                    selected[entry] = ArtifactInput(
+                        content, provenance, replace(origin, bundle=bundle_name, entry=entry), replacements
+                    )
+            except SourceRefError as error:
+                label = replace(origin, bundle=bundle_name).declaration_label
+                raise SourceRefError(
+                    f"artifacts in {label} for {origin.component} {origin.resource_name}: {error}"
+                ) from None
     for artifact_type_name, entry, bundle_name in changed:
         label = replace(origin, bundle=bundle_name).declaration_label
         output.warn(
@@ -141,6 +125,44 @@ def capture_artifacts(
             f"was replaced by {label}."
         )
     return ArtifactGroup(origin.owner, **result)
+
+
+def capture_explicit(
+    declaration: ArtifactDefinitions,
+    active: PackageCapture,
+) -> Iterator[tuple[ArtifactContent, ArtifactProvenance]]:
+    """Normalize explicit entries using the same operation as collection expansion."""
+    for artifact_type, entries in declaration.type_maps():
+        for entry, spec in entries.items():
+            active.account_entry()
+            source = spec.source
+            if isinstance(spec, MCPServerArtifactSpec) and spec.definition is not None:
+                content = content_from_definition(entry, spec.definition)
+                active.account(len(content.metadata_json.encode("utf-8")))
+                provenance = ArtifactProvenance()
+            elif source is None:
+                assert isinstance(spec, (HintArtifactSpec, RuleArtifactSpec))
+                assert spec.text is not None
+                encoded = spec.text.encode("utf-8")
+                active.account(len(encoded))
+                content = text_content(artifact_type, entry, normalize_text(encoded))
+                provenance = ArtifactProvenance()
+            else:
+                package = active.capture(source)
+                if isinstance(spec, MCPServerArtifactSpec):
+                    if package.is_directory or len(package.members) != 1:
+                        raise SourceRefError("an MCP source must select one JSON/JSONC file")
+                    content = content_from_source(entry, normalize_text(package.members[0].data))
+                    active.check()
+                    if len(content.metadata_json.encode("utf-8")) > active.limits.member_bytes:
+                        raise SourceRefError("normalized MCP definition exceeds its member size limit")
+                else:
+                    content = _content(artifact_type, entry, package, spec.preserve_bytes)
+                provenance = ArtifactProvenance(
+                    package.source, package.requested_ref, package.selected_path, package.commit
+                )
+            validate_provenance(provenance)
+            yield content, provenance
 
 
 def normalize_text(data: bytes) -> str:

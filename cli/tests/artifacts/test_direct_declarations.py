@@ -67,10 +67,13 @@ def test_direct_structure_rejects_envelopes_unknown_fields_and_entry_tombstones(
 
 
 @pytest.mark.parametrize(("kind", "model", "resolve"), KINDS, ids=[row[0] for row in KINDS])
-def test_direct_type_maps_merge_across_template_layers_and_replace_whole_specs(kind, model, resolve):
+def test_direct_type_maps_merge_across_template_layers_and_replace_whole_specs(kind, model, resolve, tmp_path):
+    from agentworks.source_location import SourceLocation
+
     base = model.model_validate(
         {
             "name": "base",
+            "declared_at": SourceLocation(tmp_path / "config.yaml", 1),
             "artifacts": {
                 "bundles": ["team"],
                 "declare": {
