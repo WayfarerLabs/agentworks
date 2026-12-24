@@ -130,12 +130,19 @@ discover an mTLS certificate provider on matching endpoints; that provider can r
 inherited stdin and no communication timeout. Supply a small operation-owned implementation of the
 public `google.auth.transport.Request`/`Response` protocol with finite requests and no native
 certificate discovery. Pass that request through every credential-refresh and service-auth path.
-Construct a public `secure_authorized_channel` with that request and explicitly supplied ordinary
-TLS channel credentials, then give the channel to `SecretManagerServiceGrpcTransport`. Use the
-transport's public access callable directly, preserving SDK serialization without invoking a
-high-level client that performs default-certificate discovery. The explicit TLS credentials avoid
-Google-auth's fallback certificate discovery, and its auth metadata plugin retains the supplied
-request for `before_request`. Own and close the channel and auth HTTP resources within the method.
+Construct an ordinary public TLS gRPC channel and give it to `SecretManagerServiceGrpcTransport`.
+Before each RPC and retry, run the native credential's `before_request` synchronously with the
+controlled HTTP request and the actual gRPC method/service-URL context. Freeze the resulting headers
+in a per-call metadata credential whose callback only returns that immutable snapshot. Pass those
+call credentials explicitly to the public SDK transport callable. This preserves SDK serialization
+and native authorization/quota headers without C-owned callback threads performing credential
+refresh, file reads or HTTP. A late callback cannot observe another call's changed headers. Own and
+close the channel and auth HTTP resources within the selected method.
+
+This foreground preparation replaces the earlier public `secure_authorized_channel` alternative:
+that helper safely forwards the supplied request but native refresh would still run in callback
+threads. The simpler per-call snapshot removes that lifetime uncertainty without a callback-task
+tracker, credential proxy framework or private SDK patch.
 
 The released public constructor seams were source-verified; add a small constructor/request-boundary
 regression against the versions actually installed during implementation. Do not use a private flag
@@ -199,3 +206,8 @@ search for another item or version. Metadata selection does not make `selected_i
 version-provenance field. Listing needs `secretmanager.secrets.list` on the source parent, while
 access separately needs `secretmanager.versions.access`. A successful list does not prove access
 permission. Label/list changes can be eventually consistent.
+
+Verify this chosen construction with a local synthetic TLS gRPC fixture: native request context and
+quota headers, main-thread refresh, callback-only immutable metadata, service timeout and retries,
+and no credential/file/HTTP activity after the operation's resource/logging scope ends. Source
+inspection of public seams alone is design evidence, not that behavioral proof.
