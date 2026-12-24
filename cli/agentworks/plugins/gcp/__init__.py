@@ -1,20 +1,18 @@
-"""The opt-in ``gcp`` vendor bundle and its Compute Engine contribution.
+"""The opt-in Google bundle: Compute Engine, Secret Manager and guest gcloud.
 
-The bundle owns Google-specific composition, while each service implementation
-keeps the existing capability contract it implements. Today that is the
-``gcp-gce`` VM platform plus the optional guest-side ``gcloud-cli`` apt package;
-future GCP capabilities join this bundle under their own names rather than
-through a provider-wide abstraction.
+Service implementations retain their existing capability contracts; the bundle
+owns only Google-specific composition and enablement.
 """
 
 from __future__ import annotations
 
 from agentworks.plugins.base import Plugin
 from agentworks.plugins.gcp.platform import GCEPlatform
+from agentworks.plugins.gcp.secrets import GcpSecretManagerBackend
 
 PLUGIN = Plugin(
     name="gcp",
-    description="Google Compute Engine VM platform and optional gcloud CLI",
-    capabilities={"vm-platform": (GCEPlatform,)},
+    description="Google Compute Engine, Secret Manager and optional gcloud CLI",
+    capabilities={"vm-platform": (GCEPlatform,), "secret-backend": (GcpSecretManagerBackend,)},
     manifests="agentworks.plugins.gcp",
 )

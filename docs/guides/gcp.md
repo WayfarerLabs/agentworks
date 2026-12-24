@@ -1,7 +1,9 @@
-# Using Google Compute Engine with Agentworks
+# Using Google Cloud with Agentworks
 
 Agentworks provisions Debian 13 Trixie VMs on Google Compute Engine through the opt-in `gcp` system
-plugin. Each site targets one project and zone and may select one subnet in that zone's region.
+plugin. Each site targets one project and zone and may select one subnet in that zone's region. The
+same plugin provides the `gcp-secret-manager` backend for exact text secrets in a global project or
+a regional Secret Manager parent.
 
 ## Enable the plugin
 
@@ -13,7 +15,28 @@ system = ["gcp"]
 ```
 
 The plugin is installed but disabled by default. Without this opt-in, its `gcp-gce` capability row
-is present but disabled and any site that names it is not-ready with an enable-plugin hint.
+is present but disabled and any site that names it is not-ready with an enable-plugin hint. Its
+`gcp-secret-manager` backend is also disabled until the plugin is enabled.
+
+## Secret Manager
+
+Declare a `secret-source` selecting `gcp-secret-manager`, with an explicit `project` and optional
+`location`, and put the source name in `[secret_config].sources`. The backend uses unattended ADC,
+including checked file-based federation, without running gcloud or prompting for login. Direct
+mappings read a secret's `latest` version or an explicit numeric version/alias. A labels-only
+mapping selects the unique newest secret item matching all exact key/value pairs and reads its
+`latest` version. It uses Secret Manager labels, not Resource Manager tags.
+
+Enable the Secret Manager API (`secretmanager.googleapis.com`). Grant the identity
+`secretmanager.versions.access` for the intended secrets; labels additionally need
+`secretmanager.secrets.list` on the configured parent. Listing may lag changes and does not form an
+atomic snapshot with access. Denials and selected-item read failures stop lookup without choosing an
+older item. Preview validates and discards plaintext. Both environment and declared-file consumers
+use the existing shared resolution batch; file application retains only the selected item identity.
+
+See
+[secret source configuration](../../cli/agentworks/secrets/README.md#configuring-google-secret-manager)
+for manifest examples, supported credential forms, regional addresses and exact payload rules.
 
 ## Optional guest Google Cloud CLI
 
