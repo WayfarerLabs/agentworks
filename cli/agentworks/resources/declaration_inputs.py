@@ -24,6 +24,7 @@ def declaration_inputs(registry: Registry, roots: Sequence[tuple[str, str]]) -> 
     runtime walk. Existing graph queries own both traversals. Live/capability
     rows have other identity contracts and contribute no authored spec here.
     """
+    from agentworks.artifacts.source_projection import project_declaration as bound_artifacts
     from agentworks.resources.show import project_declaration
 
     graph = registry.graph
@@ -41,6 +42,6 @@ def declaration_inputs(registry: Registry, roots: Sequence[tuple[str, str]]) -> 
             evidence.append((kind, name, None))
             continue
         if isinstance(resource, DeclaredResource):
-            spec = project_declaration(kind, resource)["spec"]
+            spec = project_declaration(kind, bound_artifacts(resource))["spec"]
             evidence.append((kind, name, json.dumps(spec, sort_keys=True, separators=(",", ":"), ensure_ascii=False)))
     return tuple(evidence)

@@ -46,6 +46,15 @@ class PackageMember:
 
 
 @dataclass(frozen=True)
+class DirectoryMetadata:
+    children: tuple[str, ...]
+    source: str
+    selected_path: str = ""
+    requested_ref: str = ""
+    commit: str = ""
+
+
+@dataclass(frozen=True)
 class CapturedPackage:
     members: tuple[PackageMember, ...]
     source: str
@@ -139,6 +148,7 @@ class PackageCapture:
         self._repositories: dict[tuple[str, str], tuple[Path, str]] = {}
         self._members = 0
         self._bytes = 0
+        self._entries = 0
 
     def __enter__(self) -> PackageCapture:
         return self
@@ -159,11 +169,22 @@ class PackageCapture:
         if self._members > self.limits.members:
             raise SourceRefError("artifact capture exceeded its member count limit")
 
-    def capture(self, source: str) -> CapturedPackage:
+    def account_entry(self) -> None:
+        """Bound normalized expansion even when later entries replace it."""
+        self.check()
+        self._entries += 1
+        if self._entries > self.limits.members:
+            raise SourceRefError("artifact capture exceeded its expanded entry limit")
+
+    def capture(self, source: str, *, exclude_root_git: bool = False) -> CapturedPackage:
         """Capture operator-authored source and untrusted package members."""
         reference = validate_artifact_source(source)
         try:
-            package = self._git(reference) if reference.kind == "git" else self._local(reference)
+            package = (
+                self._git(reference)
+                if reference.kind == "git"
+                else self._local(reference, exclude_root_git=exclude_root_git)
+            )
             validate_member_set([member.path for member in package.members], depth=self.limits.depth)
             for member in package.members:
                 if member.data.startswith(
@@ -174,10 +195,85 @@ class PackageCapture:
         except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
             raise SourceRefError("could not capture artifact source") from None
 
-    def _local(self, reference: SourceRef) -> CapturedPackage:
+    def directory_children(self, source: str) -> DirectoryMetadata:
+        """Read bounded immediate names of a required directory, never its contents.
+
+        This is the metadata boundary for fixed profile children. Missing roots,
+        links, transport errors and permission refusals remain failures.
+        """
+        reference = validate_artifact_source(source)
+        try:
+            if reference.kind == "git":
+                repository, commit = self._repository(reference)
+                selected = f"{commit}:{reference.subpath}" if reference.subpath else f"{commit}^{{tree}}"
+                if self._run(repository, "cat-file", "-t", selected).strip() != b"tree":
+                    raise SourceRefError("an artifact collection source must select a directory")
+                listing = self._run(repository, "ls-tree", "-z", selected, output_limit=self.limits.members * 1024)
+                names = [row.split(b"\t", 1)[1].decode("utf-8") for row in listing.split(b"\0") if row]
+            else:
+                path = Path(os.path.abspath(Path(reference.path).expanduser()))
+                with ExitStack() as handles:
+                    if sys.platform == "win32":
+                        from agentworks._package_source_windows import locked_file
+
+                        current = Path(path.anchor)
+                        handles.enter_context(locked_file(current))
+                        for part in path.parts[1:]:
+                            current /= part
+                            descriptor = handles.enter_context(locked_file(current))
+                            if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+                                raise SourceRefError("an artifact collection source must select a directory")
+                        scanned: int | Path = path
+                    else:
+                        ancestor_flags = (
+                            getattr(os, "O_PATH", getattr(os, "O_SEARCH", os.O_RDONLY)) | os.O_NOFOLLOW | os.O_DIRECTORY
+                        )
+                        descriptor = os.open(path.anchor, ancestor_flags)
+                        handles.callback(os.close, descriptor)
+                        for part in path.parts[1:-1]:
+                            self.check()
+                            descriptor = os.open(part, ancestor_flags, dir_fd=descriptor)
+                            handles.callback(os.close, descriptor)
+                        scanned = os.open(
+                            path.name or ".", os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY, dir_fd=descriptor
+                        )
+                        handles.callback(os.close, scanned)
+                    names = []
+                    with os.scandir(scanned) as entries:
+                        for entry in entries:
+                            self.check()
+                            names.append(entry.name)
+                            if len(names) > self.limits.members * 2:
+                                raise SourceRefError("artifact collection exceeds its directory entry limit")
+            if len(names) > self.limits.members * 2:
+                raise SourceRefError("artifact collection exceeds its directory entry limit")
+            return DirectoryMetadata(
+                tuple(sorted(names)),
+                reference.path if reference.kind == "git" else str(path),
+                reference.subpath,
+                reference.ref,
+                commit if reference.kind == "git" else "",
+            )
+        except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
+            raise SourceRefError("could not inspect artifact collection directory") from None
+
+    def capture_child(self, source: str, child: str, children: tuple[str, ...]) -> CapturedPackage | None:
+        """Capture one fixed child, returning None only for its proven absence."""
+        self.check()
+        validate_member_path(child)
+        if "/" in child:
+            raise ValueError("a fixed child must be immediate")
+        matches = [name for name in children if name.casefold() == child.casefold()]
+        if matches and matches != [child]:
+            raise SourceRefError("artifact collection has a case-ambiguous fixed location")
+        if not matches:
+            return None
+        return self.capture(child_source(source, child))
+
+    def _local(self, reference: SourceRef, *, exclude_root_git: bool = False) -> CapturedPackage:
         path = Path(os.path.abspath(Path(reference.path).expanduser()))
         if sys.platform == "win32":
-            return self._local_windows(path)
+            return self._local_windows(path, exclude_root_git=exclude_root_git)
         result: list[PackageMember] = []
         before: dict[str, tuple[int, int, int, int, int, int]] = {}
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -206,6 +302,8 @@ class PackageCapture:
                     with os.scandir(descriptor) as entries:
                         for entry in entries:
                             self.check()
+                            if exclude_root_git and not relative and entry.name == ".git":
+                                continue
                             children.append(entry.name)
                             if len(children) > self.limits.members * 2:
                                 raise SourceRefError("artifact capture exceeded its directory entry limit")
@@ -250,7 +348,7 @@ class PackageCapture:
                     raise SourceRefError("artifact source changed during capture")
         return CapturedPackage(tuple(result), str(path), is_directory=not relative)
 
-    def _local_windows(self, path: Path) -> CapturedPackage:
+    def _local_windows(self, path: Path, *, exclude_root_git: bool = False) -> CapturedPackage:
         from agentworks._package_source_windows import locked_file
 
         before: dict[str, tuple[int, int, int, int, int, int]] = {}
@@ -278,6 +376,8 @@ class PackageCapture:
                     with os.scandir(current) as entries:
                         for entry in entries:
                             self.check()
+                            if exclude_root_git and not relative and entry.name == ".git":
+                                continue
                             children.append(entry.name)
                             if len(children) > self.limits.members * 2:
                                 raise SourceRefError("artifact capture exceeded its directory entry limit")
@@ -400,7 +500,7 @@ class PackageCapture:
                     _kill_process_tree(process)
                 process.wait()
 
-    def _git(self, reference: SourceRef) -> CapturedPackage:
+    def _repository(self, reference: SourceRef) -> tuple[Path, str]:
         key = (reference.path, reference.ref)
         if key not in self._repositories:
             repository = self.root / str(len(self._repositories))
@@ -417,7 +517,10 @@ class PackageCapture:
             )
             commit = self._run(repository, "rev-parse", "--verify", "FETCH_HEAD^{commit}").decode().strip()
             self._repositories[key] = repository, commit
-        repository, commit = self._repositories[key]
+        return self._repositories[key]
+
+    def _git(self, reference: SourceRef) -> CapturedPackage:
+        repository, commit = self._repository(reference)
         selected = f"{commit}:{reference.subpath}" if reference.subpath else f"{commit}^{{tree}}"
         object_type = self._run(repository, "cat-file", "-t", selected).strip()
         result: list[PackageMember] = []
@@ -451,6 +554,16 @@ class PackageCapture:
         return CapturedPackage(
             tuple(result), reference.path, reference.subpath, reference.ref, commit, object_type == b"tree"
         )
+
+
+def child_source(source: str, child: str) -> str:
+    """Join a validated package member to the existing local/Git address grammar."""
+    validate_member_path(child)
+    reference = validate_artifact_source(source)
+    if reference.kind == "git":
+        path = f"{reference.subpath}/{child}" if reference.subpath else child
+        return f"git::{reference.path}//{path}" + (f"?ref={reference.ref}" if reference.ref else "")
+    return str(Path(reference.path).expanduser() / child)
 
 
 def _kill_process_tree(process: subprocess.Popen[bytes]) -> None:

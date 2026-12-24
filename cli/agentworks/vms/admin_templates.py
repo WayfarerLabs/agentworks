@@ -167,10 +167,12 @@ def _merge_template(
 ) -> tuple[AdminConfig, tuple[LayerContribution, ...]]:
     """Merge only fields explicitly authored by this admin declaration."""
     from agentworks.artifacts.declarations import ArtifactsConfig
+    from agentworks.artifacts.source_projection import project_declaration
     from agentworks.capabilities.harness_integration.activations import merge_activation_layer
     from agentworks.instance_overlay_codec import OVERLAY_EXCLUDED_FIELDS
     from agentworks.template_layers import ENTRY_TABLE_FIELDS
 
+    layer = project_declaration(layer)
     previous = target.model_dump(
         mode="python",
         exclude=set(OVERLAY_EXCLUDED_FIELDS),

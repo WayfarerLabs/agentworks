@@ -111,14 +111,19 @@ class _Envelope(_Record):
 
 
 class _EnvelopeV4(_Envelope):
-    version: Annotated[StrictInt, Field(ge=4, le=4)]
+    version: Annotated[StrictInt, Field(ge=4, le=5)]
     mcp_servers: dict[ArtifactName, _Input]
 
     def type_maps(self) -> tuple[tuple[ArtifactType, dict[str, _Input]], ...]:
         return (*super().type_maps(), (ArtifactType.MCP_SERVER, self.mcp_servers))
 
 
-def encode_inputs(inputs: ArtifactGroup, *, version: int = 4) -> dict[str, object]:
+def inputs_version(inputs: ArtifactGroup) -> int:
+    """Package-context MCP is the only content requiring the new group format."""
+    return 5 if any("plugin" in item.content.metadata for item in inputs.mcp_servers.values()) else 4
+
+
+def encode_inputs(inputs: ArtifactGroup, *, version: int | None = None) -> dict[str, object]:
     """Validate the persisted write boundary against the same schema used on read.
 
     No native state or source access is involved. Acquisition also calls this before
@@ -126,6 +131,10 @@ def encode_inputs(inputs: ArtifactGroup, *, version: int = 4) -> dict[str, objec
     """
     from dataclasses import asdict
 
+    if version is None:
+        version = inputs_version(inputs)
+    if version < inputs_version(inputs) and inputs_version(inputs) == 5:
+        raise SourceRefError("packaged plugin MCP requires capture version 5")
     if version < 4 and inputs.mcp_servers:
         raise SourceRefError("MCP artifacts require capture version 4")
     result: dict[str, dict[str, object]] = {
@@ -171,10 +180,10 @@ def decode_inputs(payload: object) -> tuple[int, ArtifactGroup]:
     source credentials or artifact bodies. The caller supplies owning-state context.
     """
     try:
-        _bound_payload(payload)
+        bound_payload(payload)
         envelope = (
             _EnvelopeV4.model_validate(payload)
-            if isinstance(payload, dict) and payload.get("version") == 4
+            if isinstance(payload, dict) and payload.get("version") in (4, 5)
             else _Envelope.model_validate(payload)
         )
         owner = ArtifactOwner(**envelope.owner.model_dump())
@@ -230,7 +239,14 @@ def decode_inputs(payload: object) -> tuple[int, ArtifactGroup]:
                 if content.type == ArtifactType.MCP_SERVER:
                     if envelope.version < 4:
                         raise SourceRefError("MCP artifacts require capture version 4")
-                    expected = content_from_definition(origin.entry, parse_definition(content.metadata))
+                    if "plugin" in content.metadata:
+                        from agentworks.artifacts.plugin_mcp import content_from_plugin
+
+                        if envelope.version < 5:
+                            raise SourceRefError("packaged plugin MCP requires capture version 5")
+                        expected = content_from_plugin(origin.entry, content.metadata, content.members)
+                    else:
+                        expected = content_from_definition(origin.entry, parse_definition(content.metadata))
                 elif content.members:
                     expected = content_from_members(
                         content.type,
@@ -291,7 +307,7 @@ def _validate_metadata(text: str) -> None:
             pending.extend((child, depth + 1) for child in current)
 
 
-def _bound_payload(payload: object) -> None:
+def bound_payload(payload: object) -> None:
     pending: list[tuple[object, int]] = [(payload, 0)]
     size = 0
     nodes = 0

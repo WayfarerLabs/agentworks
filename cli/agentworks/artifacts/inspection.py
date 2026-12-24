@@ -19,6 +19,7 @@ from agentworks.secrets.orchestration import SecretTarget
 
 if TYPE_CHECKING:
     from agentworks.artifacts.application import ArtifactSkip
+    from agentworks.artifacts.collection_evidence import CollectionEvidence
     from agentworks.artifacts.declarations import ArtifactsConfig
     from agentworks.artifacts.model import (
         ArtifactFacet,
@@ -105,6 +106,7 @@ class ArtifactMetadata:
     declared_bundles: tuple[str, ...] = ()
     description: str | None = None
     declared_direct: bool = False
+    membership_status: str = "explicit"
 
 
 @dataclass(frozen=True)
@@ -137,6 +139,15 @@ class IntegrationMetadata:
 
 
 @dataclass(frozen=True)
+class CollectionMetadata:
+    bundle: str
+    format: str
+    location: str
+    membership_status: str
+    recorded: CollectionEvidence | None = None
+
+
+@dataclass(frozen=True)
 class OwnerMetadata:
     scope: ArtifactComponent
     resource_kind: str
@@ -147,6 +158,7 @@ class OwnerMetadata:
     artifacts: tuple[ArtifactMetadata, ...]
     integrations: tuple[IntegrationMetadata, ...]
     diagnostics: tuple[str, ...] = ()
+    collections: tuple[CollectionMetadata, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -305,15 +317,37 @@ def inspect_artifacts(
                     _artifact_metadata(registry, owner.artifacts, view),
                     tuple(integrations[owner.component]),
                     diagnostics.get(owner.component, ()) + ((view.diagnostic,) if view.diagnostic else ()),
+                    _collection_metadata(registry, owner.artifacts, view),
                 )
             )
         return ArtifactInspection(tuple(projected))
+
+
+def _collection_metadata(
+    registry: Registry,
+    config: ArtifactsConfig,
+    view: ArtifactOwnerView,
+) -> tuple[CollectionMetadata, ...]:
+    records = {} if view.captured is None else {item.bundle: item for item in view.captured.collections}
+    result = []
+    for bundle in config.bundles or ():
+        try:
+            selector = resolve_bundle(registry, bundle).value.source
+        except KeyError:
+            continue
+        if selector is None:
+            continue
+        record = records.get(bundle)
+        status = "captured" if record is not None and record.selector == selector else "unknown"
+        result.append(CollectionMetadata(bundle, selector.format, selector.location, status, record))
+    return tuple(result)
 
 
 def _artifact_metadata(
     registry: Registry, config: ArtifactsConfig, view: ArtifactOwnerView
 ) -> tuple[ArtifactMetadata, ...]:
     entries: dict[tuple[str, str], list[str]] = {}
+    collections = {item.bundle: item for item in _collection_metadata(registry, config, view)}
     for bundle in config.bundles or ():
         try:
             declaration = resolve_bundle(registry, bundle).value
@@ -322,6 +356,12 @@ def _artifact_metadata(
         for kind, definitions in declaration.type_maps():
             for name in definitions:
                 entries.setdefault((kind.value, name), []).append(bundle)
+        collection = collections.get(bundle)
+        if collection is not None and collection.membership_status == "captured" and collection.recorded is not None:
+            for member in (*collection.recorded.discovered, *collection.recorded.imported):
+                names = entries.setdefault((member.type, member.name), [])
+                if bundle not in names:
+                    names.append(bundle)
     direct = dict.fromkeys(
         (kind.value, name)
         for kind, definitions in (() if config.declare is None else config.declare.type_maps())
@@ -335,7 +375,11 @@ def _artifact_metadata(
     for item in captured:
         key = (item.content.type.value, item.content.name)
         selected = tuple(entries.get(key, ()))
-        declared = key in entries
+        collection = collections.get(item.origin.bundle)
+        unknown = key not in entries and collection is not None and collection.membership_status == "unknown"
+        if unknown:
+            selected = (item.origin.bundle,)
+        declared = key in entries or unknown
         seen.add(key)
         rows.append(
             ArtifactMetadata(
@@ -354,6 +398,7 @@ def _artifact_metadata(
                 selected,
                 item.content.description or None,
                 key in direct,
+                "unknown" if unknown else ("captured" if collection is not None else "explicit"),
             )
         )
     rows.extend(
@@ -450,12 +495,35 @@ def render_artifacts(inspection: ArtifactInspection) -> None:
     for owner in inspection.owners:
         output.info(f"{owner.scope}/{owner.resource_name} (facet: {owner.facet}; capture: {owner.capture_status})")
         output.info(f"  Bundles: {', '.join(owner.bundles) or '(none declared)'}")
+        for collection in owner.collections:
+            count = (
+                "unknown"
+                if collection.membership_status == "unknown" or collection.recorded is None
+                else str(len(collection.recorded.discovered) + len(collection.recorded.imported))
+            )
+            output.info(
+                f"  Collection {collection.bundle}: {collection.format}; "
+                f"membership {collection.membership_status} ({count}); {collection.location}"
+            )
+            if collection.recorded is not None:
+                for label, source in (
+                    ("definition", collection.recorded.definition),
+                    ("collection", collection.recorded.collection),
+                ):
+                    if source is not None:
+                        output.info(
+                            f"    Captured {label}: {source.source}; revision {source.commit or 'not applicable'}"
+                        )
         for diagnostic in owner.diagnostics:
             output.info(f"  {sanitize_setup_diagnostic(diagnostic)}")
         for artifact in owner.artifacts:
             content = artifact.input_id[:12] if artifact.input_id is not None else "contents unknown"
             revision = artifact.revision or ("not applicable" if artifact.input_id is not None else "unknown")
-            current = "declared" if artifact.declared else "removed declaration"
+            current = (
+                "membership unknown"
+                if artifact.membership_status == "unknown"
+                else ("declared" if artifact.declared else "removed declaration")
+            )
             declaration = artifact.bundle or "direct declaration"
             output.info(f"  {artifact.type} {declaration}/{artifact.entry}: {content}; {current}; revision {revision}")
             if artifact.declared_bundles:
@@ -522,6 +590,16 @@ def inspection_data(inspection: ArtifactInspection) -> JsonObject:
                 "bundles": list(owner.bundles),
                 "capture_status": owner.capture_status,
                 "diagnostics": list(owner.diagnostics),
+                "collections": [
+                    {
+                        "bundle": item.bundle,
+                        "format": item.format,
+                        "location": item.location,
+                        "membership_status": item.membership_status,
+                        "recorded": item.recorded.model_dump(mode="json") if item.recorded is not None else None,
+                    }
+                    for item in owner.collections
+                ],
                 "artifacts": [
                     {
                         "bundle": item.bundle,
@@ -530,6 +608,7 @@ def inspection_data(inspection: ArtifactInspection) -> JsonObject:
                         "declared": item.declared,
                         "declared_bundles": list(item.declared_bundles),
                         "declared_direct": item.declared_direct,
+                        "membership_status": item.membership_status,
                         "input_id": item.input_id,
                         "origin_id": item.origin_id,
                         "native_name": item.native_name,

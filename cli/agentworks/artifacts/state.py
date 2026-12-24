@@ -8,9 +8,12 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
+from pydantic import ValidationError
+
 from agentworks.artifacts.bundle import resolve_bundle
 from agentworks.artifacts.capture import capture_artifacts
-from agentworks.artifacts.codec import decode_inputs, encode_inputs
+from agentworks.artifacts.codec import bound_payload, decode_inputs, encode_inputs, inputs_version
+from agentworks.artifacts.collection_evidence import CollectionEvidence
 from agentworks.artifacts.model import ArtifactComponent, ArtifactGroup, ArtifactOrigin, ArtifactType
 from agentworks.db import AppliedStateKey, AppliedStateSlice, Database, VersionedPayload
 from agentworks.errors import StateError
@@ -42,6 +45,7 @@ class CapturedArtifacts:
     declaration: str
     inputs: ArtifactGroup
     codec_version: int = 4
+    collections: tuple[CollectionEvidence, ...] = ()
 
 
 def _validate_owner(capture: CapturedArtifacts, kind: InstanceKind, name: str, component: ArtifactComponent) -> None:
@@ -65,11 +69,13 @@ def declaration_digest(registry: Registry, config: ArtifactsConfig) -> str:
     payload = []
     for name in config.bundles or ():
         bundle = resolve_bundle(registry, name).value
-        maps = {
+        maps: dict[str, object] = {
             kind.map_name: {key: spec.model_dump(mode="json") for key, spec in entries.items()}
             for kind, entries in bundle.type_maps()
             if kind != ArtifactType.MCP_SERVER or entries
         }
+        if bundle.source is not None:
+            maps["source"] = bundle.source.model_dump(mode="json")
         payload.append((name, maps))
     if config.declare:
         payload.append(
@@ -98,19 +104,26 @@ def capture_owner(
     for bundle_name in config.bundles or ():
         bundle: ArtifactBundle = resolve_bundle(registry, bundle_name).value
         bundles.append((bundle_name, bundle))
+    collections: list[CollectionEvidence] = []
     try:
         inputs = capture_artifacts(
-            bundles, ArtifactOrigin(component, kind, name), declare=config.declare, operation=operation
+            bundles,
+            ArtifactOrigin(component, kind, name),
+            declare=config.declare,
+            operation=operation,
+            evidence=collections,
         )
         encode_inputs(inputs)
     except SourceRefError as error:
         raise StateError(str(error), entity_kind=kind, entity_name=name) from None
-    return CapturedArtifacts(declaration_digest(registry, config), inputs)
+    return CapturedArtifacts(declaration_digest(registry, config), inputs, inputs_version(inputs), tuple(collections))
 
 
 def encode_captures(captures: dict[ArtifactComponent, CapturedArtifacts]) -> VersionedPayload:
-    return VersionedPayload(
-        max((snapshot.codec_version for snapshot in captures.values()), default=4),
+    version = max((snapshot.codec_version for snapshot in captures.values()), default=4)
+    has_collections = version >= 5 or any(snapshot.collections for snapshot in captures.values())
+    payload = VersionedPayload(
+        5 if has_collections else max((snapshot.codec_version for snapshot in captures.values()), default=4),
         cast(
             "JsonObject",
             {
@@ -118,6 +131,11 @@ def encode_captures(captures: dict[ArtifactComponent, CapturedArtifacts]) -> Ver
                     component: {
                         "declaration": snapshot.declaration,
                         "content": encode_inputs(snapshot.inputs, version=snapshot.codec_version),
+                        **(
+                            {"collections": [item.model_dump(mode="json") for item in snapshot.collections]}
+                            if has_collections
+                            else {}
+                        ),
                     }
                     for component, snapshot in captures.items()
                 }
@@ -125,18 +143,34 @@ def encode_captures(captures: dict[ArtifactComponent, CapturedArtifacts]) -> Ver
         ),
     )
 
+    bound_payload(payload.value)
+    for capture in captures.values():
+        if (
+            len(capture.collections) > 4096
+            or sum(len(item.discovered) + len(item.imported) for item in capture.collections) > 4096
+            or len({item.bundle for item in capture.collections}) != len(capture.collections)
+        ):
+            raise SourceRefError("artifact capture exceeds its collection evidence limit")
+        try:
+            for collection in capture.collections:
+                CollectionEvidence.model_validate_json(collection.model_dump_json())
+        except ValidationError:
+            raise SourceRefError("artifact capture has invalid collection evidence") from None
+    return payload
+
 
 def decode_captures(record: AppliedStateSlice) -> dict[ArtifactComponent, CapturedArtifacts]:
     """Validate persisted input content and its actual owner without echoing values."""
     if record.key is not AppliedStateKey.ARTIFACT_INPUTS:
         raise TypeError("artifact capture requires its matching applied slice")
-    if record.payload.payload_version not in (2, 3, 4):
+    if record.payload.payload_version not in (2, 3, 4, 5):
         raise UnsupportedArtifactCaptureVersionError(
             "artifact captures require a different Agentworks version",
             hint="Use an Agentworks version that supports this capture. Stored data and file ownership were retained.",
         )
     try:
         payload = record.payload.value
+        bound_payload(payload)
         components = payload["components"]
         if set(payload) != {"components"} or not isinstance(components, dict):
             raise ValueError
@@ -144,17 +178,31 @@ def decode_captures(record: AppliedStateSlice) -> dict[ArtifactComponent, Captur
         for component, value in components.items():
             if component not in _COMPONENTS[record.instance_kind] or not isinstance(value, dict):
                 raise ValueError
-            if set(value) != {"declaration", "content"}:
+            expected_keys = (
+                {"declaration", "content", "collections"}
+                if record.payload.payload_version == 5
+                else {"declaration", "content"}
+            )
+            if set(value) != expected_keys:
                 raise ValueError
             declaration = value["declaration"]
             if not isinstance(declaration, str):
                 raise ValueError
             version, inputs = decode_inputs(value["content"])
-            snapshot = CapturedArtifacts(declaration, inputs, version)
+            collection_rows = value.get("collections", [])
+            if not isinstance(collection_rows, list) or len(collection_rows) > 4096:
+                raise ValueError
+            collections = tuple(CollectionEvidence.model_validate_json(json.dumps(row)) for row in collection_rows)
+            if (
+                len({item.bundle for item in collections}) != len(collections)
+                or sum(len(item.discovered) + len(item.imported) for item in collections) > 4096
+            ):
+                raise ValueError
+            snapshot = CapturedArtifacts(declaration, inputs, version, collections)
             _validate_owner(snapshot, record.instance_kind, record.instance_name, component)
             result[component] = snapshot
         return result
-    except (KeyError, TypeError, ValueError, SourceRefError, RecursionError):
+    except (KeyError, TypeError, ValueError, SourceRefError, ValidationError, RecursionError):
         raise StateError(
             "stored artifact capture is malformed",
             hint=(
@@ -197,6 +245,6 @@ def write_capture(
 
 
 def canonicalize_captures(record: AppliedStateSlice) -> VersionedPayload:
-    if record.payload.payload_version not in (2, 3, 4):
+    if record.payload.payload_version not in (2, 3, 4, 5):
         return record.payload
     return encode_captures(decode_captures(record))
