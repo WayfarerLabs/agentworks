@@ -1,8 +1,10 @@
 # Feature files low-level design
 
 How a feature is given files for its own run (FRD R4) and how it keeps files at its scope (R13).
-Paths are under `cli/agentworks/` at `54ba3adcd`. ADR 0028 governs secret files; nothing here widens
-it.
+Paths are under `cli/agentworks/` at `54ba3adcd`. ADR 0028 governs secret files. Its decision rests
+on the operator explicitly declaring a secret file, so it is amended twice: a feature's documented
+config field may be that declaration (scope files), and a private file may hold a secret in the VM's
+memory-backed `/run` for one facet operation. ADR 0013 gains the matching reference.
 
 ## Files kept at the scope
 
@@ -16,19 +18,19 @@ class Feature(Capability):
 ```
 
 Keys and entries are those of the owner's own `files` block (`declared_files/entry.py`): absolute
-paths at the VM, home-relative for the admin and agents, root-relative at a workspace. The method
-reads only the activation's bound config, so it answers before any lock, secret or connection, and
-the same config always gives the same files. A session keeps no files, because no scope there has a
-`files` block: a session activation whose feature returns any is refused when the session is built.
+paths at the VM and home-relative for the admin and agents. The method reads only the activation's
+bound config, so it answers before any lock, secret or connection, and the same config always gives
+the same files. Only the `vm` and `user` facets may keep files. A session has no `files` block. A
+workspace has one, but no operation runs its features again: `agw workspace repair` would write a
+changed file without running the facet, or remove a dropped one while the emission that points at it
+lives on. An activation of either facet whose feature returns files is refused where it is bound.
 
 Core checks what the method returns, since the feature may be a plugin's:
 
-- the table validates as the owner's own table type (`VMFiles`, `AccountFiles`, `WorkspaceFiles`),
-  so reserved paths, modes and the refusal of workspace secrets apply unchanged;
+- the table validates as the owner's own table type (`VMFiles` or `AccountFiles`), so reserved paths
+  and modes apply unchanged;
 - a `secret` entry names one of the activation's own secrets, so a feature hands on only what the
-  operator gave it;
-- `source` entries are refused: a feature derives its files from its config, and no feature needs
-  one.
+  operator gave it.
 
 A violation is an error naming the feature, raised where the activation is bound, before any change.
 
@@ -49,13 +51,16 @@ declared table goes through it:
 **Collisions.** An authored entry at the same path wins, as for env. Two features declaring one
 path, or two paths that nest, are refused as authored nesting is today (`files_plan`), naming both.
 
+**Inspection.** Describe's listing of a scope's files gains each entry's declaring layer, which the
+record already holds. It names the feature here, and the template for an authored file.
+
 **A feature that cannot be bound.** Setup refuses it before any change, as it does now. Describe and
 the warnings treat that component's files as unverifiable, as they do a declaration that does not
 resolve, and never as removals.
 
 ### Order and lifetime
 
-The files step already runs first in each scope's setup, so the files are in place when the facet
+The files step already runs first in VM and agent setup, so the files are in place when the facet
 runs, in create and reinit alike.
 
 | Event                        | What happens to the file                                                     |
@@ -70,6 +75,15 @@ Two consequences the author contract states:
 - A retire operation runs **after** its scope files are gone and must not need them.
 - The rule that a failed init undoes what it added does not cover scope files, which core owns.
 
+**Emission after a failure.** A failed feature normally keeps what it last emitted. For a feature
+that keeps scope files that is wrong once its config has changed: the new files are already in
+place, so the old emission may describe an identity or a path that is gone. So when the feature
+returns any scope files, now or for its recorded config, and its config differs from the recorded
+one, core drops its emission before the attempt and only success restores it. With an unchanged
+config, a rotated secret included, the emission is kept as usual. If setup aborts between the files
+step and the features, the record still holds the old emission until the operator's next reinit; the
+abort is already a failed command that names that repair.
+
 ## Private files
 
 ### Contract
@@ -77,8 +91,7 @@ Two consequences the author contract states:
 `FeatureFacetConfig.files` is `dict[PrivateFileName, TextFileEntry | SecretFileEntry]`. A name is
 one path component: a private file has no destination, only a name its facet looks it up by. Entries
 merge by key across layers, as `env` does. A `mode` is accepted under the rules a declared file's
-has and defaults to `0600`; a `text` entry's mode may not grant group or other access either, since
-private means private.
+has and defaults to `0600`; the directory that holds the file is what keeps it private.
 
 `invocation.private_files` maps each name to an absolute path on the VM. It is separate from
 `private_environment`: a tool that reads its file's path from env needs the feature to say so, for
@@ -90,17 +103,21 @@ redaction set.
 
 ### Placement
 
-One directory per activation per run, `/dev/shm/agentworks-<nonce>`, mode `0700`, created and owned
-by the user the facet runs as and holding that activation's files. `/dev/shm` is memory-backed on
-every supported Debian release, so nothing reaches the disk, and any user can create a directory
-there, so an agent's facet needs no elevated step. The nonce is random per run: another user can
-neither guess the directory nor create it first, and creation refuses an existing one.
+One directory per activation per run: `/run/agentworks/feature-files/<user>/<nonce>`, mode `0700`,
+owned by the user the facet runs as. The admin's access creates `<user>`'s directory, as it creates
+that user's tmux socket directory in the same root-owned tree (`sessions/tmux.py:44`,
+`agents/initializer.py:313`); the user then creates the rest. `/run` is a tmpfs, so the files are
+not written to a filesystem on disk, though its pages can reach the VM's swap file.
 
-Core writes the files just before the facet's operation and removes the directory after it, on
-success, failure and interruption. An activation with no private files makes no request at all. If
-removal fails, core warns, naming the directory. If the workstation or the connection is lost
-mid-run, the directory survives until the VM restarts, readable only by that user; the guide says
-so.
+`/dev/shm` and `/run/user/<uid>` need no elevated step but do not work: when a user's last login
+ends, `systemd-logind` removes what they hold there, and Agentworks' requests are separate logins,
+so a facet's files could vanish between two of its own requests.
+
+Core writes the files just before the facet's operation and removes the whole directory after it
+with one `rm -rf` of that exact path, on success, failure and interruption. An activation with no
+private files makes no request at all. If removal fails, core warns, naming the directory. If the
+workstation or the connection is lost mid-run, the directory survives until the VM restarts,
+readable only by that user; the guide says so.
 
 A retire operation receives no private files, as it receives no private env.
 
@@ -108,12 +125,13 @@ A session facet's private files follow the same rule within its launch.
 
 ## Tests
 
-- A scope file declared by the test double at each of vm, admin, agent and workspace is on the VM
-  before the facet runs; is recorded as declared by the feature; and is removed when the activation
-  is dropped, before the retire operation.
+- A scope file declared by the test double at each of vm, admin and agent is on the VM before the
+  facet runs; is recorded as declared by the feature; and is removed when the activation is dropped,
+  before the retire operation.
 - An authored entry at the same path wins. Two features at one path, nesting, a reserved path, a
-  foreign secret, a workspace secret, a `source` entry and a session activation are refused before
-  any change.
+  foreign secret, and a workspace or session activation are refused before any change.
+- A failed attempt drops the previous emission when the config changed, and keeps it when it did
+  not.
 - After create, describe and every composing command report nothing pending; editing the activation
   so the file changes reports it, naming the feature's file.
 - Private files are present during the operation with the right mode, are absent afterwards on

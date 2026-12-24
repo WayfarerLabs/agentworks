@@ -133,13 +133,17 @@ reaches that launch, and a failing facet leaves no new runtime.
 
 Designs: [`files-lld.md`](files-lld.md), [`azure-lld.md`](azure-lld.md).
 
-- [ ] `Feature.scope_files()`, checked where an activation is bound; refused for a session
+- [ ] `Feature.scope_files()` for the vm and user facets, checked where an activation is bound;
+      refused for a workspace and a session
+- [ ] A failed attempt with a changed config drops the previous emission of a feature that keeps
+      files
 - [ ] One effective files table per component, read by the files plan, describe and the pending
       warnings, with the feature as an entry's declaring layer
 - [ ] `feature/azure`: `client-certificate` and `client-secret` methods; the certificate file; the
       emitted env; the hint
 - [ ] Tests per the designs
-- [ ] Guide, feature README, ADR 0029 and sample config
+- [ ] Describe lists each declared file's declaring layer
+- [ ] Guide, feature README, ADR 0029, amendments to ADR 0028 and 0013, and sample config
 - [ ] Draft PR opened, review dispositions recorded in its description
 
 Done when an agent template activating `azure` with a certificate has the file in place before
@@ -151,7 +155,7 @@ activation removes the file and signs the client out.
 - [ ] `files` on `FeatureFacetConfig`; excluded from the record as `env` is
 - [ ] Placement and removal around each facet's operation, session facets included;
       `invocation.private_files`
-- [ ] Tests per the design; guide and README
+- [ ] Tests per the design; guide, README and the ADR 0028 amendment
 - [ ] Draft PR opened, review dispositions recorded in its description
 
 Done when a private file is readable by its facet at every facet level and gone afterwards on
@@ -160,7 +164,8 @@ success, failure and interruption.
 ## PR 10: Emitted env that names a secret
 
 - [ ] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
-- [ ] Secret collection and the under-lock re-check read emitted names at every composition site
+- [ ] Secret collection reads emitted names at every composition site; a record that changed in
+      between is a conflict; a retired secret never blocks its owner's reinit
 - [ ] `agw env show` redacts and attributes it
 - [ ] Tests per the design; guide and README
 - [ ] Draft PR opened, review dispositions recorded in its description

@@ -113,20 +113,22 @@ earlier rulings carry over unchanged:
   what, and signs the user out when the activation is removed.
 - **R11. Honest security boundary.** Documentation states exactly what private inputs protect (other
   scopes, sessions and Agentworks state never receive a private secret) and what they do not:
-  processes running as the same Linux user can observe the facet's processes while it runs, and a
-  tool may persist what it is given. The Azure CLI stores a service principal's secret in plaintext
-  under the user's `~/.azure` on Linux, readable by that user's sessions. A client certificate and
-  its private key likewise rest in that user's home, under ADR 0028's rules for secret files.
+  processes running as the same Linux user, that user's sessions among them, can observe the facet's
+  processes and read its private files while it runs, and a tool may persist what it is given. The
+  Azure CLI stores a service principal's secret in plaintext under the user's `~/.azure` on Linux,
+  readable by that user's sessions. A client certificate and its private key likewise rest in that
+  user's home, under ADR 0028's rules for secret files.
 - **R12. Improve the model where it needs it.** Machinery harness integrations and features both
   need is shared rather than copied where sharing is honest, and deliberate copies are named.
   Defects found in the harness integration design while studying it are fixed when small and in
   scope, and otherwise reported with evidence.
 - **R13. Files a feature keeps at its scope.** Some of what a feature is given must outlast its run:
   a tool may store a file's path and read the file again on every use. A feature can declare files,
-  derived from its config, that belong to its owner's scope. They are in place before the facet
-  runs, and they are declared files in every respect: placement and refusal rules, permissions,
-  rotation when the scope is re-applied, pending changes, inspection naming the feature, and removal
-  once the activation is dropped. The operator declares the underlying secret once, on the feature.
+  derived from its config, that belong to its owner's scope, at the VM, the admin or an agent. They
+  are in place before the facet runs, and they are declared files in every respect: placement and
+  refusal rules, permissions, rotation when the scope is re-applied, pending changes, inspection
+  naming the feature, and removal once the activation is dropped. The operator declares the
+  underlying secret once, on the feature.
 
 ## Operator rulings, 2026-12-10
 
@@ -173,14 +175,35 @@ At the lead's terminal, on resuming the effort:
 the feature's run (R4). What workloads also need, the feature hands on, by reference, as files (R13)
 and as env (R8), so the operator declares it once. R4, R8, R10 and R13 are revised for this.]
 
+## Operator rulings, 2026-12-24
+
+Answers in Agention thread #549, message 15, to the questions in message 14:
+
+- **The model** (private by default; the feature hands on what workloads need, by reference). Picked
+  "Yes, build it (Recommended)": files join the scope's declared files, and env can carry a secret
+  by name.
+- **Whether the client-secret method hands `AZURE_CLIENT_SECRET` to workloads.** Picked "No".
+- **The forwarded interactive login.** Picked "Park it" as a follow-on, closing its design PR. It is
+  issue #1087.
+- **Live testing.** The operator wrote:
+
+  > Please implement as best you can and then specifically ask for what you want tested in your
+  > handoff comment. The integration tester will do the required live testing and report back.
+  >
+  > If there's something you want to test up front, that's fine, too. Just lmk.
+
+- **Marking PRs ready**, from the bottom up, once each one's private review and CI are clean, with
+  the operator still doing every merge. Picked "Yes, mark them ready". This replaces the draft-only
+  part of the 2026-12-10 delivery ruling.
+
 ## Assumptions awaiting the operator
 
 Stated to the operator in Agention thread #549. Work proceeds on each until answered.
 
 1. `feature/azure` signs in as a service principal, with a certificate or a secret. A forwarded
-   interactive login, the method that leaves no permanent secret on the VM, is assessed but not
-   built. Managed identity is not in the first version: no Agentworks-created VM is assigned an
-   identity, so it could not be validated, and it is listed as a follow-on.
+   interactive login is a follow-on by the operator's ruling. Managed identity is not in the first
+   version: no Agentworks-created VM is assigned an identity, so it could not be validated, and it
+   is listed as a follow-on.
 2. `feature/azure` does not install `az`. The `azure` plugin already ships an `az-cli` install
    command; the user facet checks for `az` and names that command when it is missing.
 3. The service principal's tenant, client and credential are typed fields of the feature's config,
@@ -190,22 +213,20 @@ Stated to the operator in Agention thread #549. Work proceeds on each until answ
    target state still carry the per-scope-kind and no-session-feature rulings this direction
    replaces; reconciling them is the saga lead's, and the conflict is reported to the operator.
 
-5. The feature decides what it hands on, and documents it; there is no per-entry operator setting.
-   An operator who wants an entry at the scope regardless declares it on the scope, where the
-   feature inherits it.
-6. With a client secret, `feature/azure` emits no env: the secret stays out of sessions'
-   environments, and those workloads use `az`.
-7. When a feature's re-run fails, the env and hints it last emitted stay in effect.
+5. When a feature's re-run fails, the env and hints it last emitted stay in effect, unless it keeps
+   files at its scope and its config changed: those files have already been replaced, so what it
+   emitted before may no longer be true.
 
 ## Out of scope
 
 - Workstation and Git sources for a feature's private files; literal text and secrets are supported.
-- Secret files kept at workspace scope, which ADR 0028 refuses for every producer.
+- Files a feature keeps at a workspace, or a secret it emits there by name. A workspace has no
+  operation that runs its features again, so neither could follow a later change.
 - Emitting artifact types other than hints in this effort; the mechanism is not limited to hints.
 - Dependencies between features, and ordering beyond declaration order.
 - Separately distributed feature plugins; features ship as built-ins or system plugins.
-- Installing the Azure CLI, managed identity and federated-token login, and any Azure resource or
-  role management.
+- Installing the Azure CLI, the forwarded interactive login, managed identity and federated-token
+  login, and any Azure resource or role management.
 - Retirement of workspace and session facets: a workspace has no reinit, and a session facet runs at
   every launch and owns nothing lasting.
 

@@ -17,18 +17,19 @@ spec:
   features:
     azure:
       auth:
-        method: service-principal
+        method: client-secret
         tenant: 00000000-0000-0000-0000-000000000000
         client_id: 11111111-1111-1111-1111-111111111111
-        client_secret: { secret: azure-agent-sp }
+        client_secret: azure-agent-sp
       subscription: 22222222-2222-2222-2222-222222222222
 ```
 
 `AzureUserConfig(FeatureFacetConfig)`:
 
-- `auth`: a tagged union on `method`, required. One arm ships: `service-principal`, with `tenant`,
-  `client_id` and `client_secret` (a `SecretRef`), all required. The union is the shape now because
-  the forwarded interactive login is planned as the next arm; adding it then is additive.
+- `auth`: a tagged union on `method`, required. The arms are named for the credential, as the Azure
+  SDKs name them: `client-secret` and `client-certificate`. Both take `tenant` and `client_id`, and
+  each its own secret name, all required. The steps below describe `client-secret`;
+  [Client certificate](#client-certificate) says what differs.
 - `subscription`: optional subscription ID or name to make the default.
 
 Typed fields, not env names: the config validates when the declaration loads, a missing secret fails
@@ -86,9 +87,7 @@ and its emitted hint are then removed.
 
 ## Client certificate
 
-`auth` is a tagged union on `method`. The arms are named for the credential, as the Azure SDKs name
-them: `client-certificate` and `client-secret`, the method described above. Both take `tenant` and
-`client_id`.
+The `client-certificate` arm takes `certificate` in place of `client_secret`.
 
 ```yaml
 features:
@@ -108,16 +107,17 @@ again each time it builds the credential to get a token (azure-cli 2.94.1, `core
 `build_credential`, `ServicePrincipalAuth.__init__`, `get_service_principal_credential`). A file
 removed after sign-in breaks every later command once the cached token expires.
 
-**The file.** `scope_files()` returns one secret entry at
-`.config/agentworks/azure/<client_id>.pem`, mode `0600` ([`files-lld.md`](files-lld.md)). It is
-outside `~/.azure`, which `az` owns and a user may clear or move with `AZURE_CONFIG_DIR`. The files
-step has placed it before `user_init` runs.
+**The file.** `scope_files()` returns one secret entry at `.config/agentworks/azure/client.pem`,
+mode `0600` ([`files-lld.md`](files-lld.md)). The name is fixed, since a user has one Azure
+activation, so the path in the emitted env stays valid when the client changes. It is outside
+`~/.azure`, which `az` owns and a user may clear or move with `AZURE_CONFIG_DIR`. The files step has
+placed it before `user_init` runs.
 
 **Sign in** replaces step 2's command, with no standard input:
 
 ```sh
 az login --service-principal --username=<client> --tenant=<tenant> \
-  --certificate=<home>/.config/agentworks/azure/<client>.pem \
+  --certificate=<home>/.config/agentworks/azure/client.pem \
   --allow-no-subscriptions --output=none
 ```
 
@@ -133,9 +133,10 @@ secret in every session's environment.
 **What differs in failure and change.** The files step replaces or removes the old file before the
 new sign-in runs. So where the `client-secret` method leaves the old identity working when a change
 fails, here a rejected certificate, or a failed change of client, leaves that user's `az` unable to
-get new tokens until setup succeeds. The failure is reported and recorded as any other. Keeping the
-old file until the new sign-in verified would need a second lifetime for one file, which one reinit
-does not justify.
+get new tokens until setup succeeds. When the config changed, the previous env and hint are withheld
+as well ([`files-lld.md`](files-lld.md)), so no new session is told it is signed in. The failure is
+reported and recorded as any other. Keeping the old file until the new sign-in verified would need a
+second lifetime for one file, which one reinit does not justify.
 
 **Retire** signs out as above. `az logout` reads no certificate (`logout_service_principal`), so it
 does not matter that the file is already gone.
