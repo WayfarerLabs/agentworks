@@ -3,10 +3,11 @@
 ## Status and authority
 
 This proposal awaits authenticated operator acceptance and designation in Agention thread `#161`.
-Implementation has not started. The operator requested GCP support and directed in thread 3, message
-2 that each backend ship individually. The continuing authenticated goal requires merge-ready PRs
-through the standard development process, with at most three feedback/fix rounds per opened PR.
-Overall completion requires operator confirmation that all secret work is done and working.
+Implementation has not started. The operator requested GCP support and directed in Agention thread
+`#153`, message 2 that each backend ship individually. The continuing authenticated goal requires
+merge-ready PRs through the standard development process, with at most three feedback/fix rounds per
+opened PR. Overall completion requires operator confirmation that all secret work is done and
+working.
 
 ## Proposed requirements
 
