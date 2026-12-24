@@ -15,6 +15,7 @@ so the multi-error case is asserted explicitly.
 
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Literal, cast
 
@@ -37,6 +38,7 @@ from agentworks.schema import (
 from agentworks.schema import errors as schema_errors
 from agentworks.schema.errors import _problems
 from agentworks.source_location import SourceLocation, synthesized
+from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 from ._fixture_models import (
     CatalogLike,
@@ -53,7 +55,7 @@ from ._fixture_models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from pydantic import BaseModel
 
@@ -305,6 +307,45 @@ def test_the_addressed_structural_arm_keeps_its_own_reports(
 def test_an_arm_the_walk_cannot_name_still_reports_its_problems(value: object, path: str) -> None:
     assert structural_union_error(CheckedHolder) is None
     assert path in [problem.path for problem in _problems(_fails(CheckedHolder, {"t": value}), CheckedHolder, OWNER)]
+
+
+@pytest.mark.parametrize("unsafe", ["\n", "\x1b", "\u2028", "\u202e", "\U000e0001"])
+@pytest.mark.parametrize(
+    ("model", "blob_with", "problems"),
+    [
+        (LookupHolder, lambda key: {"lookups": {"kv": {"name": "n", "tags": {}, key: 1}}}, 2),
+        (LookupHolder, lambda key: {"lookups": {key: {"name": 8}}}, 1),
+        (PrincipalLike, lambda key: {"client_id": "c", "tenant_id": "t", key: 1}, 1),
+        (CatalogLike, lambda key: {"vm_sizes": [{"cpus": 1, "memory": 1.0, "size": "s", key: 1}]}, 1),
+    ],
+    ids=["structural-union", "mapping-key", "plain-model", "inside-a-list"],
+)
+def test_an_operator_written_key_never_reaches_the_terminal_raw(
+    model: type[AgwModel], blob_with: Callable[[str], object], problems: int, unsafe: str
+) -> None:
+    key = f"caf\u00e9{unsafe}key"
+    exc = _fails(model, blob_with(key))
+
+    lines = str(config_error_from(exc, model_cls=model, owner=OWNER)).split("\n")
+
+    # One line per problem, under a header when there are several.
+    assert len(lines) == (1 if problems == 1 else problems + 1)
+    assert not [c for line in lines for c in line if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
+    assert any("caf\u00e9" in line for line in lines)
+    assert any(key in problem.path for problem in _problems(exc, model, OWNER))
+
+
+def test_an_inherited_key_is_matched_unescaped_and_its_declarer_shown_escaped() -> None:
+    blob = {"client_id": "c", "tenant_id": "t", "bad\nkey": 1}
+    declarer = RefOwner(kind="vm-site", name="ba\u2028se")
+    provenance: dict[tuple[str | int, ...], RefOwner] = {("bad\nkey",): declarer}
+    exc = _fails(PrincipalLike, blob)
+
+    problems = _problems(exc, PrincipalLike, OWNER, provenance)
+    text = str(config_error_from(exc, model_cls=PrincipalLike, owner=OWNER, provenance=provenance))
+
+    assert [problem.inherited_from for problem in problems] == [declarer.display]
+    assert not [c for c in text if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
 
 
 def test_a_wrong_type_says_what_the_field_must_be() -> None:

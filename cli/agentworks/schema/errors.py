@@ -63,6 +63,7 @@ from agentworks.schema._shape import (
 )
 from agentworks.schema.base import NON_BLANK_PATTERN
 from agentworks.source_location import SYNTHESIZED_PATH
+from agentworks.terminal import escape_terminal_unsafe
 from agentworks.value_provenance import longest_prefix_value
 
 if TYPE_CHECKING:
@@ -520,10 +521,16 @@ def _framed_batch(
     owner: RefOwner,
     location: SourceLocation | None,
 ) -> str:
+    """The batch as text, one line per problem.
+
+    A path, a message, or a declarer can carry operator-written text, so
+    each line is escaped here, where it is displayed. The problems keep the
+    original keys, which is what matching and attribution read.
+    """
     if len(problems) == 1:
-        return located(location, _owner_framed(owner, problems[0]))
-    lines = [located(location, f"{owner.display}: {len(problems)} problems")]
-    lines.extend(f"  {problem.render()}" for problem in problems[:MAX_ERROR_LINES])
+        return located(location, escape_terminal_unsafe(_owner_framed(owner, problems[0])))
+    lines = [located(location, escape_terminal_unsafe(f"{owner.display}: {len(problems)} problems"))]
+    lines.extend(f"  {escape_terminal_unsafe(problem.render())}" for problem in problems[:MAX_ERROR_LINES])
     if len(problems) > MAX_ERROR_LINES:
         lines.append(f"  ... and {len(problems) - MAX_ERROR_LINES} more")
     return "\n".join(lines)
