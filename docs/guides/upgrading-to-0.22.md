@@ -1,5 +1,13 @@
 # Upgrading to 0.22
 
+## `agw vm backup` on Windows includes instance specs
+
+Backing up a VM from native Windows used to fail when the VM, or any of its workspaces, agents or
+sessions, had an instance spec. It now works. The backup holds the plaintext values an instance spec
+contains, and a secret only by name. Only you and administrators can open a backup's directory when
+Agentworks runs on Python 3.12.4 or later. An older 3.12 gives it the access rules of the folder in
+`paths.backups`.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects

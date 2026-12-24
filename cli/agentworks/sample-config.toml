@@ -83,9 +83,9 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 #vm_workspaces = "/opt/agentworks/workspaces"  # workspace directory on VMs
 #vscode_workspaces = "~/aw-vscode-workspaces"   # .code-workspace file directory
 # VM backups include stored instance specs, which can contain plaintext
-# environment values. POSIX backup directories are owner-only; native Windows refuses
-# overlay-bearing backups until private-DACL export is supported. Keep this root
-# on trusted storage and protect copied archives equivalently.
+# environment values. Backup directories are owner-only; on native Windows, that
+# needs Python 3.12.4 or later and leaves administrators access. Keep this root on
+# trusted storage and protect copied archives equivalently.
 #backups = "~/.config/agentworks/backups"       # backup directory (vm backups)
 
 # --- System plugins ---
