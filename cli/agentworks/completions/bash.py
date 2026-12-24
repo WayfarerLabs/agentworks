@@ -9,6 +9,8 @@ if TYPE_CHECKING:
 
 # Shell snippets that provide dynamic completions.
 DYNAMIC_SNIPPETS: dict[str, str] = {
+    "scp_vms": "$(agw --completion-probe vm list --names-only 2>/dev/null)",
+    "scp_agents": "$(agw --completion-probe agent list --names-only 2>/dev/null)",
     "files": '$(compgen -f -- "$cur")',
     "vms": ("$(agw --completion-probe vm list --names-only 2>/dev/null)"),
     "sites": ("$(agw resource list --kind vm-site --names-only 2>/dev/null | awk -F/ '{print $2}')"),
@@ -42,30 +44,33 @@ def generate_bash(spec: CommandSpec, version: str) -> str:
     lines.append(f"# agentworks-completion-version: {version}")
     lines.append("#")
     lines.append("# Recommended install:  agw completion install --shell bash")
-    lines.append('# (or pipe directly:    eval "$(agw completion show --shell bash)")')
+    lines.append("# Handle an unsupported-shell failure conditionally when using set -e:")
+    lines.append('# if eval "$(agw completion show --shell bash)"; then :; fi')
     lines.append("")
+    lines.append("if ! type compopt &>/dev/null || ! declare -F _init_completion >/dev/null; then")
+    lines.append(
+        "    printf '%s\\n' 'Agentworks Bash completions need compopt and bash-completion. "
+        "Open a newer Bash and load bash-completion before reloading these completions, "
+        "or use Zsh; agw still works without completions.' >&2"
+    )
+    # Refuse without an explicit return or exit; the caller owns its error policy.
+    lines.append("    false")
+    lines.append("else")
 
     lines.append("_agentworks() {")
     lines.append(
         "    local cur prev words cword candidate positional_count word_index skip_next positional_only"
         " group_command command_index"
     )
-    lines.append("    if type _init_completion &>/dev/null; then")
-    lines.append("        _init_completion || return")
-    lines.append("    else")
-    lines.append('        cur="${COMP_WORDS[COMP_CWORD]}"')
-    lines.append('        prev="${COMP_WORDS[COMP_CWORD-1]}"')
-    lines.append('        words=("${COMP_WORDS[@]}")')
-    lines.append("        cword=$COMP_CWORD")
-    lines.append("    fi")
+    lines.append("    _init_completion -n : || return")
     lines.append("")
 
     _emit_dispatch(lines, spec)
 
     lines.append("}")
     lines.append("")
-    lines.append("complete -F _agentworks agentworks")
-    lines.append("complete -F _agentworks agw")
+    lines.append("complete -F _agentworks agentworks agw")
+    lines.append("fi")
     lines.append("")
 
     return "\n".join(lines)
@@ -246,7 +251,15 @@ def _emit_leaf_completions(lines: list[str], spec: CommandSpec, token_offset: in
             words = DYNAMIC_SNIPPETS[param.dynamic_completer]
         if words:
             lines.append(f'{indent}if [[ $positional_count {cmp_op} {i} && "$cur" != -* ]]; then')
-            if param.dynamic_completer == "files":
+            if param.dynamic_completer in ("scp_vms", "scp_agents"):
+                _emit_file_completion(lines, f"{indent}    ")
+                lines.append(f"{indent}    while IFS= read -r candidate; do")
+                lines.append(f'{indent}        [[ -n "$candidate" ]] || continue')
+                lines.append(f'{indent}        candidate="$candidate:"')
+                lines.append(f'{indent}        [[ "$candidate" == "$cur"* ]] && COMPREPLY+=("$candidate")')
+                lines.append(f'{indent}    done < <(printf "%s\\n" "{words}")')
+                lines.append(f"{indent}    compopt -o nospace 2>/dev/null || true")
+            elif param.dynamic_completer == "files":
                 _emit_file_completion(lines, f"{indent}    ")
             else:
                 lines.append(f'{indent}    COMPREPLY=($(compgen -W "{words}" -- "$cur"))')

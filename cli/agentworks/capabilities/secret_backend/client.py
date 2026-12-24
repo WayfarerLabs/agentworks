@@ -138,7 +138,18 @@ type SecretClientIntent = PreviewIntent | ResolutionIntent
 
 @dataclass(frozen=True, slots=True)
 class PreviewAvailable:
-    """A preview established that a valid value exists."""
+    """A preview established that a valid value exists.
+
+    ``selected_identifier`` names the provider item the lookup selected at
+    preview time, for a lookup whose static identifier does not already
+    name it (a selector rather than an address). It is never a value.
+    """
+
+    selected_identifier: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.selected_identifier is not None:
+            safe_identity(self.selected_identifier)
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,13 +195,20 @@ type BackendPreview = PreviewAvailable | PreviewMissing | PreviewIndeterminate |
 
 @dataclass(frozen=True, slots=True, repr=False)
 class BackendResolved:
-    """The only value-bearing backend result."""
+    """The only value-bearing backend result.
+
+    ``selected_identifier`` names the provider item the value was read from,
+    on the terms :class:`PreviewAvailable` states. Core retains and shows it.
+    """
 
     value: str
+    selected_identifier: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.value) is not str or "\0" in self.value:
             raise ValueError("invalid resolved secret value")
+        if self.selected_identifier is not None:
+            safe_identity(self.selected_identifier)
 
     def __repr__(self) -> str:
         return "BackendResolved(value=<redacted>)"

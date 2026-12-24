@@ -233,8 +233,11 @@ def test_dirty_bundle_raises_config_error_not_assertion() -> None:
         )
 
 
-def test_bundle_with_a_deprecated_setting_is_refused() -> None:
+def test_bundle_with_a_deprecated_setting_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """A deprecation in a first-party bundle is a curation bug, refused like an issue."""
+    from agentworks.workspaces.template import WorkspaceTemplate
+
+    monkeypatch.setattr(WorkspaceTemplate, "deprecated_fields", lambda self: {"repo": "synthetic deprecation"})
     with pytest.raises(ConfigError):
         publish_manifest_package(
             registry_with_shell(),

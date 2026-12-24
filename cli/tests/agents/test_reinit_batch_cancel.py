@@ -21,6 +21,7 @@ from agentworks.secrets.resolver import Resolver
 from tests.agents.test_reinit_batch import REFUSE
 from tests.agents.test_reinit_batch import config as config
 from tests.agents.test_reinit_batch import fleet as fleet
+from tests.declared_files._apply_support import applying_no_files
 
 pytestmark = pytest.mark.windows
 
@@ -120,7 +121,7 @@ def test_real_cancellation_reaps_owned_clients_before_resolver_and_projections_c
     monkeypatch.setattr(pump.Capture, "__call__", received)
     monkeypatch.setattr(pump, "_REAP_SECONDS", 10)
     monkeypatch.setattr(batch, "wait", wait)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     monkeypatch.setattr(_reinit_batch, "execute_agent", worker)
     monkeypatch.setattr(_reinit_batch, "render", lambda items: outcomes.extend(items))
     monkeypatch.setattr(Resolver, "close", close_resolver)

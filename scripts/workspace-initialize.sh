@@ -8,7 +8,6 @@ set -euo pipefail
 #
 # Sets up a freshly cloned Agentworks repository:
 #   1. Configures rulesync for the developer's AI coding tools
-#   2. Optionally generates a tmuxinator layout
 #
 # Supports both interactive and non-interactive (CLI flags) usage.
 # Non-destructive; can be re-run as needed to update rulesync targets.
@@ -181,66 +180,6 @@ step_setup_rulesync() {
 }
 
 # ============================================================================
-# Step 2: Tmuxinator
-# ============================================================================
-
-step_setup_tmuxinator() {
-    echo ""
-    echo "--- Step 2: Tmuxinator ---"
-
-    if ! command -v tmuxinator &>/dev/null; then
-        echo "tmuxinator is not installed. Skipping."
-        echo "See: https://github.com/tmuxinator/tmuxinator"
-        return 0
-    fi
-
-    if [[ -f "$REPO_ROOT/.tmuxinator.yml" || -f "$REPO_ROOT/.tmuxinator.yaml" ]]; then
-        echo ".tmuxinator config already exists. Skipping."
-        return 0
-    fi
-
-    if [[ ! -t 0 ]]; then
-        echo "Skipping tmuxinator setup (non-interactive)."
-        return 0
-    fi
-
-    printf "Create a .tmuxinator.yml for this workspace? (y/N): "
-    local answer
-    read -r answer
-    if [[ ! "$answer" =~ ^[Yy] ]]; then
-        echo "Skipping tmuxinator setup."
-        return 0
-    fi
-
-    # Generate a random 5-char default name. Read a fixed chunk to avoid
-    # SIGPIPE with pipefail.
-    local random_str default_name
-    random_str=$(head -c 250 /dev/urandom | LC_ALL=C tr -dc 'a-z0-9')
-    default_name="${random_str:0:5}"
-
-    echo ""
-    echo "Each workspace needs a unique session name to prevent tmux from"
-    echo "resuming a session in the wrong workspace."
-    printf "Session name [%s]: " "$default_name"
-    local session_name
-    read -r session_name
-    if [[ -z "$session_name" ]]; then
-        session_name="$default_name"
-    fi
-
-    cat > "$REPO_ROOT/.tmuxinator.yml" << YAMLEOF
-name: $session_name
-root: ./
-
-windows:
-  - main:
-YAMLEOF
-
-    echo "Created a basic .tmuxinator.yml with session name: $session_name"
-    echo "Start with: tmuxinator start"
-}
-
-# ============================================================================
 # Main
 # ============================================================================
 
@@ -271,7 +210,6 @@ fi
 echo "=== Workspace Initialization ==="
 
 step_setup_rulesync
-step_setup_tmuxinator
 
 echo ""
 echo "=== Setup Complete ==="

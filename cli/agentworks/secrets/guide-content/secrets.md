@@ -12,7 +12,9 @@ inspection exposes declarations and readiness, never resolved values.
 Agentworks synthesizes the `env-var` and `prompt` sources, so the simple case needs no source
 manifest. Use `agw resource sample secret-source` to start a source manifest and
 `agw resource explain secret-backend/NAME` for its implementation contract. Use
-`agw secret describe NAME` for a provider-aware, value-free preview.
+`agw secret describe NAME` for a provider-aware, value-free preview. Use
+`agw resource explain secret` for declaration fields, including optional delivery encoding, and
+`agw resource sample secret` for a manifest to adapt.
 
 The optional `onepassword` plugin supplies the 1Password backend, and the `azure` plugin supplies
 Azure Key Vault. Enable the selected plugin, declare its source, and map each secret to that
@@ -33,6 +35,19 @@ present. It does not disable presentation or out-of-band provider work. It is no
 fail-fast mode, so app authentication may request approval and wait for the source timeout. Use
 `env-var` or provider authentication known to be unattended, such as supported 1Password service
 account or Connect credentials, for unattended work.
+
+A `files` entry `{secret: NAME}` on a VM, admin or agent template writes the secret's value to a
+file and keeps it there at rest for the life of that scope, while an `env` secret's value is never
+persisted to disk. A workspace takes no secret file, since its group shares its files. The `files`
+record holds the secret's name, the identity of the file written and, for a lookup that selects a
+provider item (an Azure Key Vault tag lookup), that item's name, never the value or a digest of it.
+A rotated secret is therefore not shown as a pending change. `agw vm describe` and
+`agw agent describe` show the recorded item as `last_selected_identifier`: what the last application
+read, not what matches now. `agw vm reinit` writes the current value of the VM's and the admin's
+secret files, and `agw agent reinit` an agent's. A VM secret file is 0600 by default and root's
+alone, and a declared mode stays owner-only, so a secret every agent needs is declared on each
+agent, for example on an agent template they share. `agw guide show concept-templating` covers
+declaring files.
 
 Never display, log, or retain a resolved secret. Pass it only to the authorized sink. Secret values
 may contain structured multiline text; source verification proves resolvability, not suitability for

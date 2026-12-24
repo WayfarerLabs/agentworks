@@ -31,7 +31,6 @@ from agentworks.plugins.onepassword.backend import (
     OnePasswordBackend,
     OnePasswordMapping,
     OnePasswordSourceConfig,
-    _BoundedRead,
 )
 
 if TYPE_CHECKING:
@@ -92,6 +91,8 @@ def test_config_and_mapping_validation() -> None:
     for invalid_mapping in (
         "https://example.test",
         "op://Work/item",
+        "op://Work/item/password\x1b[2J",
+        "op://Work/item/password\n",
         {"reference": "op://Work/item/password"},
     ):
         with pytest.raises(ValidationError):
@@ -120,11 +121,6 @@ def test_app_authentication_impact_rejects_binary_inputs(written: bytes | bytear
         OnePasswordSourceConfig.model_validate({"name": "onepassword", "app_authentication_impact": written})
 
 
-def test_bounded_read_repr_redacts_value() -> None:
-    bounded = _BoundedRead(value="sentinel-resolved")
-    assert "sentinel-resolved" not in repr(bounded)
-
-
 def test_factory_and_context_entry_do_no_provider_work(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: pytest.fail("provider work started"))
     context = OnePasswordBackend.create_client(
@@ -145,9 +141,9 @@ def test_resolution_exact_subprocess_boundary_ignores_tty_policy(
     clock = iter((100.0, 102.5))
     monkeypatch.setattr(onepassword_backend, "_MONOTONIC", lambda: next(clock))
 
-    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         calls.append((args, kwargs))
-        return subprocess.CompletedProcess(args, 0, stdout="resolved", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout=b"resolved", stderr=b"")
 
     monkeypatch.setattr(subprocess, "run", run)
     context, client = _client(
@@ -166,7 +162,6 @@ def test_resolution_exact_subprocess_boundary_ignores_tty_policy(
     assert cast("float", kwargs["timeout"]) == pytest.approx(4.5)
     assert kwargs == {
         "capture_output": True,
-        "text": True,
         "check": False,
         "stdin": subprocess.DEVNULL,
         "timeout": kwargs["timeout"],
@@ -186,10 +181,10 @@ def test_configured_timeout_shrinks_across_the_whole_source_turn(
     monkeypatch.setattr(onepassword_backend, "_MONOTONIC", lambda: next(clock))
     timeouts: list[float] = []
 
-    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         timeouts.append(cast("float", kwargs["timeout"]))
         assert kwargs["stdin"] == subprocess.DEVNULL
-        return subprocess.CompletedProcess(args, 0, stdout="resolved", stderr="")
+        return subprocess.CompletedProcess(args, 0, stdout=b"resolved", stderr=b"")
 
     monkeypatch.setattr(subprocess, "run", run)
     context, client = _client(intent=intent, timeout=10.0)
@@ -239,7 +234,7 @@ def test_zero_impact_reads_when_noninteractive_authentication_is_known(
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout="discarded", stderr=""),
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=b"discarded", stderr=b""),
     )
     context, client = _client(intent=PreviewIntent(OperatorImpact.NONE), app_impact=app_impact)
     try:
@@ -253,7 +248,7 @@ def test_allow_impact_is_definitive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout="discarded", stderr=""),
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=b"discarded", stderr=b""),
     )
     context, client = _client(intent=PreviewIntent(OperatorImpact.ALLOW))
     try:
@@ -280,12 +275,12 @@ def test_provider_failures_project_to_closed_reasons(
     native: str,
     reason: FailureReason,
 ) -> None:
-    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
         if native == "timeout":
-            raise subprocess.TimeoutExpired(cmd=args, timeout=1, output="secret", stderr="native")
+            raise subprocess.TimeoutExpired(cmd=args, timeout=1, output="secret", stderr=b"native")
         if native == "oserror":
             raise OSError("native")
-        return subprocess.CompletedProcess(args, 1, stdout="secret", stderr=native)
+        return subprocess.CompletedProcess(args, 1, stdout=b"secret", stderr=native.encode())
 
     monkeypatch.setattr(subprocess, "run", run)
     context, client = _client(intent=ResolutionIntent())
@@ -307,7 +302,7 @@ def test_not_found_is_not_claimed_as_ordinary_missing(monkeypatch: pytest.Monkey
     monkeypatch.setattr(
         subprocess,
         "run",
-        lambda args, **kwargs: subprocess.CompletedProcess(args, 1, stdout="", stderr="no such field"),
+        lambda args, **kwargs: subprocess.CompletedProcess(args, 1, stdout=b"", stderr=b"no such field"),
     )
     context, client = _client(intent=ResolutionIntent())
     try:
@@ -315,3 +310,27 @@ def test_not_found_is_not_claimed_as_ordinary_missing(monkeypatch: pytest.Monkey
     finally:
         context.__exit__(None, None, None)
     assert result == BackendFailed(FailureReason.LOOKUP_REJECTED)
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "stderr", "expected"),
+    [
+        (0, "p\u00e4ss\u2713".encode(), b"", BackendResolved("p\u00e4ss\u2713")),
+        (0, b"one\r\ntwo\rthree\n", b"", BackendResolved("one\r\ntwo\rthree\n")),
+        (0, b"\xffsecret", b"", BackendFailed(FailureReason.MALFORMED_VALUE)),
+        (0, b"nul\0", b"", BackendFailed(FailureReason.MALFORMED_VALUE)),
+        (1, b"\xff", b"\xff not currently signed in", BackendFailed(FailureReason.AUTHENTICATION)),
+    ],
+    ids=["utf-8", "line-endings", "undecodable-value", "nul", "undecodable-error-text"],
+)
+def test_provider_bytes_are_decoded_here(
+    monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: bytes, stderr: bytes, expected: object
+) -> None:
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda args, **kwargs: subprocess.CompletedProcess(args, returncode, stdout=stdout, stderr=stderr),
+    )
+    context, client = _client(intent=ResolutionIntent())
+    with context:
+        assert client.resolve((_request(),))["token"] == expected

@@ -191,9 +191,9 @@ def _global_options(
     ] = False,
 ) -> None:
     """Global options for all commands."""
-    from agentworks import output
+    from agentworks import network_latency, output
     from agentworks.bootstrap import begin_request_warning_scope
-    from agentworks.completions.spec import is_legacy_database_completion
+    from agentworks.completions.spec import is_legacy_database_completion, is_marker_free_completion_callback
 
     global _completion_mode  # noqa: PLW0603
 
@@ -205,6 +205,8 @@ def _global_options(
         # Detached callers can have missing or closed process streams.
         legacy_completion = False
     _completion_mode = completion_probe or legacy_completion
+    # The marker-free callbacks are local reads that never consume the allowance.
+    completion_callback = _completion_mode or is_marker_free_completion_callback(sys.argv[1:])
 
     output.set_non_interactive(non_interactive)
     output.set_suppress_deprecations(no_deprecations)
@@ -214,6 +216,12 @@ def _global_options(
     # env for layers below the CLI. Only this callback writes AGW_DEBUG.
     _set_debug(debug or os.environ.get("AGW_DEBUG") == "1")
     _mirror_debug_to_env()
+    # Validated here, before any command runs, so an invalid value fails before
+    # any work. A completion callback is a local read that sends no remote
+    # request, so a bad value must not break tab completion.
+    network_latency.set_allowance(
+        0.0 if completion_callback else network_latency.parse(os.environ.get(network_latency.VARIABLE))
+    )
 
 
 # -- Interactivity gate ----------------------------------------------------

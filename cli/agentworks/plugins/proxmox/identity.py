@@ -56,6 +56,34 @@ class Gone:
         )
 
 
+class UnauditableGuest(StateError):
+    """The guest holding a row's VMID is one the API token may not audit, so whether it is the row's is unknown.
+
+    Its hint is what every caller can offer: look in the web UI, and the
+    access repair that lets agw tell. What to do with the guest if it is
+    the row's is the caller's to add, since only an operation that removes
+    the guest may suggest removing it by hand (:func:`remove_by_hand_hint`).
+    """
+
+    def __init__(self, vm_name: str, node: str, vmid: int) -> None:
+        super().__init__(
+            f"cannot tell whether Proxmox VMID {vmid} on node '{node}' is still VM '{vm_name}': "
+            "the API token cannot audit the guest that holds it",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint=(
+                f"Check VM {vmid} in the Proxmox web UI, and grant the token VM.Audit on /vms/{vmid} so agw can "
+                "tell whether it is this VM, then run the same command again."
+            ),
+        )
+        self.vmid = vmid
+
+
+def remove_by_hand_hint(vmid: int) -> str:
+    """What an operation that removes the guest adds to :class:`UnauditableGuest`: the removal it was going to do."""
+    return f"If it is this VM, you can instead delete VM {vmid} there yourself before running it again."
+
+
 def find_guest(
     api: ProxmoxAPI,
     node: str,
@@ -68,7 +96,7 @@ def find_guest(
     """Our guest's ``status/current`` answer, or :class:`Gone` when the guest is provably gone.
 
     ``names`` are the names the row's clone may carry. A guest the token
-    cannot audit holding the VMID raises ``StateError``, and a VMID neither
+    cannot audit holding the VMID raises :class:`UnauditableGuest`, and a VMID neither
     call can place raises the status read's ``ProxmoxAPIError``: both mean
     the guest's identity is unknown, which no caller may treat as gone.
 
@@ -93,16 +121,7 @@ def find_guest(
         if not held:
             return Gone(vm_name, node, vmid, None)
         if status_error.code == 403:
-            raise StateError(
-                f"cannot tell whether Proxmox VMID {vmid} on node '{node}' is still VM '{vm_name}': "
-                "the API token cannot audit the guest that holds it",
-                entity_kind="vm",
-                entity_name=vm_name,
-                hint=(
-                    f"Check VM {vmid} in the Proxmox web UI. If it is this VM, delete it there and rerun; "
-                    f"if not, grant the token VM.Audit on /vms/{vmid} so agw can tell, then rerun."
-                ),
-            ) from None
+            raise UnauditableGuest(vm_name, node, vmid) from None
         raise
     holder = current.get("name")
     if not isinstance(holder, str):

@@ -713,3 +713,34 @@ def test_a_failed_integration_reaches_the_operation_log_through_a_lifecycle_entr
     logger.close()
     (failure,) = observed
     assert failure.reason in logger.path.read_text()
+
+
+@pytest.mark.parametrize("component", ["workspace"])
+def test_a_workspace_s_declared_files_are_reserved_from_its_publication_and_its_git_exclusions(
+    db, facet_case, monkeypatch
+):
+    from agentworks.artifacts.application import ArtifactApplication, ArtifactPublication
+
+    inputs, invocation = facet_case
+    reserved = frozenset({"/work/owner/notes.md"})
+    invocation = replace(invocation, reserved=reserved)
+
+    class Applying(ConformingHarnessIntegration):
+        name = "applying"
+        description = "Workspace artifact fixture"
+
+        def workspace_init(self, invocation):
+            return ArtifactApplication()
+
+    publish = Mock(return_value=ArtifactPublication())
+    excludes = Mock()
+    monkeypatch.setattr("agentworks.harness_setup.dispatch.harness_integration_for", lambda name: Applying)
+    monkeypatch.setattr("agentworks.harness_setup.dispatch.publish_artifacts", publish)
+    monkeypatch.setattr("agentworks.harness_setup.dispatch.reconcile_workspace_excludes", excludes)
+    monkeypatch.setattr(SetupInputs, "declaration", lambda *args: {})
+    inputs = replace(inputs, activations={"applying": CapabilityConfig.model_validate({})})
+
+    run_setup_held(db, Mock(), inputs, invocation, failures=[], operation="fixture-setup")
+
+    assert publish.call_args.kwargs["reserved"] == reserved
+    assert excludes.call_args.kwargs["reserved"] == reserved

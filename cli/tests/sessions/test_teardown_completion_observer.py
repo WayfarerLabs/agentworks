@@ -98,6 +98,7 @@ def test_notification_failure_does_not_erase_native_receipt_or_abandon_peers(db,
 
 def test_failed_cas_receipt_survives_notification_interrupt_without_retrying_native_work(db, monkeypatch):
     states = seeded_stop_states(db, ["one", "two"])
+    ready = threading.Barrier(2)
     remote, persisted = [], []
     current: list[StopState] = []
     attempts: Counter[str] = Counter()
@@ -112,6 +113,10 @@ def test_failed_cas_receipt_survives_notification_interrupt_without_retrying_nat
             )
         cas(snapshot)
 
+    def execute(plan):
+        remote.append(plan.session_name)
+        ready.wait(timeout=10)
+
     def completing(db, state, outcome, *, context=None):
         current[:] = [state]
         complete(db, state, outcome, context=context)
@@ -125,7 +130,7 @@ def test_failed_cas_receipt_survives_notification_interrupt_without_retrying_nat
             if attempts[name] == 1:
                 raise KeyboardInterrupt
 
-    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", lambda plan: remote.append(plan.session_name))
+    monkeypatch.setattr(_teardown, "execute_dedicated_teardown", execute)
     monkeypatch.setattr(db, "compare_and_set_session_stopped", persist)
     monkeypatch.setattr(stop, "complete", completing)
     monkeypatch.setattr(output, "info", notify)

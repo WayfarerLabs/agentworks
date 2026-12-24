@@ -94,25 +94,34 @@ def _text(value: str, what: str) -> bytes:
     raise ValidationError(f"{what} cannot be encoded as bytes")
 
 
-def encode(request: Request, *, nonce: str, term: str | None = None, handover: str | None = None) -> bytes:
+def encode(
+    request: Request,
+    *,
+    nonce: str,
+    term: str | None = None,
+    handover: str | None = None,
+    handover_wait: float | None = None,
+) -> bytes:
     """The envelope for ``request``, unframed.
 
     A :class:`LoginShell` or a :class:`TerminalCommand` travels as a handover,
-    so it needs the ``handover`` token. An attach sends the operator's
-    ``term``; a pane's handover (``VMAccess.park``) sends none, and the
-    launcher then takes ``TERM`` from the environment the pane's owner gave
-    it. Every other request runs in ``run`` mode and takes neither.
+    so it needs the ``handover`` token and ``handover_wait``, how long the
+    parked launcher waits for its terminal half (``attach.handover_wait``).
+    An attach sends the operator's ``term``; a
+    pane's handover (``VMAccess.park``) sends none, and the launcher then
+    takes ``TERM`` from the environment the pane's owner gave it. Every other
+    request runs in ``run`` mode and takes none of the three.
     """
     if isinstance(request, LoginShell | TerminalCommand):
-        if handover is None:
-            raise ValueError("a terminal request travels as a handover and needs its token")
+        if handover is None or handover_wait is None:
+            raise ValueError("a terminal request travels as a handover and needs its token and wait")
         mode, kind = "park", "shell" if isinstance(request, LoginShell) else "argv"
     else:
         mode, kind = (
             "run",
             "argv" if isinstance(request, Command) else "python" if isinstance(request, PythonProgram) else "script",
         )
-        if handover is not None or term is not None:
+        if handover is not None or handover_wait is not None or term is not None:
             raise ValueError("only a terminal request takes a handover or TERM")
     body: dict[str, object] = {
         "nonce": nonce,
@@ -122,6 +131,7 @@ def encode(request: Request, *, nonce: str, term: str | None = None, handover: s
         "env": checked_env(request.env),
         "term": None if term is None else _checked_term(term),
         "handover": handover,
+        "handover_wait": handover_wait,
     }
     if isinstance(request, Command | TerminalCommand):
         body["argv"] = checked_argv(request.argv)
@@ -141,9 +151,17 @@ def encode(request: Request, *, nonce: str, term: str | None = None, handover: s
     return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode("ascii")
 
 
-def message(request: Request, *, nonce: str, term: str | None = None, handover: str | None = None) -> bytes:
+def message(
+    request: Request,
+    *,
+    nonce: str,
+    term: str | None = None,
+    handover: str | None = None,
+    handover_wait: float | None = None,
+) -> bytes:
     """What a request writes to ssh's stdin ahead of the caller's input: the launcher frame, then the envelope frame."""
-    return frame(launcher_source()) + frame(encode(request, nonce=nonce, term=term, handover=handover))
+    envelope = encode(request, nonce=nonce, term=term, handover=handover, handover_wait=handover_wait)
+    return frame(launcher_source()) + frame(envelope)
 
 
 def _checked_cwd(cwd: str | None) -> str | None:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 from pathlib import Path
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 
@@ -1001,3 +1002,22 @@ def test_a_child_added_after_the_confirmation_refuses_the_delete(
     assert counts["delete"] == 0
     assert db.get_vm("dvm") is not None
     assert db.get_workspace("late") is not None
+
+
+def test_delete_logout_warning_uses_vm_and_recorded_address_not_backend_name(
+    db, make_config, monkeypatch, captured_output
+):
+    token = uuid4().hex[:8]
+    name, backend = f"vm-{token}", f"backend-{token}"
+    address = f"100.64.12.{int(token, 16) % 250 + 1}"
+    db.insert_vm(name, site="proxmox", hostname=backend)
+    db.update_vm_tailscale(name, address)
+    _fake_backend(monkeypatch)
+    monkeypatch.setattr(vm_manager, "_tailscale_logout", lambda *args, **kwargs: "test-logout-outcome-unknown")
+
+    vm_manager.delete_vm(db, make_config(), name, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    [warning] = [message for message in captured_output.warnings if address in message]
+    assert name in warning
+    assert backend not in warning
+    assert db.get_vm(name) is None

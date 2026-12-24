@@ -184,19 +184,19 @@ def _back_up(db: Database, access: VMAccess, vm_name: str, timestamp: str, backu
         # 7. Applied-state evidence is non-secret, but still passes
         # through its domain codec so corrupt persisted JSON cannot
         # be laundered into an apparently valid archive.
+        from agentworks.artifacts.state import canonicalize_captures
+        from agentworks.db import AppliedStateKey
+        from agentworks.declared_files.record import canonicalize_files
+        from agentworks.harness_setup.state import canonicalize_native_setup
+
+        canonicalizers = {
+            AppliedStateKey.HARNESS_NATIVE_SETUP: canonicalize_native_setup,
+            AppliedStateKey.ARTIFACT_INPUTS: canonicalize_captures,
+            AppliedStateKey.FILES: canonicalize_files,
+        }
         applied_state_data = []
         for record in applied_slices:
-            from agentworks.artifacts.state import canonicalize_captures
-            from agentworks.db import AppliedStateKey
-            from agentworks.harness_setup.state import canonicalize_native_setup
-
-            payload = (
-                canonicalize_native_setup(record)
-                if record.key is AppliedStateKey.HARNESS_NATIVE_SETUP
-                else canonicalize_captures(record)
-                if record.key is AppliedStateKey.ARTIFACT_INPUTS
-                else canonicalize_vm_applied_slice(record)
-            )
+            payload = canonicalizers.get(record.key, canonicalize_vm_applied_slice)(record)
             applied_state_data.append(
                 {
                     "instance_kind": record.instance_kind,

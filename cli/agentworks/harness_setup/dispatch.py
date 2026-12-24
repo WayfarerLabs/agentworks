@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -23,18 +21,17 @@ from agentworks.capabilities.harness_integration.setup import (
     VMSetupInvocation,
     WorkspaceSetupInvocation,
 )
-from agentworks.errors import AgentworksError, ConfigError, StateError
-from agentworks.execution.requests import Command
+from agentworks.errors import ConfigError, StateError
+from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
 from agentworks.harness_setup.state import read_native_setup, replace_setup_record, write_native_setup
-from agentworks.owner_setup.outcomes import RECOVERABLE_SETUP_ERRORS, SetupFailure, sanitize_setup_error
+from agentworks.owner_setup.outcomes import RECOVERABLE_SETUP_ERRORS, SetupFailure
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from agentworks.artifacts.application import OwnedArtifactFile
-    from agentworks.db import Database, VMRow
-    from agentworks.execution.access import VMAccess
+    from agentworks.db import Database
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.native_locks import LockRequest, NativeLockSet
     from agentworks.resources.registry import Registry
@@ -62,36 +59,6 @@ class _SetupInfrastructureFailure(Exception):
     def __init__(self, original: Exception) -> None:
         self.original = original
         super().__init__()
-
-
-def destination_id(vm: VMRow, access: VMAccess, *, location: str | None = None, username: str | None = None) -> str:
-    """Fingerprint actual native placement and its owning VM generation.
-
-    Native filesystem identity distinguishes a recreated user home or workspace.
-    This contains no env or resolved secret values and performs only probes.
-    """
-
-    def observe(argv: tuple[str, ...]) -> str:
-        try:
-            result = access.run(Command(argv, deadline=15))
-            status = result.require_completed(access.vm_name)
-        except AgentworksError as error:
-            sanitize_setup_error(error)
-            raise
-        value = result.stdout.decode("utf-8", "replace").strip() if status == 0 else ""
-        if not value or "\n" in value:
-            raise StateError(
-                "native setup could not establish the destination identity",
-                hint="Check the VM identity file and the destination directory, then retry this operation.",
-            )
-        return value
-
-    machine = observe(("cat", "/etc/machine-id"))
-    directory = None
-    if location is not None:
-        directory = observe(("stat", "-Lc", "%d:%i:%u", "--", location))
-    payload = (vm.name, vm.site, vm.created_at, vm.platform_metadata, machine, username, location, directory)
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
 def run_setup(
@@ -342,6 +309,7 @@ def run_setup(
                 group=call.linux_group if isinstance(call, WorkspaceSetupInvocation) else "",
                 root=isinstance(call, VMSetupInvocation),
                 retain_origins=retained_origins,
+                reserved=call.reserved,
             )
             if isinstance(call, WorkspaceSetupInvocation):
                 reconcile_workspace_excludes(
@@ -355,6 +323,7 @@ def run_setup(
                     report_incomplete=report_incomplete,
                     redactor=call.redactor,
                     shared_paths=application.shared_paths,
+                    reserved=call.reserved,
                 )
         except _SetupInfrastructureFailure as error:
             raise error.original from None

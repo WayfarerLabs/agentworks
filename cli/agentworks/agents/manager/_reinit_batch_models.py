@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.db import AgentRow, Database, VMRow
+    from agentworks.declared_files.prepare import CapturedSources
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.native_locks import LockRequest
     from agentworks.resources.declaration_inputs import DeclarationInputs
@@ -25,7 +26,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class AgentTarget:
-    """Detached value-free preparation evidence, not a live execution graph."""
+    """Detached value-free preparation evidence, not a live execution graph.
+
+    ``captured_files`` holds each source the agent's declared files name,
+    which the coordinator captures once per batch after confirmation; the
+    worker writes them for the plan it rebuilds from ``template``, which it
+    compares. A blocked agent's is empty.
+    """
 
     agent: AgentRow
     vm: VMRow
@@ -35,6 +42,7 @@ class AgentTarget:
     layers: tuple[object, ...] | None
     inputs: SetupInputs | None
     secret_names: tuple[str, ...]
+    captured_files: CapturedSources = field(repr=False)
     declaration_inputs: DeclarationInputs = field(repr=False)
     blocked: str | None = None
 
@@ -54,11 +62,14 @@ class AgentBatchResult:
 
 @dataclass(frozen=True)
 class AgentWork:
+    """An admitted target with its resolved secrets, and what each was read from where its backend named it."""
+
     target: AgentTarget
     values: dict[str, str] = field(repr=False)
+    selected_identifiers: Mapping[str, str]
 
 
-def snapshot(setup: ReinitSetup, *, blocked: str | None = None) -> AgentTarget:
+def snapshot(setup: ReinitSetup, captured_files: CapturedSources, *, blocked: str | None = None) -> AgentTarget:
     candidate = setup.candidate
     return AgentTarget(
         candidate.agent,
@@ -69,6 +80,7 @@ def snapshot(setup: ReinitSetup, *, blocked: str | None = None) -> AgentTarget:
         setup.layers,
         setup.inputs,
         setup.secret_names,
+        captured_files,
         candidate.declaration_inputs,
         blocked,
     )

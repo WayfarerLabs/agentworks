@@ -22,6 +22,10 @@ class SetupInvocation(FacetInvocation):
     Returning from the callback means persistence succeeded; an exception
     stops further writes. Initial creation may buffer until the owning row
     is inserted.
+
+    ``reserved`` holds the absolute paths of the owner's declared files,
+    which its files step writes before setup runs: ``publish_config``
+    refuses them and artifact publication leaves them alone.
     """
 
     prior: SetupRecord | None
@@ -29,6 +33,7 @@ class SetupInvocation(FacetInvocation):
     artifacts: ArtifactInputs = field(default_factory=ArtifactInputs)
     # Unavailable ancestor routing must not retire its previously applied effects.
     retain_artifact_origins: frozenset[str] = field(default_factory=frozenset, repr=False)
+    reserved: frozenset[str] = field(default_factory=frozenset, repr=False)
 
 
 @dataclass(frozen=True, kw_only=True)

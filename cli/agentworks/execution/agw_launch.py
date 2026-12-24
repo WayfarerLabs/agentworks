@@ -26,10 +26,6 @@ DEFAULT_TERM = "xterm-256color"
 """The terminal type a terminal half gets when its owner names none: a Windows
 workstation with no ``TERM``, or a pane whose environment has none."""
 
-HANDOVER_WAIT_SECONDS = 30
-"""How long a parked launcher waits for its terminal half after ``parked``.
-The client's collect bound (``attach.HANDOVER_COLLECT_SECONDS``) is built on it."""
-
 
 def refusal_status(code: str) -> int:
     """The shell-convention exit status for a refusal code.
@@ -315,7 +311,7 @@ def main(f: int, g: bytes) -> None:
                 os.umask(previous)
             server.listen(1)
             emit(1, marker + b"parked\n")
-            until = time.monotonic() + HANDOVER_WAIT_SECONDS
+            until = time.monotonic() + request["handover_wait"]
             while True:
                 left = until - time.monotonic()
                 if left <= 0:

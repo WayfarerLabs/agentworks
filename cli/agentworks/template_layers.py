@@ -3,13 +3,26 @@
 from __future__ import annotations
 
 from dataclasses import MISSING, Field, fields, replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
+
+from agentworks.declared_files.entry import FileEntry
+from agentworks.env.entry import EnvEntry
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pydantic import BaseModel
 
     from agentworks.capabilities.descriptor import Facet
     from agentworks.resources.inheritance import LayerContribution
+    from agentworks.schema import AgwRootModel
+
+ENTRY_TABLE_FIELDS: Final[Mapping[str, type[AgwRootModel[Any]]]] = {"env": EnvEntry, "files": FileEntry}
+"""The declaration fields holding a table of entries, each with its entry model.
+
+Each merges by key with whole-entry replacement. A merge works on plain data,
+so it dumps each table's entries before merging and validates them back after.
+"""
 
 
 def merge_resolved_template_layer[T](
@@ -30,7 +43,6 @@ def merge_resolved_template_layer[T](
     from agentworks.artifacts.declarations import ArtifactsConfig
     from agentworks.capabilities.activations import merge_activation_layer
     from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
-    from agentworks.env.entry import EnvEntry
     from agentworks.instance_overlay_codec import OVERLAY_EXCLUDED_FIELDS
 
     declaration_fields = type(declaration).model_fields
@@ -43,10 +55,9 @@ def merge_resolved_template_layer[T](
     previous = {field.name: getattr(target, field.name) for field in merge_fields}
     if "artifacts" in merge_field_names:
         previous["artifacts"] = cast("ArtifactsConfig", previous["artifacts"]).model_dump(mode="python")
-    if "env" in merge_field_names:
-        previous["env"] = {
-            key: entry.model_dump(mode="python") for key, entry in cast("dict[str, EnvEntry]", previous["env"]).items()
-        }
+    for name in ENTRY_TABLE_FIELDS.keys() & merge_field_names:
+        table = cast("dict[str, BaseModel]", previous[name])
+        previous[name] = {key: entry.model_dump(mode="python") for key, entry in table.items()}
     dumped = declaration.model_dump(
         mode="python",
         exclude=set(OVERLAY_EXCLUDED_FIELDS),
@@ -61,10 +72,11 @@ def merge_resolved_template_layer[T](
             raw[field.name] = _field_default(field)
     if "artifacts" in raw:
         raw["artifacts"] = ArtifactsConfig.model_validate(raw["artifacts"])
-    if "env" in raw:
-        raw["env"] = {
-            key: EnvEntry.model_validate(value) for key, value in cast("dict[str, object]", raw["env"]).items()
-        }
+    for name, entry_model in ENTRY_TABLE_FIELDS.items():
+        if name in raw:
+            raw[name] = {
+                key: entry_model.model_validate(value) for key, value in cast("dict[str, object]", raw[name]).items()
+            }
     return cast("T", replace(cast("Any", target), **raw)), operations
 
 

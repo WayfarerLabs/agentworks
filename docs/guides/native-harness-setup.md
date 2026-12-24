@@ -1,11 +1,11 @@
 # Native harness setup
 
 Activated Claude Code and Codex user facets configure that actual user's marketplaces, plugins, and
-settings. Antigravity maps native user settings. Claude Code, Codex, Grok and Antigravity also
-register declared MCP server artifacts at user and workspace scope. The same integration activation
-model serves administrators and agents. Activated workspace facets map project settings where
-supported. They do not install workspace plugins. Integration activation must be explicit, including
-when all configuration fields use defaults.
+settings. Antigravity manages native user plugins and maps user settings. Claude Code, Codex, Grok
+and Antigravity also register declared MCP server artifacts at user and workspace scope. The same
+integration activation model serves administrators and agents. Activated workspace facets map
+project settings where supported. They do not install workspace plugins. Integration activation must
+be explicit, including when all configuration fields use defaults.
 
 Agentworks installs `python3` as a required system package on every VM during create and reinit.
 Native setup uses its standard library for guarded file access, atomic publication and artifact
@@ -48,9 +48,10 @@ regardless of user overrides. These are fixed settings roles, not arbitrary gues
 Source paths embedded inside the document are copied as values without rewriting.
 
 Antigravity has fixed separate roles: CLI preferences use the settings path above, while user
-customizations use `~/.gemini/config/` and workspace customizations use `.agents/`. There is no
-Antigravity home override or native marketplace/plugin management in Agentworks. See the
-[Antigravity guide](antigravity-cli.md) for activation and discovery limitations.
+customizations use `~/.gemini/config/` and workspace customizations use `.agents/`. Its user facet
+selects native plugins from guest directories, HTTPS GitHub repositories and the two built-in public
+catalogs. Removing an owned plugin can remove its configured variables. See the
+[Antigravity guide](antigravity-cli.md#native-user-plugins).
 
 | Strategy          | Existing destination                                                  |
 | ----------------- | --------------------------------------------------------------------- |
@@ -351,10 +352,11 @@ or force option.
 
 Whole-VM deletion logs the node out of Tailscale first, best effort, and does not stop individual
 guest sessions, which deleting the VM ends. When that logout does not run or fails, the tailnet
-entry can remain; delete names the node to remove from the Tailscale admin console. A delete forced
-past a backend it could not delete leaves that backend, so inspect and clean up the provider
-resource as well. Platform-specific best-effort deletion may also leave remote resources; a removed
-local row alone does not prove provider removal.
+entry can remain. Delete provides the VM and recorded tailnet address as context, not a verified
+device name. Identify and confirm the VM's device in the Tailscale admin console before removing it.
+A delete forced past a backend it could not delete leaves that backend, so inspect and clean up the
+provider resource as well. Platform-specific best-effort deletion may also leave remote resources; a
+removed local row alone does not prove provider removal.
 
 Setup and parent deletion take their owner's exclusive lock so they cannot race: the VM for the VM
 facet, the account for an agent's or the admin's user setup (whose tool homes lie inside the
