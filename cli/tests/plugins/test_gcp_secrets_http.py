@@ -23,9 +23,11 @@ class ScriptedHTTP(urllib.request.BaseHandler):
     def __init__(self, redirect: str | None = None) -> None:
         self.redirect = redirect
         self.urls: list[str] = []
+        self.headers: list[dict[str, str]] = []
 
     def http_open(self, request: urllib.request.Request) -> Any:
         self.urls.append(request.full_url)
+        self.headers.append(dict(request.header_items()))
         headers = Message()
         headers["Content-Type"] = "application/json"
         headers["Metadata-Flavor"] = "Google"
@@ -33,6 +35,7 @@ class ScriptedHTTP(urllib.request.BaseHandler):
         if self.redirect:
             code = 302
             headers["Location"] = self.redirect
+            self.redirect = None
         value = (
             {"email": "synthetic@example.invalid", "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}
             if "default/?" in request.full_url
@@ -122,3 +125,41 @@ def test_proxy_reentry_checks_scheme_before_ftp_handler(monkeypatch: pytest.Monk
     with pytest.raises(TransportError):
         AuthRequest()("http://synthetic.invalid/token")
     assert handler.urls == []
+
+
+@pytest.mark.parametrize(
+    ("start", "target", "retained"),
+    [
+        ("https://source.invalid/start", "https://other.invalid/token", False),
+        ("https://source.invalid/start", "http://source.invalid/token", False),
+        ("http://source.invalid/start", "https://source.invalid/token", False),
+        ("https://source.invalid/start", "https://source.invalid:444/token", False),
+        ("https://source.invalid/start", "https://source.invalid/token", True),
+        ("https://source.invalid/start", "https://SOURCE.invalid:443/token", True),
+        ("http://source.invalid:80/start", "http://source.invalid/token", True),
+    ],
+)
+def test_redirect_credentials_stay_on_their_origin(monkeypatch, caplog, capsys, start, target, retained) -> None:
+    handler = ScriptedHTTP(target)
+    opener(monkeypatch, handler)
+    assert (
+        AuthRequest()(
+            start,
+            headers={
+                "Authorization": "Bearer synthetic-secret-token",
+                "Cookie": "synthetic-cookie",
+                "Proxy-Authorization": "synthetic-proxy-token",
+                "X-Supplier": "public-context",
+            },
+        ).status
+        == 200
+    )
+    assert handler.urls == [start, target]
+    forwarded = handler.headers[1]
+    assert (forwarded.get("Authorization") == "Bearer synthetic-secret-token") is retained
+    assert "Cookie" not in forwarded
+    assert "Proxy-authorization" not in forwarded
+    assert forwarded["X-supplier"] == "public-context"
+    output = capsys.readouterr()
+    for value in ("synthetic-secret-token", "synthetic-cookie", "synthetic-proxy-token"):
+        assert value not in caplog.text + output.out + output.err

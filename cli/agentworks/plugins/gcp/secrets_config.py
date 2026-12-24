@@ -8,7 +8,6 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import AfterValidator, ConfigDict, Field
 
-from agentworks.capabilities.secret_backend.client import safe_identity
 from agentworks.schema import AgwModel, AgwRootModel, ScalarShorthand, StructuralUnion
 
 PROJECT_PATTERN = r"(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{1,20})"
@@ -28,8 +27,6 @@ def _label(value: str, *, key: bool) -> str:
         raise ValueError("label keys must start with a letter")
     if any(not (unicodedata.category(char) in {"Ll", "Lo", "Lm", "Nd"} or char in "_-") for char in value):
         raise ValueError("label text must contain lowercase letters, digits, underscores or hyphens")
-    if value:
-        safe_identity(value)
     return value
 
 

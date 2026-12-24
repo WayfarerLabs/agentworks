@@ -6,12 +6,15 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from google.auth.transport import Request, Response
 from requests.structures import CaseInsensitiveDict
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from http.client import HTTPMessage
+    from typing import IO
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +46,29 @@ class _HttpSchemesOnly(urllib.request.BaseHandler):
             raise ValueError("unsupported authentication HTTP scheme")
 
 
+def _origin(url: str) -> tuple[str, str | None, int | None]:
+    parsed = urlsplit(url)
+    port = parsed.port
+    if port is None:
+        port = {"http": 80, "https": 443}.get(parsed.scheme)
+    return parsed.scheme, parsed.hostname, port
+
+
+class _AuthRedirects(urllib.request.HTTPRedirectHandler):
+    """Keep origin credentials on their origin and discard carried cookies/proxy auth."""
+
+    def redirect_request(
+        self, req: urllib.request.Request, fp: IO[bytes], code: int, msg: str, headers: HTTPMessage, newurl: str
+    ) -> urllib.request.Request | None:
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            if _origin(req.full_url) != _origin(newurl):
+                redirected.remove_header("Authorization")
+            redirected.remove_header("Cookie")
+            redirected.remove_header("Proxy-authorization")
+        return redirected
+
+
 class AuthRequest(Request):
     """Operation-owned implementation of Google's public HTTP request protocol.
 
@@ -52,7 +78,7 @@ class AuthRequest(Request):
     """
 
     def __init__(self) -> None:
-        self._opener = urllib.request.build_opener(_HttpSchemesOnly())
+        self._opener = urllib.request.build_opener(_HttpSchemesOnly(), _AuthRedirects())
 
     def __call__(
         self,

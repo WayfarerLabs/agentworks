@@ -148,7 +148,17 @@ def ambient_credentials() -> Credentials:
             else:
                 sdk_dir = str(Path.home() / ".config" / "gcloud")
         local = Path(sdk_dir) / "application_default_credentials.json"
-        if not local.exists():
+        missing = False
+        unreadable = False
+        try:
+            local.lstat()
+        except FileNotFoundError:
+            missing = True
+        except (OSError, ValueError):
+            unreadable = True
+        if unreadable:
+            raise DefaultCredentialsError("local Application Default Credentials could not be inspected") from None  # type: ignore[no-untyped-call]
+        if missing:
             return Credentials(scopes=_SCOPES, quota_project_id=os.environ.get("GOOGLE_CLOUD_QUOTA_PROJECT"))  # type: ignore[no-untyped-call]
         selected = str(local)
     invalid = False

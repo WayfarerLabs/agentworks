@@ -414,3 +414,50 @@ def test_selected_file_read_preserves_cancellation(inputs: HTTP, monkeypatch, tm
     monkeypatch.setattr("agentworks.capabilities.secret_backend.files.read_regular_file", cancelled)
     with pytest.raises(type(error)):
         ambient_credentials()
+
+
+@pytest.mark.parametrize("kind", ["dangling", "malformed", "unreadable"])
+def test_present_local_adc_never_switches_to_attached_identity(inputs: HTTP, monkeypatch, tmp_path, kind: str) -> None:
+    directory = tmp_path / "local-sdk"
+    directory.mkdir()
+    local = directory / "application_default_credentials.json"
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(directory))
+    if kind == "dangling":
+        local.symlink_to(directory / "missing-target.json")
+    else:
+        local.write_text("not JSON" if kind == "malformed" else json.dumps(user()))
+    if kind == "unreadable":
+        native_lstat = Path.lstat
+
+        def lstat(path):
+            if path == local:
+                raise PermissionError("synthetic-sensitive-inspection-detail")
+            return native_lstat(path)
+
+        monkeypatch.setattr(Path, "lstat", lstat)
+
+    def attached(*args, **kwargs):
+        pytest.fail("selected local ADC fell through to attached identity")
+
+    monkeypatch.setattr(compute_engine, "Credentials", attached)
+    with pytest.raises(DefaultCredentialsError) as error:
+        ambient_credentials()
+    assert error.value.__context__ is None
+    assert "synthetic-sensitive-inspection-detail" not in str(error.value)
+    assert inputs.requests == []
+
+
+def test_genuinely_absent_local_adc_selects_native_attached_without_metadata_io(inputs: HTTP) -> None:
+    assert isinstance(ambient_credentials(), compute_engine.Credentials)
+    assert inputs.requests == []
+
+
+def test_present_local_adc_symlink_uses_native_stored_user_loader(inputs: HTTP, monkeypatch, tmp_path) -> None:
+    target = tmp_path / "adc-target.json"
+    target.write_text(json.dumps(user()))
+    directory = tmp_path / "local-sdk"
+    directory.mkdir()
+    (directory / "application_default_credentials.json").symlink_to(target)
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(directory))
+    assert isinstance(ambient_credentials(), credentials.Credentials)
+    assert inputs.requests == []
