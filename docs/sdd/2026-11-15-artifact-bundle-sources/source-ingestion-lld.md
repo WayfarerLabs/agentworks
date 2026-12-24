@@ -271,6 +271,14 @@ publication and state continue to own cleanup; do not create a second package fi
 declared-file reservations, origin retention and failure checkpoints identical to normal
 publication. Collision comparison and registration must render from the same receiving-scope paths.
 
+An externally modified or temporarily unaddressable native registration may still refer to its
+previous managed package. Retain those exact supporting-file origins while that registration is
+held, including after artifact withdrawal. Integrations return a bounded ephemeral
+`retain_file_origins` set in their application; core validates it against current input origins and
+prior owned-file origins, then reuses the publisher's existing retention behavior. This is a
+publication decision, not a new persisted inventory. A successful registration update or removal
+releases the hold. Unrelated artifact files continue to converge normally.
+
 Session adapters return required files inside `context.directory` with their existing launch plan.
 Core already stages them before launch. Stable mutable data uses the session identity rather than
 the run identity, beneath its private session area; it survives restart without widening managed

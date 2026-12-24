@@ -187,10 +187,11 @@ files.
 
 Use the existing artifact publisher and ownership state for package files and launchers. User and
 workspace setup stage required files before publishing the native server entry; a skipped required
-file prevents that registration. Session publication already precedes launch and keeps package files
-inside its private run directory. Runtime-created mutable data has a stable owner-specific directory
-separate from those files and is retained across package updates. File cleanup never recursively
-removes untracked runtime data.
+file prevents that registration. Retained or unaddressable registrations hold their exact supporting
+file origins through the existing publisher until a later update or removal resolves them. Session
+publication already precedes launch and keeps package files inside its private run directory.
+Runtime-created mutable data has a stable owner-specific directory separate from those files and is
+retained across package updates. File cleanup never recursively removes untracked runtime data.
 
 ## Accepted implementation contract
 
