@@ -256,7 +256,7 @@ def run_agent_batch(
         def admit(target: AgentTarget) -> AgentWork:
             projection = cached_values(target)
             resources.callback(projection.clear)
-            return AgentWork(target, projection)
+            return AgentWork(target, projection, cache.selected_identifiers)
 
         def execute(work: AgentWork) -> AgentBatchResult:
             return execute_agent(work, database_path=path, config=config)

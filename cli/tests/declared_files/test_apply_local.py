@@ -77,7 +77,13 @@ def _apply(
     files: Files, place: FilesPlace, declared: FilesPlan, recorded: ComponentFiles | None = None
 ) -> AppliedComponent:
     return apply_files(
-        files, files, place, PreparedFiles(declared, {}), {"kube": SECRET_VALUE}, recorded or {}, buffered_checkpoint
+        files,
+        files,
+        place,
+        PreparedFiles(declared, {}).with_selected_identifiers({}),
+        {"kube": SECRET_VALUE},
+        recorded or {},
+        buffered_checkpoint,
     )
 
 

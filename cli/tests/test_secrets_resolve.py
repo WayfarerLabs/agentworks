@@ -43,7 +43,7 @@ from agentworks.schema import AgwModel, AgwRootModel, CapabilityBlock
 from agentworks.secrets import SecretDecl, SecretSourceDecl
 from agentworks.secrets.outcomes import ResolutionStatus
 from agentworks.secrets.preview import PreviewStatus, preview_batch
-from agentworks.secrets.resolve import ActiveSource, _SourceContextDriver, resolve_batch
+from agentworks.secrets.resolve import ActiveSource, ResolutionBatch, _SourceContextDriver, resolve_batch
 
 
 class _Config(AgwModel):
@@ -1450,3 +1450,34 @@ def test_forged_selected_identifier_is_backend_protocol(forged: object) -> None:
     assert preview.reason == FailureReason.BACKEND_PROTOCOL.value
     assert preview.selected_identifier is None
     assert "\x1b" not in repr(preview)
+
+
+def _resolve_one(result: BackendResolved) -> ResolutionBatch:
+    class Client(_Client):
+        resolution_results = {"a": result}
+
+    return resolve_batch(
+        [_decl("a")],
+        [_source("fixture", client_type=Client)],
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )
+
+
+def test_resolution_carries_the_selected_identifier_beside_the_value() -> None:
+    batch = _resolve_one(BackendResolved("value-a", "item-7"))
+    assert batch.complete_or_raise() == {"a": "value-a"}
+    assert batch.selected_identifiers == {"a": "item-7"}
+    assert _resolve_one(BackendResolved("value-a")).selected_identifiers == {}
+
+
+@pytest.mark.parametrize("forged", ["item\x1b[2J", "", 5])
+def test_forged_selected_identifier_fails_the_resolution_as_backend_protocol(forged: object) -> None:
+    result = BackendResolved("value-a")
+    object.__setattr__(result, "selected_identifier", forged)
+
+    batch = _resolve_one(result)
+
+    [outcome] = batch.outcomes
+    assert outcome.reason is FailureReason.BACKEND_PROTOCOL
+    assert batch.selected_identifiers == {}

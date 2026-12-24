@@ -29,6 +29,7 @@ from agentworks.declared_files.record import (
     read_files,
     write_files,
 )
+from agentworks.errors import StateError
 from agentworks.execution import file_program
 from agentworks.execution.errors import FileConflict, PathRefused
 from agentworks.execution.files import FileIdentity
@@ -58,6 +59,7 @@ def _apply(
     *,
     place: FilesPlace = VM_PLACE,
     secrets: Mapping[str, str] | None = None,
+    selected: Mapping[str, str] | None = None,
     checkpoints: Checkpoints | None = None,
 ) -> AppliedComponent:
     writer = guest.files()
@@ -65,7 +67,7 @@ def _apply(
         writer,
         guest.files(),
         place,
-        PreparedFiles(files, {}),
+        PreparedFiles(files, {}).with_selected_identifiers(selected or {}),
         secrets or {"kube": SECRET_VALUE},
         recorded or {},
         checkpoints if checkpoints is not None else Checkpoints(),
@@ -198,6 +200,58 @@ def test_a_declared_secret_holding_its_value_records_the_observed_identity_witho
     healed = RecordedFile(0o600, DECLARER, SecretContent("kube", FileIdentity(*identity)))
     assert checkpoints == [{"/etc/kube/config": healed}]
     assert applied.entries == {"/etc/kube/config": healed}
+
+
+def test_a_written_secret_records_what_it_was_read_from_and_never_its_value() -> None:
+    guest = ModeledGuest()
+    files = plan("vm", {"/etc/kube/config": {"secret": "kube"}, "/etc/team.conf": {"text": "team\n"}})
+
+    applied = _apply(guest, files, selected={"kube": "kube--20261211", "other": "unrelated"})
+
+    identity = FileIdentity(*guest.states["/etc/kube/config"]["identity"])
+    assert applied.entries["/etc/kube/config"].content == SecretContent("kube", identity, "kube--20261211")
+    encoded = json.dumps(encode_files({"vm": applied.entries}).value)
+    assert all(hidden not in encoded for hidden in (SECRET_VALUE, digest(SECRET_VALUE.encode()), "unrelated"))
+
+
+def test_a_secret_plan_without_its_selected_identifiers_is_refused_before_anything_is_sent() -> None:
+    guest = ModeledGuest()
+    checkpoints = Checkpoints()
+    files = plan("vm", {"/etc/kube/config": {"secret": "kube"}, "/etc/team.conf": {"text": "team\n"}})
+
+    with pytest.raises(StateError):
+        apply_files(
+            guest.files(),
+            guest.files(),
+            VM_PLACE,
+            PreparedFiles(files, {}),
+            {"kube": SECRET_VALUE},
+            {},
+            checkpoints,
+        )
+
+    assert (guest.calls, checkpoints) == ([], [])
+
+
+@pytest.mark.parametrize("selected", ["kube--20261211", None], ids=["now-another", "now-unnamed"])
+def test_an_unchanged_secret_file_records_what_it_was_read_from_now_without_a_write(selected: str | None) -> None:
+    guest = ModeledGuest()
+    identity = FileIdentity(*guest.file("/etc/kube/config", SECRET_VALUE.encode(), mode=0o600))
+    before = RecordedFile(0o600, DECLARER, SecretContent("kube", identity, "kube--20260901"))
+    after = RecordedFile(0o600, DECLARER, SecretContent("kube", identity, selected))
+    checkpoints = Checkpoints()
+
+    applied = _apply(
+        guest,
+        plan("vm", {"/etc/kube/config": {"secret": "kube"}}),
+        {"/etc/kube/config": before},
+        selected=None if selected is None else {"kube": selected},
+        checkpoints=checkpoints,
+    )
+
+    assert _writes(guest) == []
+    assert checkpoints == [{"/etc/kube/config": after}]
+    assert applied.entries == {"/etc/kube/config": after}
 
 
 # -- Refusals (R3, R4) ----------------------------------------------------------------------

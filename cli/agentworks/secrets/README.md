@@ -189,6 +189,10 @@ rejected lookup. The static mapping shows the selector; a definitive preview (`a
 permission on the vault (`secrets/readMetadata` under Azure RBAC, or `list` under an access policy)
 in addition to read.
 
+For a declared secret file, `agw vm describe` and `agw agent describe` show the secret the last
+application read as `last_selected_identifier` (see the
+[command reference](../../command-reference.md#vm-json-schemas)).
+
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
 backend reads secret values and, for tag lookups only, lists secret metadata; it does not create
 resources, write values, or grant access. Confirmed secret absence permits lookup in the next

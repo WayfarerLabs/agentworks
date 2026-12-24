@@ -132,6 +132,15 @@ class ResolutionBatch:
     def outcomes(self) -> tuple[ResolutionOutcome, ...]:
         return self._outcomes
 
+    @property
+    def selected_identifiers(self) -> dict[str, str]:
+        """The provider item each resolved name was read from, for the names whose backend named one."""
+        return {
+            outcome.name: outcome.result.selected_identifier
+            for outcome in self._outcomes
+            if isinstance(outcome.result, ResolutionResolved) and outcome.result.selected_identifier is not None
+        }
+
     def complete_or_raise(self) -> dict[str, str]:
         if all(outcome.status is ResolutionStatus.RESOLVED for outcome in self._outcomes):
             return dict(self._values)
@@ -501,7 +510,7 @@ def _validate_result_map(
                 else:
                     raise _BackendProtocolError
             elif type(result) is BackendResolved:
-                normalized = BackendResolved(result.value)
+                normalized = BackendResolved(result.value, result.selected_identifier)
             elif type(result) is BackendMissing:
                 normalized = BackendMissing()
             elif type(result) is BackendBlocked:
@@ -814,7 +823,9 @@ def _resolve_batch(
                         continue
                     value = base64.b64encode(encoded).decode("ascii")
                 values[request.name] = value
-                outcomes[request.name] = _resolution_outcome(request.name, ResolutionResolved(), **identity)
+                outcomes[request.name] = _resolution_outcome(
+                    request.name, ResolutionResolved(result.selected_identifier), **identity
+                )
             elif isinstance(result, BackendMissing):
                 evidence[request.name].missing.append(
                     (source.name, identifiers[request.name], source.backend_class.name)

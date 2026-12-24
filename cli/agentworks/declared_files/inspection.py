@@ -236,7 +236,16 @@ def _with_evidence(state: InstanceStateDescription, evidence: LifecycleEvidence)
 
 
 def _listed(path: str, entry: RecordedFile) -> JsonValue:
-    return {"path": path, "kind": _recorded_reference(entry).kind, "mode": f"{entry.mode:04o}"}
+    """A recorded entry as describe lists it.
+
+    A secret's ``last_selected_identifier`` is what the application that
+    recorded it read, never a lookup made now, which preview reports as
+    ``selected_identifier``.
+    """
+    listed: JsonObject = {"path": path, "kind": _recorded_reference(entry).kind, "mode": f"{entry.mode:04o}"}
+    if isinstance(entry.content, SecretContent) and entry.content.selected_identifier is not None:
+        listed["last_selected_identifier"] = entry.content.selected_identifier
+    return listed
 
 
 def _reference_data(reference: FileReference | None) -> JsonValue:
