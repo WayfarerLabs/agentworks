@@ -20,7 +20,13 @@ from agentworks.execution import trust
 from agentworks.naming import MAX_SECRET_NAME_LENGTH, NAME_RE, validate_name
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
-from ._helpers import _guard_incomplete_vm, _require_known_power_state, _require_vm, operation_log
+from ._helpers import (
+    _guard_incomplete_vm,
+    _require_known_power_state,
+    _require_vm,
+    keeping_primary_error,
+    operation_log,
+)
 from .boundary import _auth_key_boundary, _live_vm_boundary, _warn_legacy_release
 from .tailscale import (
     VMNotAnswering,
@@ -517,50 +523,54 @@ def rekey_vm(
     # refuses before a secret or the platform is touched.
     execution.resolve_ssh()
 
-    with contextlib.ExitStack() as cleanup:
-        # The auth key and the site's secrets resolve, with ``--prompt``'s entry,
-        # before the VM is locked; under the lock the VM row is read again.
-        vm_node, resolver, ops_ctx, auth_key = _auth_key_boundary(
-            db, config, vm, secret=secret, prompt=prompt, interaction=interaction
-        )
-        cleanup.callback(resolver.close)
-        # Sanctioned to prompt: --wait-for-share pauses about the rekey in progress.
-        cleanup.enter_context(vm_node.locked(vm_exclusive(name), prompts=True))
-        require_vm_unchanged(db, vm)
-        vm = _require_vm(db, name)
-        _guard_incomplete_vm(vm)
-        platform = vm_node.site.platform
-        status = platform.status(vm, ops_ctx)
-        _require_known_power_state(status, name)
-        if status != VMStatus.RUNNING:
-            raise StateError(
-                f"VM '{name}' is not running (status: {status.value})",
-                entity_kind="vm",
-                entity_name=name,
+    # Once the script may have run, the auth key may be spent, so every failure from there is unsafe to
+    # rerun and gets the way forward for how far the rekey got, added once at the boundary below: the
+    # steps it calls carry their own reasons, never this guidance. ``reached`` says what is known of
+    # the node and ``guidance`` what to do next; both are None while nothing is spent.
+    reached: str | None = None
+    guidance: str | None = None
+    try:
+        with contextlib.ExitStack() as cleanup:
+            # The auth key and the site's secrets resolve, with ``--prompt``'s entry,
+            # before the VM is locked; under the lock the VM row is read again.
+            vm_node, resolver, ops_ctx, auth_key = _auth_key_boundary(
+                db, config, vm, secret=secret, prompt=prompt, interaction=interaction
+            )
+            # The resolver's close and the lock's release run inside the boundary below, so a failure there
+            # after the script may have run is still the rekey's, and one while an error unwinds never
+            # replaces that error.
+            cleanup.enter_context(keeping_primary_error(contextlib.closing(resolver)))
+            # Sanctioned to prompt: --wait-for-share pauses about the rekey in progress.
+            cleanup.enter_context(keeping_primary_error(vm_node.locked(vm_exclusive(name), prompts=True)))
+            require_vm_unchanged(db, vm)
+            vm = _require_vm(db, name)
+            _guard_incomplete_vm(vm)
+            platform = vm_node.site.platform
+            status = platform.status(vm, ops_ctx)
+            _require_known_power_state(status, name)
+            if status != VMStatus.RUNNING:
+                raise StateError(
+                    f"VM '{name}' is not running (status: {status.value})",
+                    entity_kind="vm",
+                    entity_name=name,
+                )
+
+            # Recovery rejoins with the template's key, so the way forward from an unread address depends on
+            # which key this was.
+            key_option = f"--secret {secret}" if secret is not None else "--prompt" if prompt else None
+            unread_hint = rekeyed_unread_address_hint(
+                platform, name, accept_routes=accept_routes, key_option=key_option, wait_for_share=wait_for_share
             )
 
-        # The log has the key in its redaction set before its first write. The
-        # activation gate converges power state (a race from the running check
-        # above), then holds the VM for the rekey's duration (WSL2 anchors the
-        # distro against vmIdleTimeout through the script's pauses). A VM whose
-        # intent is stopped admits no hold, since a hold could boot it, so a
-        # running one is rekeyed without a hold: on WSL2 it can idle out between calls.
-        # Boundary-then-gate means the gate callback SERVES the boundary's cached
-        # values, never resolves or seeds: the union covers the gate secrets, and
-        # ``Resolver.get`` refuses anything outside it.
-        # Recovery rejoins with the template's key, so the way forward from an unread address depends on
-        # which key this was.
-        key_option = f"--secret {secret}" if secret is not None else "--prompt" if prompt else None
-        unread_hint = rekeyed_unread_address_hint(
-            platform, name, accept_routes=accept_routes, key_option=key_option, wait_for_share=wait_for_share
-        )
-        # Once the script may have run, the auth key may be spent, so every failure from there is unsafe to
-        # rerun and gets the way forward for how far the rekey got, added once at the boundary below: the
-        # steps it calls carry their own reasons, never this guidance. ``reached`` says what is known of
-        # the node and ``guidance`` what to do next; both are None while nothing is spent.
-        reached: str | None = None
-        guidance: str | None = None
-        try:
+            # The log has the key in its redaction set before its first write. The
+            # activation gate converges power state (a race from the running check
+            # above), then holds the VM for the rekey's duration (WSL2 anchors the
+            # distro against vmIdleTimeout through the script's pauses). A VM whose
+            # intent is stopped admits no hold, since a hold could boot it, so a
+            # running one is rekeyed without a hold: on WSL2 it can idle out between calls.
+            # Boundary-then-gate means the gate callback SERVES the boundary's cached
+            # values, never resolves or seeds: the union covers the gate secrets, and
+            # ``Resolver.get`` refuses anything outside it.
             with (
                 operation_log(name, "rekey", redactions=(auth_key,)) as logger,
                 output.section(f"Rekeying '{name}'"),
@@ -627,19 +637,18 @@ def rekey_vm(
                 )
                 reached, guidance = f"VM '{name}' was rekeyed to {new_ip}", None
                 output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")
-        except AgentworksError as error:
-            if reached is not None:
-                # The rekey's own VMNotAnswering already carries the guidance as its hint.
-                _give_rekey_guidance(error, None if isinstance(error, VMNotAnswering) else guidance)
+    except AgentworksError as error:
+        if reached is not None:
+            # The rekey's own VMNotAnswering already carries the guidance as its hint.
+            _give_rekey_guidance(error, None if isinstance(error, VMNotAnswering) else guidance)
+        raise
+    except (sqlite3.Error, OSError) as error:
+        # Before the script may have run nothing is spent, so the CLI's own handling stays. After it, the
+        # cause's own reason is in the message: a locked database and a full disk call for different
+        # fixes, and an OSError may as well be a provider's dropped connection.
+        if reached is None:
             raise
-        except (sqlite3.Error, OSError) as error:
-            # Before the script may have run nothing is spent, so the CLI's own handling stays. After it, the
-            # cause's own reason is in the message: a locked database and a full disk call for different
-            # fixes, and an OSError may as well be a provider's dropped connection.
-            if reached is None:
-                raise
-            failure = StateError(
-                f"{reached}, but the command then failed: {error}", entity_kind="vm", entity_name=name, hint=guidance
-            )
-            failure.rerun_safe = False
-            raise failure from error
+        # A StateError prints no debug-rerun footer (``cli/_entry.py``), so it needs no ``rerun_safe`` mark.
+        raise StateError(
+            f"{reached}, but the command then failed: {error}", entity_kind="vm", entity_name=name, hint=guidance
+        ) from error

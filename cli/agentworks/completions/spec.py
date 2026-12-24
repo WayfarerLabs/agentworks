@@ -91,7 +91,9 @@ def is_marker_free_completion_callback(argv: list[str]) -> bool:
     resource kinds or secrets, or the guide topic listing. Each is an
     ordinary local read an operator can also run, and none consumes the
     network-latency allowance, so the CLI skips that validation for these
-    exact shapes however they are invoked. Pre-0.14 database-backed calls are
+    exact shapes however they are invoked. The validation itself stays at
+    entry so an invalid value fails before any work, a rekey's spent auth
+    key included (``completions/README.md``). Pre-0.14 database-backed calls are
     :func:`is_legacy_database_completion`'s, with their own stream check.
     """
     if argv == _GUIDE_TOPICS_CALLBACK:

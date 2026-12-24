@@ -41,7 +41,10 @@ hashes it, and hands both to one of the three shell backends.
    candidates. What counts is the marker, the pre-0.14 shapes above, or one of the exact
    Registry-backed or static shapes (`is_marker_free_completion_callback`), however it is invoked:
    those listings never use the allowance, so a bad value is reported by the next command that does.
-   Any other option or argument makes the command an ordinary one that validates.
+   Any other option or argument makes the command an ordinary one that validates. The validation
+   stays at entry, rather than where a remote timer first reads the value, because an invalid value
+   must fail before any work: read late, it could fail a rekey after its auth key was spent. This
+   exact list is what that costs Tab.
 
    Resource and secret completers are Registry-backed and may need database-published live
    references. Their marker-free names-only callbacks use the shared `load_completion_registry`

@@ -214,9 +214,11 @@ def settle_tailnet_address(
     before a create runs again: a fresh key), or with nothing when it is
     ``None`` for a caller that adds its own, as rekey does. Ahead of it, a
     logout that ran and failed names ``node`` for removal in the Tailscale
-    admin console, and one that may still be pending (no outcome, or an
-    error of another kind once it may have started) says to wait for it
-    (:data:`LOGOUT_PENDING_HINT`). A :class:`ChannelUnreachable`, from a read
+    admin console, and one that may still be pending says to wait for it
+    (:data:`LOGOUT_PENDING_HINT`): no outcome, an error of another kind once
+    it may have started, or an ``OSError`` such as a failed write of its
+    record to ``log``, which leaves its outcome unknown here and is raised
+    as ``ConnectivityError`` naming its reason. A :class:`ChannelUnreachable`, from a read
     or the logout, propagates with ``rerun_hint`` alone: nothing reached the
     VM, so no logout is pending and the node may well be healthy. Any other
     error from a read passes through untouched, since no logout ran. ``log``
@@ -244,6 +246,11 @@ def settle_tailnet_address(
         error.args = (f"{failure}, and the logout failed: {error}",)
         error.add_hint(_after(LOGOUT_PENDING_HINT, rerun_hint))
         raise
+    except OSError as error:
+        # Writing its record failed, say, after a deadline left it running: only its outcome is lost.
+        raise ConnectivityError(
+            f"{failure}, and the logout's outcome is unknown: {error}", hint=_after(LOGOUT_PENDING_HINT, rerun_hint)
+        ) from error
     if status == 0:
         raise ConnectivityError(f"{failure}; the node was logged out of the tailnet", hint=rerun_hint) from failure
     if status is None:

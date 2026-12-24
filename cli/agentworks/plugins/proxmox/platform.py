@@ -30,7 +30,7 @@ from agentworks.errors import ConnectivityError, ProvisioningError, StateError
 from agentworks.execution import root_script
 from agentworks.plugins.proxmox import guest_agent
 from agentworks.plugins.proxmox.api import ProxmoxAPI, ProxmoxAPIError
-from agentworks.plugins.proxmox.identity import Gone, find_guest
+from agentworks.plugins.proxmox.identity import Gone, UnauditableGuest, find_guest, remove_by_hand_hint
 from agentworks.plugins.proxmox.teardown import (
     remove_guest,
     rollback_create_on_interrupt,
@@ -520,7 +520,12 @@ class ProxmoxPlatform(VMPlatform):
     def delete(self, vm: VMRow, ctx: RunContext) -> None:
         # A guest that is gone is deleted already. One whose VMID another
         # guest now holds is left alone, since only the row is ours.
-        found = self._find_guest(vm, ctx)
+        try:
+            found = self._find_guest(vm, ctx)
+        except UnauditableGuest as error:
+            # Removing the guest is this operation's own aim, so doing it by hand is a way forward here.
+            error.add_hint(remove_by_hand_hint(error.vmid))
+            raise
         if isinstance(found, Gone):
             if found.holder is not None:
                 output.warn(f"{found.describe()}, which is left untouched; removing the row only")
@@ -552,12 +557,16 @@ class ProxmoxPlatform(VMPlatform):
         """Run ``script`` as root through the QEMU Guest Agent, which needs no guest sshd, once the guest is ours.
 
         Confirming the guest and waiting for its agent come before the
-        deadline, which starts at dispatch, and each has its own bound: the
+        deadline, which starts at dispatch and takes the network-latency
+        allowance, and each has its own bound: the
         identity check's reads each wait at most the API's request timeout,
         and the agent's wait is ``guest_agent.AGENT_WAIT_SECONDS``.
         """
         self._guest(vm, ctx)
-        return guest_agent.run_as_root(self._api(ctx), self._vm_node(vm), self._vmid(vm), script, deadline)
+        # The deadline is timed here, while each dispatch and status poll crosses the link to the API.
+        return guest_agent.run_as_root(
+            self._api(ctx), self._vm_node(vm), self._vmid(vm), script, network_latency.with_allowance(deadline)
+        )
 
     # -- Helpers ---------------------------------------------------------------
 

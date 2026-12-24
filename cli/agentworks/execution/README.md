@@ -53,8 +53,6 @@ set) is the extra time a slow link needs, added once where a remote deadline bec
 
 - `VMAccess.run`, for every request's `deadline`: probes, status observation, file operations and
   detached work alike.
-- The reachability wait's window (`reachability.WAIT_SECONDS`), once, so its last full-length probe
-  still fits.
 - ssh's `ConnectTimeout` (`ssh_process.connect_timeout`, rounded up to whole seconds), on every VM
   and host connection.
 - The terminal handover: the client's waits on the parking connection in `attach.py`, and the
@@ -63,7 +61,8 @@ set) is the extra time a slow link needs, added once where a remote deadline bec
   bound is derived from the same wait plus `HANDOVER_COLLECT_MARGIN_SECONDS`, so the guest's refusal
   arrives first.
 - Platform channels that cross a network: a remote Lima host's commands, root channel and detached
-  runs, and `PublicSSH`'s root scripts.
+  runs, `PublicSSH`'s root scripts, and Proxmox's guest-agent root channel, whose script deadline is
+  timed here while each dispatch and status poll crosses the link to the API.
 - Platform status reads bounded over a network: Proxmox's (within which each socket wait of its HTTP
   requests stays capped at 30 seconds) and GCP's instance read.
 
@@ -126,11 +125,11 @@ second layer. `LoginShell` and `TerminalCommand` have no such option, so an atta
 
 `reachability.wait(access, wording=)` is the one retry loop: it polls a fixed `true` probe (up to 16
 attempts, 10 seconds each, 5 seconds apart, a second probe confirming an answer that followed a
-failure) and returns whether the VM answered. It is bounded by time as well: a window of 251 seconds
-(16 probes that each run a second past their deadline, so real overruns never cost the last one)
-plus the network-latency allowance once. Each attempt's 10 seconds take the allowance like any
-request's deadline and are cut to what the window has left, so a slow link gets fewer, longer probes
-rather than a longer wait; a confirmation always runs at full length, and may end past the window.
+failure) and returns whether the VM answered. It is bounded by time as well: each attempt's 10
+seconds are cut to what a window of 251 seconds has left (16 probes that each run a second past
+their deadline, so real overruns never cost the last one), and take the network-latency allowance on
+top like any request's deadline, so a slow link gets fewer, longer probes and a wait that ends about
+one allowance past the window. A confirmation always runs at full length, and may end past it too.
 It polls only `CONNECTION`, `TRUNCATED` and `DEADLINE` and raises every other outcome at once, so a
 changed host key or a refused key is neither waited out nor repeated against the VM's sshd. The
 caller decides what an exhausted wait means.

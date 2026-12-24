@@ -251,6 +251,26 @@ def test_a_logout_that_failed_another_way_once_it_may_have_started_says_to_wait_
     assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
 
 
+def test_a_logout_whose_record_cannot_be_written_still_says_to_wait_for_it() -> None:
+    """A logout left running at its deadline is recorded before its unknown outcome returns; losing that record
+    loses only the outcome, and the logout may still land."""
+    from agentworks.execution.results import Result
+
+    full = OSError(28, "No space left on device")
+    guest = reads_failing(Answer(status=1), logout=Answer(status=None))
+
+    def log(request: RunRequest, result: Result) -> None:
+        if isinstance(request, Script) and request.source == LOGOUT:
+            raise full
+
+    with pytest.raises(ConnectivityError) as caught:
+        settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=log)
+
+    assert caught.value.__cause__ is full
+    assert str(full) in str(caught.value)
+    assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
+
+
 def test_a_logout_whose_channel_could_not_reach_the_vm_is_not_pending() -> None:
     """Nothing was dispatched, so there is no logout to wait for."""
     unreachable = ChannelUnreachable("VM 'vm1' did not answer", hint="Restart the VM.")

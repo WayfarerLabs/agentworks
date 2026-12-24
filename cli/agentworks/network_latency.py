@@ -61,8 +61,3 @@ def with_allowance(seconds: None) -> None: ...
 def with_allowance(seconds: float | None) -> float | None:
     """A remote deadline of ``seconds``, sized for a fast link, plus the allowance; ``None`` stays unbounded."""
     return None if seconds is None else seconds + _allowance
-
-
-def allowance() -> float:
-    """The allowance in seconds, for a wait whose window must fit deadlines that already take it."""
-    return _allowance

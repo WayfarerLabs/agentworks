@@ -261,6 +261,28 @@ def test_the_wait_holds_its_window_whatever_the_network_latency_allowance(
     assert all(deadline >= public_ssh.PROBE_MIN_SECONDS for deadline in deadlines)
 
 
+def test_each_probe_takes_the_network_latency_allowance(
+    monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
+) -> None:
+    """A probe the boot budget does not cut gets its own deadline plus the allowance, as a slow link needs."""
+    clock = _Clock(monkeypatch)
+    deadlines: list[float] = []
+
+    def run_process(argv: list[str], script: bytes, deadline: float) -> RawRun:
+        deadlines.append(deadline)
+        clock.now += deadline
+        Path(argv[argv.index("-E") + 1]).write_text("")
+        return RawRun(b"", b"")
+
+    monkeypatch.setattr(root_script, "run_process", run_process)
+    network_latency.set_allowance(20)
+
+    with pytest.raises(ChannelUnreachable):
+        target().wait_until_answering()
+
+    assert deadlines[0] == public_ssh.PROBE_DEADLINE_SECONDS + 20
+
+
 def test_no_probe_gets_less_than_the_floor(monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput) -> None:
     """A pause that oversleeps still hands the next probe the floor at least."""
     clock = _Clock(monkeypatch)

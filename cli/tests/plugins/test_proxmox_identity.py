@@ -25,7 +25,7 @@ from agentworks.execution.root_script import RawRun
 from agentworks.plugins.proxmox import guest_agent
 from agentworks.plugins.proxmox import platform as proxmox_platform
 from agentworks.plugins.proxmox.api import REQUEST_TIMEOUT_SECONDS, ProxmoxAPIError
-from agentworks.plugins.proxmox.identity import find_guest
+from agentworks.plugins.proxmox.identity import UnauditableGuest, find_guest, remove_by_hand_hint
 from agentworks.plugins.proxmox.platform import STATUS_DEADLINE_SECONDS, ProxmoxPlatform
 from tests._proxmox_fakes import NEWID, PROXMOX_CONFIG, FakeProxmoxAPI
 
@@ -86,14 +86,29 @@ def test_a_gone_guest_is_refused_naming_delete(fake: FakeProxmoxAPI, operation: 
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
-def test_a_guest_the_token_cannot_audit_is_refused(fake: FakeProxmoxAPI, operation: str) -> None:
+def test_a_guest_the_token_cannot_audit_is_refused_without_advising_its_removal(
+    fake: FakeProxmoxAPI, operation: str
+) -> None:
+    """Deleting the guest is no way forward for an operation that needs it, a rekey's root channel included."""
     fake.holder = "outside-the-pool"
     fake.auditable = False
 
-    with pytest.raises(StateError) as caught:
+    with pytest.raises(UnauditableGuest) as caught:
         OPERATIONS[operation](_platform())
 
-    assert caught.value.hint
+    assert caught.value.hint == UnauditableGuest("vm1", "pve1", NEWID).hint
+    assert not set(_ADDRESSING) & set(fake.ops())
+
+
+def test_a_delete_of_a_guest_the_token_cannot_audit_adds_removing_it_by_hand(fake: FakeProxmoxAPI) -> None:
+    """Removing the guest is the delete's own aim, so doing it in the web UI is a way forward there."""
+    fake.holder = "outside-the-pool"
+    fake.auditable = False
+
+    with pytest.raises(UnauditableGuest) as caught:
+        _platform().delete(ROW, RunContext())
+
+    assert caught.value.hint == f"{UnauditableGuest('vm1', 'pve1', NEWID).hint} {remove_by_hand_hint(NEWID)}"
     assert not set(_ADDRESSING) & set(fake.ops())
 
 
@@ -167,6 +182,23 @@ def test_the_identity_check_comes_before_the_deadline(monkeypatch: pytest.Monkey
     _platform().run_as_root(ROW, RunContext(), b"true", 30)
 
     assert passed == [30]
+
+
+def test_the_root_channel_takes_the_network_latency_allowance(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its deadline is timed here while each dispatch and status poll crosses the link to the API."""
+    passed: list[float] = []
+    monkeypatch.setattr(ProxmoxPlatform, "_guest", lambda self, vm, ctx: {})
+    monkeypatch.setattr(ProxmoxPlatform, "_api", lambda self, ctx: None)
+    monkeypatch.setattr(
+        guest_agent,
+        "run_as_root",
+        lambda api, node, vmid, script, deadline: passed.append(deadline) or RawRun(b"", b""),
+    )
+    network_latency.set_allowance(30)
+
+    _platform().run_as_root(ROW, RunContext(), b"true", 30)
+
+    assert passed == [60]
 
 
 def test_the_status_read_takes_the_network_latency_allowance(monkeypatch: pytest.MonkeyPatch) -> None:

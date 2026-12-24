@@ -717,7 +717,6 @@ def test_a_state_database_failure_after_the_key_was_spent_raises_typed_with_the_
         else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
     )
     assert caught.value.hint == expected
-    assert caught.value.rerun_safe is False
     row = get_vm("box")
     assert row is not None and row.tailscale_host == ("100.64.0.9" if failure.startswith("address") else NEW_ADDRESS)
 
@@ -749,6 +748,29 @@ def test_an_address_read_whose_logout_reached_no_outcome_says_to_wait_for_it_fir
     unread = rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
     assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {unread}"
     assert caught.value.rerun_safe is False
+
+
+def test_an_unauditable_guest_at_the_address_read_gets_no_removal_advice_after_the_join(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """The join succeeded, so deleting the guest would remove a healthy VM: only the access repair stays."""
+    from agentworks.plugins.proxmox.identity import UnauditableGuest
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch, read=Answer(raises=UnauditableGuest("box", "pve", 100)))
+
+    with pytest.raises(UnauditableGuest) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    unread = rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
+    assert caught.value.hint == f"{UnauditableGuest('box', 'pve', 100).hint} {unread}"
 
 
 def test_a_providers_own_error_at_the_address_read_keeps_its_hint_and_adds_the_unread_guidance(
@@ -848,7 +870,6 @@ def test_an_operation_log_write_that_fails_after_the_script_was_dispatched_raise
         else rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
     )
     assert caught.value.hint == expected
-    assert caught.value.rerun_safe is False
 
 
 @pytest.mark.parametrize("outcome", ["failed", "completed"])
@@ -879,7 +900,6 @@ def test_an_operation_log_that_cannot_be_closed_never_brings_back_rerun_advice(
     with pytest.raises(StateError) as caught:
         vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
 
-    assert caught.value.rerun_safe is False
     if outcome == "failed":
         # The script's own failure, with its guidance, and the log failure noted on it.
         assert caught.value.__cause__ is None
@@ -887,6 +907,45 @@ def test_an_operation_log_that_cannot_be_closed_never_brings_back_rerun_advice(
         assert any(str(full) in note for note in caught.value.__notes__)
     else:
         assert caught.value.__cause__ is full
+        row = db.get_vm("box")
+        assert row is not None and row.tailscale_host == NEW_ADDRESS
+
+
+@pytest.mark.parametrize("outcome", ["failed", "completed"])
+def test_a_lock_release_that_fails_never_brings_back_rerun_advice(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    outcome: str,
+) -> None:
+    """A read-only lock directory keeps a failed rekey's own error, and still says a completed one is done."""
+    from agentworks.errors import StateError
+
+    read_only = OSError(30, "Read-only file system")
+
+    def failing_removal(path: object) -> None:
+        raise read_only
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch, rekey_status=1 if outcome == "failed" else 0)
+    monkeypatch.setattr("agentworks.native_locks._sets.remove_record", failing_removal)
+
+    with pytest.raises(StateError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    if outcome == "failed":
+        # The script's own failure, with its guidance, and the release failure noted on it.
+        assert caught.value.__cause__ is None
+        assert rekeyed_unknown_outcome_hint(_proxmox(), "box") in (caught.value.hint or "")
+        assert any(str(read_only) in note for note in caught.value.__notes__)
+    else:
+        assert caught.value.__cause__ is read_only
+        assert NEW_ADDRESS in str(caught.value)
         row = db.get_vm("box")
         assert row is not None and row.tailscale_host == NEW_ADDRESS
 

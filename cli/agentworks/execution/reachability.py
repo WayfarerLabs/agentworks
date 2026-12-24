@@ -15,7 +15,7 @@ import time
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from agentworks import network_latency, output
+from agentworks import output
 from agentworks.deadline import Deadline
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.requests import Command
@@ -34,14 +34,18 @@ CONFIRM_PAUSE_SECONDS = 2
 PROBE_OVERRUN_SECONDS = 1
 """What a real probe may take beyond its deadline: starting and reaping ssh, and scheduling."""
 WAIT_SECONDS = ATTEMPTS * (PROBE_DEADLINE + PROBE_OVERRUN_SECONDS) + (ATTEMPTS - 1) * PAUSE_SECONDS
-"""The window at no allowance, 251 seconds: :data:`ATTEMPTS` probes that each run past their deadline.
+"""The window the probes' deadlines are cut to, 251 seconds: :data:`ATTEMPTS` probes that each overrun theirs.
 
 With no allowance the count ends the wait first, after the same 16 probes as ever; the overrun margin
-keeps real per-probe overruns from costing the last of them. The window takes the network-latency
-allowance once, so the last full-length probe still fits; each probe takes it too, in ``VMAccess.run``,
-so a slow link gets fewer, longer probes rather than a longer wait."""
+keeps real per-probe overruns from costing the last of them. Each probe takes the network-latency
+allowance on top of its deadline, in ``VMAccess.run``, so a slow link gets fewer, longer probes, and the
+last of them can end one allowance past the window."""
 PROBE_MIN_SECONDS = 1.0
-"""The least deadline a probe is sent with, before the allowance: a wait with less room ends instead."""
+"""The least deadline a probe is sent with: a wait with less room ends instead.
+
+It is the request's own deadline, before the allowance ``VMAccess.run`` adds, which a caller of
+``VMAccess`` cannot cut. ``PublicSSH``'s probe loop composes its probe's whole deadline itself, so its
+floor includes the allowance."""
 
 PROBE = Command(("true",), deadline=PROBE_DEADLINE)
 
@@ -82,8 +86,8 @@ def wait(access: VMAccess, *, wording: Wording) -> bool:
     is confirmed by a second probe after :data:`CONFIRM_PAUSE_SECONDS`, since a
     path that just came up can flap; a failed confirmation is one more failed
     attempt. Failed attempts are :data:`PAUSE_SECONDS` apart. Returns ``False``
-    when the attempts run out, or the window plus one network-latency allowance
-    has no room for a pause and another probe. Each attempt's deadline is cut
+    when the attempts run out, or the window has no room for a pause and
+    another probe. Each attempt's deadline is cut
     to the window's remainder, never below :data:`PROBE_MIN_SECONDS`. A
     confirmation always gets the full :data:`PROBE`, since cutting it would
     fail a VM that answered: the wait can outlast its window by that much,
@@ -93,7 +97,7 @@ def wait(access: VMAccess, *, wording: Wording) -> bool:
     outcome outside :data:`POLLED`, with its typed error.
     """
     output.detail(wording.waiting_message)
-    window = Deadline.after(network_latency.with_allowance(WAIT_SECONDS))
+    window = Deadline.after(WAIT_SECONDS)
     for attempt in range(ATTEMPTS):
         if attempt:
             if _room(window) < PAUSE_SECONDS + PROBE_MIN_SECONDS:
@@ -111,8 +115,8 @@ def wait(access: VMAccess, *, wording: Wording) -> bool:
 
 
 def _room(window: Deadline) -> float:
-    """What the window has left for probe deadlines before the allowance ``VMAccess.run`` adds to each."""
-    return (window.remaining() or 0.0) - network_latency.allowance()
+    """What the window has left for a probe's deadline."""
+    return window.remaining() or 0.0
 
 
 def _within(window: Deadline) -> Command:
