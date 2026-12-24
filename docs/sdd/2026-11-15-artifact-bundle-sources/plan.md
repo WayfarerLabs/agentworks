@@ -47,9 +47,10 @@ checkpoint evidence lives in its handoffs.
 
 ## Phase 2: relative references and definition imports
 
-- [ ] Specify the migration for existing cwd-relative artifact references across bundles, owner
-      templates and stored instance overlays. Cover inherited entries, independent overrides and
-      declarations without a file base. Preserve authored provenance and avoid a silent fallback.
+- [ ] Implement the [source migration](migration-strategy.md) for existing cwd-relative artifact
+      references across bundles, owner templates and stored instance overlays. Cover inherited
+      entries, independent overrides and declarations without a file base. Preserve authored
+      provenance and avoid a silent fallback.
 - [ ] Normalize references at the declaring-document boundary without acquiring content; verify
       inherited bases and same-repository/ref cache reuse. Include known base changes in offline
       declaration identity while keeping imported bodies/revisions out of it.

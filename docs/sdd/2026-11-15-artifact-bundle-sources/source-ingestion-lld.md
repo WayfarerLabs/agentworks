@@ -99,6 +99,15 @@ create a legacy mode or silently fall back to cwd.
 Offline resolution and declaration hashing may perform this lexical work. They must not stat source
 paths, fetch Git, load an imported body or enumerate a collection.
 
+Existing lifecycle rechecks also reload operator manifests and compare selected declaration inputs.
+Reuse the same artifact-address projection in `resources/declaration_inputs.py` before that semantic
+comparison. Its current raw-spec projection omits declaration locations, so moving an identical
+relative-source declaration between directories would otherwise escape the existing comparison. Keep
+this change limited to bound artifact references: resources without them, line-number changes and
+moves within one containing directory retain their identity. The registry's authored rows and public
+declaration rendering keep their original spelling. This extends the existing comparison's meaning
+with the accepted path contract; it adds no new lifecycle gate or source read.
+
 ## Acquisition and absence
 
 Pass the existing `PackageCapture` operation through definition reads, directory expansion and
@@ -211,6 +220,11 @@ Current VM/admin, agent, workspace and session operations retain their existing 
 Descendant setup does not refresh ancestor sources, and this effort adds no workspace reinit.
 Changes and removals converge through existing owner capture, routing and applied-state cleanup.
 
+Declared files now apply before harness setup and reserve their absolute destinations. Keep those
+reservations intact through ordinary artifact publication, MCP config publication and workspace Git
+exclusion reconciliation. Ingestion supplies canonical inputs to those existing paths; it does not
+acquire a right to replace a declared file or extend artifact source-path rules to the files block.
+
 ## Agent Plugins profile
 
 The initial execution profile is still open. The prior skills/HTTP-only proposal was not accepted;
@@ -249,6 +263,8 @@ failure tests. Real owning setup and native placement acceptance remains in the 
 - Parent and child declarations in different files, changed cwd, direct maps, selector inheritance,
   whole replacement/null clearing and stored references without a declaring file under the accepted
   migration.
+- A declaration moved to a different containing directory between preparation and the existing final
+  recheck is refused; moving it within the same directory or changing only its line is harmless.
 - A moving branch after the first read, proving definitions and members use one resolved commit.
 - Missing optional children versus missing/wrong-kind roots, permission/acquisition failures,
   symlinks/submodules, ambiguous MCP locations, malformed names/content and shared budget

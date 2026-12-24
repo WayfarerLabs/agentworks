@@ -88,3 +88,20 @@ launch context instead; it cannot claim to preserve implicit package-runtime sem
 has not accepted that limitation or a package-runtime expansion yet. See the
 [recorded ruling](frd.md#operator-rulings). GitHub authentication prevented a current-main and PR
 feedback refresh during this check; these local findings are not claims about December main.
+
+## Current-main compatibility — 2026-12-24
+
+Main `cbf894b7` adds declared files and extends schema constraint handling. Declared files still
+pass source strings to the shared reader without a declaring-file base; there is no existing
+relative-base implementation to adopt. Artifact bundle, capture, group codec and core capture APIs
+are unchanged from the earlier snapshot. Native delivery gained an additional integration, which
+remains a consumer of canonical inputs.
+
+The files step reserves its destinations before harness setup. Existing artifact/MCP publication and
+workspace exclusions receive those reservations and must keep honoring them. Source ingestion does
+not change the files capability's source interpretation or publication authority.
+
+Lifecycle final checks now reload manifests and compare `resources/declaration_inputs.py` evidence.
+That evidence currently excludes declaration-file location. Reuse the artifact lexical projection
+there so a source whose meaning changes after a declaration moves cannot pass the existing check
+solely because its authored string is identical. No source acquisition or new gate is required.
