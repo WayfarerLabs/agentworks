@@ -245,9 +245,8 @@ class DeclaredResource(EnvelopeMetadata):
         """The deprecated settings this declaration makes, as field name to
         value-free guidance. Reported as a deprecation wherever an operator
         authors a declaration: a manifest document (``ManifestSet.deprecations``)
-        or an instance spec (``instance_specs.parse_instance_spec``). Doctor
-        lists the fields set in stored final layers too, with guidance of its
-        own, since no command edits those. Base behavior: none.
+        or an instance spec (``instance_specs.parse_instance_spec``).
+        Base behavior: none.
         """
         return {}
 

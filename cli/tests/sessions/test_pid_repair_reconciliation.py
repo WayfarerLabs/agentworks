@@ -200,7 +200,7 @@ def test_repair_failure_refuses_callers_before_status_or_destructive_dispatch(
             if caller == "named":
                 _lifecycle.stop_session(db, config, name=session.name, interaction=TtyInteractionPolicy.REFUSE)
             else:
-                _lifecycle.stop_all_sessions(db, config, interaction=TtyInteractionPolicy.REFUSE)
+                _lifecycle.stop_all_sessions(db, config, yes=True, interaction=TtyInteractionPolicy.REFUSE)
         if failure == "conflict":
             assert len(changed) == 1
             assert db.get_session(session.name) == changed[0]

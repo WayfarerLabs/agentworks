@@ -37,6 +37,10 @@ class SetupInvocation:
     registered, ``secrets`` always among them, without exposing the values:
     sanitize any guest text an error or warning quotes with it
     (``probe_native`` takes it).
+
+    ``reserved`` holds the absolute paths of the owner's declared files,
+    which its files step writes before setup runs: ``publish_config``
+    refuses them and artifact publication leaves them alone.
     """
 
     vm: VMRow
@@ -51,6 +55,7 @@ class SetupInvocation:
     redactor: Redactor = field(default_factory=Redactor, repr=False, compare=False)
     # Unavailable ancestor routing must not retire its previously applied effects.
     retain_artifact_origins: frozenset[str] = field(default_factory=frozenset, repr=False)
+    reserved: frozenset[str] = field(default_factory=frozenset, repr=False)
 
     def __post_init__(self) -> None:
         # Narrowing ``secrets`` for an integration never narrows what is redacted.

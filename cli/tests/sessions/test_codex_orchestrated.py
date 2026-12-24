@@ -41,7 +41,7 @@ from agentworks.plugins.codex.harness_integration import discovery_probe, record
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
 from tests.conftest import seed_vm_trust
-from tests.vm_access_support import check_result, is_command_check, route_vm_access_to_guest
+from tests.vm_access_support import WRITTEN_IDENTITY, check_result, is_command_check, route_vm_access_to_guest
 
 from ..conftest import stub_build_registry, stub_session_resolvers, stub_vm_gates
 
@@ -109,7 +109,7 @@ class _CodexGuest:
             return Result(Completed(0), b"/home/me")
         if isinstance(call.request, PythonProgram) and call.request.args[:1] == ("write",):
             self._events.append(f"install_recorder:{json.loads(call.request.args[1])['path']}")
-            return Result(Completed(0))
+            return Result(Completed(0), WRITTEN_IDENTITY)
         if call.request == discovery_probe("/home/me/ws1"):
             self._events.append("discover")
             return Result(Completed(0), (self._discovered or "").encode())

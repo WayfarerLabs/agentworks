@@ -11,6 +11,7 @@ from agentworks.agents.initializer import create_agent_on_vm
 from agentworks.agents.templates import ResolvedAgentTemplate
 from agentworks.bootstrap import build_registry
 from agentworks.debian import DebianRelease
+from agentworks.declared_files.apply import buffered_checkpoint
 from agentworks.errors import ValidationError
 from agentworks.execution.requests import Command, Script
 from agentworks.execution.results import Completed, Result
@@ -22,6 +23,7 @@ from agentworks.vms.initializer.packages import _run_install_commands, install_c
 from agentworks.vms.initializer.shell_env import profile_fragment
 from agentworks.vms.templates import ResolvedVMTemplate
 from tests.conftest import requires_posix_shell
+from tests.declared_files._apply_support import no_files
 from tests.phase_b_support import StepGuest
 from tests.vm_access_support import install_access_recorder
 
@@ -207,10 +209,15 @@ def test_dotfiles_render_target_fields_and_keep_source_literal(
             registry,
             ResolvedAgentTemplate(name="default", **fields),
             user,
+            db=db,
             agent_name="dev",
             credential_requests=(),
             logger=StepGuest().log,
             admin_git_force_safe_directory=False,
+            mise_enabled=True,
+            declared_files=no_files("agent"),
+            values={},
+            files_checkpoint=buffered_checkpoint,
         )
     else:
         _admin_phase_b(db, config, registry, monkeypatch, AdminConfig(name="default", username=user, **fields))
@@ -270,5 +277,8 @@ def _admin_phase_b(
         guest.log,
         debian_release=DebianRelease.TRIXIE,
         operation=VMInitializationOperation.VM_REINIT,
+        declared_vm_files=no_files("vm"),
+        declared_admin_files=no_files("admin"),
+        values={},
     )
     return guest

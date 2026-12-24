@@ -62,7 +62,8 @@ def test_a_bash_account_gets_no_zsh_files_and_every_named_file_sources_its_fragm
     assert (home / ".zshrc").exists() == (shell == "zsh")
     for fragment, rcs in source_files(str(home), shell).items():
         for rc in rcs:
-            assert f". {home}/{fragment}" in _lines(Path(rc))
+            line = f'. "$HOME/{fragment}"' if fragment == AGENTWORKS_PROFILE else f". {home}/{fragment}"
+            assert line in _lines(Path(rc))
             assert stat.S_IMODE(Path(rc).stat().st_mode) == 0o644
     assert guest.log.warned == []
 
@@ -121,9 +122,18 @@ class LinkedGuest(StepGuest):
         return super()._answer(call)
 
 
-def test_a_linked_rc_file_whose_target_sources_the_fragment_is_accepted_without_a_write(home: Path) -> None:
-    lines = f". ~/{AGENTWORKS_PROFILE}\n. ~/{AGENTWORKS_RC}\n"
-    rc, target = _linked_rc(home, lines)
+@pytest.mark.parametrize("startup", [".bashrc", ".profile", ".bash_profile", ".bash_login"])
+@pytest.mark.parametrize(
+    "source", ['. "$HOME/{fragment}"', ". $HOME/{fragment}", ". {home}/{fragment}", ". ~/{fragment}"]
+)
+def test_a_linked_rc_file_whose_target_sources_the_fragment_is_accepted_without_a_write(
+    home: Path, startup: str, source: str
+) -> None:
+    lines = source.format(home=home, fragment=AGENTWORKS_PROFILE) + f"\n. ~/{AGENTWORKS_RC}\n"
+    target = home / "dotfile"
+    target.write_text(lines)
+    rc = home / startup
+    rc.symlink_to(target)
     guest = LinkedGuest()
 
     _ensure_agentworks_files_sourced(guest.files, guest.log, home=str(home), shell="bash")
@@ -131,7 +141,6 @@ def test_a_linked_rc_file_whose_target_sources_the_fragment_is_accepted_without_
     assert rc.is_symlink() and target.read_text() == lines
     assert guest.log.warned == []
     assert str(rc) not in guest.writes()
-    assert len(guest.log.outputs) == 2
 
 
 def test_a_linked_rc_file_without_the_line_is_never_written_through_and_warns_with_the_line(home: Path) -> None:
@@ -144,8 +153,7 @@ def test_a_linked_rc_file_without_the_line_is_never_written_through_and_warns_wi
     assert str(rc) not in guest.writes()
     # One warning for each fragment .bashrc should source, each naming the line to add.
     assert len(guest.log.warned) == 2
-    assert all(f". {home}/" in warning for warning in guest.log.warned)
-    assert f". {home}/{AGENTWORKS_PROFILE}" in _lines(home / ".profile")
+    assert f'. "$HOME/{AGENTWORKS_PROFILE}"' in _lines(home / ".profile")
 
 
 def test_another_file_type_at_an_rc_file_warns_and_the_other_files_are_still_written(home: Path) -> None:
@@ -156,7 +164,7 @@ def test_another_file_type_at_an_rc_file_warns_and_the_other_files_are_still_wri
 
     assert (home / ".bashrc").is_dir()
     assert len(guest.log.warned) == 2
-    assert f". {home}/{AGENTWORKS_PROFILE}" in _lines(home / ".profile")
+    assert f'. "$HOME/{AGENTWORKS_PROFILE}"' in _lines(home / ".profile")
 
 
 @pytest.mark.parametrize("shell", ["sh", "bash", "zsh"])
@@ -233,3 +241,158 @@ def test_a_linked_fragment_is_refused_and_warned_about(home: Path) -> None:
     assert elsewhere.read_text() == "not ours\n"
     assert len(guest.log.warned) == 1
     assert not (home / ".bashrc").exists()
+
+
+@pytest.mark.parametrize("startup", [".bash_profile", ".bash_login"])
+def test_an_existing_bash_login_file_keeps_its_mode_and_a_link_is_never_edited(home: Path, startup: str) -> None:
+    rc = home / startup
+    rc.write_text("export DOTFILE_MARKER=kept")
+    rc.chmod(0o600)
+    guest = LinkedGuest()
+    _write_agentworks_profile(guest.files, ["~/.local/bin"], guest.log, home=str(home), shell="bash")
+    assert stat.S_IMODE(rc.stat().st_mode) == 0o600
+    result = subprocess.run(
+        ["bash", "-lc", 'printf "%s:%s" "$DOTFILE_MARKER" "$PATH"'],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    assert result.stdout.startswith(f"kept:{home}/.local/bin:")
+    target = home / "dotfile"
+    rc.rename(target)
+    rc.symlink_to(target)
+    before = target.read_bytes()
+    _ensure_agentworks_files_sourced(guest.files, guest.log, home=str(home), shell="bash")
+    assert target.read_bytes() == before
+    assert rc.is_symlink()
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "# .agentworks-profile.sh is managed separately",
+        '# . "$HOME/.agentworks-profile.sh"',
+        "# . $HOME/.agentworks-profile.sh",
+        "# . {home}/.agentworks-profile.sh",
+        "# . ~/.agentworks-profile.sh",
+    ],
+)
+def test_a_linked_bash_login_file_with_only_a_profile_comment_is_not_written_through(home: Path, comment: str) -> None:
+    target = home / "dotfile"
+    content = comment.format(home=home) + "\n"
+    target.write_text(content)
+    rc = home / ".bash_profile"
+    rc.symlink_to(target)
+    guest = LinkedGuest()
+    _write_agentworks_profile(guest.files, ["~/.local/bin"], guest.log, home=str(home), shell="bash")
+    assert target.read_text() == content
+    assert str(rc) not in guest.writes()
+    assert len(guest.log.warned) == 1
+
+
+@pytest.mark.parametrize("shell", ["sh", "dash", "bash", "zsh"])
+@pytest.mark.parametrize(
+    "directory,path,expected",
+    [
+        (
+            "/managed",
+            ":/managed:/keep::/keep:/managed-suffix:/managed:",
+            "/managed::/keep::/keep:/managed-suffix:",
+        ),
+        (
+            "/space dir/[x]*",
+            "/space dir/[x]*:/keep space/*:/keep space/*:/space dir/[x]*/child:",
+            "/space dir/[x]*:/keep space/*:/keep space/*:/space dir/[x]*/child:",
+        ),
+        ("/managed", "/managed:/managed", "/managed"),
+        ("/managed", "", "/managed:"),
+        ("/managed", "::", "/managed:::"),
+        (None, "/keep::/keep:", "/keep::/keep:"),
+        ("/ends\n\n", ":/ends\n\n:/tail\n:", "/ends\n\n::/tail\n:"),
+    ],
+)
+def test_repeated_path_application_preserves_unrelated_fields_and_shell_state(
+    home: Path, shell: str, directory: str | None, path: str, expected: str
+) -> None:
+    executable = shutil.which(shell)
+    if executable is None:
+        pytest.skip(f"{shell} is unavailable")
+    guest = StepGuest()
+    _write_agentworks_profile(
+        guest.files,
+        [] if directory is None else [directory],
+        guest.log,
+        home=str(home),
+        shell="bash",
+        identity_env={"AGENTWORKS_AGENT": "dev"},
+    )
+    script = """\
+PATH=$INITIAL_PATH
+IFS='|*'
+set -fu
+before_ifs=$IFS
+before_flags=$-
+. "$HOME/.agentworks-profile.sh"
+AGENTWORKS_AGENT=changed
+. "$HOME/.agentworks-profile.sh"
+[ "$IFS" = "$before_ifs" ] && [ "$-" = "$before_flags" ] && [ "$AGENTWORKS_AGENT" = dev ] || exit 1
+printf '%s' "$PATH"
+"""
+    result = subprocess.run(
+        [executable, "-c", script],
+        env={"HOME": str(home), "INITIAL_PATH": path, "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+    )
+    assert result.stdout == expected.encode()
+
+
+def test_zsh_glob_assignment_options_preserve_literal_path_and_options(home: Path) -> None:
+    executable = shutil.which("zsh")
+    if executable is None:
+        pytest.skip("zsh is unavailable")
+    directory = str(home / "npm902-[literal]")
+    guest = StepGuest()
+    _write_agentworks_profile(guest.files, [directory], guest.log, home=str(home), shell="zsh")
+    script = r"""
+setopt GLOB_ASSIGN GLOB_SUBST
+setopt
+printf '\0'
+. "$HOME/.agentworks-profile.sh"
+. "$HOME/.agentworks-profile.sh"
+printf '%s\0' "$PATH"
+setopt
+"""
+    result = subprocess.run(
+        [executable, "-c", script],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+    )
+    before, path, after = result.stdout.split(b"\0")
+    assert path == f"{directory}:/usr/bin:/bin".encode()
+    assert after == before
+
+
+def test_bash_debug_traps_keep_system_commands_available_during_path_application(home: Path) -> None:
+    executable = shutil.which("bash")
+    if executable is None:
+        pytest.skip("bash is unavailable")
+    guest = StepGuest()
+    _write_agentworks_profile(guest.files, [str(home / "not-installed")], guest.log, home=str(home), shell="bash")
+    script = """\
+missing_sh=0
+set -T
+trap 'if ! command -v sh >/dev/null; then missing_sh=$((missing_sh + 1)); fi' DEBUG
+. "$HOME/.agentworks-profile.sh"
+trap - DEBUG
+printf '%s' "$missing_sh"
+"""
+    result = subprocess.run(
+        [executable, "-c", script],
+        env={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+    )
+    assert result.stdout == b"0"

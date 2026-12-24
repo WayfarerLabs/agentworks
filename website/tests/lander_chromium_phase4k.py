@@ -100,7 +100,7 @@ const reset = (state = "flying") => {
     pause();
     controller.clearAllInput(now);
     controller.model = {...createRun({seed: 1}), state, launchStarted: false};
-    controller.clock = createSimulationClock(now);
+    controller.clock = createSimulationClock();
     controller.previousFrame = now;
     controller.render();
     return now;

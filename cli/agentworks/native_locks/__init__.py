@@ -15,6 +15,12 @@ Every native mutation locks what it changes. The rules:
   already gone fails it with its typed error for a rerun to finish. Two
   operations changing one agent's membership in one workspace can run
   together and leave a mismatch ``workspace repair`` fixes.
+- **Account files have no entity either.** No native lock wraps the
+  guest's account and group edits: shadow-utils serializes its own tools
+  through ``lckpwdf``. The edits therefore use tools that take that lock
+  before they read: ``groupadd -f`` to create a group, and ``usermod -aG``
+  and ``usermod -r -G`` to change a membership, never ``gpasswd -d``, which
+  reads the member list before locking and writes it back whole.
 - **Two modes.** An operation holds exclusive every entity it changes and
   shared every ancestor of those, which :class:`LockRequest` adds itself.
   Two holds of one entity conflict unless both are shared, so a change

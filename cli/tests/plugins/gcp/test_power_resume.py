@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import threading
 import time
+from contextlib import nullcontext
 from copy import deepcopy
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -101,6 +103,48 @@ def test_resume_coordinates_fresh_request_ids_and_verified_operation_wait(
         assert operation.client_operation_id == request.request_id
         assert operation.waits == [300.0]
     _no_cleanup(cache)
+
+
+@pytest.mark.parametrize("action,status", [("start", "TERMINATED"), ("resume", "SUSPENDED"), ("stop", "RUNNING")])
+@pytest.mark.parametrize("failure", [None, TimeoutError(), KeyboardInterrupt(), SystemExit(7)])
+def test_every_power_action_waits_on_caller_without_compensation(
+    monkeypatch: pytest.MonkeyPatch,
+    power_vm: tuple[GCEPlatform, FakeClients, VMRow],
+    action: str,
+    status: str,
+    failure: BaseException | None,
+) -> None:
+    platform, cache, vm = power_vm
+    assert cache.instances.resource is not None
+    cache.instances.resource.status = status
+    firewalls_before = set(cache.firewalls.resources)
+    caller = threading.current_thread()
+    calls: list[tuple[threading.Thread, float]] = []
+
+    def result(self: FakeOperation, *, timeout: float) -> None:
+        calls.append((threading.current_thread(), timeout))
+        if failure is not None:
+            raise failure
+
+    monkeypatch.setattr(FakeOperation, "result", result)
+    expected: type[BaseException] = GCEIndeterminateOperationError
+    if failure is not None and not isinstance(failure, Exception):
+        expected = type(failure)
+    outcome = pytest.raises(expected) if failure is not None else nullcontext()
+    with outcome as caught:
+        (platform.stop if action == "stop" else platform.start)(vm, gce_ctx())
+
+    if failure is not None and not isinstance(failure, Exception):
+        assert caught is not None
+        assert caught.value is failure
+    assert calls == [(caller, 300.0)]
+    assert len(cache.instances.start_requests) == int(action == "start")
+    assert len(cache.instances.resume_requests) == int(action == "resume")
+    assert len(cache.instances.stop_requests) == int(action == "stop")
+    assert cache.instances.delete_requests == []
+    assert cache.firewalls.delete_requests == []
+    assert set(cache.firewalls.resources) == firewalls_before
+    assert len(cache.instances.get_calls) == (2 if failure is None else 1)
 
 
 @pytest.mark.parametrize("transient", ["STOPPING", "SUSPENDING"])

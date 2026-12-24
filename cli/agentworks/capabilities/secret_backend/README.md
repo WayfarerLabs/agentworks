@@ -122,7 +122,15 @@ request.
 
 `preview(requests)` returns one exact map whose values are:
 
-- `PreviewAvailable()`: a valid value was proven to exist;
+- `PreviewAvailable(selected_identifier=None)`: a valid value was proven to exist.
+  `selected_identifier` optionally names the provider item the lookup selected at preview time, for
+  a lookup whose static identifier is a selector rather than an address (an Azure Key Vault tag
+  lookup names the secret it chose). It must pass the same safe-identity check as a lookup
+  identifier, is never a value, and core re-validates it, rejecting an unsafe one as a
+  backend-protocol failure. Validate a selected identifier against the provider's own name grammar
+  before returning it, because the safe-identity check allows characters such as `;` and `=` that
+  human output uses as separators. Leave it `None` when the static identifier already names the
+  item;
 - `PreviewMissing()`: a valid lookup proved ordinary absence;
 - `PreviewIndeterminate(OPERATOR_INPUT_REQUIRED)`: usable terminal input will supply the value if
   resolution reaches this source;
@@ -347,8 +355,11 @@ constructibility, exact boolean TTY capability, and both model surfaces. Runtime
 returned map shapes and values.
 
 `SecretBackend` declares the `contract_version` type but supplies no value. Every concrete backend
-declares exact value `1`; registration rejects an implementation that omits or changes it.
+declares exact value `3`; registration rejects an implementation that omits or changes it. Optional
+additions such as `PreviewAvailable.selected_identifier` follow the general rule for
+[`contract_version`](../README.md#the-kind-descriptor-one-table-core-owned): they extend version `3`
+without a bump.
 
 The declarable source resource and mapping host are framework-owned. Implementations target this
-single version-1 contract and do not invent a parallel source, certainty, remediation, or preview
+single version-3 contract and do not invent a parallel source, certainty, remediation, or preview
 API.

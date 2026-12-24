@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks.db import InitStatus
 from agentworks.errors import StateError, UserAbort, ValidationError
 from agentworks.execution.errors import CommandFailed, ExecutionIncomplete
 from agentworks.execution.requests import Command, Script
@@ -574,3 +575,38 @@ def test_rehome_refuses_when_the_workspace_changed_before_the_lock(
         _rehome(db, config)
 
     assert not any(starts("mkdir")(request) for request in fake.requests)
+
+
+def test_rehome_refuses_an_unusable_vm_after_confirmation(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentworks import output as output_mod
+    from agentworks.native_locks import native_locks
+    from agentworks.native_locks.rows import vm_exclusive
+
+    config = make_config()
+    seed(db)
+    reachable(monkeypatch, True)
+    fake = Guest(fails=(is_occupancy_probe,))
+    route(monkeypatch, fake)
+    requests_before_confirmation: list[object] = []
+
+    def confirm(message: str, default: bool = False) -> bool:
+        requests_before_confirmation.extend(fake.requests)
+        with native_locks(db.path, vm_exclusive("box")):
+            db.update_vm_init_status("box", InitStatus.FAILED)
+        return True
+
+    monkeypatch.setattr(output_mod, "confirm", confirm)
+
+    with pytest.raises(StateError) as refusal:
+        _rehome(db, config)
+
+    assert refusal.type is StateError
+    assert (refusal.value.entity_kind, refusal.value.entity_name) == ("vm", "box")
+    workspace = db.get_workspace("ws1")
+    assert workspace is not None and workspace.workspace_path == "/srv/ws1"
+    assert requests_before_confirmation
+    assert fake.requests == requests_before_confirmation

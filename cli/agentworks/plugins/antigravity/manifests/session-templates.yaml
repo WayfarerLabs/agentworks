@@ -1,0 +1,31 @@
+# Native model and effort preferences are preserved. Auto availability and its
+# fallback depend on the installed CLI, account and sandbox prerequisites.
+apiVersion: agentworks/v1
+kind: session-template
+metadata:
+  name: example-antigravity-default
+  description: Antigravity CLI with ordinary native permission review
+spec:
+  harness_integration:
+    name: antigravity
+    mode: ""
+---
+apiVersion: agentworks/v1
+kind: session-template
+metadata:
+  name: example-antigravity-auto
+  description: Antigravity CLI with native Auto mode
+spec:
+  harness_integration:
+    name: antigravity
+    mode: auto
+---
+apiVersion: agentworks/v1
+kind: session-template
+metadata:
+  name: example-antigravity-yolo
+  description: Antigravity CLI with explicit permission bypass
+spec:
+  harness_integration:
+    name: antigravity
+    dangerously_skip_permissions: true

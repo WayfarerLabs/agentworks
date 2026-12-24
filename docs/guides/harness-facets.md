@@ -141,6 +141,13 @@ types to a later facet. Shell publishes files directly at every activated facet,
 `/opt/agentworks/artifacts` at VM scope. An empty config schema does not itself imply facet support
 for another integration.
 
+Antigravity user facets accept a JSON settings mapping, native artifacts and a `plugins` list of
+guest directories, GitHub repository URLs or built-in catalog selectors. Plugin selection applies to
+the whole account, and withdrawal can remove the plugin's configured variables. Workspace facets
+accept native artifacts. Its VM inputs defer to user and its session inputs remain unhandled with
+explicit warnings. It has no session artifact opt-in. See the
+[Antigravity CLI guide](antigravity-cli.md) for its separate native roles and discovery boundaries.
+
 For separate project settings, select both workspace facets and give each its own workstation
 source. Create these source documents before workspace creation; this declaration does not change
 the corresponding user configuration:
@@ -284,17 +291,17 @@ See `agw guide show concept-agent-artifacts` for bundle examples, source capture
 and inspection. `agw artifact show` includes upstream handling even when handled payloads no longer
 flow to a descendant.
 
-Claude Code, Codex and Grok register MCP at user/workspace scope in their actual native config
-roles, preserving unrelated settings and entries unless an explicit mapping changes them. Artifacts
-use canonical keys in their owning native scope. Deferred inputs add their original scope prefix,
-for example `vm-github`. Equal native names across scopes follow the harness's loading and
+Claude Code, Codex, Grok and Antigravity register MCP at user/workspace scope in their actual native
+config roles, preserving unrelated settings and entries unless an explicit mapping changes them.
+Artifacts use canonical keys in their owning native scope. Deferred inputs add their original scope
+prefix, for example `vm-github`. Equal native names across scopes follow the harness's loading and
 precedence rules. An identical unowned entry can be adopted. Conflicting entries are retained and
 deferred individually. The optional session carriers are Claude `session-mcp-config` and Codex
-`session-mcp-overrides`. Grok has no supported session MCP carrier; unhandled MCP warns and launch
-continues. Shell publishes canonical files at every scope without running servers. See
-[MCP setup](native-harness-setup.md#mcp-registrations) for paths, merge interaction and the separate
-native authentication/credential-removal workflow. OAuth configuration is planned for a later phase;
-the initial artifact profile rejects OAuth and tool-filter fields explicitly.
+`session-mcp-overrides`. Grok and Antigravity have no supported session MCP carrier; unhandled MCP
+warns and launch continues. Shell publishes canonical files at every scope without running servers.
+See [MCP setup](native-harness-setup.md#mcp-registrations) for paths, merge interaction and the
+separate native authentication/credential-removal workflow. OAuth configuration is planned for a
+later phase; the initial artifact profile rejects OAuth and tool-filter fields explicitly.
 
 ## Session prerequisites
 

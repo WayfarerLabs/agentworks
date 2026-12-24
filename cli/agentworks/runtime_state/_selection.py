@@ -25,18 +25,33 @@ def _vm(db: Database, name: str) -> VMRow:
     return vm
 
 
-def session_selection(db: Database, sessions: Sequence[SessionRow]) -> RuntimeSelection:
+def session_selection(
+    db: Database, sessions: Sequence[SessionRow], *, allow_missing_parents: bool = False
+) -> RuntimeSelection:
+    """Route selected sessions, retaining blocked rows for batch reconcile."""
     vms = {}
+    routed: list[SessionRow] = []
     routes: list[tuple[str, str]] = []
+    unroutable: list[tuple[SessionRow, NotFoundError]] = []
     for session in sessions:
-        workspace = db.get_workspace(session.workspace_name)
-        if workspace is None:
-            raise NotFoundError(
-                "session workspace not found", entity_kind="workspace", entity_name=session.workspace_name
-            )
-        vms[workspace.vm_name] = _vm(db, workspace.vm_name)
-        routes.append((session.name, workspace.vm_name))
-    return RuntimeSelection(tuple(vms.values()), tuple(sessions), session_routes=tuple(routes))
+        try:
+            workspace = db.get_workspace(session.workspace_name)
+            if workspace is None:
+                raise NotFoundError(
+                    "session workspace not found", entity_kind="workspace", entity_name=session.workspace_name
+                )
+            vm = _vm(db, workspace.vm_name)
+        except NotFoundError as error:
+            if not allow_missing_parents:
+                raise
+            unroutable.append((session, error))
+            continue
+        vms[vm.name] = vm
+        routed.append(session)
+        routes.append((session.name, vm.name))
+    return RuntimeSelection(
+        tuple(vms.values()), tuple(routed), session_routes=tuple(routes), unroutable_sessions=tuple(unroutable)
+    )
 
 
 def select_vm_scope(db: Database, *, name: str | None, all_vms: bool) -> RuntimeSelection:
@@ -87,6 +102,11 @@ def seed_results(invocation: RuntimeInvocation) -> None:
         invocation.results[("session", session.name)] = RuntimeResult(
             kind="session", name=session.name, desired_runtime_state=target
         )
+    for session, error in invocation.selection.unroutable_sessions:
+        invocation.results[("session", session.name)] = RuntimeResult(
+            kind="session", name=session.name, desired_runtime_state=session.desired_runtime_state
+        )
+        invocation.fail("session", session.name, error, blocked=True)
 
 
 def read_families(invocation: RuntimeInvocation) -> None:

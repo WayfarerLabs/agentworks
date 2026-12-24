@@ -29,14 +29,14 @@ def test_a_cli_command_records_its_path_and_none_of_its_arguments(
 ) -> None:
     recorded: list[bytes] = []
 
-    def start_session(*args: object, **kwargs: object) -> None:
+    def start_sessions(*args: object, **kwargs: object) -> None:
         with native_locks(database, LockRequest(exclusive=(session(),))):
             (path,) = records(database)
             recorded.append(path.read_bytes())
 
     monkeypatch.setattr("agentworks.cli.commands.session.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
-    monkeypatch.setattr(session_manager, "start_session", start_session)
+    monkeypatch.setattr(session_manager, "start_sessions", start_sessions)
 
     result = CliRunner().invoke(app, ["session", "start", ARGUMENT_VALUE])
 

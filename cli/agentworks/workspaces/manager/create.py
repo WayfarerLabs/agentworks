@@ -203,6 +203,10 @@ def create_workspace(
         instance_name=name,
     )
     template = layered_template.value
+    from agentworks.declared_files.prepare import files_plan
+
+    # Declared files that cannot all be applied refuse before anything prompts or resolves.
+    workspace_files_plan = files_plan("workspace", layered_template)
     # Advise if the resolved template's repo remote will not resolve
     # cleanly against the declared git credentials (config-only, no
     # tokens). Each credential judges the URL by its own host/scope
@@ -284,6 +288,10 @@ def create_workspace(
     )
     if setup_inputs is not None:
         setup_inputs.register(resolver, registry)
+    from agentworks.declared_files.prepare import prepare_files
+
+    # A workspace's files hold no secret, so they join neither the prompt nor the log's redactions.
+    declared_files = prepare_files(workspace_files_plan)
 
     scope = _workspace_scope(db, vm, ws_name)
 
@@ -318,9 +326,10 @@ def create_workspace(
         # The body runs on the row the gate admitted, the one compared under the set.
         vm = vm_node.row
         held = stack.enter_context(vm_node.locked(request))
-        require_vm_unchanged(db, vm)
+        current_vm = require_vm_unchanged(db, vm)
         require_layers_unchanged(db, "workspace", ws_name, layers, vm_name=vm.name)
         require_unchanged("workspace", ws_name, None, workspace_fields(db.get_workspace(ws_name)))
+        _guard_vm_status(current_vm)
 
         setup_failures: list[SetupFailure] = []
         vscode_path = realize_workspace(
@@ -333,6 +342,7 @@ def create_workspace(
             setup_failures=setup_failures,
             setup_inputs=setup_inputs,
             setup_values=resolver.values,
+            declared_files=declared_files,
             overlay=overlay,
             held=held,
         )
@@ -423,6 +433,7 @@ def _workspace_instance_state(
     )
     return single_declaration_instance_state(
         instance_kind="workspace",
+        instance_name=workspace.name,
         selection=selection,
         inspection=inspection,
         resolve=(
@@ -435,6 +446,7 @@ def _workspace_instance_state(
                 instance_name=workspace.name,
             )
         ),
+        files=lambda resolved: resolved.files,
     )
 
 

@@ -35,10 +35,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from agentworks.agents import initializer as agent_initializer
+from agentworks.declared_files.apply import buffered_checkpoint
+from agentworks.declared_files.prepare import PreparedFiles
+from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
+from agentworks.errors import ConfigError
 from agentworks.execution.errors import CommandFailed, PathRefusal, PathRefused
 from agentworks.execution.requests import Bytes, Command, PythonProgram, Script
 from agentworks.execution.results import Completed, Result
 from tests.conftest import ManifestDoc
+from tests.declared_files._apply_support import ModeledGuest, no_files, plan, request_parameters
 from tests.orchestrated_fixtures import proxmox_site, write_operator_config
 from tests.vm_access_support import AccessRecorder, Admin, Agent, install_access_recorder
 
@@ -47,6 +52,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.db import Database
+    from agentworks.declared_files.apply import Checkpoint
     from tests.vm_access_support import Call
 
 LINUX_USER = "agt-dev"
@@ -64,9 +70,15 @@ def _run_create_on_vm(
     shell: str = "/bin/sh",
     before_create: Callable[[AccessRecorder], None] | None = None,
     dotfiles: Path | str | None = None,
+    dotfiles_destination: str | None = None,
     mise_packages: list[str] | None = None,
     mise_lockfile: str | None = None,
     user_install_commands: list[str] | None = None,
+    mise_enabled: bool = True,
+    npm_enabled: bool = True,
+    npm_packages: list[str] | None = None,
+    declared_files: PreparedFiles | None = None,
+    checkpoint: Checkpoint = buffered_checkpoint,
 ) -> AccessRecorder:
     """Drive ``create_agent_on_vm`` over a recording access and return it.
 
@@ -91,12 +103,15 @@ def _run_create_on_vm(
     template = resolve_template(registry, None)
     if dotfiles is not None:
         template = dataclasses.replace(template, dotfiles_source=str(dotfiles))
+    if dotfiles_destination is not None:
+        template = dataclasses.replace(template, dotfiles_destination=dotfiles_destination)
     if mise_packages is not None:
         template = dataclasses.replace(template, mise_packages=mise_packages)
     if mise_lockfile is not None:
         template = dataclasses.replace(template, mise_lockfile=mise_lockfile)
     if user_install_commands is not None:
         template = dataclasses.replace(template, user_install_commands=user_install_commands)
+    template = dataclasses.replace(template, npm_enabled=npm_enabled, npm_packages=npm_packages or [])
     recorder = install_access_recorder(monkeypatch)
 
     def answer(call: Call) -> Result | None:
@@ -121,10 +136,15 @@ def _run_create_on_vm(
         registry,
         template,
         LINUX_USER,
+        db=db,
         agent_name="dev",
         credential_requests=(),
         logger=OperationLogFile("box", "test-home-perms"),
         admin_git_force_safe_directory=True,
+        mise_enabled=mise_enabled,
+        declared_files=declared_files or no_files("agent"),
+        values={},
+        files_checkpoint=checkpoint,
     )
     return recorder
 
@@ -529,7 +549,7 @@ def _file_op(request: object, operation: str, path: str) -> bool:
     return (
         isinstance(request, PythonProgram)
         and request.args[0] == operation
-        and json.loads(request.args[1])["path"] == path
+        and json.loads(request.args[1]).get("path") == path
     )
 
 
@@ -548,6 +568,11 @@ def test_the_agent_follows_the_admin_s_fragment_mise_dotfiles_and_install_comman
     """The documented order (docs/guides/mise.md), as the admin's: the profile and rc fragments, the
     mise config, dotfiles, the mise lockfile and install, the source lines again, the user install
     commands, which may depend on mise's tools, and a final pass over the source lines."""
+
+    def npm(access, packages, shell, home, age, log):  # noqa: ANN001, ANN202
+        access.run(Command(("npm-probe",)))
+
+    monkeypatch.setattr(agent_initializer, "run_npm_install", npm)
     (tmp_path / "dots").mkdir()
     (tmp_path / "mise.lock").write_text("[tools]\n")
     recorder = _run_create_on_vm(
@@ -559,6 +584,7 @@ def test_the_agent_follows_the_admin_s_fragment_mise_dotfiles_and_install_comman
         mise_packages=["jq@1"],
         mise_lockfile=str(tmp_path / "mise.lock"),
         user_install_commands=["tool"],
+        npm_packages=["probe@1.0.0"],
     )
     requests = recorder.requests("run")
 
@@ -571,10 +597,11 @@ def test_the_agent_follows_the_admin_s_fragment_mise_dotfiles_and_install_comman
     tree_upload = first(lambda r: isinstance(r, Script) and "AGW_TREE_DEST" in r.env)
     lockfile = first(lambda r: _file_op(r, "write", f"{HOME}/.config/mise/mise.lock"))
     install = first(lambda r: isinstance(r, Command) and r.argv[-1].startswith("mise install"))
+    npm_install = first(lambda r: r == Command(("npm-probe",)))
     tool = first(_runs_the_tool)
     profile_line_reads = [index for index, r in enumerate(requests) if _file_op(r, "read", f"{HOME}/.profile")]
-    assert profile < rc < config_write < tree_upload < lockfile < install < tool
-    assert any(install < index < tool for index in profile_line_reads)
+    assert profile < rc < config_write < tree_upload < lockfile < install < npm_install < tool
+    assert any(install < index < npm_install for index in profile_line_reads)
     assert max(profile_line_reads) > tool
 
 
@@ -644,3 +671,87 @@ def test_dotfiles_that_supply_a_mise_config_get_an_install_without_mise_packages
     commands = _commands(recorder)
     assert ("test", "-f", f"{HOME}/.config/mise/config.toml") in commands
     assert any(argv[-1].startswith("mise install") for argv in commands)
+
+
+# -- The agent's declared files (R2, R6) ----------------------------------------------------
+
+
+def _model_files_step(*paths: str) -> tuple[ModeledGuest, Callable[[AccessRecorder], None]]:
+    """A guest modeling the files step, and the hook routing its requests there: every observation, and each
+    write or removal of ``paths``."""
+    modeled = ModeledGuest(users={"root": 0, LINUX_USER: 1001}, primary_groups={"root": 0, LINUX_USER: 1001})
+
+    def install(recorder: AccessRecorder) -> None:
+        answer = recorder.answer
+
+        def routed(call: Call) -> Result | BaseException | None:
+            request = call.request
+            if isinstance(request, PythonProgram) and (
+                request.args[0] == "observe"
+                or (request.args[0] in ("write_if", "remove_if") and _targets(request, paths))
+            ):
+                return modeled.answer(call)
+            return answer(call) if answer is not None else None
+
+        recorder.answer = routed
+
+    return modeled, install
+
+
+def _targets(request: PythonProgram, paths: tuple[str, ...]) -> bool:
+    return request_parameters(request)[0].get("path") in paths
+
+
+def test_the_agent_s_declared_files_come_first_in_its_setup_written_as_the_agent(
+    db: Database, config: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    declared = PreparedFiles(plan("agent", {".config/tool/settings": {"text": "x\n"}}), {})
+    path = f"{HOME}/.config/tool/settings"
+    modeled, install = _model_files_step(path)
+
+    recorder = _run_create_on_vm(
+        db, config, monkeypatch, user_exists=False, before_create=install, declared_files=declared
+    )
+
+    order = [
+        ("admin" if isinstance(call.identity, Admin) else "agent", call.request)
+        for call in recorder.calls
+        if call.operation == "run"
+    ]
+    observe = next(index for index, (_, request) in enumerate(order) if _is_operation(request, "observe"))
+    write = next(index for index, (_, request) in enumerate(order) if _file_op(request, "write_if", path))
+    profile = next(
+        index for index, (_, request) in enumerate(order) if _file_op(request, "write", f"{HOME}/{PROFILE_BASENAME}")
+    )
+    assert observe < write < profile
+    assert (order[observe][0], order[write][0]) == ("admin", "agent")
+    assert request_parameters(order[observe][1])[0]["paths"] == [path]
+    assert path in modeled.states
+
+
+def test_a_dotfiles_checkout_outside_the_home_sharing_a_recorded_vm_file_refuses_before_its_sync(
+    db: Database, config: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    db.insert_vm("box", site="proxmox", hostname="box")
+    db.update_vm_tailscale("box", "100.64.0.9")
+    vm_file = RecordedFile(0o644, ("vm-template", "default"), PlaintextContent("a" * 64))
+    write_files(db, "vm", "box", "vm", {"/srv/agent-dots/vimrc": vm_file}, operation="vm-reinit")
+    (tmp_path / "dots").mkdir()
+    synced: list[object] = []
+    monkeypatch.setattr(agent_initializer, "sync_dotfiles", lambda *args, **kwargs: synced.append(kwargs))
+
+    with pytest.raises(ConfigError):
+        _run_create_on_vm(
+            db,
+            config,
+            monkeypatch,
+            user_exists=True,
+            dotfiles=tmp_path / "dots",
+            dotfiles_destination="/srv/agent-dots",
+        )
+
+    assert synced == []
+
+
+def _is_operation(request: object, operation: str) -> bool:
+    return isinstance(request, PythonProgram) and request.args[0] == operation

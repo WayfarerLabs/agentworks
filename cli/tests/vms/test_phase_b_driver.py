@@ -9,15 +9,18 @@ covered by ``test_applied_state_checkpoint.py``.
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
 
-from agentworks.capabilities.vm_platform.bootstrap_script import SSH_PRESERVE_KEYS_PATH
 from agentworks.capabilities.vm_platform.cloud_init import INIT_SYSTEM_PACKAGES
 from agentworks.capabilities.vm_platform.sudoers import repair_admin_sudoers_script
 from agentworks.debian import DebianRelease
+from agentworks.declared_files.apply import DeclaredFileRefused
+from agentworks.declared_files.prepare import PreparedFiles
+from agentworks.declared_files.record import read_files
 from agentworks.errors import StateError
 from agentworks.execution.errors import (
     CommandFailed,
@@ -36,27 +39,31 @@ from agentworks.execution.results import Completed, NotDelivered, NotDeliveredRe
 from agentworks.install_commands import SystemInstallCommandEntry, UserInstallCommandEntry
 from agentworks.sessions.tmux import AGENT_SOCKET_ROOT, RETIRED_AGENT_SOCKET_GROUP
 from agentworks.vms.admin import AdminConfig
-from agentworks.vms.hardening import HARDENING_FSTAB_NEW_LINE, HARDENING_FSTAB_PATH
+from agentworks.vms.hardening import HARDENING_FSTAB_NEW_LINE
 from agentworks.vms.initializer import driver
 from agentworks.vms.initializer.packages import apt_install, install_run
-from agentworks.vms.initializer.shell_env import (
+from agentworks.vms.system_layout import (
     AGENTWORKS_ZPROFILE_PATH,
+    HARDENING_FSTAB_PATH,
     RETIRED_SSHD_ACCEPT_ENV_PATH,
     RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH,
     SKEL_BASHRC_PATH,
     SKEL_ZSHRC_PATH,
+    SSH_PRESERVE_KEYS_PATH,
 )
 from agentworks.vms.templates import ResolvedVMTemplate
-from agentworks.workspaces.retired_tmuxinator import _LINKS_SCRIPT, _PROJECTS_SCRIPT
+from tests.declared_files._apply_support import ModeledGuest, no_files, plan, request_parameters
 from tests.phase_b_support import StepGuest, is_file_operation
 from tests.test_tailscale_dns import DNS_PROBE, READ_RESOLV, RESOLVED_ACTIVE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from agentworks.db import Database
+    from agentworks.declared_files.record import FilesComponent
     from agentworks.execution.requests import RunRequest
+    from tests.conftest import CapturedOutput
     from tests.vm_access_support import Call
 
 HOME = "/home/agentworks"
@@ -67,7 +74,7 @@ def _file_operation(request: RunRequest) -> tuple[str, str] | None:
     """``(operation, path)`` for a file operation, or ``None`` for any other request."""
     if not isinstance(request, PythonProgram) or not is_file_operation(request):
         return None
-    return request.args[0], str(json.loads(request.args[1])["path"])
+    return request.args[0], str(request_parameters(request)[0].get("path", ""))
 
 
 def _is_write_of(path: str) -> Callable[[RunRequest], bool]:
@@ -87,22 +94,9 @@ ADMIN_GROUP = Command(("id", "-gn", "agentworks"), deadline=60)
 
 ABSENT = Result(Completed(0), json.dumps({"kind": "absent", "mode": None, "digest": None}).encode())
 
-RETIREMENT_FINISHED = Result(Completed(0), b"AGW_TMUXINATOR_FINISHED\n")
-"""What reinit's workspace tmuxinator project removal reports when it reaches every workspace."""
-
-
-def _retirement_scripts(guest: StepGuest) -> list[str]:
-    """The scripts of the workspace tmuxinator project removal's commands, in order."""
-    return [
-        request.argv[2]
-        for request in guest.commands()
-        if isinstance(request, Command) and request.argv[:2] == ("sh", "-c") and len(request.argv) > 2
-    ]
-
 
 class Guest(StepGuest):
-    """A steady guest: a hardened ``/etc/fstab``, a private admin group, empty files, no retired sshd fragment
-    and no workspace tmuxinator project left to remove.
+    """A steady guest: hardened fstab, a private admin group, empty files and no retired sshd fragment.
 
     All else succeeds.
     """
@@ -121,6 +115,8 @@ class Guest(StepGuest):
                 return error
         if _file_operation(call.request) == ("read", HARDENING_FSTAB_PATH):
             return Result(Completed(0), f"{HARDENING_FSTAB_NEW_LINE}\n".encode())
+        if call.request == Command(("tailscale", "status", "--json"), deadline=60):
+            return Result(Completed(0), b'{"Peer": {}}')
         if call.request == ADMIN_GROUP:
             return Result(Completed(0), b"agentworks\n")
         if _file_operation(call.request) in (
@@ -128,13 +124,11 @@ class Guest(StepGuest):
             ("stat", RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH),
         ):
             return ABSENT
-        if isinstance(call.request, Command) and call.request.argv[:3] == ("sh", "-c", _PROJECTS_SCRIPT):
-            return RETIREMENT_FINISHED
         return None
 
 
 @pytest.fixture
-def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., frozenset[str]]:
     db.insert_vm("box", site="lima-local", hostname="box")
     monkeypatch.setattr("agentworks.vms.sites.site_platform_name", lambda site, registry: "lima")
     kinds: dict[str, dict[str, Any]] = {
@@ -163,13 +157,23 @@ def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
         admin: AdminConfig | None = None,
         operation: driver.VMInitializationOperation = driver.VMInitializationOperation.VM_REINIT,
         system_install_commands: tuple[str, ...] = ("sys-tool",),
-    ) -> None:
+        mise_enabled: bool = True,
+        declared_vm_files: PreparedFiles | None = None,
+        declared_admin_files: PreparedFiles | None = None,
+        values: Mapping[str, str] | None = None,
+        accept_routes: bool = True,
+    ) -> frozenset[str]:
         log: Any = guest.log
-        driver._phase_b_setup(
+        return driver._phase_b_setup(
             db,
             config,
             registry,
-            ResolvedVMTemplate(name="default", apt=["jq"], system_install_commands=list(system_install_commands)),
+            ResolvedVMTemplate(
+                name="default",
+                apt=["jq"],
+                system_install_commands=list(system_install_commands),
+                mise_enabled=mise_enabled,
+            ),
             admin or AdminConfig(user_install_commands=["user-tool"]),
             "box",
             guest.files,
@@ -179,6 +183,10 @@ def run_section(db: Database, monkeypatch: pytest.MonkeyPatch) -> Callable[..., 
             log,
             debian_release=DebianRelease.TRIXIE,
             operation=operation,
+            declared_vm_files=declared_vm_files or no_files("vm"),
+            declared_admin_files=declared_admin_files or no_files("admin"),
+            values=values or {},
+            accept_routes=accept_routes,
         )
 
     return run
@@ -196,34 +204,6 @@ def test_a_steady_section_runs_every_step_without_a_warning(run_section: Callabl
     root = commands.index(Command(("chmod", "00711", "--", AGENT_SOCKET_ROOT), elevated=True, deadline=60))
     [retirement] = _retirements(guest)
     assert root < commands.index(retirement)
-
-
-@pytest.mark.parametrize(
-    ("operation", "scripts"),
-    [
-        (driver.VMInitializationOperation.VM_REINIT, [_LINKS_SCRIPT, _PROJECTS_SCRIPT]),
-        (driver.VMInitializationOperation.VM_CREATE, []),
-    ],
-    ids=["reinit", "create"],
-)
-def test_only_reinit_removes_the_workspace_tmuxinator_projects(
-    db: Database, run_section: Callable[..., None], operation: driver.VMInitializationOperation, scripts: list[str]
-) -> None:
-    """A new VM has none; reinit removes them for every workspace on the VM, after the install commands."""
-    db.insert_workspace("proj", vm_name="box", workspace_path="/srv/proj", template="default", linux_group="ws-proj")
-    guest = Guest()
-
-    run_section(guest, operation=operation)
-
-    assert _retirement_scripts(guest) == scripts
-    assert guest.log.warned == []
-    if scripts:
-        commands = guest.commands()
-        [projects] = [
-            request for request in commands if isinstance(request, Command) and _PROJECTS_SCRIPT in request.argv
-        ]
-        assert projects.argv[4:] == ("/srv/proj",)
-        assert commands.index(install_run("bash", "install-user-tool")) < commands.index(projects)
 
 
 def _retirements(guest: Guest) -> list[RunRequest]:
@@ -300,7 +280,7 @@ def test_skel_seeds_and_the_zprofile_block_are_written_after_apt_installs(
     installs = [
         index
         for index, request in enumerate(requests)
-        if request in (apt_install(INIT_SYSTEM_PACKAGES), apt_install(["jq"]))
+        if request in (apt_install([*INIT_SYSTEM_PACKAGES, "mise"]), apt_install(["jq"]))
     ]
     seeds = [
         index
@@ -366,8 +346,14 @@ def test_on_a_first_create_the_user_install_commands_profile_holds_mise_s_shims_
     requests = guest.access.requests()
     install = requests.index(install_run("bash", "install-user-tool"))
     (profile,) = [_written(request) for request in requests[:install] if _is_write_of(PROFILE)(request)]
-    exports = [line for line in profile.splitlines() if line.startswith("export PATH=")]
-    assert exports == [f'export PATH="{HOME}/.local/share/mise/shims:$PATH"', 'export PATH="/opt/user-tool/bin:$PATH"']
+    result = subprocess.run(
+        ["/bin/sh", "-c", profile + '\nprintf "%s" "$PATH"'],
+        env={"HOME": HOME, "PATH": "/usr/bin:/bin"},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout == f"/opt/user-tool/bin:{HOME}/.local/share/mise/shims:/usr/bin:/bin"
     # Written once, so a steady reinit does not rewrite it after the install commands.
     assert not any(_is_write_of(PROFILE)(request) for request in requests[install:])
 
@@ -404,24 +390,38 @@ def test_a_failed_install_command_s_paths_leave_the_admin_s_profile(
 
 
 def test_the_admin_writes_its_fragments_first_and_ensures_their_lines_around_its_install_commands(
-    run_section: Callable[..., None], tmp_path: Path
+    run_section: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The fragments come before the dotfiles install, whose login shell reads them; their source lines
     again after it and mise, before the user install commands; and a final pass after those."""
     guest = Guest()
 
-    run_section(guest, _local_dotfiles(tmp_path))
+    def npm(access, packages, shell, home, age, log):  # noqa: ANN001, ANN202
+        access.run(Command(("npm-probe",)))
+
+    monkeypatch.setattr(driver, "run_npm_install", npm)
+    admin = _local_dotfiles(tmp_path).model_copy(update={"mise_packages": ["jq@1"], "npm_packages": ["probe@1.0.0"]})
+    run_section(guest, admin)
 
     requests = guest.access.requests()
     profile = next(index for index, request in enumerate(requests) if _is_write_of(PROFILE)(request))
     rc = next(index for index, request in enumerate(requests) if _is_write_of(f"{HOME}/.agentworks-rc.sh")(request))
     dotfiles = requests.index(Command(("bash", "-lc", "./install.sh"), cwd=f"{HOME}/.dotfiles", deadline=120))
+    config = next(
+        index for index, request in enumerate(requests) if _is_write_of(f"{HOME}/.config/mise/config.toml")(request)
+    )
+    mise = next(
+        index
+        for index, request in enumerate(requests)
+        if isinstance(request, Command) and request.argv[-1].startswith("mise install")
+    )
+    npm_install = requests.index(Command(("npm-probe",)))
     install = requests.index(install_run("bash", "install-user-tool"))
     reads = [
         index for index, request in enumerate(requests) if _file_operation(request) == ("read", f"{HOME}/.profile")
     ]
-    assert profile < rc < dotfiles < install
-    assert any(dotfiles < index < install for index in reads)
+    assert profile < rc < config < dotfiles < mise < npm_install < install
+    assert any(mise < index < npm_install for index in reads)
     assert max(reads) > install
 
 
@@ -506,7 +506,7 @@ def _dns_latched(guest: Guest) -> None:
     [
         (
             lambda guest: guest.fail(
-                _is(apt_install(INIT_SYSTEM_PACKAGES)),
+                _is(apt_install([*INIT_SYSTEM_PACKAGES, "mise"])),
                 CommandFailed("box", 100, Result(Completed(100)), streams_logged=True),
             ),
             CommandFailed,
@@ -534,3 +534,183 @@ def test_what_stops_initialization_is_raised_not_warned(
 
     assert guest.log.warned == []
     assert not any(_is_write_of(SKEL_BASHRC_PATH)(request) for request in guest.access.requests())
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_vm_mise_toggle_controls_admin_config_and_install(run_section: Callable[..., None], enabled: bool) -> None:
+    guest = Guest()
+    run_section(guest, AdminConfig(mise_packages=["jq@1"]), mise_enabled=enabled)
+    requests = guest.access.requests()
+    assert any(_is_write_of(f"{HOME}/.config/mise/config.toml")(request) for request in requests) is enabled
+    assert any(_runs_mise(request) for request in requests) is enabled
+
+
+# -- The VM's and the admin's declared files (R2, R6) ---------------------------------------
+
+
+class FilesGuest(Guest):
+    """A steady guest where a :class:`ModeledGuest` answers the files step: every observation, and each
+    write or removal of a declared file's ``paths``."""
+
+    def __init__(self, *paths: str) -> None:
+        super().__init__()
+        self.paths = paths
+        self.modeled = ModeledGuest(
+            users={"root": 0, "agentworks": 1000},
+            groups={"root": 0},
+            primary_groups={"root": 0, "agentworks": 1000},
+        )
+        self.access.answer = self._answer_files_step
+
+    def _answer_files_step(self, call: Call) -> Result | BaseException | None:
+        return self.modeled.answer(call) if self._is_files_step(call.request) else self._steady(call)
+
+    def _is_files_step(self, request: RunRequest) -> bool:
+        operation = _file_operation(request)
+        return operation is not None and (operation[0] == "observe" or operation[1] in self.paths)
+
+    def positions(self, name: str) -> list[int]:
+        """Where each of the files step's requests of operation ``name`` falls among every request."""
+        found = self.operations(name)
+        return [index for index, request in enumerate(self.access.requests()) if any(request is f for f in found)]
+
+    def operations(self, name: str) -> list[RunRequest]:
+        """The files step's requests of operation ``name``, in order."""
+        return [
+            request
+            for request in self.access.requests()
+            if self._is_files_step(request) and (_file_operation(request) or ("",))[0] == name
+        ]
+
+
+VM_FILE = "/etc/tool/config"
+ADMIN_FILE = f"{HOME}/.config/tool/settings"
+
+
+def _declared(component: FilesComponent, key: str) -> PreparedFiles:
+    return PreparedFiles(plan(component, {key: {"text": "x\n"}}), {})
+
+
+def test_the_vm_s_then_the_admin_s_files_are_applied_first_each_in_its_own_place(
+    db: Database, run_section: Callable[..., frozenset[str]]
+) -> None:
+    guest = FilesGuest(VM_FILE, ADMIN_FILE)
+
+    reserved = run_section(
+        guest,
+        declared_vm_files=_declared("vm", VM_FILE),
+        declared_admin_files=_declared("admin", ".config/tool/settings"),
+    )
+
+    requests = guest.access.requests()
+    vm_observe, admin_observe, _after_packages = guest.operations("observe")
+    vm_write, admin_write = guest.operations("write_if")
+    [preserve] = [request for request in requests if _is_write_of(SSH_PRESERVE_KEYS_PATH)(request)]
+    order = [requests.index(request) for request in (vm_observe, vm_write, admin_observe, admin_write, preserve)]
+    assert order == sorted(order)
+    assert [_observed_paths(vm_observe), _observed_paths(admin_observe)] == [[VM_FILE], [ADMIN_FILE]]
+    assert vm_write.elevated and not admin_write.elevated
+    assert reserved == {VM_FILE, ADMIN_FILE}
+    record = read_files(db, "vm", "box")
+    assert {component: set(entries) for component, entries in record.items()} == {
+        "vm": {VM_FILE},
+        "admin": {".config/tool/settings"},
+    }
+
+
+def test_a_refused_vm_file_stops_initialization_before_any_other_step(
+    run_section: Callable[..., frozenset[str]],
+) -> None:
+    guest = FilesGuest(f"{HOME}/.profile")
+
+    with pytest.raises(DeclaredFileRefused):
+        run_section(guest, declared_vm_files=_declared("vm", f"{HOME}/.profile"))
+
+    # The observation is the only request initialization made.
+    [observe] = guest.access.requests()
+    assert _observed_paths(observe) == [f"{HOME}/.profile"]
+
+
+@pytest.mark.parametrize("replaced", [True, False], ids=["replaced", "untouched"])
+def test_the_vm_files_are_checked_again_after_the_package_installs_and_before_the_seeds(
+    run_section: Callable[..., frozenset[str]], replaced: bool
+) -> None:
+    """apt's ``--force-confnew`` replaces a declared file a package ships; the second pass puts it back."""
+    guest = FilesGuest(VM_FILE)
+    answer = guest.access.answer
+
+    def installing(call: Call) -> Result | BaseException | None:
+        if replaced and call.request == apt_install(["jq"]):
+            guest.modeled.file(VM_FILE, b"the package's\n", mode=0o644)
+        return answer(call) if answer is not None else None
+
+    guest.access.answer = installing
+
+    run_section(guest, declared_vm_files=_declared("vm", VM_FILE))
+
+    requests = guest.access.requests()
+    first, second = guest.positions("observe")
+    writes = guest.positions("write_if")
+    install = requests.index(apt_install(["jq"]))
+    seeds = [index for index, request in enumerate(requests) if _is_write_of(SKEL_BASHRC_PATH)(request)]
+    assert first < writes[0] < install < second < min(seeds)
+    assert writes[1:] == ([writes[1]] if replaced else [])
+    assert all(second < index < min(seeds) for index in writes[1:])
+    assert guest.modeled.states[VM_FILE]["data"] == b"x\n"
+
+
+@pytest.mark.parametrize("secret", [True, False], ids=["secret", "text"])
+def test_a_dpkg_old_copy_beside_a_declared_vm_secret_file_warns_and_is_left_in_place(
+    run_section: Callable[..., frozenset[str]], captured_output: CapturedOutput, secret: bool
+) -> None:
+    leftover = f"{VM_FILE}.dpkg-old"
+    guest = FilesGuest(VM_FILE, leftover)
+    guest.modeled.file(leftover, b"an earlier value\n", mode=0o600)
+    entry = {"secret": "kube"} if secret else {"text": "x\n"}
+
+    run_section(guest, declared_vm_files=PreparedFiles(plan("vm", {VM_FILE: entry}), {}), values={"kube": "k"})
+
+    first, second = guest.operations("observe")
+    assert _observed_paths(first) == [VM_FILE]
+    assert _observed_paths(second) == ([VM_FILE, leftover] if secret else [VM_FILE])
+    assert len([warning for warning in captured_output.warnings if leftover in warning]) == int(secret)
+    assert leftover in guest.modeled.states
+    assert guest.operations("remove_if") == []
+
+
+def test_a_vm_without_files_sends_no_files_request_and_does_not_check_workspace_paths(
+    db: Database, run_section: Callable[..., frozenset[str]]
+) -> None:
+    db.insert_workspace("old", "~/old", "box", "ws-old")
+    guest = FilesGuest()
+
+    assert run_section(guest) == frozenset()
+
+    assert guest.operations("observe") == []
+
+
+def _observed_paths(request: RunRequest) -> list[str]:
+    assert isinstance(request, PythonProgram)
+    return list(request_parameters(request)[0]["paths"])
+
+
+@pytest.mark.parametrize("operation", list(driver.VMInitializationOperation))
+@pytest.mark.parametrize("accept_routes", [True, False])
+def test_create_and_reinit_apply_explicit_route_preference_without_rejoining(run_section, operation, accept_routes):
+    guest = Guest()
+
+    run_section(guest, operation=operation, accept_routes=accept_routes)
+
+    settings = [
+        request
+        for request in guest.commands()
+        if isinstance(request, Command) and request.argv[:2] == ("tailscale", "set")
+    ]
+    assert settings == [
+        Command(("tailscale", "set", f"--accept-routes={str(accept_routes).lower()}"), elevated=True, deadline=60)
+    ]
+    assert all(
+        not isinstance(request, Command) or request.argv[:2] not in [("tailscale", "up"), ("tailscale", "logout")]
+        for request in guest.commands()
+    )
+    assert guest.log.warned == []

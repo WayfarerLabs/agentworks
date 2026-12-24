@@ -15,6 +15,9 @@ paths, and the partially-initialized package during import is never a problem.
 
 from __future__ import annotations
 
+from ._batch import restart_sessions as restart_sessions
+from ._batch import start_sessions as start_sessions
+from ._batch import stop_sessions as stop_sessions
 from ._create import (
     create_session as create_session,
 )
@@ -203,6 +206,9 @@ from ._tmux_server import (
 )
 
 __all__ = [
+    "start_sessions",
+    "restart_sessions",
+    "stop_sessions",
     "create_session",
     "set_session_desired_runtime_state",
     "describe_session",

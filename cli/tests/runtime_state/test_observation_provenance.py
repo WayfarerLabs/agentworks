@@ -277,20 +277,38 @@ def test_cancellation_after_off_session_stop_keeps_qualified_completion(
     before = SessionRuntimeSnapshot.from_session(db.get_session("work"))
     rendered = []
     monkeypatch.setattr("agentworks.runtime_state._service.render_results", lambda rows: rendered.extend(rows))
+    monkeypatch.setattr("agentworks.runtime_state._session_batch.render", lambda rows: rendered.extend(rows))
 
     def abort(invocation):
         raise UserAbort("cancelled before final observations")
 
     monkeypatch.setattr("agentworks.runtime_state._service.final_observations", abort)
-    with pytest.raises(UserAbort):
+    if operation == "bulk":
+        import agentworks.runtime_state._session_batch_stop as stop
+
+        notify = stop.notify
+        interrupted = False
+
+        def interrupt(state):
+            nonlocal interrupted
+            notify(state)
+            if not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr(stop, "notify", interrupt)
+    with pytest.raises(KeyboardInterrupt if operation == "bulk" else UserAbort):
         if operation == "named":
             manager.stop_session(db, make_config(), name="work", interaction=REFUSE)
         elif operation == "bulk":
-            manager.stop_all_sessions(db, make_config(), interaction=REFUSE)
+            manager.stop_all_sessions(db, make_config(), interaction=REFUSE, yes=True)
         else:
             reconcile_session(db, make_config(), name="work", interaction=REFUSE)
-    result = next(row for row in rendered if row.kind == "session")
-    assert result.observation is SessionStatus.STOPPED and result.observation_from_parent
-    assert result.outcome is Outcome.UNCHANGED
+    if operation == "bulk":
+        assert rendered[0].status == "success" and rendered[0].parent_off
+    else:
+        result = next(row for row in rendered if row.kind == "session")
+        assert result.observation is SessionStatus.STOPPED and result.observation_from_parent
+        assert result.outcome is Outcome.UNCHANGED
     assert SessionRuntimeSnapshot.from_session(db.get_session("work")) == before
     assert not runtime[2]

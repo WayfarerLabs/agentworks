@@ -30,11 +30,11 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, Union, get_args, get_origin
 
 from pydantic import BaseModel
-from pydantic.fields import FieldInfo
 
 from agentworks.errors import StateError
 from agentworks.schema._shape import (
     Collection,
+    constraints_in,
     element_metadata,
     is_hidden,
     model_fields_of,
@@ -45,12 +45,14 @@ from agentworks.schema._shape import (
     unwrap_optional,
 )
 from agentworks.schema.interpolation import InterpolationTarget, field_interpolation
-from agentworks.schema.markers import RefMarker
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
+    from pydantic.fields import FieldInfo
+
     from agentworks.schema._shape import FieldShape, UnionArmType
+    from agentworks.schema.markers import RefMarker
 
 #: A field with no declared default, distinct from a declared default of
 #: ``None``.
@@ -64,20 +66,6 @@ UNSET: Final = object()
 #: recognize one rather than pattern-matching a string.
 SEQUENCE_ELEMENT: Final = "[]"
 MAPPING_KEY: Final = "<key>"
-
-#: The constraint keys presenters may rely on, normalized to plain names
-#: and plain values so nobody has to know that pydantic stores them as
-#: ``annotated_types`` objects.
-_CONSTRAINT_KEYS: Final = (
-    "ge",
-    "gt",
-    "le",
-    "lt",
-    "min_length",
-    "max_length",
-    "multiple_of",
-    "pattern",
-)
 
 _SCALAR_RENDERINGS: Final[dict[object, str]] = {
     str: "string",
@@ -480,35 +468,8 @@ def _constraints_of(field: FieldInfo) -> Mapping[str, object]:
     limit on the wrong thing. Reporting one carrier's facts can omit
     something; merging them states something false.
     """
-    spine = _constraints_in(spine_metadata(field))
-    return MappingProxyType(spine or _constraints_in(element_metadata(field)))
-
-
-def _constraints_in(metadata: list[object]) -> dict[str, object]:
-    """The normalized constraints one metadata list carries."""
-    constraints: dict[str, object] = {}
-    for item in _constraint_carriers(metadata):
-        if isinstance(item, RefMarker):
-            continue
-        for key in _CONSTRAINT_KEYS:
-            value = getattr(item, key, None)
-            if value is not None:
-                constraints[key] = value
-    return constraints
-
-
-def _constraint_carriers(metadata: list[object]) -> Iterator[object]:
-    """Every metadata object that could carry a constraint.
-
-    A ``Field(...)`` written inside an ``Annotated`` (rather than as the
-    assigned default) survives as a nested ``FieldInfo`` holding its own
-    metadata list, so that one level is flattened here.
-    """
-    for item in metadata:
-        if isinstance(item, FieldInfo):
-            yield from item.metadata
-        else:
-            yield item
+    spine = constraints_in(spine_metadata(field))
+    return MappingProxyType(spine or constraints_in(element_metadata(field)))
 
 
 def _class_summary(model_cls: type[BaseModel]) -> str | None:

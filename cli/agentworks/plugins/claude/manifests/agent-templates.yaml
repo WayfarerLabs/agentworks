@@ -4,7 +4,10 @@
 # user, and this one installs the Claude Code CLI (the plugin's `claude`
 # user-install-command). That CLI is the only agent-level install a session
 # needs to start; the base VM already provides the rest (curl for the
-# installer, tmux for the session pane). Pair the two examples:
+# installer, tmux for the session pane). It also activates the Claude Code user
+# facet, so artifacts routed to the user (VM-level ones included) are
+# delivered once per agent instead of being passed down to each session.
+# Pair the two examples:
 #
 #   agw session create <name> --template example-claude-strict \
 #       --new-agent --agent-template example-claude
@@ -17,6 +20,8 @@ apiVersion: agentworks/v1
 kind: agent-template
 metadata:
   name: example-claude
-  description: "Example agent for the example-claude-* sessions: installs the Claude Code CLI for the agent"
+  description: "Example agent for the example-claude-* sessions: installs the Claude Code CLI for the agent and activates its user facet"
 spec:
   user_install_commands: [claude]
+  harness_integrations:
+    claude-code: {}

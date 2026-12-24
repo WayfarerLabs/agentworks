@@ -21,6 +21,7 @@ from agentworks.plugins.gcp.errors import (
     GCEQuotaError,
     google_error,
     wait_for_extended_operation,
+    wait_for_power_operation,
 )
 from tests._gcp_platform_fakes import rest_error
 
@@ -31,7 +32,7 @@ _ZONE = "us-central1-a"
 class _ExtendedOperation:
     """The cached fields and result surface exposed by Google's wrapper."""
 
-    def __init__(self, *, status: Any, error: Any, failure: Exception | None) -> None:
+    def __init__(self, *, status: Any, error: Any, failure: BaseException | None) -> None:
         self.status = status
         self.error = error
         self.failure = failure
@@ -122,7 +123,14 @@ def _assert_detached_and_safe(error: BaseException) -> None:
     assert error.__context__ is None
 
 
-def test_done_http_503_capacity_is_definitive_typed_safe_and_uses_no_refresh() -> None:
+@pytest.fixture(params=[wait_for_extended_operation, wait_for_power_operation], ids=["hard-wall", "power"])
+def wait_operation(request: pytest.FixtureRequest) -> Callable[..., None]:
+    return cast("Callable[..., None]", request.param)
+
+
+def test_done_http_503_capacity_is_definitive_typed_safe_and_uses_no_refresh(
+    wait_operation: Callable[..., None],
+) -> None:
     operation = _ExtendedOperation(
         status=compute_v1.Operation.Status.DONE,
         error=_operation_error(
@@ -132,7 +140,7 @@ def test_done_http_503_capacity_is_definitive_typed_safe_and_uses_no_refresh() -
     )
 
     with pytest.raises(GCECapacityError) as caught:
-        wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=17)
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=17)
 
     assert _ZONE in str(caught.value)
     assert caught.value.hint == f"retry later or select another zone instead of '{_ZONE}'"
@@ -153,7 +161,9 @@ def test_done_http_503_capacity_is_definitive_typed_safe_and_uses_no_refresh() -
     ],
     ids=("unknown-code", "missing-code", "missing-entries", "missing-shape", "missing-error"),
 )
-def test_done_unknown_or_malformed_failure_is_definitive_generic_and_safe(error: object) -> None:
+def test_done_unknown_or_malformed_failure_is_definitive_generic_and_safe(
+    error: object, wait_operation: Callable[..., None]
+) -> None:
     operation = _ExtendedOperation(
         status=compute_v1.Operation.Status.DONE,
         error=error,
@@ -161,7 +171,7 @@ def test_done_unknown_or_malformed_failure_is_definitive_generic_and_safe(error:
     )
 
     with pytest.raises(GCEOperationError) as caught:
-        wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=19)
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=19)
 
     assert type(caught.value) is GCEOperationError
     assert "indeterminate" not in f"{caught.value} {caught.value.hint}".lower()
@@ -170,7 +180,7 @@ def test_done_unknown_or_malformed_failure_is_definitive_generic_and_safe(error:
     _assert_detached_and_safe(caught.value)
 
 
-def test_done_capacity_code_strict_superstring_is_definitive_generic() -> None:
+def test_done_capacity_code_strict_superstring_is_definitive_generic(wait_operation: Callable[..., None]) -> None:
     operation = _ExtendedOperation(
         status=compute_v1.Operation.Status.DONE,
         error=_operation_error(SimpleNamespace(code="PREFIX_ZONE_RESOURCE_POOL_EXHAUSTED", message=_SENTINEL)),
@@ -178,14 +188,14 @@ def test_done_capacity_code_strict_superstring_is_definitive_generic() -> None:
     )
 
     with pytest.raises(GCEOperationError) as caught:
-        wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=21)
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=21)
 
     assert type(caught.value) is GCEOperationError
     assert _ZONE not in str(caught.value)
     _assert_detached_and_safe(caught.value)
 
 
-def test_global_operation_capacity_guidance_does_not_claim_the_vm_zone() -> None:
+def test_global_operation_capacity_guidance_does_not_claim_the_vm_zone(wait_operation: Callable[..., None]) -> None:
     operation = _ExtendedOperation(
         status=compute_v1.Operation.Status.DONE,
         error=_operation_error(SimpleNamespace(code="ZONE_RESOURCE_POOL_EXHAUSTED", message=_SENTINEL)),
@@ -193,20 +203,20 @@ def test_global_operation_capacity_guidance_does_not_claim_the_vm_zone() -> None
     )
 
     with pytest.raises(GCECapacityError) as caught:
-        wait_for_extended_operation(operation, label="firewall rule allow", zone=None, timeout=22)
+        wait_operation(operation, label="firewall rule allow", zone=None, timeout=22)
 
     assert _ZONE not in f"{caught.value} {caught.value.hint}"
     assert caught.value.hint == "retry later"
     _assert_detached_and_safe(caught.value)
 
 
-def test_non_done_timeout_is_the_only_indeterminate_operation_outcome() -> None:
+def test_non_done_timeout_is_the_only_indeterminate_operation_outcome(wait_operation: Callable[..., None]) -> None:
     provider = TimeoutError(_SENTINEL)
     provider.__cause__ = RuntimeError(_SENTINEL)
     operation = _ExtendedOperation(status="RUNNING", error=None, failure=provider)
 
     with pytest.raises(GCEIndeterminateOperationError) as caught:
-        wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=23)
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=23)
 
     assert "inspect the named resource before retrying" in (caught.value.hint or "")
     assert operation.result_calls == [23]
@@ -222,11 +232,13 @@ def test_non_done_timeout_is_the_only_indeterminate_operation_outcome() -> None:
     ],
     ids=("permission-denied", "resource-exhausted"),
 )
-def test_non_done_provider_poll_failure_is_indeterminate_and_safe(provider: Exception) -> None:
+def test_non_done_provider_poll_failure_is_indeterminate_and_safe(
+    provider: Exception, wait_operation: Callable[..., None]
+) -> None:
     operation = _ExtendedOperation(status="RUNNING", error=None, failure=provider)
 
     with pytest.raises(GCEIndeterminateOperationError) as caught:
-        wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=27)
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=27)
 
     assert "inspect the named resource before retrying" in (caught.value.hint or "")
     assert operation.result_calls == [27]
@@ -234,7 +246,7 @@ def test_non_done_provider_poll_failure_is_indeterminate_and_safe(provider: Exce
     _assert_detached_and_safe(caught.value)
 
 
-def test_normal_return_done_capacity_error_is_still_definitive_and_safe() -> None:
+def test_normal_return_done_capacity_error_is_still_definitive_and_safe(wait_operation: Callable[..., None]) -> None:
     operation, refresh_calls = _real_done_operation(
         compute_v1.Errors(
             code="ZONE_RESOURCE_POOL_EXHAUSTED",
@@ -244,7 +256,7 @@ def test_normal_return_done_capacity_error_is_still_definitive_and_safe() -> Non
     )
 
     with pytest.raises(GCECapacityError) as caught:
-        wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=29)
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=29)
 
     assert _ZONE in str(caught.value)
     assert "ZONE_RESOURCE_POOL_EXHAUSTED" not in str(caught.value)
@@ -260,11 +272,13 @@ def test_normal_return_done_capacity_error_is_still_definitive_and_safe() -> Non
     ],
     ids=("unknown-code", "malformed-entry"),
 )
-def test_normal_return_done_unknown_or_malformed_nonempty_error_is_definitive(error: object) -> None:
+def test_normal_return_done_unknown_or_malformed_nonempty_error_is_definitive(
+    error: object, wait_operation: Callable[..., None]
+) -> None:
     operation = _ExtendedOperation(status=compute_v1.Operation.Status.DONE, error=error, failure=None)
 
     with pytest.raises(GCEOperationError) as caught:
-        wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=31)
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=31)
 
     assert type(caught.value) is GCEOperationError
     assert operation.result_calls == [31]
@@ -273,11 +287,33 @@ def test_normal_return_done_unknown_or_malformed_nonempty_error_is_definitive(er
 
 
 @pytest.mark.parametrize("error", [None, _operation_error()], ids=("no-error", "empty-errors"))
-def test_true_normal_success_does_not_refresh_or_probe_http_error_fields(error: object) -> None:
+def test_true_normal_success_does_not_refresh_or_probe_http_error_fields(
+    error: object, wait_operation: Callable[..., None]
+) -> None:
     operation = _ExtendedOperation(status=compute_v1.Operation.Status.DONE, error=error, failure=None)
 
-    wait_for_extended_operation(operation, label="instance vm-a", zone=_ZONE, timeout=29)
+    wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=29)
 
+    assert operation.result_calls == [29]
+    assert operation.done_calls == 0
+
+
+@pytest.mark.parametrize("failure", [KeyboardInterrupt(), SystemExit(7), BaseException("stop")])
+def test_interrupt_propagates_exactly_without_classification(
+    failure: BaseException, wait_operation: Callable[..., None]
+) -> None:
+    class _NoClassification(_ExtendedOperation):
+        def __getattribute__(self, name: str) -> Any:
+            if name in {"status", "error"}:
+                pytest.fail("interruption must not inspect cached outcome")
+            return super().__getattribute__(name)
+
+    operation = _NoClassification(status=compute_v1.Operation.Status.DONE, error=None, failure=failure)
+
+    with pytest.raises(type(failure)) as caught:
+        wait_operation(operation, label="instance vm-a", zone=_ZONE, timeout=29)
+
+    assert caught.value is failure
     assert operation.result_calls == [29]
     assert operation.done_calls == 0
 

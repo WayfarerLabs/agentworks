@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.harness_integration import HarnessLaunchIntent
     from agentworks.config import Config
     from agentworks.db import Database
+    from agentworks.manifests import ManifestSet
     from agentworks.resources import Registry
     from agentworks.secrets.policy import TtyInteractionPolicy
 
@@ -45,6 +46,7 @@ def run_selected(
     force: bool = False,
     authorized_running: frozenset[str] = frozenset(),
     declarations: Mapping[str, SessionDeclaration] | None = None,
+    manifests: ManifestSet | None = None,
 ) -> None:
     from agentworks.bootstrap import load_request_registry
     from agentworks.secrets.resolver import Resolver
@@ -52,6 +54,7 @@ def run_selected(
     declarations = declarations or {}
     registry = load_request_registry(
         config,
+        manifests,
         live_database=db,
         pending_publishers=tuple(_publisher(declaration) for declaration in declarations.values()),
     )

@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.21.0](https://github.com/WayfarerLabs/agentworks/compare/v0.20.2...v0.21.0) (2026-12-01)
+
+
+### Features
+
+* add Antigravity interactive session harness ([a96426d](https://github.com/WayfarerLabs/agentworks/commit/a96426dd5684d4cefeb3958bf838fcebfd5e7667))
+* add bounded lifecycle batch dispatch core ([b5ab2f7](https://github.com/WayfarerLabs/agentworks/commit/b5ab2f7d084c6ce3b7abaefd06a3c73d6cff47d7))
+* **agent:** expose reinit batch CLI and completion grammar ([54889e2](https://github.com/WayfarerLabs/agentworks/commit/54889e283987bfce06d3491fdac34832873aeb6a))
+* **agents:** extract bounded cached-value reinit batches ([33fbb51](https://github.com/WayfarerLabs/agentworks/commit/33fbb51faa85da8b83c97028de5740dad141d243))
+* **cli:** distinguish target output in lifecycle batches ([fa12d2a](https://github.com/WayfarerLabs/agentworks/commit/fa12d2abd8e38b7507cb827e96ff5e807c9353c2))
+* **cli:** integrate native npm into current initializers ([76f100b](https://github.com/WayfarerLabs/agentworks/commit/76f100b503bcbcaa9fb03a5daeb99a0474e29962))
+* **cli:** support batch session reconciliation ([a40142b](https://github.com/WayfarerLabs/agentworks/commit/a40142b916aed3cf3e3bf112a38ccc177cfbb720))
+* **db:** persist agent incarnation identities ([c9f7663](https://github.com/WayfarerLabs/agentworks/commit/c9f766331aab46d66b9f29b2903fe435fff255c1))
+* implement Antigravity native setup roles ([667a4f3](https://github.com/WayfarerLabs/agentworks/commit/667a4f3c1fcaf77098ec65989112295b86e4022c))
+* implement target-owned session lifecycle batches ([b5311eb](https://github.com/WayfarerLabs/agentworks/commit/b5311eb03c8839df2844f4629e86fed2bcc61a58))
+* **session:** accept named lifecycle batches in the CLI ([88f5426](https://github.com/WayfarerLabs/agentworks/commit/88f5426aa665e3618a8519b52a143946f0947b77))
+
+
+### Bug Fixes
+
+* acknowledge lifecycle cancellation before drain ([dbf17fd](https://github.com/WayfarerLabs/agentworks/commit/dbf17fd7d83a186ad92eb749af07469cbe9cc649))
+* **agents:** compose shared reinit with native npm setup ([0c4fbd8](https://github.com/WayfarerLabs/agentworks/commit/0c4fbd89a05ce9b76efafd14401de622bd16d71d))
+* **agents:** fence reinit preparation and freeze held outcomes ([8e76cee](https://github.com/WayfarerLabs/agentworks/commit/8e76cee369762c0ea80527a89e0c012e894d3104))
+* **agents:** fence selected authored reinit declarations ([e8243aa](https://github.com/WayfarerLabs/agentworks/commit/e8243aaee048028405d9fea97fe5bd69661ac0f4))
+* **agents:** keep known batch failures nonzero on reporter exit ([e53e066](https://github.com/WayfarerLabs/agentworks/commit/e53e066a5674e9843e4dd7cb6c1489aae2c2a73a))
+* **agents:** preserve held outcomes across cleanup failures ([47a718b](https://github.com/WayfarerLabs/agentworks/commit/47a718ba14f7a091b748716283d08776417f9ea1))
+* **agents:** retain batch evidence after reporter exit failures ([d722a11](https://github.com/WayfarerLabs/agentworks/commit/d722a1170aad6a77cd0fffad9950658458e5dda3))
+* **agents:** retain gate-admitted access routes ([2b474e5](https://github.com/WayfarerLabs/agentworks/commit/2b474e5f86eba8b465de50a03595ebdf0411e9f7))
+* **agents:** snapshot local reinit setup inputs coherently ([c03907f](https://github.com/WayfarerLabs/agentworks/commit/c03907fcbe72ad0865c5ba3b6cd96654f873af7a))
+* **cli:** make managed profile PATH application repeat safe ([5acbdf7](https://github.com/WayfarerLabs/agentworks/commit/5acbdf7ee3e7d46db0bf754840deba8ffc03a3ed))
+* **cli:** preserve batch output at request and interrupt boundaries ([eda2499](https://github.com/WayfarerLabs/agentworks/commit/eda2499ac0d7a024fc0bc8295b92fa897e10be3a))
+* **cli:** preserve batch reconcile validation and failure isolation ([7448411](https://github.com/WayfarerLabs/agentworks/commit/7448411ae375788bbdb82256f22d2b7cf10c7349))
+* **cli:** quote PATH helper assignments for zsh glob options ([8195f35](https://github.com/WayfarerLabs/agentworks/commit/8195f35822028575fd05a28c3f609cb06d57e401))
+* **cli:** recognize historical profile source lines ([8a569f7](https://github.com/WayfarerLabs/agentworks/commit/8a569f777a73248b4044c6353353cb9dbd91dc62))
+* close batch ownership interrupt windows ([d31753e](https://github.com/WayfarerLabs/agentworks/commit/d31753ebef2759864e7646e9f76334dc34276a85))
+* **db:** deduplicate workspace grants ([1d2bcaa](https://github.com/WayfarerLabs/agentworks/commit/1d2bcaa635c79cd6d83031f72bfb00fac6134d10))
+* diagnose Antigravity launch-user artifact visibility ([2b80861](https://github.com/WayfarerLabs/agentworks/commit/2b80861287f5876dee833a79058c642ef780c6c9))
+* **gcp:** keep power operation waits on the caller ([6737384](https://github.com/WayfarerLabs/agentworks/commit/6737384b317bf8970cd62e33c8d09cd57a4270c6))
+* guard Antigravity setup and metadata boundaries ([6060070](https://github.com/WayfarerLabs/agentworks/commit/6060070b749478fe58cc5d8c16adb4592a0c270a))
+* keep Antigravity additional arguments interactive ([65ce08b](https://github.com/WayfarerLabs/agentworks/commit/65ce08b21f760797a567914bbb184145d9ea29a6))
+* open session workers through the current-schema safety boundary ([a33cba0](https://github.com/WayfarerLabs/agentworks/commit/a33cba081a143b3d2a23cf46569ced79fdbd100d))
+* preserve session batch preparation evidence and spec consent fencing ([90c43ec](https://github.com/WayfarerLabs/agentworks/commit/90c43ecb3919eeade5e3e60568245d23770a696a))
+* protect Antigravity controls across native flag spellings ([96081d6](https://github.com/WayfarerLabs/agentworks/commit/96081d670d1e5c97bd7c21b3600432a17a0e2043))
+* report completed VM starts during common session preparation ([cfff93c](https://github.com/WayfarerLabs/agentworks/commit/cfff93cdbe754b098983654cee14570a91cf6380))
+* **runtime:** align session registry fixture boundaries ([2348d47](https://github.com/WayfarerLabs/agentworks/commit/2348d4760d58074e4d5922097efb8afd639b6a34))
+* **runtime:** fence stop preparation on authored inputs ([b4bd01b](https://github.com/WayfarerLabs/agentworks/commit/b4bd01b93b7bb1b4aaaa0840808caaf17be7f78e))
+* **runtime:** preserve session batch inputs and held outcomes ([6846488](https://github.com/WayfarerLabs/agentworks/commit/684648834e2d8129aabce141be679e413c6342b0))
+* sanitize unexpected common session failures and simplify progress ownership ([8311c73](https://github.com/WayfarerLabs/agentworks/commit/8311c73b8cbb80bd92c515a32797440ae8cc9790))
+* **session:** avoid stopped-parent spec restart observation ([f504820](https://github.com/WayfarerLabs/agentworks/commit/f50482099b874d2f11305078e5e6df0c8397c0a2))
+* **session:** block stopped parents before batch preparation ([1b043e1](https://github.com/WayfarerLabs/agentworks/commit/1b043e1f160d4d13071921460a712f6bcac22b21))
+* **session:** detach raw preparation errors from sanitized failures ([deb9834](https://github.com/WayfarerLabs/agentworks/commit/deb9834d0dd588a418d9b41d4355f878e68e5ca2))
+* shield batch cancellation publication during drain ([8c9f388](https://github.com/WayfarerLabs/agentworks/commit/8c9f38814b15194dbfa2691f18ef4efb3ac3ada1))
+* traverse search-only Antigravity state ancestors ([b51e9aa](https://github.com/WayfarerLabs/agentworks/commit/b51e9aaa4c3b166c0ce11975fe3879d8e2d06ca0))
+* validate stopped batch premises before releasing target authority ([b04ce12](https://github.com/WayfarerLabs/agentworks/commit/b04ce125e4bc673b44197243fbcdd28d05fb88f1))
+* **workspace:** recheck VM usability under final locks ([14825e2](https://github.com/WayfarerLabs/agentworks/commit/14825e2c8aaad98e3513d3b33dd4639b47a48332))
+
+
+### Documentation
+
+* align npm guidance with current initialization ([3302f13](https://github.com/WayfarerLabs/agentworks/commit/3302f133e20eb3ea073c305a9a2244a928163a03))
+* align stop orchestration with target-owned batches ([8ca21a8](https://github.com/WayfarerLabs/agentworks/commit/8ca21a88b3239e866ddd0ecdb7b27c03964a73c3))
+* clarify under-held terminal validation reads ([ce37328](https://github.com/WayfarerLabs/agentworks/commit/ce37328ea4b4e0a6d60443f8030753d0fd9f89cb))
+* **cli:** clarify failed terminator error precedence ([441859e](https://github.com/WayfarerLabs/agentworks/commit/441859e5f2e761663976a8e1b834856e324d12a3))
+* **cli:** record batch output verification and failed-sink limits ([6e81355](https://github.com/WayfarerLabs/agentworks/commit/6e81355344f2a17a8f8a290ecc85aadcd8f10785))
+* distinguish stop batches from ordinary named stop ([aa8f41f](https://github.com/WayfarerLabs/agentworks/commit/aa8f41f9dde560fc0155e00d7fc9fefba9b5f346))
+* document Antigravity sessions and native setup ([e2c0280](https://github.com/WayfarerLabs/agentworks/commit/e2c0280f8215604a9148ab935eff25d484db136e))
+* explain repeat-safe profile PATH updates ([a88b32b](https://github.com/WayfarerLabs/agentworks/commit/a88b32b08830cf0b3c636cd3eee6f9cc8ff04027))
+* **sdd:** isolate declaration evidence from host readiness ([5d30c15](https://github.com/WayfarerLabs/agentworks/commit/5d30c153e0aa9588b0a0751ab7b3de7c5fc7a363))
+* **workspace:** clarify VM usability check timing ([c39fd63](https://github.com/WayfarerLabs/agentworks/commit/c39fd634633a1cad4cd9f3b0023c815b4140baa1))
+
 ## [0.20.2](https://github.com/WayfarerLabs/agentworks/compare/v0.20.1...v0.20.2) (2026-11-29)
 
 

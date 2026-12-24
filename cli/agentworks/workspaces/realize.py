@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
@@ -59,6 +60,7 @@ def realize_workspace(
     setup_failures: list[SetupFailure],
     setup_inputs: SetupInputs | None = None,
     setup_values: Mapping[str, str] | None = None,
+    declared_files: PreparedFiles,
     held: NativeLockSet,
 ) -> Path:
     """Make workspace ``name`` real on ``vm``: create the on-VM
@@ -66,11 +68,10 @@ def realize_workspace(
     workspace stub, insert the DB row, and reconcile grant-all agents
     onto the new workspace's group.
 
-    The template arrives resolved and the VM pre-validated: cheap
-    config- and row-based checks (template resolution, the repo
-    advisories, the VM init-status guard) are the calling
-    orchestrator's pre-gate duty, so their failures never cost a
-    prompt or a VM start; this body is only the mutation.
+    The calling orchestrator resolves the template, reports repo
+    advisories, and checks VM usability before opening the activation
+    gate. After any prompts, it repeats the VM init-status guard under
+    the final lock set before calling this mutation body.
 
     Returns the VS Code workspace stub path, for callers with an
     open-in-VS-Code tail; callers without one ignore it. Core failures raise
@@ -79,16 +80,24 @@ def realize_workspace(
     marks a half-made workspace complete. Native setup failures join
     ``setup_failures`` while the row and setup progress are committed.
 
+    The workspace's ``declared_files`` are applied once its directory exists
+    and before its native setup, which leaves their paths alone, and recorded
+    in the transaction that inserts the row; a create that fails removes them
+    with the directory.
+
     Runs under the caller's ``held`` set, which must cover
     :func:`workspace_create_request`; it acquires nothing.
     """
     from agentworks.agents.grants import materialize_grant_all_agents, workspace_group
+    from agentworks.declared_files.apply import buffered_checkpoint
     from agentworks.vms.manager import operation_log
     from agentworks.workspaces.backends.vm import (
+        admin_access,
         create_vm_workspace,
         delete_vm_workspace,
         generate_vscode_workspace,
     )
+    from agentworks.workspaces.files_step import apply_workspace_files
 
     workspace_path: str | None = None
     vscode_path: Path | None = None
@@ -140,6 +149,18 @@ def realize_workspace(
         try:
             output.info(f"Creating workspace '{name}' on VM '{vm.name}' (template: {template.name})...")
             workspace_path = create_vm_workspace(vm, config, name, template, logger=log)
+            # The declared files come before native setup: a refusal stops the
+            # create before setup changes anything, and setup leaves their paths alone.
+            applied_files = apply_workspace_files(
+                db,
+                admin_access(vm, config, log).files(),
+                name,
+                workspace_path,
+                admin_username=vm.admin_username,
+                group=workspace_group(name),
+                prepared=declared_files,
+                checkpoint=buffered_checkpoint,
+            )
 
             native_setup = None
             if setup_inputs is not None:
@@ -158,6 +179,7 @@ def realize_workspace(
                     logger=log,
                     held=held,
                     operation="workspace-create",
+                    reserved=applied_files.reserved,
                 )
 
             vscode_path = generate_vscode_workspace(vm, config, name, workspace_path)
@@ -175,6 +197,10 @@ def realize_workspace(
                     linux_group=workspace_group(name),
                 )
                 overlay_outcome = persist_creation_overlay(db, "workspace", name, overlay)
+                if applied_files.entries:
+                    from agentworks.declared_files.record import write_files
+
+                    write_files(db, "workspace", name, "workspace", applied_files.entries, operation="workspace-create")
                 if native_setup is not None:
                     from agentworks.harness_setup.state import write_native_setup
 

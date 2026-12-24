@@ -25,6 +25,17 @@ read and safely discard a provider value while proving existence, but describe n
 Agentworks passes an actually resolved value only to the Tailscale operation that needs it; it does
 not store the value in its database or generated SSH configuration.
 
+## Route preferences and node names
+
+Create, reinit and rekey enable current and future approved subnet routes without checking local
+network overlaps. Each command warns and lists the routes currently reported by Tailscale. Use
+`--no-accept-routes` on the command to disable acceptance instead.
+
+Create and rekey request the bare VM name on Tailscale by default. `--hostname-prefix PREFIX`
+requests `PREFIX-NAME`; update clients using an old MagicDNS name before relying on a rekeyed VM.
+The OS/backend hostname is unchanged, and reinit does not rename the Tailscale node. Review
+`agw vm create --help`, `agw vm reinit --help`, or `agw vm rekey --help` for the current options.
+
 ## Recover or move a VM's tailnet association
 
 `vm start` does not rejoin Tailscale. A VM whose node was removed in the admin console, or whose

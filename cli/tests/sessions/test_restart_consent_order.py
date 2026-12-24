@@ -1,6 +1,8 @@
-"""A restart probes its sessions' lock sets before its consent, so the operator is never asked about a held one."""
+"""Ordinary restart refuses busy targets before consent; batch consent covers its fixed set."""
 
 from __future__ import annotations
+
+import threading
 
 import pytest
 
@@ -10,9 +12,9 @@ from agentworks.native_locks import LockRequest, NativeLockBusyError, native_loc
 from agentworks.native_locks.rows import session_entity_for, vm_exclusive
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager
-from agentworks.sessions.manager import _lifecycle
+from agentworks.sessions.manager import _batch
+from tests.runtime_state.runtime_support import HANG_GUARD_SECONDS, running_session, seed_session, seed_vm
 from tests.runtime_state.runtime_support import runtime as runtime
-from tests.runtime_state.runtime_support import seed_session, seed_vm
 
 type Runtime = tuple[dict, dict[str, SessionStatus], list[tuple[str, str]]]
 
@@ -54,25 +56,52 @@ def test_a_busy_vm_refuses_a_restart_before_the_operator_is_asked(
     assert refused.value.entity_kind == "vm"
 
 
-def test_a_batch_restart_asks_only_about_the_sessions_it_can_take(
+def test_a_batch_restart_confirms_its_fixed_set_and_attempts_the_free_target(
     db: Database, make_config, runtime: Runtime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seed_vm(db, "box")
-    seed_session(db, "held", "box")
-    seed_session(db, "free", "box")
-    runtime[1].update({"held": SessionStatus.RUNNING, "free": SessionStatus.RUNNING})
+    running_session(db, runtime[1], "held", "box")
+    running_session(db, runtime[1], "free", "box")
     monkeypatch.setattr(
         "agentworks.sessions.manager._runtime.observe_session_runtime",
         lambda session, **kwargs: runtime[1].get(session.name, SessionStatus.STOPPED),
     )
-    monkeypatch.setattr(
-        manager, "_teardown_session", lambda session, *a, **k: runtime[1].update({session.name: SessionStatus.STOPPED})
-    )
+
+    def teardown(session, *, db, **kwargs):
+        from agentworks.db import SessionRuntimeSnapshot
+
+        db.compare_and_set_session_stopped(SessionRuntimeSnapshot.from_session(session))
+        runtime[1][session.name] = SessionStatus.STOPPED
+
+    monkeypatch.setattr(manager, "_teardown_session", teardown)
     asked: list[list[str]] = []
-    monkeypatch.setattr(_lifecycle, "_confirm_running_restart", lambda names, **k: asked.append(list(names)))
-    with native_locks(db.path, _session_lock(db, "held")), pytest.raises(StateError) as refused:
-        manager.restart_all_sessions(db, make_config(), vm_name="box", interaction=TtyInteractionPolicy.ALLOW)
-    assert asked == [["free"]]
-    assert refused.value.entity_name == "held"
+    original_confirm = _batch._confirm
+
+    def confirm(names, *args, **kwargs):
+        asked.append(list(names))
+        return original_confirm(names, *args, **kwargs)
+
+    monkeypatch.setattr(_batch, "_confirm", confirm)
+    monkeypatch.setattr("agentworks.output.confirm", lambda *args, **kwargs: True)
+    acquired, release = threading.Event(), threading.Event()
+    path, request = db.path, _session_lock(db, "held")
+
+    def hold() -> None:
+        with native_locks(path, request):
+            acquired.set()
+            assert release.wait(HANG_GUARD_SECONDS)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert acquired.wait(HANG_GUARD_SECONDS)
+        with pytest.raises(StateError):
+            manager.restart_all_sessions(db, make_config(), vm_name="box", interaction=TtyInteractionPolicy.ALLOW)
+    finally:
+        release.set()
+        holder.join(HANG_GUARD_SECONDS)
+    assert not holder.is_alive()
+    assert asked == [["free", "held"]]
     assert ("session-start", "free") in runtime[2]
     assert ("session-start", "held") not in runtime[2]
+    assert runtime[1] == {"held": SessionStatus.RUNNING, "free": SessionStatus.RUNNING}

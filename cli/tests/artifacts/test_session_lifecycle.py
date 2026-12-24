@@ -74,7 +74,11 @@ def lifecycle(tmp_path, monkeypatch):
         harness_integration_config={},
     )
     monkeypatch.setattr(manager, "_resolve_template", lambda *a, **k: template)
-    config = SimpleNamespace(session=SimpleNamespace(history_limit=1), artifact_bundles={"team": bundle})
+    config = SimpleNamespace(
+        source_path=tmp_path / "config.toml",
+        session=SimpleNamespace(history_limit=1),
+        artifact_bundles={"team": bundle},
+    )
     yield Lifecycle(db, config, template, target, events)
     db.close()
 

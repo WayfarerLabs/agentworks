@@ -15,6 +15,7 @@ from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation_fields import render_list_field, render_scalar_field
 from agentworks.schema import (
     AgwModel,
+    AgwRootModel,
     Interpolated,
     ScalarShorthand,
     SecretRef,
@@ -113,6 +114,21 @@ def test_scalar_shorthand_derives_interpolation_from_its_target_field() -> None:
 def test_model_boundary_rejects_unsupported_marker_placement(annotation: object) -> None:
     with pytest.raises(StateError):
         create_model("Unsupported", __base__=AgwModel, value=(annotation, ...))
+
+
+def test_interpolation_cannot_hide_in_an_unaddressable_nested_model() -> None:
+    class Text(AgwModel):
+        value: Annotated[str, Interpolated()]
+
+    with pytest.raises(StateError):
+        create_model("HiddenInterpolation", __base__=AgwModel, values=(tuple[str, Text], ...))
+
+
+def test_root_model_rejects_interpolation_on_a_non_string() -> None:
+    with pytest.raises(StateError):
+
+        class UnsupportedRoot(AgwRootModel[Annotated[int, Interpolated()]]):
+            pass
 
 
 def test_nested_shorthand_models_keep_one_interpolation_declaration() -> None:

@@ -1,10 +1,11 @@
 # Native harness setup
 
 Activated Claude Code and Codex user facets configure that actual user's marketplaces, plugins, and
-settings. Claude Code, Codex and Grok also register declared MCP server artifacts at user and
-workspace scope. The same integration activation model serves administrators and agents. Activated
-workspace facets map project settings where supported. They do not install workspace plugins.
-Integration activation must be explicit, including when all configuration fields use defaults.
+settings. Antigravity manages native user plugins and maps user settings. Claude Code, Codex, Grok
+and Antigravity also register declared MCP server artifacts at user and workspace scope. The same
+integration activation model serves administrators and agents. Activated workspace facets map
+project settings where supported. They do not install workspace plugins. Integration activation must
+be explicit, including when all configuration fields use defaults.
 
 Agentworks installs `python3` as a required system package on every VM during create and reinit.
 Native setup uses its standard library for guarded file access, atomic publication and artifact
@@ -24,10 +25,11 @@ Agentworks. The integration snapshots and validates its bytes before writing nat
 installing plugins. Later source changes cannot alter that operation's captured input. Reinit takes
 a fresh snapshot; session launch does not need the workstation source.
 
-| Integration | User role                 | Workspace role          | Format      |
-| ----------- | ------------------------- | ----------------------- | ----------- |
-| Claude Code | `~/.claude/settings.json` | `.claude/settings.json` | JSON object |
-| Codex       | `~/.codex/config.toml`    | `.codex/config.toml`    | TOML table  |
+| Integration | User role                                 | Workspace role          | Format      |
+| ----------- | ----------------------------------------- | ----------------------- | ----------- |
+| Claude Code | `~/.claude/settings.json`                 | `.claude/settings.json` | JSON object |
+| Codex       | `~/.codex/config.toml`                    | `.codex/config.toml`    | TOML table  |
+| Antigravity | `~/.gemini/antigravity-cli/settings.json` | Unsupported             | JSON object |
 
 User roles respect `CLAUDE_CONFIG_DIR` and `CODEX_HOME` in the actual user's login environment,
 including exports from guest startup. The selected native home applies consistently to settings,
@@ -44,6 +46,12 @@ a home outside HOME are dropped with a warning naming that directory, without be
 remove what they installed there by hand. Workspace destinations stay under the workspace root
 regardless of user overrides. These are fixed settings roles, not arbitrary guest destinations.
 Source paths embedded inside the document are copied as values without rewriting.
+
+Antigravity has fixed separate roles: CLI preferences use the settings path above, while user
+customizations use `~/.gemini/config/` and workspace customizations use `.agents/`. Its user facet
+selects native plugins from guest directories, HTTPS GitHub repositories and the two built-in public
+catalogs. Removing an owned plugin can remove its configured variables. See the
+[Antigravity guide](antigravity-cli.md#native-user-plugins).
 
 | Strategy          | Existing destination                                                  |
 | ----------------- | --------------------------------------------------------------------- |
@@ -91,19 +99,23 @@ definitions register connections; they do not install executables or dependencie
 a server, connect to an endpoint or grant tool permissions. Native clients keep their own trust,
 approval and runtime authentication behavior.
 
-| Integration | Default user MCP role                   | Workspace MCP role               |
-| ----------- | --------------------------------------- | -------------------------------- |
-| Claude Code | `mcpServers` in `~/.claude.json`        | `<workspace>/.mcp.json`          |
-| Codex       | `mcp_servers` in `~/.codex/config.toml` | `<workspace>/.codex/config.toml` |
-| Grok Build  | `mcp_servers` in `~/.grok/config.toml`  | `<workspace>/.grok/config.toml`  |
+| Integration | Default user MCP role                              | Workspace MCP role                    |
+| ----------- | -------------------------------------------------- | ------------------------------------- |
+| Claude Code | `mcpServers` in `~/.claude.json`                   | `<workspace>/.mcp.json`               |
+| Codex       | `mcp_servers` in `~/.codex/config.toml`            | `<workspace>/.codex/config.toml`      |
+| Grok Build  | `mcp_servers` in `~/.grok/config.toml`             | `<workspace>/.grok/config.toml`       |
+| Antigravity | `mcpServers` in `~/.gemini/config/mcp_config.json` | `<workspace>/.agents/mcp_config.json` |
 
-These are fixed native roles. User roles follow actual native-home overrides, which must resolve
-inside the user's home ([Settings mappings](#settings-mappings)). An explicit `CLAUDE_CONFIG_DIR`
-selects `<CLAUDE_CONFIG_DIR>/.claude.json`; without that override, Claude's role is
-`~/.claude.json`, not `~/.claude/settings.json`. Codex and Grok use their `CODEX_HOME` and
-`GROK_HOME` config directories. Workspace roles stay within the workspace. Native VM facets defer
-MCP to user; Shell publishes canonical JSON and an index at each scope without running clients or
-servers.
+These are fixed native roles. Supported user native-home overrides must resolve inside the user's
+home ([Settings mappings](#settings-mappings)). An explicit `CLAUDE_CONFIG_DIR` selects
+`<CLAUDE_CONFIG_DIR>/.claude.json`; without that override, Claude's role is `~/.claude.json`, not
+`~/.claude/settings.json`. Codex and Grok use their `CODEX_HOME` and `GROK_HOME` config directories.
+Workspace roles stay within the workspace. Native VM facets defer MCP to user; Shell publishes
+canonical JSON and an index at each scope without running clients or servers.
+
+Antigravity stdio references inherit the namesake parent environment variable without a native
+assignment; literals remain assignments. HTTP header references defer the affected connection
+because native interpolation was not verified. No secret values are resolved into shared config.
 
 An artifact placed at its owning scope uses its declared key. A server named `github` deferred from
 VM scope registers as `vm-github`. The original scope prefix stays the same through later routing.
@@ -160,10 +172,11 @@ selected through the session facet's `enabled_workarounds`. They preserve env re
 consent/authentication. A differing conflicting native entry remains unhandled rather than being
 silently combined with another connection definition.
 
-Grok Build 1.0.77 rejects the proposed private-plugin `--plugin-dir` carrier, so no Grok session MCP
-workaround is advertised. Those session inputs warn and stay unhandled. Shell exposes canonical
-files and its private session index without an opt-in. No native session MCP method is enabled by
-default; terminal unhandled artifacts warn and permit launch.
+Antigravity has no supported session MCP carrier. Grok Build 1.0.77 rejects the proposed
+private-plugin `--plugin-dir` carrier, so no Grok session MCP workaround is advertised. Those
+session inputs warn and stay unhandled. Shell exposes canonical files and its private session index
+without an opt-in. No native session MCP method is enabled by default; terminal unhandled artifacts
+warn and permit launch.
 
 ### Credentials after removal
 
@@ -195,13 +208,13 @@ nor temporary reprovisioning.
 
 ## Marketplaces and plugins
 
-User configuration has `marketplaces` and `plugins` lists, both empty by default. Marketplace
-strings use the installed harness's native source grammar, except that one beginning with `-`, which
-the native CLI would read as an option, is a configuration error. Local marketplace paths refer to
-the guest filesystem; relative paths resolve against the actual user's home. Plugin names resolve
-against the native catalog; qualify ambiguous names as `plugin@marketplace`. An ambiguous
-unqualified selection is retained and reported without retiring its prior associations. A name
-absent from the catalog is a configuration error.
+Claude Code and Codex user configuration has `marketplaces` and `plugins` lists, both empty by
+default. Marketplace strings use the installed harness's native source grammar, except that one
+beginning with `-`, which the native CLI would read as an option, is a configuration error. Local
+marketplace paths refer to the guest filesystem; relative paths resolve against the actual user's
+home. Plugin names resolve against the native catalog; qualify ambiguous names as
+`plugin@marketplace`. An ambiguous unqualified selection is retained and reported without retiring
+its prior associations. A name absent from the catalog is a configuration error.
 
 Claude marketplace paths can select a directory or its `marketplace.json` file. A named entry with a
 source form Agentworks cannot establish is preserved and reported locally rather than invalidating
@@ -339,10 +352,11 @@ or force option.
 
 Whole-VM deletion logs the node out of Tailscale first, best effort, and does not stop individual
 guest sessions, which deleting the VM ends. When that logout does not run or fails, the tailnet
-entry can remain; delete names the node to remove from the Tailscale admin console. A delete forced
-past a backend it could not delete leaves that backend, so inspect and clean up the provider
-resource as well. Platform-specific best-effort deletion may also leave remote resources; a removed
-local row alone does not prove provider removal.
+entry can remain. Delete provides the VM and recorded tailnet address as context, not a verified
+device name. Identify and confirm the VM's device in the Tailscale admin console before removing it.
+A delete forced past a backend it could not delete leaves that backend, so inspect and clean up the
+provider resource as well. Platform-specific best-effort deletion may also leave remote resources; a
+removed local row alone does not prove provider removal.
 
 Setup and parent deletion take their owner's exclusive lock so they cannot race: the VM for the VM
 facet, the account for an agent's or the admin's user setup (whose tool homes lie inside the

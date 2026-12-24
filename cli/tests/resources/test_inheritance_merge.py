@@ -33,6 +33,7 @@ import pytest
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict as resolve_agent
 from agentworks.artifacts.declarations import ArtifactsConfig
+from agentworks.declared_files.entry import FileEntry
 from agentworks.env.entry import EnvEntry
 from agentworks.schema import CapabilityBlock, CapabilityConfig
 from agentworks.sessions.template import SessionTemplate
@@ -67,12 +68,14 @@ class _Kind:
 
 
 _ENV = {"API_KEY": EnvEntry({"secret": "api-secret"})}
+_FILE = FileEntry({"text": "declared"})
 
 KINDS = {
     "vm-template": _Kind(
         row=VMTemplate,
         resolve=resolve_vm,
         declared={
+            "mise_enabled": False,
             "cpus": 32,
             "memory": 64,
             "disk": 500,
@@ -83,6 +86,7 @@ KINDS = {
             "system_install_commands": ["docker"],
             "harness_integrations": {"shell": CapabilityConfig.model_validate({})},
             "env": _ENV,
+            "files": {"/etc/team.conf": _FILE},
             "artifacts": ArtifactsConfig(bundles=["team"]),
             "tailscale_auth_key": "prod-ts-key",
         },
@@ -103,8 +107,12 @@ KINDS = {
             "mise_allow_unlocked": True,
             "mise_install_before": "30d",
             "mise_prune_on_reinit": False,
+            "npm_enabled": False,
+            "npm_packages": ["typescript@latest"],
+            "npm_min_release_age_days": 14,
             "harness_integrations": {"shell": CapabilityConfig.model_validate({})},
             "env": _ENV,
+            "files": {".config/team.conf": _FILE},
             "artifacts": ArtifactsConfig(bundles=["team"]),
         },
     ),
@@ -117,6 +125,7 @@ KINDS = {
             "git_user_email": "ada@example.com",
             "harness_integrations": {"shell": CapabilityConfig.model_validate({})},
             "env": _ENV,
+            "files": {".team.conf": _FILE},
             "artifacts": ArtifactsConfig(bundles=["team"]),
         },
     ),

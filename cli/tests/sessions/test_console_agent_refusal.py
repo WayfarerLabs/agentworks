@@ -43,7 +43,7 @@ def _seed(db: Database) -> None:
     """VM, the admin session ``a``, and the agent sessions ``s`` and ``t`` of agent ``bot``."""
     _seed_vm(db, with_tailscale=True)
     _seed_sessions(db, ["a"])
-    db._conn.execute("INSERT INTO agents (name, vm_name, linux_user) VALUES ('bot', 'vm1', 'bot-user')")
+    db.insert_agent("bot", "vm1", "bot-user")
     for name in ("s", "t"):
         db.insert_session(
             name,

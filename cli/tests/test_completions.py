@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -227,7 +228,7 @@ class TestDynamicCompletionsMapping:
         assert "agw guide list" in powershell
 
     @requires_posix_shell
-    def test_generated_bash_guide_completion_follows_the_group_grammar(self) -> None:
+    def test_generated_bash_guide_completion_follows_the_group_grammar(self, bash_completion: tuple[str, Path]) -> None:
         # Skips on Windows: it runs the generated bash completion under a real
         # bash to check the group grammar. That is the bash-shell target; the
         # zsh and powershell siblings cover their own shells, and the
@@ -235,13 +236,16 @@ class TestDynamicCompletionsMapping:
         from agentworks.guide.service import list_guide_topics
 
         expected_topics = list_guide_topics().markdown.splitlines()
-        script = generate("bash")
+        shell, loader = bash_completion
+        script = f"source {shlex.quote(str(loader))}\n" + generate("bash")
 
         def complete(words: list[str]) -> list[str]:
             shell_words = " ".join(f"'{word}'" for word in words)
             invocation = f"""{script}
 COMP_WORDS=({shell_words})
 COMP_CWORD={len(words) - 1}
+COMP_LINE={shlex.quote(" ".join(words))}
+COMP_POINT=${{#COMP_LINE}}
 _agentworks
 printf '%s\\n' "${{COMPREPLY[@]}}"
 """
@@ -250,7 +254,7 @@ printf '%s\\n' "${{COMPREPLY[@]}}"
                 "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
             }
             completed = subprocess.run(
-                ["bash"],
+                [shell],
                 input=invocation,
                 capture_output=True,
                 text=True,
@@ -463,37 +467,48 @@ function Complete([string]$line) {{
             assert "--yes" in script
 
     @requires_posix_shell
-    def test_generated_bash_preserves_spaces_in_known_hosts_option_completion(self, tmp_path: Path) -> None:
+    def test_generated_bash_preserves_spaces_in_known_hosts_option_completion(
+        self, tmp_path: Path, bash_completion: tuple[str, Path]
+    ) -> None:
         # Skips on Windows: runs the generated bash completion under a real bash.
         filename = "known hosts with spaces"
         (tmp_path / filename).touch()
-        invocation = f"""{generate("bash")}
+        shell, loader = bash_completion
+        invocation = f"""source {shlex.quote(str(loader))}
+{generate("bash")}
 COMP_WORDS=(agw vm import-host-keys --known-hosts known)
 COMP_CWORD=4
+COMP_LINE='agw vm import-host-keys --known-hosts known'
+COMP_POINT=${{#COMP_LINE}}
 _agentworks
 printf '%s\\0' "${{COMPREPLY[@]}}"
 """
 
-        completed = subprocess.run(["bash"], cwd=tmp_path, input=invocation.encode(), capture_output=True, check=True)
+        completed = subprocess.run([shell], cwd=tmp_path, input=invocation.encode(), capture_output=True, check=True)
 
         assert completed.stdout.split(b"\0") == [filename.encode(), b""]
 
     @requires_posix_shell
-    def test_generated_bash_preserves_spaces_in_restore_file_completion(self, tmp_path: Path) -> None:
+    def test_generated_bash_preserves_spaces_in_restore_file_completion(
+        self, tmp_path: Path, bash_completion: tuple[str, Path]
+    ) -> None:
         # Skips on Windows: runs the generated bash completion under a real bash
         # to check file-name space handling. Linux CI covers the bash target.
         filename = "backup with spaces.db"
         (tmp_path / filename).touch()
-        script = generate("bash")
+        shell, loader = bash_completion
+        script = f"source {shlex.quote(str(loader))}\n" + generate("bash")
         invocation = f"""{script}
 COMP_WORDS=(agw database restore backup)
 COMP_CWORD=3
+COMP_LINE='agw database restore backup'
+COMP_POINT=${{#COMP_LINE}}
 _agentworks
 printf '%s\\0' "${{COMPREPLY[@]}}"
 """
 
         completed = subprocess.run(
-            ["bash"],
+            [shell],
             cwd=tmp_path,
             input=invocation.encode(),
             capture_output=True,
@@ -680,7 +695,7 @@ class TestOptionFlagsInSpec:
         commands = _walk_commands(spec)
         session = commands["agentworks.session"]
         assert {"start", "restart"} <= session.subcommands.keys()
-        for parameter in ("name", "vm", "workspace", "agent", "console"):
+        for parameter in ("names", "vm", "workspace", "agent", "console"):
             assert ("session.start", parameter) in DYNAMIC_COMPLETIONS
             assert ("session.restart", parameter) in DYNAMIC_COMPLETIONS
 

@@ -29,6 +29,7 @@ from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
+from tests.declared_files._apply_support import applying_no_files
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
 from tests.vm_access_support import answer_destination_identity, install_access_recorder
 
@@ -83,7 +84,7 @@ def mutation(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         }
         captured["agent_name"] = kwargs["agent_name"]
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _fake_mutation)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_fake_mutation))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
     return captured
 
@@ -127,7 +128,7 @@ def test_create_refuses_invalid_provider_input_before_user_or_db_mutation(
     _reachable(monkeypatch, True)
     monkeypatch.setenv("AW_SECRET_GIT_TOKEN_GH", "invalid\nvalue")
     mutation = MagicMock()
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", mutation)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(mutation))
 
     with pytest.raises(ValidationError):
         agent_manager.create_agent(
@@ -433,7 +434,7 @@ def test_create_mutation_failure_cleans_up_and_leaves_no_row(
     def _boom(*a: Any, **k: Any) -> None:
         raise RuntimeError("ssh exploded")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
     deletes: list[str] = []
     monkeypatch.setattr(
         agent_initializer,
@@ -532,7 +533,7 @@ def test_reinit_mutation_failure_wraps_and_keeps_the_agent(
     def _boom(*a: Any, **k: Any) -> None:
         raise RuntimeError("ssh exploded")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
 
     with pytest.raises(ExternalError, match="reinitializing agent: ssh exploded"):
         agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
@@ -567,7 +568,7 @@ def test_agent_operations_preserve_known_error_type_and_context(
     def fail(*args: Any, **kwargs: Any) -> None:
         raise error
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", fail)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(fail))
     deletes: list[str] = []
     monkeypatch.setattr(
         agent_initializer,
@@ -637,7 +638,7 @@ def test_reinit_retains_replaces_and_clears_the_stored_overlay(
     original = parse_instance_spec("agent", '{"shell":"bash"}')
     db.instance_state.put_desired_overlay("agent", "dev", original.payload)
     _reachable(monkeypatch, True)
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", lambda *a, **k: None)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(lambda *a, **k: None))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
 
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
@@ -721,7 +722,7 @@ def test_reinit_whitespace_spec_remains_invalid_and_retains_the_stored_overlay(
         nonlocal mutation_reached
         mutation_reached = True
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _mutation)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_mutation))
 
     with pytest.raises(ValidationError):
         agent_manager.reinit_agent(
@@ -758,7 +759,7 @@ def test_reinit_update_template_repoints_and_resolves_the_new_template(
     def _capture(vm: Any, config_: Any, registry: Any, agent_tmpl: Any, linux_user: str, **kwargs: Any) -> None:
         captured["template"] = agent_tmpl.name
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _capture)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_capture))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
 
     agent_manager.reinit_agent(db, config, name="dev", update_template="other", interaction=TtyInteractionPolicy.REFUSE)
@@ -786,7 +787,7 @@ def test_reinit_unknown_update_template_raises_and_keeps_the_row(
     def _boom(*a: Any, **k: Any) -> None:
         raise AssertionError("setup must not run for an invalid template name")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
 
     with pytest.raises(NotFoundError, match="Unknown agent template"):
         agent_manager.reinit_agent(
@@ -814,7 +815,7 @@ def test_reinit_non_enum_policy_raises_before_the_repoint_is_persisted(
     def _boom(*a: Any, **k: Any) -> None:
         raise AssertionError("setup must not run for a rejected policy")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
 
     with pytest.raises(StateError):
         agent_manager.reinit_agent(
@@ -849,7 +850,7 @@ def test_reinit_update_template_persists_before_convergence_so_a_mid_failure_kee
     def _boom(*a: Any, **k: Any) -> None:
         raise RuntimeError("ssh exploded")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
 
     with pytest.raises(ExternalError, match="reinitializing agent: ssh exploded"):
@@ -899,7 +900,7 @@ def test_create_agent_on_disabled_plugin_recipe_refuses_before_any_work(
     def _boom(*a: Any, **k: Any) -> None:
         raise AssertionError("the mutation must not run for a disabled-recipe template")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
 
     with pytest.raises(StateError) as caught:
         agent_manager.create_agent(
@@ -980,7 +981,7 @@ def test_reinit_update_template_to_disabled_recipe_refuses_before_persist(
     def _boom(*a: Any, **k: Any) -> None:
         raise AssertionError("setup must not run for a refused repoint")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
 
     with pytest.raises(StateError) as caught:
         agent_manager.reinit_agent(
@@ -1550,6 +1551,45 @@ def test_reinit_refuses_a_declaration_changed_after_its_early_save(
         agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
     assert "agent_name" not in mutation
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("recreate", [False, True])
+def test_reinit_preserves_identity_or_refuses_recreated_account(
+    db: Database,
+    make_config,
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    recreate: bool,
+) -> None:
+    from contextlib import closing
+
+    from agentworks.errors import StateConflictError
+    from agentworks.secrets.resolver import Resolver
+
+    _seed_vm(db)
+    original = db.insert_agent("dev", "box", "agt-dev", template="default")
+    _reachable(monkeypatch, True)
+    resolve = Resolver.resolve
+
+    def replace_after_resolution(resolver: Resolver) -> None:
+        resolve(resolver)
+        if recreate:
+            with closing(db_module.Database(db.path)) as other:
+                other.delete_agent("dev")
+                replacement = other.insert_agent("dev", "box", "agt-dev", template="default")
+                assert replacement.agent_uuid != original.agent_uuid
+
+    monkeypatch.setattr(Resolver, "resolve", replace_after_resolution)
+    if recreate:
+        with pytest.raises(StateConflictError):
+            agent_manager.reinit_agent(db, make_config(), name="dev", interaction=TtyInteractionPolicy.REFUSE)
+        assert mutation == {}
+    else:
+        agent_manager.reinit_agent(db, make_config(), name="dev", interaction=TtyInteractionPolicy.REFUSE)
+        assert mutation["agent_name"] == "dev"
+        current = db.get_agent("dev")
+        assert current is not None and current.agent_uuid == original.agent_uuid
 
 
 def test_reinit_refuses_a_grant_added_between_its_probe_and_its_lock(

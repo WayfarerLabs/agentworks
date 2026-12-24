@@ -54,6 +54,7 @@ def preview_selected(
         seed_results(invocation)
         try:
             site_nodes: dict[str, VMSiteNode] = {}
+            session_routes = dict(selection.session_routes)
             for selected in selection.vms:
                 try:
                     current = db.get_vm(selected.name)
@@ -92,7 +93,7 @@ def preview_selected(
                     or session.session_uuid != selected_session.session_uuid
                     or workspace is None
                     or session.workspace_name != selected_session.workspace_name
-                    or workspace.vm_name != dict(selection.session_routes)[selected_session.name]
+                    or workspace.vm_name != session_routes[selected_session.name]
                 ):
                     invocation.fail(
                         "session",

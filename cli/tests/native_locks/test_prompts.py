@@ -28,9 +28,16 @@ class _RecordingHandler:
 
     def __init__(self) -> None:
         self.events: list[str] = []
+        self.emissions: list[tuple[Role, str, int, output.Target | None, bool]] = []
 
-    def emit(self, role: Role, message: str, level: int) -> None:
+    def emit(
+        self, role: Role, message: str, level: int, *, target: output.Target | None = None, batch: bool = False
+    ) -> None:
+        self.emissions.append((role, message, level, target, batch))
         self.events.append(f"emit:{role.name}")
+
+    def phase_fragment(self, text: str) -> None:
+        raise AssertionError(f"unexpected coordinator progress fragment: {text}")
 
     def style_status(self, text: str, style: object) -> str:
         return text

@@ -171,8 +171,7 @@ def copy_workspace(
             # changed under the read, nor the destination under the write.
             for locked_vm in sorted(nodes):
                 _keepalive_stack.enter_context(nodes[locked_vm].locked(requests[locked_vm]))
-            for node in nodes.values():
-                require_vm_unchanged(db, node.row)
+            current_vms = [require_vm_unchanged(db, node.row) for node in nodes.values()]
             require_unchanged(
                 "workspace", source_name, workspace_fields(src_ws), workspace_fields(db.get_workspace(source_name))
             )
@@ -183,6 +182,8 @@ def copy_workspace(
                     entity_name=dest_name,
                     hint="Run the command again with another name.",
                 )
+            for current_vm in current_vms:
+                _guard_vm_status(current_vm)
 
             # --- Pack from source ---
             output.info(f"Packing workspace '{source_name}' from VM '{src_vm.name}'...")

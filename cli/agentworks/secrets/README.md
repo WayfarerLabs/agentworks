@@ -130,10 +130,31 @@ backend_mappings:
     version: 0123456789abcdef0123456789abcdef
 ```
 
+For a credential whose Azure name changes at rotation, such as a certificate that a platform
+reissues under a new name, select it by tags instead:
+
+```yaml
+backend_mappings:
+  work-kv:
+    tags:
+      agent: build-bot
+```
+
+A tag lookup lists the vault's secret metadata and reads the latest version of the newest secret
+that carries every given tag with exactly that value (matching is exact, case included), is enabled,
+and is inside its activation and expiry window. Certificate-backed (managed) secrets are included.
+`tags` cannot be combined with `name` or `version`. Two matching secrets created at the same time
+are refused as a rejected lookup rather than guessed between. Only the absence of any match is
+ordinary absence; a denied or not-found listing, or a not-found read of the selected secret, is a
+rejected lookup. The static mapping shows the selector; a definitive preview (`agw secret describe`,
+`agw secret verify`, and `agw doctor`) also names the secret it selected. Listing needs metadata
+permission on the vault (`secrets/readMetadata` under Azure RBAC, or `list` under an access policy)
+in addition to read.
+
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
-backend only reads the selected secret version; it does not list the vault, create resources, write
-values, or grant access. Confirmed secret absence permits lookup in the next source; denied access
-or failed authentication stops lookup for that secret.
+backend reads secret values and, for tag lookups only, lists secret metadata; it does not create
+resources, write values, or grant access. Confirmed secret absence permits lookup in the next
+source; denied access or failed authentication stops lookup for that secret.
 
 Preview may read and discard a value inside the backend. Ambient no-impact preview uses environment,
 workload, and managed identities. Desktop caches and developer tools, including Azure CLI, are
@@ -240,19 +261,27 @@ still disables prompt.
 
 Resolved values live only in the private operation batch and scoped delivery cache. NUL is rejected
 before resolution succeeds. Carriage returns and line feeds are otherwise opaque value content. Each
-consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale input
-require one logical line, while environment injection, which travels in the request, and structured
-SDK credentials take multiline values whole. Preview or verification proves existence, not
-suitability for every sink.
+secret declaration can set `encoding: base64` in its manifest `spec` to encode the successful source
+value once for every consumer. The default delivers it unchanged. Encoding uses UTF-8 with
+`surrogateescape` to preserve escaped OS bytes, standard base64 padding, and no wrapping, trimming,
+or added newline. Unsupported lone surrogates fail with a value-free diagnostic; encoding never
+bypasses the NUL refusal. Gate and operation caches retain the delivered value.
+
+Each consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale
+input require one logical line, while environment injection, which travels in the request, and
+structured SDK credentials take multiline values whole. Preview or verification proves existence,
+not suitability for every sink.
 
 Operation logs and guest diagnostics redact each secret an operation registers with them as a whole:
-the raw value, its shell-quoted and Python `repr` spellings, the value without leading or trailing
-line breaks, and bash's `$'...'` spelling (`printf %q`, `declare -p`) in the C locale and in the
-guest's `C.UTF-8`. In `C.UTF-8` bash prints a printable non-ASCII character raw, and printable is
-glibc's `iswprint`, which the redaction approximates as Python's `str.isprintable` plus space,
-format and private-use characters; a code point one side's Unicode tables assign and the other's do
-not can still be spelled differently. One line of a multi-line secret shown on its own is not
-redacted: matching each line would also redact common lines such as a PEM `-----END` line.
+the delivered value (encoded when configured), its shell-quoted and Python `repr` spellings, the
+value without leading or trailing line breaks, and bash's `$'...'` spelling (`printf %q`,
+`declare -p`) in the C locale and in the guest's `C.UTF-8`. In `C.UTF-8` bash prints a printable
+non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction approximates as
+Python's `str.isprintable` plus space, format and private-use characters; a code point one side's
+Unicode tables assign and the other's do not can still be spelled differently. One line of a
+multi-line secret shown on its own is not redacted: matching each line would also redact common
+lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary derived
+values printed by workloads.
 
 Factory construction and context entry perform no provider or broker work. Cleanup always runs;
 cleanup failure emits fixed source-only warning text and never masks the primary result or

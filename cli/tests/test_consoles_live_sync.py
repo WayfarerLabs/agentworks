@@ -116,7 +116,7 @@ def test_an_agent_sessions_window_reaches_its_server_only_as_the_agent(
     socket = "/run/agentworks/agent-tmux-sockets/bot-user/s.sock"
     _seed_vm(db, with_tailscale=True)
     _seed_sessions(db, ["a"])
-    db._conn.execute("INSERT INTO agents (name, vm_name, linux_user) VALUES ('bot', 'vm1', 'bot-user')")
+    db.insert_agent("bot", "vm1", "bot-user")
     db.insert_session("s", "ws-vm1", "default", SessionMode.AGENT, agent_name="bot", socket_path=socket)
     db._conn.commit()
     create_console(db, name="con", vm_name="vm1", session_specs=["a"])
@@ -1120,7 +1120,7 @@ def test_delete_agent_kills_console_windows(
     from agentworks.agents import manager as agent_manager
 
     _seed_vm(db, with_tailscale=True)
-    db._conn.execute("INSERT INTO agents (name, vm_name, linux_user) VALUES ('bot', 'vm1', 'bot-user')")
+    db.insert_agent("bot", "vm1", "bot-user")
     for name in ("s1", "s2"):
         db.insert_session(
             name,

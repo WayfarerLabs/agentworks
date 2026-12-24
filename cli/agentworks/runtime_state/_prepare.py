@@ -38,7 +38,7 @@ def prepare_local_workloads(invocation: RuntimeInvocation) -> None:
             vm_name = session_vm_name(invocation, session)
             target = (
                 DesiredRuntimeState.STOPPED
-                if invocation.operation in {"stop", "stop-all"}
+                if invocation.operation == "stop"
                 else DesiredRuntimeState.RUNNING
                 if invocation.operation is not None
                 else session.desired_runtime_state
@@ -119,7 +119,7 @@ def _accept_family(
             session = selected
             target = (
                 DesiredRuntimeState.STOPPED
-                if invocation.operation in {"stop", "stop-all"}
+                if invocation.operation == "stop"
                 else DesiredRuntimeState.RUNNING
                 if invocation.operation is not None
                 else session.desired_runtime_state
@@ -335,7 +335,7 @@ def prepare_guest_workloads(invocation: RuntimeInvocation) -> None:
                     if prepared.requires_launch
                     else "recover-startup",
                 )
-            elif invocation.operation in {"stop", "stop-all"}:
+            elif invocation.operation == "stop":
                 # Explicit stop repairs through admin access after the secret barrier.
                 invocation.record("session", name, action="stop")
             elif (

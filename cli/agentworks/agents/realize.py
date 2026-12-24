@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow
+    from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.git_credentials import CredentialRequest
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.harness_setup.outcomes import SetupFailure
@@ -73,6 +74,7 @@ def realize_agent(
     defer_overlay_report: bool = False,
     setup_failures: list[SetupFailure],
     setup_inputs: SetupInputs | None = None,
+    declared_files: PreparedFiles,
     setup_values: Mapping[str, str] | None = None,
     held: NativeLockSet,
 ) -> AgentRow:
@@ -86,16 +88,18 @@ def realize_agent(
     half-made agent. Native setup failures join ``setup_failures`` while the
     agent row and completed setup progress are committed. Returns the inserted row.
 
+    The agent's ``declared_files`` are applied first in its setup, with
+    ``setup_values``, which hold every secret they registered, and recorded
+    in the transaction that inserts the row; a create that fails removes
+    them with the account.
+
     Runs under the caller's ``held`` set, which must hold the agent's
     account exclusive; it acquires nothing. The grant-all pass reads the
     workspaces after the row is inserted, so it can reach one created after
     the caller built its set, which the set does not name.
     """
-    # DRIFT GUARD (Phase 7, recipe use-gate): this choreography is itself never
-    # gated; the recipe gate (``ensure_recipe_enabled``) lives at each COMMAND
-    # ENTRY that reaches it (agent create, session create --new-agent). If you
-    # add a NEW caller of ``realize_agent``, add its command-entry gate and
-    # update tests/agents/test_recipe_gate_drift.py's enumerated caller set.
+    # The recipe gate belongs at each command entry (agent create, session
+    # create --new-agent), before this choreography can perform guest work.
     from agentworks.agents.initializer import create_agent_on_vm, create_new_agent_user, delete_agent_on_vm
     from agentworks.agents.manager import derive_linux_user
     from agentworks.execution.oplog import OperationLogFile
@@ -123,11 +127,18 @@ def realize_agent(
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_inputs is None else (setup_inputs,))
+    values = setup_values or {}
     log = OperationLogFile(
         vm.name,
         "agent-create",
         redactions=tuple(
-            dict.fromkeys((*credential_redactions, *((setup_values or {}).values() if setup_inputs else ())))
+            dict.fromkeys(
+                (
+                    *credential_redactions,
+                    *(values.values() if setup_inputs else ()),
+                    *declared_files.redactions(values),
+                )
+            )
         ),
     )
     # The logger's close() writes a "Finished" footer; defer it via finally so
@@ -135,14 +146,17 @@ def realize_agent(
     try:
         create_new_agent_user(vm, config, linux_user, shell=template.shell, logger=log)
         try:
+            from agentworks.declared_files.apply import buffered_checkpoint
             from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
+            from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
-            create_agent_on_vm(
+            applied_files = create_agent_on_vm(
                 vm,
                 config,
                 registry,
                 template,
                 linux_user,
+                db=db,
                 agent_name=name,
                 credential_requests=credential_requests,
                 logger=log,
@@ -152,6 +166,10 @@ def realize_agent(
                     vm.name,
                     vm.admin_template,
                 ).git_force_safe_directory,
+                mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
+                declared_files=declared_files,
+                values=values,
+                files_checkpoint=buffered_checkpoint,
             )
 
             native_setup = None
@@ -166,11 +184,12 @@ def realize_agent(
                     failures=setup_failures,
                     vm=vm,
                     username=linux_user,
-                    values=setup_values or {},
+                    values=values,
                     logger=log,
                     held=held,
                     operation="agent-create",
                     buffered=True,
+                    reserved=applied_files.reserved,
                 )
 
             from agentworks.instance_specs import persist_creation_overlay, refuse_orphan_creation_state
@@ -185,6 +204,10 @@ def realize_agent(
                     grant_all=grant_all_workspaces,
                 )
                 overlay_outcome = persist_creation_overlay(db, "agent", name, overlay)
+                if applied_files.entries:
+                    from agentworks.declared_files.record import write_files
+
+                    write_files(db, "agent", name, "agent", applied_files.entries, operation="agent-create")
                 if native_setup is not None:
                     from agentworks.harness_setup.state import write_native_setup
 

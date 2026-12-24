@@ -29,7 +29,25 @@ from agentworks.errors import ExternalError
 from agentworks.execution.errors import PathRefusal, PathRefused
 from agentworks.execution.files import Absent
 from agentworks.execution.requests import Command, Script, Shell
-from agentworks.vms.home_layout import AGENTWORKS_PROFILE, AGENTWORKS_RC
+from agentworks.vms.home_layout import (
+    AGENTWORKS_PROFILE,
+    AGENTWORKS_RC,
+    BASH_LOGIN_FILE,
+    BASH_PROFILE_FILE,
+    BASHRC_FILE,
+    PROFILE_FILE,
+    ZPROFILE_FILE,
+    ZSHRC_FILE,
+)
+from agentworks.vms.system_layout import (
+    AGENTWORKS_IDENTITY_PROFILE_PATH,
+    AGENTWORKS_ZPROFILE_PATH,
+    RETIRED_SSHD_ACCEPT_ENV_PATH,
+    RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH,
+    RETIRED_SUDOERS_FRAGMENTS,
+    SKEL_BASHRC_PATH,
+    SKEL_ZSHRC_PATH,
+)
 
 from .steps import STEP_FAILURES, status, warn, warn_step
 
@@ -39,9 +57,6 @@ if TYPE_CHECKING:
     from agentworks.execution.files import Files
 
     from .steps import InitLog
-
-SKEL_BASHRC_PATH = "/etc/skel/.bashrc"
-SKEL_ZSHRC_PATH = "/etc/skel/.zshrc"
 
 
 def source_files(home: str, shell: str) -> dict[str, tuple[str, ...]]:
@@ -54,8 +69,12 @@ def source_files(home: str, shell: str) -> dict[str, tuple[str, ...]]:
     """
     zsh = shell == "zsh"
     return {
-        AGENTWORKS_PROFILE: (f"{home}/.profile", f"{home}/.bashrc", *((f"{home}/.zprofile",) if zsh else ())),
-        AGENTWORKS_RC: (f"{home}/.bashrc", *((f"{home}/.zshrc",) if zsh else ())),
+        AGENTWORKS_PROFILE: (
+            f"{home}/{PROFILE_FILE}",
+            f"{home}/{BASHRC_FILE}",
+            *((f"{home}/{ZPROFILE_FILE}",) if zsh else ()),
+        ),
+        AGENTWORKS_RC: (f"{home}/{BASHRC_FILE}", *((f"{home}/{ZSHRC_FILE}",) if zsh else ())),
     }
 
 
@@ -69,15 +88,27 @@ class LinkedRcFile(ExternalError):
         )
 
 
-def ensure_source_line(files: Files, rc: str, marker: str, line: str, log: InitLog) -> None:
-    """Make ``rc`` source a fragment: append ``line`` unless ``marker`` already occurs in it.
+def ensure_source_line(
+    files: Files,
+    rc: str,
+    marker: str,
+    line: str,
+    log: InitLog,
+    *,
+    exact_lines: tuple[str, ...] = (),
+    existing_only: bool = False,
+) -> None:
+    """Make ``rc`` source a fragment, matching its marker or an exact source line.
 
     The file is read and published with ``Files.update``, keeping its owner,
     mode and attributes; a missing one is created 0644, and a last line with
     no newline gets one first. A link at ``rc`` is never written through:
-    when the file it links to already holds ``marker``, ``log`` says so and
-    nothing is written; otherwise :class:`LinkedRcFile` names the line to add
-    there. Any other file type is the read's own refusal.
+    when its target already holds the requested marker or line, ``log`` says
+    so and nothing is written; otherwise :class:`LinkedRcFile` names the line to add
+    there. Profile callers accept the current and historical managed source
+    lines as exact full lines, so comments mentioning the fragment cannot
+    suppress sourcing; optional Bash login files are only
+    updated when present. Any other file type is the read's own refusal.
     """
     access = files.access
     try:
@@ -86,12 +117,25 @@ def ensure_source_line(files: Files, rc: str, marker: str, line: str, log: InitL
         linked = Command(("test", "-L", rc), deadline=files.deadline)
         if refused.reason is not PathRefusal.UNSUITABLE or status(access, linked) != 0:
             raise
-        if status(access, Command(("grep", "-qsF", "--", marker, rc), deadline=files.deadline)) != 0:
+        if exact_lines:
+            patterns = tuple(arg for candidate in exact_lines for arg in ("-e", candidate))
+            probe = ("grep", "-qsFx", *patterns, "--", rc)
+        else:
+            probe = ("grep", "-qsF", "--", marker, rc)
+        if status(access, Command(probe, deadline=files.deadline)) != 0:
             raise LinkedRcFile(rc, line) from None
         log.output(f"{rc} is a link whose target already sources {marker}")
         return
-    if observed is not None and marker.encode() in observed:
+    if observed is None and existing_only:
         return
+    if observed is not None:
+        present = (
+            any(candidate.encode() in observed.splitlines() for candidate in exact_lines)
+            if exact_lines
+            else marker.encode() in observed
+        )
+        if present:
+            return
     current = observed or b""
     if current and not current.endswith(b"\n"):
         current += b"\n"
@@ -107,10 +151,15 @@ def ensure_source_line(files: Files, rc: str, marker: str, line: str, log: InitL
 
 def _ensure_fragment_sourced(files: Files, log: InitLog, *, home: str, shell: str, fragment: str) -> None:
     """Ensure each rc file :func:`source_files` names for ``fragment`` sources it; each failure warns on its own."""
-    line = f". {home}/{fragment}"
-    for rc in source_files(home, shell)[fragment]:
+    profile = fragment == AGENTWORKS_PROFILE
+    line = f'. "$HOME/{fragment}"' if profile else f". {home}/{fragment}"
+    # Keep the complete managed source statements earlier releases accepted,
+    # including in dotfiles reached through links.
+    exact_lines = (line, f". {home}/{fragment}", f". $HOME/{fragment}", f". ~/{fragment}") if profile else ()
+    optional = (f"{home}/{BASH_PROFILE_FILE}", f"{home}/{BASH_LOGIN_FILE}") if profile else ()
+    for rc in (*source_files(home, shell)[fragment], *optional):
         try:
-            ensure_source_line(files, rc, fragment, line, log)
+            ensure_source_line(files, rc, fragment, line, log, exact_lines=exact_lines, existing_only=rc in optional)
         except STEP_FAILURES as error:
             warn_step(log, f"sourcing {fragment} from {rc} failed", error)
 
@@ -121,23 +170,64 @@ def _ensure_agentworks_files_sourced(files: Files, log: InitLog, *, home: str, s
     The fragment writers ensure their own source lines when they run, but a
     dotfiles install, or any later step that replaces a shell rc file, can
     remove them. Both accounts write their fragments before their dotfiles
-    and mise, run this again before their user install commands, whose login
-    shells read the profile, and end with it. A file that already names a fragment is
-    left alone, so this is a no-op in the common case. ``home`` is the
+    and mise, run this again before npm and their user install commands,
+    whose login shells read the profile, and end with it. Already attached
+    fragments are left alone, so this is a no-op in the common case. ``home`` is the
     account's literal home directory and ``shell`` its login shell, which
-    selects the zsh files (:func:`source_files`).
+    selects the zsh files (:func:`source_files`). Existing ``.bash_profile``
+    and ``.bash_login`` files also receive the profile source line because
+    Bash gives them priority over ``.profile``; absent ones stay absent.
     """
     log.step("Ensure agentworks files sourced")
     for fragment in (AGENTWORKS_PROFILE, AGENTWORKS_RC):
         _ensure_fragment_sourced(files, log, home=home, shell=shell, fragment=fragment)
 
 
-def profile_fragment(path_additions: list[str], identity_env: Mapping[str, str] | None = None) -> str:
-    """The content of ``~/.agentworks-profile.sh``: the umask, identity exports, then one PATH export per entry.
+# Build the complete replacement before assigning PATH so shell debug hooks
+# can still find commands while the function runs.
+_PATH_PREPEND_FUNCTION = """\
+_agentworks_prepend_path() {
+    _agw_path_dir="$1"
+    _agw_path_remaining="$PATH"
+    _agw_path_kept=
+    _agw_path_separator=
+    while :; do
+        case "$_agw_path_remaining" in
+            *:*)
+                _agw_path_field="${_agw_path_remaining%%:*}"
+                _agw_path_remaining="${_agw_path_remaining#*:}"
+                _agw_path_more=1
+                ;;
+            *)
+                _agw_path_field="$_agw_path_remaining"
+                _agw_path_more=
+                ;;
+        esac
+        if [ "$_agw_path_field" != "$_agw_path_dir" ]; then
+            _agw_path_kept="$_agw_path_kept$_agw_path_separator$_agw_path_field"
+            _agw_path_separator=:
+        fi
+        [ -n "$_agw_path_more" ] || break
+    done
+    if [ -n "$_agw_path_separator" ]; then
+        PATH="$_agw_path_dir:$_agw_path_kept"
+    else
+        PATH="$_agw_path_dir"
+    fi
+    export PATH
+}
+"""
 
-    A leading ``~`` in an entry becomes ``$HOME``. Each export prepends, so
+
+def profile_fragment(path_additions: list[str], identity_env: Mapping[str, str] | None = None) -> str:
+    """The content of ``~/.agentworks-profile.sh``: the umask, identity exports, then PATH additions.
+
+    A leading ``~`` in an entry becomes ``$HOME``. Each addition prepends, so
     of an entry listed twice only the last is kept, which keeps its lookup
     precedence when commands contribute interleaved entries such as A, B, A.
+    Each directory is removed from PATH before being prepended, so repeated
+    sources restore precedence after other startup files change PATH. All
+    unrelated fields, including empty fields and duplicates, stay intact.
     """
     lines = ["# Managed by agentworks -- do not edit"]
     # Cross-account isolation of a home is enforced by its 0750 mode and its
@@ -161,7 +251,13 @@ def profile_fragment(path_additions: list[str], identity_env: Mapping[str, str] 
     expanded = [p.replace("~", "$HOME", 1) if p.startswith("~") else p for p in path_additions]
     unique = list(dict.fromkeys(reversed(expanded)))
     unique.reverse()
-    lines.extend(f'export PATH="{p}:$PATH"' for p in unique)
+    if unique:
+        lines.append(_PATH_PREPEND_FUNCTION.rstrip("\n"))
+        lines.extend(f'_agentworks_prepend_path "{p}"' for p in unique)
+        lines.append("unset -f _agentworks_prepend_path")
+        lines.append(
+            "unset _agw_path_dir _agw_path_remaining _agw_path_kept _agw_path_separator _agw_path_field _agw_path_more"
+        )
     return "\n".join(lines) + "\n"
 
 
@@ -179,8 +275,8 @@ def _write_agentworks_profile(
     Writes ``~/.agentworks-profile.sh`` (:func:`profile_fragment`), 0644, as
     the account ``files`` acts as: per-user static identity exports (e.g.
     ``AGENTWORKS_AGENT`` for agent users) followed by PATH exports. Sourced
-    from the files :func:`source_files` names, so it runs once per login
-    shell and is inherited by child processes.
+    from the files :func:`source_files` names; repeated sourcing restores
+    declared PATH precedence without duplicating its directories.
 
     System-wide identity vars (VM / VM_HOST / PLATFORM) live in
     ``/etc/profile.d/agentworks-identity.sh``, written by
@@ -278,24 +374,7 @@ def _set_login_shell(files: Files, *, shell: str, admin_username: str, log: Init
 # /etc/ssh/sshd_config.d/50-agentworks-accept-env.conf (`AcceptEnv *`),
 # /etc/sudoers.d/50-agentworks-env-keep (`env_keep += "AGENTWORKS_* AW_*"`)
 # and /etc/sudoers.d/51-agentworks-console-setenv (`Defaults:<admin> setenv`).
-
-AGENTWORKS_IDENTITY_PROFILE_PATH = "/etc/profile.d/agentworks-identity.sh"
-AGENTWORKS_ZPROFILE_PATH = "/etc/zsh/zprofile"
-RETIRED_SSHD_ACCEPT_ENV_PATH = "/etc/ssh/sshd_config.d/50-agentworks-accept-env.conf"
-RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH = "/etc/ssh/agentworks-accept-env.reload-pending"
-"""Where the retired fragment is moved until sshd has reloaded without it, outside sshd's ``Include`` directory."""
-RETIRED_SUDOERS_FRAGMENTS = (
-    "/etc/sudoers.d/50-agentworks-env-keep",
-    "/etc/sudoers.d/51-agentworks-console-setenv",
-    "/etc/sudoers.d/50-agentworks-env-keep.tmp",
-    "/etc/sudoers.d/51-agentworks-console-setenv.tmp",
-)
-"""The sudoers fragments earlier releases installed, and the staging names their installer used.
-
-Initialization removes them all. sudo skips a name with a ``.`` in it, so a
-staging file an interrupted install left was never read, but it is ours to
-clear.
-"""
+# Every one of these paths is a constant in vms.system_layout.
 
 # Marker comment used to find and replace the identity block in
 # /etc/zsh/zprofile across reinit cycles.

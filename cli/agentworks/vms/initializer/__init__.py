@@ -32,6 +32,16 @@ that caller must switch to package-object indirection.
 from __future__ import annotations
 
 from agentworks.vms.home_layout import AGENTWORKS_PROFILE, AGENTWORKS_RC
+from agentworks.vms.system_layout import (
+    AGENTWORKS_IDENTITY_PROFILE_PATH,
+    AGENTWORKS_ZPROFILE_PATH,
+    MISE_GPG_KEY_PATH,
+    MISE_SOURCE_FILE,
+    RETIRED_SSHD_ACCEPT_ENV_PATH,
+    RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH,
+    SKEL_BASHRC_PATH,
+    SKEL_ZSHRC_PATH,
+)
 
 from .driver import (
     VMInitializationOperation,
@@ -41,9 +51,7 @@ from .driver import (
 )
 from .mise import (
     MISE_ACTIVATE_LINES,
-    MISE_GPG_KEY_PATH,
     MISE_GPG_KEY_URL,
-    MISE_SOURCE_FILE,
     MISE_SOURCE_LINE,
 )
 from .packages import (
@@ -52,12 +60,6 @@ from .packages import (
     _run_install_commands,
 )
 from .shell_env import (
-    AGENTWORKS_IDENTITY_PROFILE_PATH,
-    AGENTWORKS_ZPROFILE_PATH,
-    RETIRED_SSHD_ACCEPT_ENV_PATH,
-    RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH,
-    SKEL_BASHRC_PATH,
-    SKEL_ZSHRC_PATH,
     _ensure_agentworks_files_sourced,
     _harden_admin_home,
     _remove_retired_sudoers_fragments,

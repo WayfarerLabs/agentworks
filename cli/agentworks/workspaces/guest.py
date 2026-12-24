@@ -9,7 +9,9 @@ workspace grants.
 
 from __future__ import annotations
 
+import posixpath
 import shlex
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agentworks.errors import StateError, ValidationError
@@ -102,8 +104,74 @@ def script(source: str, *args: str, elevated: bool = False, deadline: float | No
     return Script(prefix + source, Shell.SH, elevated=elevated, deadline=deadline)
 
 
+def require_removable_legacy_workspace_path(path: str, *, vm_name: str) -> None:
+    """Refuse a terminal dot entry in a legacy removal operand."""
+    if ".." not in path.split("/"):
+        return
+    entry = posixpath.basename(path.rstrip("/"))
+    if entry in (".", ".."):
+        raise StateError(
+            f"cannot remove workspace path {path!r} on VM '{vm_name}': its final component is {entry!r}",
+            entity_kind="vm",
+            entity_name=vm_name,
+            hint="Rehome to a suitable path without --remove-old to keep the original directory for inspection.",
+        )
+
+
+def require_legacy_workspace_parent(access: VMAccess, path: str) -> None:
+    """Check a stored traversal's parent before teardown or before reporting a missing source."""
+    if ".." not in path.split("/"):
+        return
+    parent = posixpath.dirname(path.rstrip("/"))
+    request = Command(("/bin/true",), cwd=parent, elevated=True, deadline=PROBE_DEADLINE)
+    _run_workspace_parent_request(access, path, request)
+
+
+def remove_workspace_directory(access: VMAccess, path: str, *, deadline: float) -> None:
+    """Remove the final entry of the caller's workspace path, allowing it to be absent.
+
+    For a stored traversal, enter its parent physically in the removal
+    request. Otherwise GNU rm can report success when the traversal became
+    unresolvable. Resolving '..' through links is the guest's job.
+    """
+    if ".." not in path.split("/"):
+        access.run(Command(("rm", "-rf", "--", path), elevated=True, deadline=deadline), check=True)
+        return
+    stripped = path.rstrip("/")
+    parent, entry = posixpath.split(stripped)
+    request = Command(
+        ("rm", "-rf", "--", entry + path[len(stripped) :]),
+        cwd=parent,
+        elevated=True,
+        deadline=deadline,
+    )
+    _run_workspace_parent_request(access, path, request)
+
+
+def _run_workspace_parent_request(access: VMAccess, path: str, request: Command) -> None:
+    try:
+        access.run(request, check=True)
+    except RequestRefused as error:
+        if error.code != "cwd":
+            raise
+        raise StateError(
+            f"cannot enter the parent of workspace path {path!r} on VM '{access.vm_name}'",
+            entity_kind="vm",
+            entity_name=access.vm_name,
+            hint=(
+                f"Inspect {posixpath.normpath(path)!r} on the VM as a possible location. "
+                "Verify where the workspace actually resides before taking action."
+            ),
+        ) from error
+
+
 RESOLVES_TO_ROOT_STATUS = 3
-"""The status of :func:`archive_tree` when its directory resolves to ``/``; neither ``cd`` nor ``tar`` exits 3."""
+"""The status a guarded workspace tree request reserves for a directory that resolves to ``/``."""
+
+_REFUSE_ROOT = (
+    'if [ . -ef / ]; then echo "refusing a workspace path that resolves to /" >&2; '
+    f"exit {RESOLVES_TO_ROOT_STATUS}; fi\n"
+)
 
 
 def archive_tree(path: str) -> Script:
@@ -120,11 +188,39 @@ def archive_tree(path: str) -> Script:
     long as the link needs.
     """
     return script(
-        'cd -P -- "$1" || exit 1\n'
-        'if [ . -ef / ]; then echo "refusing a workspace path that resolves to /" >&2; exit 3; fi\n'
-        "exec tar czf - .",
+        'cd -P -- "$1" || exit 1\n' + _REFUSE_ROOT + "exec tar czf - .",
         path,
     )
+
+
+def repair_tree_command(path: str, command: Command) -> Command:
+    """Run a repair command on ``.`` after entering and checking the stored directory.
+
+    Keep the parent as the launcher's cwd so a final symlink can be inspected
+    without reopening the parent path. The GNU tools differ on a final link.
+    Find skips it, getfacl reads only the referent's own ACL, chmod changes
+    the referent's mode, and recursive chown changes ownership of the link
+    itself. The link-only chown is nonrecursive and never dereferences.
+    """
+    parent, _, entry = path.rpartition("/")
+    source = (
+        "entry=./$1\n"
+        "shift\n"
+        'if [ -L "$entry" ]; then link=yes; else link=no; fi\n'
+        "(\n"
+        'cd -P -- "$entry" || exit 1\n' + _REFUSE_ROOT + 'if [ "$link" = yes ]; then\n'
+        '  case "$1" in\n'
+        "    find|chown) exit 0 ;;\n"
+        "    getfacl) exec getfacl -n . ;;\n"
+        "  esac\n"
+        "fi\n"
+        'exec "$@"\n'
+        ') || exit "$?"\n'
+        'if [ "$link" = yes ] && [ "$1" = chown ]; then\n'
+        '  exec chown -h -c -- "$4" "$entry"\n'
+        "fi\n"
+    )
+    return replace(command, argv=("/bin/sh", "-c", source, "repair-tree", entry, *command.argv), cwd=parent or "/")
 
 
 def path_occupied(path: str) -> Script:

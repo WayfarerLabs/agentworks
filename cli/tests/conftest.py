@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -22,7 +24,7 @@ from agentworks.db import Database
 from agentworks.execution.trust import TrustBinding, TrustMode
 from agentworks.manifests.envelope import API_VERSION
 from agentworks.manifests.loader import RESOURCES_DIRNAME
-from agentworks.output import Role, StatusStyle, _render_header
+from agentworks.output import Role, StatusStyle, Target, _render_header
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityBlock
 from tests.ssh_fixtures import write_test_ssh_keypair
@@ -77,6 +79,42 @@ requires_posix_shell = pytest.mark.skipif(
     not Path("/bin/sh").exists(),
     reason="requires a POSIX shell (skipped on the Windows controller)",
 )
+
+
+@pytest.fixture
+def bash_completion(tmp_path: Path) -> tuple[str, Path]:
+    """Check the actual Bash and standard loader used by supported completion controls."""
+    shell = shutil.which("bash")
+    if shell is None:
+        pytest.skip("requires Bash")
+    loader = next(
+        (
+            path
+            for path in (Path("/usr/share/bash-completion/bash_completion"), Path("/etc/bash_completion"))
+            if path.is_file()
+        ),
+        None,
+    )
+    if loader is None:
+        pytest.skip("requires the standard bash-completion loader")
+    capability = subprocess.run(
+        [
+            shell,
+            "--noprofile",
+            "--norc",
+            "-c",
+            'type compopt >/dev/null && source "$1" && declare -F _init_completion',
+            "bash",
+            str(loader),
+        ],
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    if capability.returncode:
+        pytest.skip("requires compopt and the standard bash-completion loader")
+    return shell, loader
 
 
 def current_user_name() -> str:
@@ -315,13 +353,27 @@ def _reset_cli_request_flags() -> Generator[None, None, None]:
 
     output.set_non_interactive(False)
     output.set_suppress_deprecations(False)
-    output.reset_deprecation_warning_scope()
+    output.reset_warning_scope()
     try:
         yield
     finally:
         output.set_non_interactive(False)
         output.set_suppress_deprecations(False)
-        output.reset_deprecation_warning_scope()
+        output.reset_warning_scope()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_network_latency(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test with no network-latency allowance, whatever the developer's shell sets.
+
+    The root callback seeds the allowance from the environment on each
+    ``CliRunner`` invocation, so the variable is removed and the seeded value
+    is restored after the test.
+    """
+    from agentworks import network_latency
+
+    monkeypatch.delenv(network_latency.VARIABLE, raising=False)
+    monkeypatch.setattr(network_latency, "_allowance", 0.0)
 
 
 @pytest.fixture(autouse=True)
@@ -399,14 +451,21 @@ class _CapturedProgress:
         self.done_message = message
 
 
+@dataclass(frozen=True)
+class CapturedLine:
+    role: Role
+    level: int
+    message: str
+    target: Target | None
+    batch: bool
+
+
 @dataclass
 class CapturedOutput:
     """All output captured during a test."""
 
-    # Structural capture: every emitted line as (role, level, message).
-    # New tests assert on role + level here; the message-list fields
-    # below stay for existing substring assertions.
-    lines: list[tuple[Role, int, str]] = field(default_factory=list)
+    emissions: list[CapturedLine] = field(default_factory=list)
+    phase_fragments: list[str] = field(default_factory=list)
     info: list[str] = field(default_factory=list)
     detail: list[str] = field(default_factory=list)
     notices: list[str] = field(default_factory=list)
@@ -417,13 +476,17 @@ class CapturedOutput:
     prompt_response: str = "test-value"  # what prompt() returns in tests
     secret_response: str = "test-secret"  # what prompt_secret() returns in tests
 
+    @property
+    def lines(self) -> list[tuple[Role, int, str]]:
+        return [(line.role, line.level, line.message) for line in self.emissions]
+
 
 class _TestHandler:
     def __init__(self, captured: CapturedOutput) -> None:
         self._captured = captured
 
-    def emit(self, role: Role, message: str, level: int) -> None:
-        self._captured.lines.append((role, level, message))
+    def emit(self, role: Role, message: str, level: int, *, target: Target | None = None, batch: bool = False) -> None:
+        self._captured.emissions.append(CapturedLine(role, level, message, target, batch))
         # Mirror into the legacy message lists so existing substring
         # assertions keep working. RESULT joins info so "final line"
         # checks still find the closing message. HEADER mirrors its
@@ -440,6 +503,9 @@ class _TestHandler:
             self._captured.notices.append(message)
         elif role is Role.WARNING:
             self._captured.warnings.append(message)
+
+    def phase_fragment(self, text: str) -> None:
+        self._captured.phase_fragments.append(text)
 
     def style_status(self, text: str, style: StatusStyle) -> str:
         # The test handler never colorizes: tests assert on plain text.

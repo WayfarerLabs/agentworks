@@ -21,10 +21,9 @@ import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agentworks import output
+from agentworks import network_latency, output
 from agentworks.deadline import Deadline
 from agentworks.execution import ssh_process
-from agentworks.execution.agw_launch import HANDOVER_WAIT_SECONDS
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.pump import PipeSession, StopReason
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
@@ -45,10 +44,28 @@ after ``parked``.
 PARKING_SHUTDOWN_SECONDS = 2.0
 """How long to let the parked launcher clean up once the client has closed its end."""
 
-HANDOVER_COLLECT_SECONDS = HANDOVER_WAIT_SECONDS + 5
-"""How long :meth:`Parked.collect` waits for the trailer: the launcher's handover wait and a margin."""
+HANDOVER_WAIT_SECONDS = 30
+"""How long a parked launcher waits for its terminal half after ``parked``, on a fast link.
+
+:func:`handover_wait` adds the network-latency allowance."""
+
+HANDOVER_COLLECT_MARGIN_SECONDS = 5
+"""How much longer :meth:`Parked.collect` waits for the trailer than the launcher waits.
+
+The margin lets the launcher's ``refused handover`` arrive first."""
 
 _SSH_STATUS_CONNECTION_ENDED = 255
+
+
+def handover_wait() -> float:
+    """How long a parked launcher waits for its terminal half: :data:`HANDOVER_WAIT_SECONDS` plus the allowance.
+
+    The terminal half connects over the network. The envelope carries this
+    to the launcher as ``handover_wait``, and :meth:`Parked.collect` calls
+    this function again for its own bound rather than reusing the value the
+    envelope carried.
+    """
+    return network_latency.with_allowance(HANDOVER_WAIT_SECONDS)
 
 
 def socket_path(token: str) -> str:
@@ -90,7 +107,10 @@ class Parked:
     def __enter__(self) -> Parked:
         session = self._session.__enter__()
         try:
-            stop = session.pump(lambda: session.stdout.parked, budget=Deadline.after(PARKING_WAIT_SECONDS))
+            stop = session.pump(
+                lambda: session.stdout.parked,
+                budget=Deadline.after(network_latency.with_allowance(PARKING_WAIT_SECONDS)),
+            )
             if not session.stdout.parked:
                 _raise_parking_failure(self._vm_name, session, stop, self._log)
         except BaseException:
@@ -104,7 +124,7 @@ class Parked:
                 self._ended = True
                 try:
                     self._session.close_stdin()
-                    self._session.pump(budget=Deadline.after(PARKING_SHUTDOWN_SECONDS))
+                    self._session.pump(budget=Deadline.after(network_latency.with_allowance(PARKING_SHUTDOWN_SECONDS)))
                 finally:
                     self._session.end()
         finally:
@@ -113,8 +133,9 @@ class Parked:
     def collect(self) -> bool:
         """Wait for the launcher's trailer, end the connection, and say whether it handed over.
 
-        The wait is bounded by :data:`HANDOVER_COLLECT_SECONDS`, past the
-        launcher's own wait, so its ``refused handover`` arrives first.
+        The wait is bounded by :func:`handover_wait` plus
+        :data:`HANDOVER_COLLECT_MARGIN_SECONDS`, past the launcher's own wait,
+        so its ``refused handover`` arrives first.
 
         The parking stdin stays open meanwhile, since closing it would make a
         launcher still waiting for its terminal half give up. ``exit 0`` means
@@ -123,7 +144,7 @@ class Parked:
         """
         self._ended = True
         try:
-            stop = self._session.pump(budget=Deadline.after(HANDOVER_COLLECT_SECONDS))
+            stop = self._session.pump(budget=Deadline.after(handover_wait() + HANDOVER_COLLECT_MARGIN_SECONDS))
         finally:
             self._session.end()
         return stop is StopReason.DONE and self._session.stderr.closing == "exit 0"
@@ -136,7 +157,7 @@ class Handover:
     ``account`` is the Linux account that parked it, the only one that can
     reach its socket. ``collected`` is set when ``VMAccess.park``'s block
     exits normally: whether the pane collected the request within
-    :data:`HANDOVER_COLLECT_SECONDS`.
+    :meth:`Parked.collect`'s bound.
     """
 
     token: str

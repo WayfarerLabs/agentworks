@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 
 from agentworks.artifacts.application import ArtifactFile, OwnedArtifactFile
 from agentworks.artifacts.publication import publish_artifacts
-from agentworks.workspaces.acls import apply_workspace_acls
+from agentworks.workspaces.acls import apply_workspace_acls, workspace_file_mode
 from tests.native_setup_fixtures import LocalFixtureAccount
 
 pytestmark = pytest.mark.skipif(
@@ -115,9 +116,7 @@ def test_access_mask_preserves_effective_executable_intent_and_is_idempotent(tmp
     path.write_bytes(b"fixture")
     path.chmod(original_mode)
     apply_workspace_acls(target.files(), str(workspace))
-    assert bool(path.stat().st_mode & 0o111) == bool(original_mode & 0o111)
-    assert path.stat().st_mode & 0o070 == (0o070 if original_mode & 0o111 else 0o060)
-    assert path.stat().st_mode & 0o007 == 0
+    assert stat.S_IMODE(path.stat().st_mode) == workspace_file_mode(original_mode)
     before = snapshot(workspace)
     apply_workspace_acls(target.files(), str(workspace))
     assert snapshot(workspace) == before
