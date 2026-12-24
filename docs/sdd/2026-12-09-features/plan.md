@@ -4,8 +4,8 @@ Executes [`hla.md`](hla.md) and its low-level designs against [`frd.md`](frd.md)
 
 ## Vehicle
 
-A PR stack in this repository, each PR a working increment, all drafts until the operator directs
-otherwise:
+A PR stack in this repository, each PR a working increment, marked ready from the bottom up once its
+private review and CI are clean:
 
 1. **SDD**: these artifacts.
 2. **Refactor**: the moves and generalizations both kinds need. No behavior change.
@@ -15,7 +15,7 @@ otherwise:
 4. **Env emission.**
 5. **Hint emission**, with the Azure hint.
 6. **Session facet.**
-7. **Forwarded interactive Azure login**, after a feasibility check.
+7. **Forwarded interactive Azure login**: assessed, then parked by the operator (issue #1087).
 8. **Files a feature keeps at its scope, with the Azure client certificate** that needs them.
 9. **Private files.**
 10. **Emitted env that names a secret.**
@@ -124,10 +124,8 @@ reaches that launch, and a failing facet leaves no new runtime.
 
 ## PR 7: Forwarded interactive Azure login
 
-- [ ] Feasibility: how `az login` chooses its callback port and uses `BROWSER`; whether a setup
-      facet can hold a port forward and interact with the operator; what happens in batches and
-      without a terminal. Written up as an LLD before any code
-- [ ] Implementation per that LLD, if feasible; otherwise the finding reported to the operator
+- [x] Feasibility assessed and reported to the operator, who parked it as a follow-on (issue #1087).
+      Its design PR, #1037, is closed.
 
 ## PR 8: Scope files and the Azure client certificate
 
