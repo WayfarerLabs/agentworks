@@ -132,15 +132,18 @@ public `google.auth.transport.Request`/`Response` protocol with finite requests 
 certificate discovery. Pass that request through every credential-refresh and service-auth path.
 Preserve case-insensitive response headers required by native metadata credentials. Admit only
 HTTP(S) at every urllib dispatch, including redirect and proxy re-entry, so URL suppliers cannot
-bypass the checked-file boundary through file, FTP or data handlers. Construct an ordinary public
-TLS gRPC channel and give it to `SecretManagerServiceGrpcTransport`. Before each RPC and retry, run
-the native credential's `before_request` synchronously with the controlled HTTP request and the
-actual gRPC method/service-URL context. Freeze the resulting headers in a per-call metadata
-credential whose callback only returns that immutable snapshot. Pass those call credentials
-explicitly to the public SDK transport callable. This preserves SDK serialization and native
-authorization/quota headers without C-owned callback threads performing credential refresh, file
-reads or HTTP. A late callback cannot observe another call's changed headers. Own and close the
-channel and auth HTTP resources within the selected method.
+bypass the checked-file boundary through file, FTP or data handlers. Distinguish a genuinely absent
+local ADC entry from a present broken or unreadable entry before choosing attached credentials.
+Redirects retain authorization only within the normalized origin; remove carried cookies and proxy
+credentials before following them. Construct an ordinary public TLS gRPC channel and give it to
+`SecretManagerServiceGrpcTransport`. Before each RPC and retry, run the native credential's
+`before_request` synchronously with the controlled HTTP request and the actual gRPC
+method/service-URL context. Freeze the resulting headers in a per-call metadata credential whose
+callback only returns that immutable snapshot. Pass those call credentials explicitly to the public
+SDK transport callable. This preserves SDK serialization and native authorization/quota headers
+without C-owned callback threads performing credential refresh, file reads or HTTP. A late callback
+cannot observe another call's changed headers. Own and close the channel and auth HTTP resources
+within the selected method.
 
 This foreground preparation replaces the earlier public `secure_authorized_channel` alternative:
 that helper safely forwards the supplied request but native refresh would still run in callback

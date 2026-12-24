@@ -39,10 +39,10 @@ backend-specific evidence rather than restating that procedure.
 
 - [x] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
       shared closed results and declared-files contracts, or record an explicit predecessor.
-- [ ] Exercise one provider-backed name shared by environment and file references, exact multiline
+- [x] Exercise one provider-backed name shared by environment and file references, exact multiline
       UTF-8 bytes, secret-level encoding, rotation on reapplication and unchanged version/address
       behavior. Reuse shared declared-files tests for lifecycle and selected-identifier persistence.
-- [ ] Confirm static inspection performs no provider work and records/logs contain no plaintext or
+- [x] Confirm static inspection performs no provider work and records/logs contain no plaintext or
       persisted secret digest. Selection evidence is historical, not a provider-drift query.
 - [ ] Receive backend-specific live evidence and disposition with explicit workstation, identity,
       provider/error coverage and remaining gaps. No mock-only live-success claim.
@@ -59,8 +59,10 @@ acceptance remains pending and no implementation has begun. The revised response
 proposed capabilities and records scope-cut suggestions for the operator rather than silently
 implementing a narrower backend.
 
-- [ ] Complete private project/complexity review and applicable documentation gates on the revised
-      proposal, then publish one coherent checkpoint and reapply `review-requested`.
+- [x] Complete the revised proposal's private project/complexity reviews and documentation gates,
+      and record the operator acceptance authorizing implementation.
+- [ ] Publish one coherent implementation handoff after the accepted scope, full gates and private
+      code reviews converge.
 
 Independent project and complexity lanes cleared the revised proposal at `cc7b19971` against main
 `54ba3adcd`. Their optional wording corrections are incorporated. File-quality, relative-link,
@@ -117,7 +119,7 @@ and all private code-review lanes remain open.
 The new dependencies are Secret Manager SDK 2.34.0 and CRC32C 1.9.1, with required gRPC 1.86.1 and
 IAM 0.14.6 transitive changes. Unrelated locked versions, including Google auth 2.61.0, remain
 unchanged. Current main is `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081
-and 1082. PR 1080 remains unmerged at `5c122d2f2caa047688601d3a46afa7fc47345a6f`; no local taxonomy
+and 1082. PR 1080 remains unmerged at `4e7271d6df2d46a30fa842b4cb07658816373a3c`; no local taxonomy
 substitute is introduced. Shared file/environment encoding and rotation are covered by synthetic
 resolver tests. Live provider evidence, disposition and operator working confirmation remain open.
 
@@ -136,3 +138,23 @@ aliases before dereferencing symlinks, retaining ordinary projected-file resolut
 semantics. Its owning AWS branch reports 73 shared/Azure file tests passing. Exact-head project,
 complexity and generic follow-up reviews and full/live validation remain open. These private
 corrections do not consume another published feedback/fix round.
+
+The project lane then reproduced identity fallback through a present dangling local ADC symlink, and
+Authorization forwarding across redirect origins. Repair `1b54a48bb` distinguishes genuine absence
+with `lstat`, fails present invalid entries without attached-identity fallback, and adds a small
+standard redirect handler. Authorization stays within the normalized scheme/host/effective port;
+cookies and proxy credentials are discarded on redirects. Existing HTTP(S) dispatch checks remain.
+The strict label grammar also makes the optional second identity check unnecessary, so it is
+removed. The affected authentication, redirect and configuration suites pass 79 tests, plus scoped
+typing, Ruff and whitespace checks.
+
+The identical shared-reader case-variant correction `4161363fa` is integrated as `2c79ac561`; its
+owning branch reports 23 reader tests passing. Full source lint/format/typing checks on the
+preceding review heads passed for all three providers; exact new-head checks and private follow-up
+still precede handoff. No live provider success or operator confirmation is inferred from these
+results.
+
+The operator accepted the expanded scope before another proposal-checkpoint signal was needed; this
+round now ends with the complete implementation handoff. Portable consumer/privacy checks above
+record local contract evidence. Live provider evidence and operator working confirmation remain
+separate unchecked requirements.
