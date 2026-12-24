@@ -146,9 +146,8 @@ request.
 - `BackendResolved(value, selected_identifier=None)`: the only value-bearing result.
   `selected_identifier` names the provider item the value was read from, on the same terms as
   `PreviewAvailable`: set it only when the static identifier is a selector, validate it against the
-  provider's name grammar, and never put a value in it. Core re-validates it, rejecting an unsafe
-  one as a backend-protocol failure. For a declared secret file, core stores the name in the applied
-  record and describe shows it;
+  provider's name grammar, and never put a value in it. An unsafe one fails the same two ways. For a
+  declared secret file, core stores the name in the applied record and describe shows it;
 - `BackendMissing()`: a valid lookup proved ordinary absence;
 - `BackendBlocked(TTY_UNAVAILABLE | TTY_INTERACTION_DISABLED)`: a TTY fact prevented execution; or
 - `BackendFailed(reason)`: the lookup or provider operation failed.
