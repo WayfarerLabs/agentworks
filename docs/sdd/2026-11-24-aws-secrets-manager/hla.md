@@ -2,8 +2,8 @@
 
 ## Status
 
-Proposed response to the draft requirements. Requirements acceptance is pending in Agention thread
-`#157`; implementation has not started.
+Response to requirements accepted in Agention thread `#157`, message 5, including tag selection. The
+selector extension is reviewed before implementation handoff.
 
 ## Integration and lifetime
 
@@ -89,11 +89,11 @@ strings and exact line endings; reject invalid text before it reaches file prepa
 prevents a later encoder exception from retaining the plaintext. Backend results precede the shared
 secret-level encoding transformation; do not apply it again in the backend or file sink.
 
-Current mappings address an item explicitly, so preview and resolution leave `selected_identifier`
+Direct mappings address an item explicitly, so preview and resolution leave `selected_identifier`
 unset. A version alias or stage selecting a version of that named item does not change this rule and
-is not concrete-version provenance. If an independently accepted future item selector is added, both
-successful preview and resolution supply its provider-grammar-validated selected item name. Never
-put a value, digest or credential in that field.
+is not concrete-version provenance. The operator-accepted metadata selector described below supplies
+its provider-grammar-validated selected item identity in both successful preview and resolution.
+Never put a value, digest or credential in that field.
 
 The shared resolver and prepared-files handover carry selection metadata into applied record
 version 2. Instance describe exposes it as `last_selected_identifier`: historical evidence of the
@@ -119,3 +119,54 @@ owner's branch; otherwise retain the supported closed taxonomy. Do not add a pro
 string fallback or a copy of generic schema error logic. Authentication, access denial, invalid
 version state and ambiguous refusal remain failures, never ordinary absence. A generic HTTP 403 is
 not by itself sufficient evidence of the particular refusal cause.
+
+## Accepted tags selector
+
+Keep the existing scalar/name arm and its historical version options. Add a distinct closed
+`tags`-only mapping arm, mutually exclusive with direct-name and version fields. It selects the
+current/latest version of a newly selected item; explicit historical access remains available
+through the direct arm. No hidden fallback from a selected invalid item or inaccessible version is
+permitted. A static description identifies the metadata selector, never an unperformed selection.
+
+On the first reached selector lookup, enumerate the source's native metadata listing to exhaustion,
+including empty intermediate pages. Use no server filter initially: exact all-pair matching occurs
+locally, so provider prefix/substring rules cannot silently change selection. Reuse metadata within
+that operation's source turn only, without persistent metadata or plaintext caches. Detect repeated
+continuation tokens and malformed relevant metadata; a partial listing cannot establish a winner or
+ordinary absence.
+
+Choose the unique newest observed matching item by `CreatedDate`, not version creation, modification
+or rotation time. Preserve the provider timestamp's full precision. Distinct items tied at the
+newest instant fail as `LOOKUP_REJECTED`; repeated appearances of the same native identity must not
+create a false tie. Matching items missing metadata needed for ordering fail rather than being
+quietly treated as oldest. A successfully exhausted listing with no matches is ordinary missing.
+
+Read the selected complete ARN. Any listing failure or selected-item read failure is hard failure,
+including a deletion race after selection. Do not choose an older match, hide denial as absence, or
+fall back to another source after a selected-item error. Return a selected identifier only after
+validating both provider identity and payload. Resolution and preview use the same selection and
+validation; preview returns no plaintext.
+
+The listing is not an atomic snapshot and can lag recent mutations. Document the winner as the
+unique newest match observed in the completed listing, without immediate-rotation or transactional
+claims. Reapplication is still required for declared files. Metadata selectors add listing
+permission; direct lookups must continue to work without it.
+
+AWS-specific shape: `tags` is a nonempty map of up to 50 exact pairs, with keys of 1 to 128
+characters and values of 0 to 256 characters. Empty values and native Unicode are valid. Apply
+terminal/display safety without trimming or case normalization; do not apply Azure's requirement for
+nonempty values or a tag-write-only restriction to read selectors. Native filter fields are prefixes
+and cannot establish paired equality, so leave `Filters` absent.
+
+Call paginated `ListSecrets(IncludePlannedDeletion=False)` in the selected account and source
+region. Ignore entries marked deleted. `CreatedDate` is item creation; do not rank with
+`LastChangedDate`, `LastRotatedDate`, version creation or cached version-stage metadata. Read the
+winner by its complete ARN with no version selector, which means `AWSCURRENT`. Use that same
+validated ARN as `selected_identifier`, distinguishing resources recreated with the same name.
+
+Only a complete no-match listing permits missing. A selected `ResourceNotFoundException` is
+`LOOKUP_REJECTED`; this AWS exception can use HTTP 400, so classify its structured code rather than
+assuming HTTP 404. Listing needs `secretsmanager:ListSecrets` with resource `*`; access needs
+`secretsmanager:GetSecretValue` and applicable KMS decryption permission. AWS explicitly warns that
+listing may omit changes from the preceding five minutes. No automatic consistency-wait loop is
+added.

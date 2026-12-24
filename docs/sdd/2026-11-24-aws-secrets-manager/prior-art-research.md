@@ -119,3 +119,30 @@ Design consequence: use ordinary resolved text for file consumers; add exact-byt
 reapplication and persistence-containment acceptance evidence. Do not infer a need for provider tag
 selectors, listing permissions, binary payload support or concrete-version provenance from file
 consumption alone. The HLA records the pending #1080 taxonomy boundary.
+
+## Accepted selector extension, 2026-12-24
+
+The operator accepted the original scope plus metadata selection in Agention thread `#157`. This
+supersedes the earlier observation that file consumption alone did not require selectors: the
+selector is now explicitly requested. The existing file-provenance contract carries the selected
+item identity; it does not need a new persistent version field.
+
+Primary AWS API evidence:
+
+- [ListSecrets](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ListSecrets.html):
+  pagination, planned-deletion exclusion and the explicit eventual-consistency/five-minute caveat.
+- [SecretListEntry](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_SecretListEntry.html):
+  item `CreatedDate` differs from modification/rotation and version creation timestamps.
+- [Filter](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_Filter.html): native
+  tag filters are prefixes, not exact paired-map matching.
+- [Tag](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_Tag.html) and
+  [tagging restrictions](https://docs.aws.amazon.com/secretsmanager/latest/userguide/managing-secrets_tagging.html):
+  50-tag limit, key/value lengths, case sensitivity and valid empty values.
+- [IAM actions](https://docs.aws.amazon.com/service-authorization/latest/reference/list_secretsmanager.html):
+  ListSecrets has no resource-level scope; direct reads do not require it.
+- [GetSecretValue](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html):
+  omitted version options read `AWSCURRENT`; its CreatedDate is version creation.
+
+The locked botocore Secrets Manager model and paginator confirm these fields. Design consequence:
+full metadata scan plus exact local matching, native item timestamps, ARN-based selected reads and
+file evidence, hard failure on any incomplete scan or selected-read error, and no freshness promise.

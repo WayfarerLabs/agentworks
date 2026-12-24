@@ -17,7 +17,7 @@ work is done and working.
 
 ## Design
 
-- [ ] Obtain authenticated requirements acceptance and designation of this SDD.
+- [x] Obtain authenticated requirements acceptance and designation of this SDD.
 - [x] Complete factual scouting and official SDK/service prior-art research.
 - [x] Review the FRD, architecture, plan, and authentication policy at one exact artifact head.
 - [x] Publish the draft SDD checkpoint for review before implementation handoff.
@@ -68,3 +68,21 @@ Independent project and complexity lanes cleared the revised proposal at `d8c760
 typography, diff and locked-SDD checks pass; no runtime tests or provider operation are claimed for
 this documentation-only revision. The final review-record update changes no implementation. CI and
 the coherent checkpoint handoff remain pending.
+
+## Accepted scope extension, 2026-12-24
+
+The operator accepted this SDD in Agention thread `#157`, message 5, including the added selector
+direction transcribed verbatim in the FRD. The earlier acceptance-pending statements are historical
+checkpoint records. Implementation is now authorized under the continuing goal.
+
+- [x] Complete provider-specific selector research and update architecture/acceptance evidence for
+      metadata matching, newest-item selection, ambiguous ties, list permissions and consistency,
+      selected-read races, and selected-identifier propagation into declared files.
+- [ ] Review the selector extension before delegating implementation and hand off the accepted
+      requirements, current architecture and source-boundary tests to the implementation owner.
+
+Selector acceptance evidence additionally covers exact all-pair matching, empty/Unicode values,
+complete pagination and empty intermediate pages, newest matches across pages, ties and timestamp
+precision, repeated metadata/tokens, valid no-match versus failed listing, selected-read deletion
+races, separate list/access permissions, direct mappings without any listing, and selected item
+identity propagation into file records. Live evidence must qualify provider consistency limits.

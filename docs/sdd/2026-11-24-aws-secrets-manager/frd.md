@@ -2,6 +2,9 @@
 
 ## Status and authority
 
+Current status: accepted by the operator in the ruling below, including their additional selector
+direction. The earlier draft-status text records the proposal before that acceptance.
+
 This is a draft requirements proposal awaiting authenticated operator acceptance in Agention thread
 `#157`. Repository presence does not establish acceptance or designate the governing SDD.
 
@@ -73,3 +76,10 @@ File-consumer acceptance additionally covers one declared secret referenced by b
 a declared file, exact UTF-8 bytes, unchanged explicit-address behavior, rotation only on scope
 reapplication, offline inspection and no plaintext/digest in persistent bookkeeping or diagnostics.
 Use the current shared consumer tests for lifecycle guarantees rather than cloning them per backend.
+
+## Operator ruling, 2026-12-24
+
+In authenticated Agention thread `#157`, message 5, the operator selected "Accept this scope" and
+added:
+
+> And we'll support tags here, too, right?
