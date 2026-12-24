@@ -83,9 +83,11 @@ bytes are retained.
 
 A stdio import captures its bounded package files, omitting only root `.git` control metadata from a
 workstation package. Nested `.git` paths, links, submodules, and unresolved LFS pointers remain
-errors. Native handling publishes the package and a managed launcher before registering it. Mutable
-plugin data is separate from owned package files and survives restart and artifact-file cleanup.
-Existing native trust/approval policy still controls running the server.
+errors. Native handling publishes the package and a managed launcher before registering it. At
+runtime, the launcher creates a missing declared contained working directory; a regular-file
+collision fails the server launch. Mutable plugin data is separate from owned package files and
+survives restart and artifact-file cleanup. Existing native trust/approval policy still controls
+running the server.
 
 Portable `streamable-http` entries map to canonical HTTP. Non-loopback endpoints require HTTPS; user
 information, URL fragments, and reference-shaped HTTP headers are refused. Imported HTTP headers
