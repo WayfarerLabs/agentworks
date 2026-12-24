@@ -1412,3 +1412,41 @@ def test_partial_reveal_encodes_success_without_losing_independent_failure() -> 
     assert result.outcomes[0].status is ResolutionStatus.RESOLVED
     assert result.outcomes[1].reason is FailureReason.CONNECTIVITY
     assert "c2VjcmV0" not in repr(result) + repr(result.outcomes)
+
+
+def test_preview_normalization_carries_the_selected_identifier() -> None:
+    class Client(_Client):
+        preview_results = {"a": PreviewAvailable("item-7")}
+
+    preview = preview_batch(
+        [_decl("a")],
+        [_source("fixture", client_type=Client)],
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )["a"]
+    assert preview.status is PreviewStatus.AVAILABLE
+    assert preview.identifier == "id:a"
+    assert preview.selected_identifier == "item-7"
+    assert [attempt.result for attempt in preview.attempts] == [PreviewAvailable("item-7")]
+
+
+@pytest.mark.parametrize("forged", ["item\x1b[2J", "", 5])
+def test_forged_selected_identifier_is_backend_protocol(forged: object) -> None:
+    result = PreviewAvailable()
+    object.__setattr__(result, "selected_identifier", forged)
+
+    class Client(_Client):
+        preview_results = {"a": result}
+
+    preview = preview_batch(
+        [_decl("a")],
+        [_source("fixture", client_type=Client)],
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )["a"]
+    assert preview.status is PreviewStatus.FAILED
+    assert preview.reason == FailureReason.BACKEND_PROTOCOL.value
+    assert preview.selected_identifier is None
+    assert "\x1b" not in repr(preview)

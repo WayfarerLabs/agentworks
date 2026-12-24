@@ -8,17 +8,23 @@ from textwrap import dedent
 import pytest
 
 from agentworks.bootstrap import build_registry
-from agentworks.capabilities.secret_backend import IndeterminateReason, OperatorImpact, TtyInteractionAccess
+from agentworks.capabilities.secret_backend import (
+    IndeterminateReason,
+    OperatorImpact,
+    PreviewAvailable,
+    TtyInteractionAccess,
+)
 from agentworks.config import load_config
 from agentworks.secrets.inspect import (
     SecretDescription,
     StaticResolution,
     StaticResolutionCategory,
     describe_secret,
+    render_secret_description,
     secret_description_data,
 )
-from agentworks.secrets.preview import AggregateNoCandidate, PreviewStatus, ResolutionPreview
-from tests.conftest import ManifestDoc, write_manifests
+from agentworks.secrets.preview import AggregateNoCandidate, PreviewStatus, ResolutionPreview, SourcePreviewAttempt
+from tests.conftest import CapturedOutput, ManifestDoc, write_manifests
 
 
 def test_json_v1_static_resolution_categories_remain_frozen() -> None:
@@ -215,3 +221,47 @@ def test_encoding_inspection_is_value_free(
     assert description.preview.status is PreviewStatus.AVAILABLE
     assert plaintext not in repr(description) + repr(data)
     assert delivered not in repr(description) + repr(data)
+
+
+def test_selected_provider_item_reaches_human_and_json_describe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+) -> None:
+    config, registry = _configured_secret(tmp_path)
+    selected = PreviewAvailable("agent--build-bot--20261211")
+    preview = ResolutionPreview(
+        "api-key", selected, "env-var", "TEST_API_KEY", (SourcePreviewAttempt("env-var", "TEST_API_KEY", selected),)
+    )
+    monkeypatch.setattr("agentworks.secrets.inspect.preview_batch", lambda *args, **kwargs: {"api-key": preview})
+    description = describe_secret(
+        config,  # type: ignore[arg-type]
+        registry,  # type: ignore[arg-type]
+        "api-key",
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+    )
+
+    data = secret_description_data(description)
+    secret = data["secret"]
+    assert isinstance(secret, dict)
+    resolution = secret["resolution"]
+    assert isinstance(resolution, dict)
+    assert resolution["preview"] == {
+        "status": "available",
+        "source": "env-var",
+        "identifier": "TEST_API_KEY",
+        "selected_identifier": "agent--build-bot--20261211",
+        "attempts": [
+            {
+                "source": "env-var",
+                "identifier": "TEST_API_KEY",
+                "status": "available",
+                "selected_identifier": "agent--build-bot--20261211",
+            }
+        ],
+    }
+
+    render_secret_description(description)
+    preview_lines = [line for line in captured_output.detail if "agent--build-bot--20261211" in line]
+    assert len(preview_lines) == 2

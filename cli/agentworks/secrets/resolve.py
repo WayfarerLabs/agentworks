@@ -477,7 +477,7 @@ def _validate_result_map(
             normalized: BackendPreview | BackendResolution
             if preview:
                 if type(result) is PreviewAvailable:
-                    normalized = PreviewAvailable()
+                    normalized = PreviewAvailable(result.selected_identifier)
                 elif type(result) is PreviewMissing:
                     normalized = PreviewMissing()
                 elif type(result) is PreviewIndeterminate:
