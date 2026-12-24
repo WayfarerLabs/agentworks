@@ -96,7 +96,8 @@ def _bounded_read(args: list[str], *, timeout: float) -> str | BackendFailed:
 
     ``op`` writes UTF-8 whatever the locale. Output is captured as bytes and
     decoded here because, on Windows, ``subprocess`` decodes in a reader
-    thread and loses the error.
+    thread and loses the error. The text is returned as written, line endings
+    included, because a secret's are part of its value.
     """
     if timeout <= 0:
         return BackendFailed(FailureReason.DEADLINE_EXCEEDED)
@@ -120,8 +121,7 @@ def _bounded_read(args: list[str], *, timeout: float) -> str | BackendFailed:
             return BackendFailed(FailureReason.MALFORMED_VALUE)
         if "\0" in output:
             return BackendFailed(FailureReason.MALFORMED_VALUE)
-        # The line endings subprocess text mode delivers.
-        return output.replace("\r\n", "\n").replace("\r", "\n")
+        return output
 
     stderr = completed.stderr.decode("utf-8", errors="replace").lower()
     if any(marker in stderr for marker in _SIGNED_OUT_MARKERS):

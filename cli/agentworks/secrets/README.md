@@ -78,10 +78,11 @@ because `op` takes its tag filter as a comma-separated list. `field` is written 
 without it, every vault the account can read is searched.
 
 Archived items are never selected. Two matching items created at the same time are refused as a
-rejected lookup rather than guessed between. Only a successful listing with no match is ordinary
-absence; a failed or unreadable listing, or a failed read of the selected item, is a failed lookup.
-Without `vault`, a matching item in a vault the account cannot read is not listed, so it also counts
-as absent; set `vault` where falling through to the next source would be wrong. The listing and the
+rejected lookup rather than guessed between. `op` lists creation times to the second, so items
+created within the same second tie. Only a successful listing with no match is ordinary absence; a
+failed or unreadable listing, or a failed read of the selected item, is a failed lookup. Without
+`vault`, a matching item in a vault the account cannot read is not listed, so it also counts as
+absent; set `vault` where falling through to the next source would be wrong. The listing and the
 read share the source's one `timeout`. The static mapping shows the selector; a definitive preview
 (`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the selected item by its
 ID, because successive items of one credential often share a title. Run `op item get` with that ID
@@ -102,6 +103,9 @@ Actual resolution ignores preview impact and always attempts the bounded provide
 therefore raise desktop approval, biometric, browser, or device work. Item or field not-found text
 is treated as failed lookup rejection, not ordinary missing, because the supported provider surface
 has not supplied conclusive stable evidence for a narrower absence token.
+
+The value is read as UTF-8 and delivered as `op` writes it, line endings included. Output that is
+not valid UTF-8 fails as `malformed-value`.
 
 ## Configuring Azure Key Vault
 

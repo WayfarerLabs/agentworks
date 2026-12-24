@@ -316,7 +316,7 @@ def test_not_found_is_not_claimed_as_ordinary_missing(monkeypatch: pytest.Monkey
     ("returncode", "stdout", "stderr", "expected"),
     [
         (0, "p\u00e4ss\u2713".encode(), b"", BackendResolved("p\u00e4ss\u2713")),
-        (0, b"one\r\ntwo\rthree\n", b"", BackendResolved("one\ntwo\nthree\n")),
+        (0, b"one\r\ntwo\rthree\n", b"", BackendResolved("one\r\ntwo\rthree\n")),
         (0, b"\xffsecret", b"", BackendFailed(FailureReason.MALFORMED_VALUE)),
         (0, b"nul\0", b"", BackendFailed(FailureReason.MALFORMED_VALUE)),
         (1, b"\xff", b"\xff not currently signed in", BackendFailed(FailureReason.AUTHENTICATION)),
