@@ -2,9 +2,9 @@
 
 ## Delivery and definition of done
 
-Use one independent feature branch from `main` and one PR. Requirements acceptance and designation
-are pending in Agention thread `#161`. The lead owns architecture, sequencing, and this plan;
-delegate implementation after acceptance. Keep the SDD unlocked while work remains.
+Use one independent feature branch from `main` and one PR. Requirements and designation were
+accepted in Agention thread `#161`, messages 5 and 7. The lead owns architecture, sequencing, and
+this plan; implementation follows that acceptance. Keep the SDD unlocked while work remains.
 
 Done means accepted behavior, matching permanent collateral, green required gates, clean private
 review, complete published PR-level review, live GCP evidence and disposition, and operator
@@ -21,13 +21,13 @@ deliveries and final operator confirmation.
 
 ## Implementation
 
-- [ ] Register the capability and typed source/mapping models with schema/offline-inspection tests
+- [x] Register the capability and typed source/mapping models with schema/offline-inspection tests
       first; then implement native version resources and global/regional routing.
-- [ ] Add the supported credential dispatcher, precedence, safe file/supplier policy, and
+- [x] Add the supported credential dispatcher, precedence, safe file/supplier policy, and
       operation-local SDK transport without login or certificate-command execution.
-- [ ] Add checksum/text validation, value-free preview, structured failure projection, logging
+- [x] Add checksum/text validation, value-free preview, structured failure projection, logging
       containment, and reliable resource cleanup.
-- [ ] Add latest stable required dependencies, update permanent collateral, and add meaningful
+- [x] Add latest stable required dependencies, update permanent collateral, and add meaningful
       schema, backend, authentication and resolver tests.
 
 ## Validation and delivery
@@ -37,7 +37,7 @@ lanes, exact green handoffs, independent PR-level/live validation and feedback b
 operator's continuing goal permits up to three feedback/fix rounds per PR. This checklist records
 backend-specific evidence rather than restating that procedure.
 
-- [ ] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
+- [x] Recheck current main and pending PR #1080 before implementation handoff; use only the actual
       shared closed results and declared-files contracts, or record an explicit predecessor.
 - [ ] Exercise one provider-backed name shared by environment and file references, exact multiline
       UTF-8 bytes, secret-level encoding, rotation on reapplication and unchanged version/address
@@ -97,3 +97,26 @@ Both private design lanes cleared the selector extension at `0da8dffca`. The lea
 charter grants ownership of provider code, focused tests and permanent collateral in a separate
 implementation branch; the lead retains the architecture and all SDD artifacts. This is design
 clearance and delegation, not implemented behavior or live evidence.
+
+## Implementation evidence, 2026-12-24
+
+The lead integrated worker commit `7fb11c97cdcd9054bb6aefbfd83eb2af6d5105cb`, retaining the
+foreground per-RPC authentication architecture. The implementation uses the shared checked-file
+reader through the exact approved patches, locally cherry-picked as `0003a3223` and `f6d9649a7`.
+Native credential preparation runs on the caller thread; each gRPC call receives an immutable
+snapshot of its prepared authentication metadata. Synthetic TLS tests exercise the actual SDK,
+routing and callback context without accessing real ADC, gcloud or cloud services.
+
+The combined GCP, shared-reader and Azure-file test run reports 171 passes and two existing Azure
+subprocess probes exceeding their eight-second startup deadline. Both exact failures pass isolated
+reruns (2 passes); that does not turn the combined run into an all-green result. After a final
+cancellation-propagation correction, the native-authentication suite passes 30 tests. Scoped Ruff,
+formatting, strict typing, pinned documentation and relative-link checks pass. Full required gates
+and all private code-review lanes remain open.
+
+The new dependencies are Secret Manager SDK 2.34.0 and CRC32C 1.9.1, with required gRPC 1.86.1 and
+IAM 0.14.6 transitive changes. Unrelated locked versions, including Google auth 2.61.0, remain
+unchanged. Current main is `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including PRs 1046, 1081
+and 1082. PR 1080 remains unmerged at `92a463c4e4d5fbda15df1a2782bbb1277c242e73`; no local taxonomy
+substitute is introduced. Shared file/environment encoding and rotation are covered by synthetic
+resolver tests. Live provider evidence, disposition and operator working confirmation remain open.
