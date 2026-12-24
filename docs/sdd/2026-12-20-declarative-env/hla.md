@@ -153,8 +153,9 @@ holds.
 
 - **Under the lock.** The records join `recheck.layer_inputs`, which already holds what every
   environment composed for its entities reads, so every command that compares it under its lock set
-  refuses, as for a moved binding, if an apply changed a record in between. `vm shell` and `exec`
-  and `agent shell` and `exec` hold no set across composition and compose from their one read.
+  refuses, as for a moved binding, if an apply changed a record in between. The records compared are
+  the ones composed from, taken in the same read. `vm shell` and `exec` and `agent shell` and `exec`
+  hold no set across composition and compose from their one read.
 - **Secrets.** Resolution is unchanged: from the configured sources, carried in the request, at the
   point each command resolves today, most before any lock and the runtime families under their
   sanctioned final sets. Reading records instead of live templates moves no resolution. A recorded
@@ -227,6 +228,8 @@ over its ancestors' records; describe reports what the running session has. A fl
 declared values instead. Secret values stay redacted unless `--resolve`, which resolves through the
 source chain as today. `env show` takes its winners from the same applied result a session's launch
 record is built from, replacing its own merge (`env/show.py:390-416`), so the two cannot disagree.
+From 0.23.0, when any scope in the context has no record, a launch would refuse, so `env show` gives
+each scope's status and remedy and no table, and `--resolve` reveals nothing.
 
 ## Upgrade
 
