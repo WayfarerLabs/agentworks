@@ -53,7 +53,7 @@ backend-specific evidence rather than restating that procedure.
 ## Proposal feedback round 1, 2026-12-24
 
 The initial checkpoint received its private document reviews and publication in November. The
-December 23 published complexity review and the operator's December 24 request to align with PRs PRs
+December 23 published complexity review and the operator's December 24 request to align with PRs
 1046, 1080, 1081 and 1082 form this round's fixed batch. The initial reporting window has elapsed.
 `review-requested` is removed during revision. This is one of three authorized rounds; requirements
 acceptance remains pending and no implementation has begun. The revised response preserves the
@@ -62,3 +62,9 @@ implementing a narrower backend.
 
 - [ ] Complete private project/complexity review and applicable documentation gates on the revised
       proposal, then publish one coherent checkpoint and reapply `review-requested`.
+
+Independent project and complexity lanes cleared the revised proposal at `d8c760155` against main
+`54ba3adcd`. Their optional wording corrections are incorporated. File-quality, relative-link,
+typography, diff and locked-SDD checks pass; no runtime tests or provider operation are claimed for
+this documentation-only revision. The final review-record update changes no implementation. CI and
+the coherent checkpoint handoff remain pending.

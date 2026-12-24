@@ -6,7 +6,7 @@ This is a draft requirements proposal awaiting authenticated operator acceptance
 `#157`. Repository presence does not establish acceptance or designate the governing SDD.
 
 The operator requested Azure, AWS, GCP, and macOS Keychain support and directed in Agention thread
-3, message 2:
+`#153`, message 2:
 
 > Include it but each of these should be shipped individually
 
@@ -64,7 +64,7 @@ not decode it. This adds no arbitrary binary-payload or local-file secret source
 Behavioral tests demonstrate SDK lifecycle boundaries, native authentication policy, version
 selection, exact value handling, safe preview, source fallback versus failures, log containment, and
 plugin enablement. Validate the real shipped CLI through the standard published integration tester
-after the PR is ready, as directed in Agention thread 3. Report any unavailable live coverage
+after the PR is ready, as directed in Agention thread `#153`. Report any unavailable live coverage
 explicitly. A PR is merge-ready only after required checks, a complete independent PR-level review,
 and the live-testing disposition. The overall secret goal remains open until the operator confirms
 all requested work is done and working.

@@ -3,7 +3,7 @@
 ## Status
 
 Proposed response to the draft requirements. Requirements acceptance is pending in Agention thread
-5; implementation has not started.
+`#157`; implementation has not started.
 
 ## Integration and lifetime
 
