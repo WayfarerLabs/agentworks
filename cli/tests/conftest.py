@@ -363,6 +363,20 @@ def _reset_cli_request_flags() -> Generator[None, None, None]:
 
 
 @pytest.fixture(autouse=True)
+def _isolate_network_latency(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test with no network-latency allowance, whatever the developer's shell sets.
+
+    The root callback seeds the allowance from the environment on each
+    ``CliRunner`` invocation, so the variable is removed and the seeded value
+    is restored after the test.
+    """
+    from agentworks import network_latency
+
+    monkeypatch.delenv(network_latency.VARIABLE, raising=False)
+    monkeypatch.setattr(network_latency, "_allowance", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_inherited_aw_secrets(
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,

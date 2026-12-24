@@ -57,7 +57,8 @@ agw vm reconcile workstation
 ```
 
 VM start establishes running intent, starts the VM, and waits for it to answer over SSH; a VM that
-does not answer fails naming `agw vm recover`. It does not restore session or console runtimes
+does not answer fails with a hint to check the path with `tailscale ping`, then either allow a slow
+link more time or run `agw vm recover`. It does not restore session or console runtimes
 automatically.
 
 Fleet recovery requires explicit selection. Use it only when recovery of the entire managed fleet is
@@ -166,11 +167,12 @@ retry the intended scope.
 Infrastructure preparation happens first. Required VM activation may already have completed when
 workload preparation fails; it is not rolled back. Activation waits for each VM to answer over SSH
 and requests no Tailscale key: a VM that does not answer, including one the provider reports
-running, blocks its family with a failure naming `agw vm recover`, which repairs the connection. An
-infrastructure credential failure blocks only the families that need it, so independent families may
-continue. If an eligible workload also needs that failed credential, the complete workload-secret
-barrier still fails. Execution and final observation do not open another secret prompt between
-workload changes.
+running, blocks its family with `vm start`'s failure, whose hint has you check the path with
+`tailscale ping` before allowing more time or running `agw vm recover`, which repairs the
+connection. An infrastructure credential failure blocks only the families that need it, so
+independent families may continue. If an eligible workload also needs that failed credential, the
+complete workload-secret barrier still fails. Execution and final observation do not open another
+secret prompt between workload changes.
 
 Cancellation stops further work and retains accepted targets and completed effects. It does not
 promise rollback of provider or guest changes. Results distinguish unchanged, changed, failed, and

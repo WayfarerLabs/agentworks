@@ -818,11 +818,15 @@ operation. Describe and `list --status` show target and observation independentl
 `manual` for stopped intent, `idle` for on-demand, and no disposition for running intent.
 
 `vm start`, and the automatic start, start the VM and wait up to about four minutes for it to answer
-over SSH at its tailnet address. A VM that does not answer fails with a hint to run
-`agw vm recover <name>`; the VM is left running. Neither rejoins Tailscale, so a VM whose node was
-removed in the admin console, or whose ephemeral key's node expired while it was offline, fails this
-way, and `agw vm recover` rejoins it. `vm start` refuses a VM with no recorded host key before it
-starts it, naming recover, which starts a stopped VM and records the keys.
+over SSH at its tailnet address (plus the seconds `AGW_MAX_NETWORK_LATENCY_SECONDS` sets). A VM that
+does not answer fails, and the VM is left running. A slow link from this machine fails the wait the
+same way as a missing node or a broken guest, so the hint has you run `tailscale ping` on the VM's
+address first: if it answers, retry with `AGW_MAX_NETWORK_LATENCY_SECONDS` set; if not, run
+`agw vm recover <name>`. A VM with no tailnet address recorded is pointed straight at
+`agw vm recover`. Neither `vm start` nor the automatic start rejoins Tailscale, so a VM whose node
+was removed in the admin console, or whose ephemeral key's node expired while it was offline, fails
+this way, and `agw vm recover` rejoins it. `vm start` refuses a VM with no recorded host key before
+it starts it, naming recover, which starts a stopped VM and records the keys.
 
 Plain `vm list` is a local inventory read. Add `--status` to query each selected VM platform for
 current power state; this never starts a VM. The human table adds `STATUS` only for that request,
@@ -963,13 +967,45 @@ serial console) or recreation.
 
 `vm rekey` restarts `tailscaled`, logs the node out, joins with the new key and restarts it again,
 in one script through the platform's own channel, then reads and records the new address and waits
-for the VM to answer there. If the new address cannot be read, the node is logged out and the error
-names `agw vm recover`, which rejoins it. When the platform's channel cannot reach the VM at all
-(after its own wait of about two minutes), rekey stops at that first call and does not try a logout;
-the error says what gets the VM answering again (on a cloud, a restart with `agw vm stop` and
-`agw vm start`, or the provider's serial console) and to run the rekey again after that. A rekeyed
-VM that does not answer at its new address fails naming `agw vm recover`, as `vm start` does; the
-new address is recorded either way.
+for the VM to answer there. When the platform's channel cannot reach the VM at all (after its own
+wait of about two minutes), rekey stops at that first call and does not try a logout; the error says
+what gets the VM answering again (on a cloud, a restart with `agw vm stop` and `agw vm start`, or
+the provider's serial console) and to run the rekey again after that.
+
+Once the script may have run, the auth key may be spent, so no later failure suggests running the
+rekey again with the same key or a debug rerun. That includes a failure outside the VM, such as a
+state database or operation log that fails or a dropped connection: it is reported with its own
+reason (a locked database, a full disk) and the guidance of the state below that the rekey had
+reached, or as a failure after the rekey completed. What the error's hint advises depends on how far
+the rekey got, and the hint names the exact commands:
+
+- **Outcome unknown.** The script failed, gave no outcome, or its call broke off. The node may be on
+  its old tailnet, logged out, or joined, and the script may still be running, so the hint
+  prescribes no repair: let it settle, then look at the operation log (`agw vm logs <name>`) and at
+  `tailscale status` on the VM, through whatever way in the platform offers.
+- **Address unread.** The script succeeded but the new address could not be read. The node may be
+  logged out (when the reads ran out, rekey tried a logout) or healthy (when the channel stopped
+  reaching the VM). `agw vm recover <name>` records the address of a node that has one and rejoins
+  only one that needs a login, with the template's key, so after the template's key the hint is
+  recover, then `agw vm reinit`. After `--secret` or `--prompt`, the key may be for another tailnet,
+  so the hint is to check `tailscale status` first and run the rekey again with a key for that
+  tailnet only for a logged-out node. When that logout reached no outcome, or failed some other way
+  once it may have started (a refused API token while polling it, say), it may still be pending, so
+  the hint first says to wait for it before checking or running anything; a logout that could not
+  reach the VM was never sent and gets no such wait. A rekey with `--wait-for-share` stopped before
+  its pause, and recover waits for the VM over the tailnet, so the hint says to share the VM back
+  while recover runs, as soon as the node has joined: a logged-out node's rejoin is a new login,
+  which a share made before it does not cover.
+- **Address unwritten.** The address was read but the state database could not record it. The error
+  names the address and the database's own reason; the hint is recover, which reads and records the
+  address (after sharing the VM back, with `--wait-for-share`), then reinit.
+- **Recorded.** Anything that fails after the new address is recorded, a VM that does not answer
+  there included, keeps that address. Check it with `tailscale ping`; if it does not answer, share
+  the VM back to your tailnet when it joined another one, or run recover. Then finish with reinit,
+  adding `--no-accept-routes` if the rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on
+  a slow link), which re-runs the VM's initialization without an auth key and applies the route
+  setting that recover does not. A request's own retry advice gives way to this; another hint, such
+  as a refused SSH key's repair, stays in front of it.
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.

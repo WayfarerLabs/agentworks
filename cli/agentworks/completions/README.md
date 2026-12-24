@@ -36,6 +36,16 @@ hashes it, and hands both to one of the three shell backends.
    recognizer on the completion-shaped stream pair (stdin a tty, stderr not) so an ordinary
    interactive run of the same command is never mistaken for a completion probe.
 
+   Every callback also skips the CLI's entry validation of `AGW_MAX_NETWORK_LATENCY_SECONDS`: a
+   callback is a local read that sends no remote request, so a wrong value must not cost Tab its
+   candidates. What counts is the marker, the pre-0.14 shapes above, or one of the exact
+   Registry-backed or static shapes (`is_marker_free_completion_callback`), however it is invoked:
+   those listings never use the allowance, so a bad value is reported by the next command that does.
+   Any other option or argument makes the command an ordinary one that validates. The validation
+   stays at entry, rather than where a remote timer first reads the value, because an invalid value
+   must fail before any work: read late, it could fail a rekey after its auth key was spent. This
+   exact list is what that costs Tab.
+
    Resource and secret completers are Registry-backed and may need database-published live
    references. Their marker-free names-only callbacks use the shared `load_completion_registry`
    helper, which owns the bounded read-only opener and declared-candidate fallback when state is

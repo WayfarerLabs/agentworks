@@ -3,19 +3,38 @@
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 from functools import partial
 from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.db import DesiredRuntimeState, VMStatus
-from agentworks.errors import AgentworksError, StateConflictError, StateError, UserAbort, ValidationError
+from agentworks.errors import (
+    AgentworksError,
+    StateConflictError,
+    StateError,
+    UserAbort,
+    ValidationError,
+)
 from agentworks.execution import trust
 from agentworks.naming import MAX_SECRET_NAME_LENGTH, NAME_RE, validate_name
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
-from ._helpers import _guard_incomplete_vm, _require_known_power_state, _require_vm, operation_log
+from ._helpers import (
+    _guard_incomplete_vm,
+    _require_known_power_state,
+    _require_vm,
+    keeping_primary_error,
+    operation_log,
+)
 from .boundary import _auth_key_boundary, _live_vm_boundary, _warn_legacy_release
-from .tailscale import VMNotAnswering
+from .tailscale import (
+    VMNotAnswering,
+    rekeyed_recorded_hint,
+    rekeyed_unknown_outcome_hint,
+    rekeyed_unread_address_hint,
+    rekeyed_unwritten_address_hint,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -57,8 +76,9 @@ def start_vm(
     asked to run. A VM with no host-key record is refused before that, since
     the wait could only fail; the refusal names ``agw vm recover``, which
     starts a stopped VM and reads its keys through the platform. A VM that
-    does not answer fails naming recover too, which repairs what a start
-    cannot.
+    does not answer fails with :class:`VMNotAnswering`, whose hint has the
+    operator check the path with ``tailscale ping`` before allowing more
+    time or running recover.
     """
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
@@ -413,6 +433,24 @@ def _backend_named(vm: VMRow) -> str:
     return f"on vm-site '{vm.site}' ({', '.join(identifiers)})"
 
 
+def _give_rekey_guidance(error: AgentworksError, guidance: str | None) -> None:
+    """Mark ``error`` unsafe to rerun and give it the rekey's ``guidance``, if there is any.
+
+    The guidance replaces a request's retry guidance, which is about that one
+    request and would contradict it, and follows any other hint (a refused
+    key's repair, say).
+    """
+    from agentworks.execution.errors import ExecutionIncomplete
+
+    error.rerun_safe = False
+    if guidance is None:
+        return
+    if isinstance(error, ExecutionIncomplete) and error.hint_is_retry_guidance:
+        error.hint = guidance
+    else:
+        error.add_hint(guidance)
+
+
 def rekey_vm(
     db: Database,
     config: Config,
@@ -485,88 +523,135 @@ def rekey_vm(
     # refuses before a secret or the platform is touched.
     execution.resolve_ssh()
 
-    with contextlib.ExitStack() as cleanup:
-        # The auth key and the site's secrets resolve, with ``--prompt``'s entry,
-        # before the VM is locked; under the lock the VM row is read again.
-        vm_node, resolver, ops_ctx, auth_key = _auth_key_boundary(
-            db, config, vm, secret=secret, prompt=prompt, interaction=interaction
+    # Once the script may have run, the auth key may be spent, so every failure from there is unsafe to
+    # rerun and gets the way forward for how far the rekey got, added once at the boundary below: the
+    # steps it calls carry their own reasons, never this guidance. ``reached`` says what is known of
+    # the node and ``guidance`` what to do next; both are None while nothing is spent.
+    reached: str | None = None
+    guidance: str | None = None
+    try:
+        with contextlib.ExitStack() as cleanup:
+            # The auth key and the site's secrets resolve, with ``--prompt``'s entry,
+            # before the VM is locked; under the lock the VM row is read again.
+            vm_node, resolver, ops_ctx, auth_key = _auth_key_boundary(
+                db, config, vm, secret=secret, prompt=prompt, interaction=interaction
+            )
+            cleanup.callback(resolver.close)
+            # Sanctioned to prompt: --wait-for-share pauses about the rekey in progress. The lock's release
+            # runs inside the boundary below, so a failing one after the script may have run is still the
+            # rekey's, and one while an error unwinds never replaces that error.
+            cleanup.enter_context(
+                keeping_primary_error(vm_node.locked(vm_exclusive(name), prompts=True), label="the VM's lock")
+            )
+            require_vm_unchanged(db, vm)
+            vm = _require_vm(db, name)
+            _guard_incomplete_vm(vm)
+            platform = vm_node.site.platform
+            status = platform.status(vm, ops_ctx)
+            _require_known_power_state(status, name)
+            if status != VMStatus.RUNNING:
+                raise StateError(
+                    f"VM '{name}' is not running (status: {status.value})",
+                    entity_kind="vm",
+                    entity_name=name,
+                )
+
+            # Recovery rejoins with the template's key, so the way forward from an unread address depends on
+            # which key this was.
+            key_option = f"--secret {secret}" if secret is not None else "--prompt" if prompt else None
+            unread_hint = rekeyed_unread_address_hint(
+                platform, name, accept_routes=accept_routes, key_option=key_option, wait_for_share=wait_for_share
+            )
+
+            # The log has the key in its redaction set before its first write. The
+            # activation gate converges power state (a race from the running check
+            # above), then holds the VM for the rekey's duration (WSL2 anchors the
+            # distro against vmIdleTimeout through the script's pauses). A VM whose
+            # intent is stopped admits no hold, since a hold could boot it, so a
+            # running one is rekeyed without a hold: on WSL2 it can idle out between calls.
+            # Boundary-then-gate means the gate callback SERVES the boundary's cached
+            # values, never resolves or seeds: the union covers the gate secrets, and
+            # ``Resolver.get`` refuses anything outside it.
+            with (
+                operation_log(name, "rekey", redactions=(auth_key,)) as logger,
+                output.section(f"Rekeying '{name}'"),
+                activation_gate(vm_node, resolver.get),
+            ):
+                output.info("Logging out and joining the tailnet with the new key (about a minute)...")
+                logger.step("Rekey")
+                reached = f"the rekey script on VM '{name}' may have run"
+                guidance = rekeyed_unknown_outcome_hint(platform, name)
+                try:
+                    result = recovery.rekey(
+                        platform, vm, ops_ctx, auth_key=auth_key, hostname=tailscale_hostname, log=logger.record
+                    )
+                except ChannelUnreachable as error:
+                    # The one failure taken to prove the script never ran (others can too, such as a refused
+                    # key over a public address, but are treated as having spent the key), so the node is as
+                    # it was: once the channel's own hint gets the VM answering, the rekey itself is what is
+                    # left to do. Not a rebuilt command line: one that dropped any option, a global one
+                    # included, would change the key, the pause or the interaction policy of the retry.
+                    reached = guidance = None
+                    error.add_hint(
+                        f"Once it answers, run the same 'agw vm rekey {name}' command again, "
+                        "with every option you gave it."
+                    )
+                    raise
+                # A failed or unknown result says nothing certain about the node, so its guidance is to look first.
+                recovery.require_success(
+                    result,
+                    script="rekey",
+                    vm_name=name,
+                    hint=f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ.",
+                )
+                reached, guidance = f"the rekey script on VM '{name}' succeeded", unread_hint
+                new_ip = settle_tailnet_address(
+                    partial(platform.run_as_root, vm, ops_ctx),
+                    node=tailscale_hostname,
+                    rerun_hint=None,
+                    log=logger.record,
+                )
+                reached = f"VM '{name}' rejoined the tailnet at {new_ip}"
+                guidance = rekeyed_unwritten_address_hint(
+                    name, new_ip, accept_routes=accept_routes, wait_for_share=wait_for_share
+                )
+                # Update DB and SSH config with the new IP (correct regardless of
+                # reachability: the old IP is definitely dead after logout)
+                db.update_vm_tailscale(name, new_ip)
+                reached = f"VM '{name}' rejoined the tailnet at {new_ip}, which is recorded"
+                guidance = rekeyed_recorded_hint(name, new_ip, accept_routes=accept_routes)
+                sync_ssh_config_or_warn(config, db)
+                db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
+
+                # If the operator needs to share the VM back, pause before connectivity check
+                if wait_for_share:
+                    output.pause("Share the VM back to your tailnet, then press Enter to verify connectivity...")
+
+                output.info(f"Verifying SSH to {new_ip}...")
+                access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
+                # The new address is recorded either way: the old one died with the logout. VMNotAnswering's
+                # own hint would offer a retry, so the rekey's guidance is its hint instead.
+                if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
+                    raise VMNotAnswering(name, new_ip, hint=guidance)
+                configure_tailscale(
+                    access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger
+                )
+                reached, guidance = f"VM '{name}' was rekeyed to {new_ip}", None
+                output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")
+    except AgentworksError as error:
+        if reached is not None:
+            # The rekey's own VMNotAnswering already carries the guidance as its hint.
+            _give_rekey_guidance(error, None if isinstance(error, VMNotAnswering) else guidance)
+        raise
+    except (sqlite3.Error, OSError) as error:
+        # Before the script may have run nothing is spent, so the CLI's own handling stays. After it, the
+        # cause's own reason is in the message: a locked database and a full disk call for different
+        # fixes, and an OSError may as well be a provider's dropped connection.
+        if reached is None:
+            raise
+        failure = StateError(
+            f"{reached}, but the command then failed: {error}", entity_kind="vm", entity_name=name, hint=guidance
         )
-        cleanup.callback(resolver.close)
-        # Sanctioned to prompt: --wait-for-share pauses about the rekey in progress.
-        cleanup.enter_context(vm_node.locked(vm_exclusive(name), prompts=True))
-        require_vm_unchanged(db, vm)
-        vm = _require_vm(db, name)
-        _guard_incomplete_vm(vm)
-        platform = vm_node.site.platform
-        status = platform.status(vm, ops_ctx)
-        _require_known_power_state(status, name)
-        if status != VMStatus.RUNNING:
-            raise StateError(
-                f"VM '{name}' is not running (status: {status.value})",
-                entity_kind="vm",
-                entity_name=name,
-            )
-
-        recover_hint = f"Run 'agw vm recover {name}' to rejoin it."
-        # The log has the key in its redaction set before its first write. The
-        # activation gate converges power state (a race from the running check
-        # above), then holds the VM for the rekey's duration (WSL2 anchors the
-        # distro against vmIdleTimeout through the script's pauses). A VM whose
-        # intent is stopped admits no hold, since a hold could boot it, so a
-        # running one is rekeyed without a hold: on WSL2 it can idle out between calls.
-        # Boundary-then-gate means the gate callback SERVES the boundary's cached
-        # values, never resolves or seeds: the union covers the gate secrets, and
-        # ``Resolver.get`` refuses anything outside it.
-        with (
-            operation_log(name, "rekey", redactions=(auth_key,)) as logger,
-            output.section(f"Rekeying '{name}'"),
-            activation_gate(vm_node, resolver.get),
-        ):
-            output.info("Logging out and joining the tailnet with the new key (about a minute)...")
-            logger.step("Rekey")
-            try:
-                result = recovery.rekey(
-                    platform, vm, ops_ctx, auth_key=auth_key, hostname=tailscale_hostname, log=logger.record
-                )
-            except ChannelUnreachable as error:
-                # The script never ran, so the node is as it was: once the channel's own hint gets the VM
-                # answering, the rekey itself is what is left to do.
-                # Not a rebuilt command line: one that dropped any option, a global one included, would
-                # change the key, the pause or the interaction policy of the retry.
-                error.add_hint(
-                    f"Once it answers, run the same 'agw vm rekey {name}' command again, with every option you gave it."
-                )
-                raise
-            recovery.require_success(
-                result,
-                script="rekey",
-                vm_name=name,
-                hint=(
-                    f"The requested Tailscale node name was '{tailscale_hostname}'; its assigned name may differ. "
-                    f"Run 'agw vm logs {name}' for its output, then 'agw vm recover {name}'."
-                ),
-            )
-            new_ip = settle_tailnet_address(
-                partial(platform.run_as_root, vm, ops_ctx),
-                node=tailscale_hostname,
-                rerun_hint=recover_hint,
-                log=logger.record,
-            )
-
-            # Update DB and SSH config with the new IP (correct regardless of
-            # reachability: the old IP is definitely dead after logout)
-            db.update_vm_tailscale(name, new_ip)
-            sync_ssh_config_or_warn(config, db)
-            db.insert_vm_event(name, "rekey", f"new_ip={new_ip}")
-
-            # If the operator needs to share the VM back, pause before connectivity check
-            if wait_for_share:
-                output.pause("Share the VM back to your tailnet, then press Enter to verify connectivity...")
-
-            output.info(f"Verifying SSH to {new_ip}...")
-            access = execution.vm_access(_require_vm(db, name), config, Admin(), log=logger.record)
-            # The new address is recorded either way: the old one died with the logout.
-            if not reachability.wait(access, wording=reachability.Wording.RECONNECT):
-                raise VMNotAnswering(name, new_ip)
-            configure_tailscale(access, accept_routes=accept_routes, requested_hostname=tailscale_hostname, log=logger)
-            output.result(f"VM '{name}' rekeyed successfully. Tailscale IP: {new_ip}")
+        # The key may be spent, which is the case ``rerun_safe`` names, whatever a client makes of it.
+        failure.rerun_safe = False
+        raise failure from error

@@ -30,6 +30,14 @@ if TYPE_CHECKING:
 class AgentworksError(Exception):
     """Base exception for all agentworks business logic errors."""
 
+    rerun_safe: bool = True
+    """Whether running the same command again is a safe way to learn more.
+
+    False for an error whose command already did work that a second run
+    would repeat at a cost, such as a rekey that spent its auth key; the
+    CLI then suggests no debug rerun.
+    """
+
     def __init__(
         self,
         message: str,

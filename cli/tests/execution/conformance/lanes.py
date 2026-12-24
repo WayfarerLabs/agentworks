@@ -193,8 +193,11 @@ class Lane:
         raise NotImplementedError
 
     def shorten_handover_wait(self, seconds: int = 1) -> None:
-        """Send a launcher whose parked half gives up after ``seconds``, instead of 30."""
-        self.rewrite_launcher(b"HANDOVER_WAIT_SECONDS = 30", b"HANDOVER_WAIT_SECONDS = %d" % seconds)
+        """Send a handover whose parked launcher gives up after ``seconds``, instead of 30.
+
+        Collect's bound is derived from the same wait, so it follows.
+        """
+        self.monkeypatch.setattr(attach_module, "HANDOVER_WAIT_SECONDS", seconds)
 
     # -- A pane: a terminal agw does not hold ----------------------------------
 

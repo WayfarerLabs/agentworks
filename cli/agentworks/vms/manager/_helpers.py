@@ -18,6 +18,7 @@ from agentworks.path_rendering import format_host_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from contextlib import AbstractContextManager
     from pathlib import Path
 
     from agentworks.capabilities.base import OperationScope
@@ -239,14 +240,40 @@ def operation_log(
     (backup keeps its log beside the archive). Each write holds the log's
     lock, so threads of one command may share one log. Typed by the ``InitLog``
     protocol, which test doubles implement too.
+
+    A close that fails while an error unwinds leaves that error in flight
+    (:func:`keeping_primary_error`); one that fails after the operation
+    completed raises as any write failure does.
     """
     from agentworks.execution.oplog import OperationLogFile
 
     log = OperationLogFile(vm_name, command_stem, redactions=redactions, path=path)
-    try:
+    with keeping_primary_error(contextlib.closing(log), label=f"the operation log {log.display_path}"):
         yield log
-    finally:
-        log.close()
+
+
+@contextlib.contextmanager
+def keeping_primary_error[T](manager: AbstractContextManager[T], *, label: str) -> Iterator[T]:
+    """``manager``, whose exit failing with ``OSError`` while an error unwinds leaves that error in flight.
+
+    The exit's failure is noted on the error instead, naming ``label``, what
+    ``manager`` is: the operation's own error, and the guidance it carries,
+    are what the operator needs. An exit that fails after the body completed
+    raises as it would without this.
+    """
+    entered = manager.__enter__()
+    try:
+        yield entered
+    except BaseException as error:
+        try:
+            suppressed = manager.__exit__(type(error), error, error.__traceback__)
+        except OSError as cleanup_error:
+            error.add_note(f"Finishing {label} failed too: {cleanup_error}")
+            suppressed = False
+        if not suppressed:
+            raise
+    else:
+        manager.__exit__(None, None, None)
 
 
 def _require_known_power_state(status: VMStatus, name: str) -> None:

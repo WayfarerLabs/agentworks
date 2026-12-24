@@ -966,3 +966,18 @@ your own user and to root (`/proc/<pid>/environ`, `ps eww`).
 Use `agw secret list` to see the exact env var name for each declared or auto-declared secret, and
 `agw secret describe <name>` for the full per-secret view (origin, usages, backend mappings,
 resolution preview).
+
+`AGW_MAX_NETWORK_LATENCY_SECONDS` is the extra time, in seconds, that a slow link needs on top of
+deadlines sized for a fast one. It defaults to 0 and accepts 0 to 3600. A slow, high-latency link
+(in-flight Wi-Fi, a Tailscale DERP relay) can make attach fail at "Verifying Tailscale
+connectivity..." or a status read while plain `ssh` to the VM works; set the variable for that shell
+or one command, for example `AGW_MAX_NETWORK_LATENCY_SECONDS=30 agw console attach my-console`, and
+unset it once the link is back to normal.
+
+A VM that really is unreachable takes about the allowance longer to report: the connectivity check
+waits about four minutes plus the allowance, in fewer, longer attempts. An invalid value is an error
+before the command does anything. The local listings shell completion calls ignore the variable, so
+a bad value is reported by the next command that uses it
+([`completions/README.md`](agentworks/completions/README.md)).
+[`execution/README.md`](agentworks/execution/README.md) lists where the allowance applies and what
+it leaves alone.
