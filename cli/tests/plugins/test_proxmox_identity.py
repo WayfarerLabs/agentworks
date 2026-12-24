@@ -184,8 +184,8 @@ def test_the_identity_check_comes_before_the_deadline(monkeypatch: pytest.Monkey
     assert passed == [30]
 
 
-def test_the_root_channel_takes_the_network_latency_allowance(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Its deadline is timed here while each dispatch and status poll crosses the link to the API."""
+def test_the_root_channel_leaves_the_allowance_to_the_guest_agent_channel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``guest_agent.run_as_root``, which create's channel shares, adds it once; the platform passes the deadline on."""
     passed: list[float] = []
     monkeypatch.setattr(ProxmoxPlatform, "_guest", lambda self, vm, ctx: {})
     monkeypatch.setattr(ProxmoxPlatform, "_api", lambda self, ctx: None)
@@ -198,7 +198,7 @@ def test_the_root_channel_takes_the_network_latency_allowance(monkeypatch: pytes
 
     _platform().run_as_root(ROW, RunContext(), b"true", 30)
 
-    assert passed == [60]
+    assert passed == [30]
 
 
 def test_the_status_read_takes_the_network_latency_allowance(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -73,7 +73,7 @@ class UnauditableGuest(StateError):
             entity_name=vm_name,
             hint=(
                 f"Check VM {vmid} in the Proxmox web UI, and grant the token VM.Audit on /vms/{vmid} so agw can "
-                "tell whether it is this VM."
+                "tell whether it is this VM, then run the same command again."
             ),
         )
         self.vmid = vmid
@@ -81,7 +81,7 @@ class UnauditableGuest(StateError):
 
 def remove_by_hand_hint(vmid: int) -> str:
     """What an operation that removes the guest adds to :class:`UnauditableGuest`: the removal it was going to do."""
-    return f"If it is this VM, you can also delete VM {vmid} there yourself, then run the same command again."
+    return f"If it is this VM, you can instead delete VM {vmid} there yourself before running it again."
 
 
 def find_guest(

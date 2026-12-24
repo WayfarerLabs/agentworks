@@ -248,17 +248,18 @@ def operation_log(
     from agentworks.execution.oplog import OperationLogFile
 
     log = OperationLogFile(vm_name, command_stem, redactions=redactions, path=path)
-    with keeping_primary_error(contextlib.closing(log)):
+    with keeping_primary_error(contextlib.closing(log), label=f"the operation log {log.display_path}"):
         yield log
 
 
 @contextlib.contextmanager
-def keeping_primary_error[T](manager: AbstractContextManager[T]) -> Iterator[T]:
+def keeping_primary_error[T](manager: AbstractContextManager[T], *, label: str) -> Iterator[T]:
     """``manager``, whose exit failing with ``OSError`` while an error unwinds leaves that error in flight.
 
-    The exit's failure is noted on the error instead: the operation's own
-    error, and the guidance it carries, are what the operator needs. An exit
-    that fails after the body completed raises as it would without this.
+    The exit's failure is noted on the error instead, naming ``label``, what
+    ``manager`` is: the operation's own error, and the guidance it carries,
+    are what the operator needs. An exit that fails after the body completed
+    raises as it would without this.
     """
     entered = manager.__enter__()
     try:
@@ -267,7 +268,7 @@ def keeping_primary_error[T](manager: AbstractContextManager[T]) -> Iterator[T]:
         try:
             suppressed = manager.__exit__(type(error), error, error.__traceback__)
         except OSError as cleanup_error:
-            error.add_note(f"Cleaning up after it failed too: {cleanup_error}")
+            error.add_note(f"Finishing {label} failed too: {cleanup_error}")
             suppressed = False
         if not suppressed:
             raise

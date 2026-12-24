@@ -557,16 +557,14 @@ class ProxmoxPlatform(VMPlatform):
         """Run ``script`` as root through the QEMU Guest Agent, which needs no guest sshd, once the guest is ours.
 
         Confirming the guest and waiting for its agent come before the
-        deadline, which starts at dispatch and takes the network-latency
-        allowance, and each has its own bound: the
+        deadline, which starts at dispatch (``guest_agent.run_as_root``, which
+        create's channel shares, adds the network-latency allowance), and each
+        has its own bound: the
         identity check's reads each wait at most the API's request timeout,
         and the agent's wait is ``guest_agent.AGENT_WAIT_SECONDS``.
         """
         self._guest(vm, ctx)
-        # The deadline is timed here, while each dispatch and status poll crosses the link to the API.
-        return guest_agent.run_as_root(
-            self._api(ctx), self._vm_node(vm), self._vmid(vm), script, network_latency.with_allowance(deadline)
-        )
+        return guest_agent.run_as_root(self._api(ctx), self._vm_node(vm), self._vmid(vm), script, deadline)
 
     # -- Helpers ---------------------------------------------------------------
 

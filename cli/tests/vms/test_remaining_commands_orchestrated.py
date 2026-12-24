@@ -717,6 +717,7 @@ def test_a_state_database_failure_after_the_key_was_spent_raises_typed_with_the_
         else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
     )
     assert caught.value.hint == expected
+    assert caught.value.rerun_safe is False
     row = get_vm("box")
     assert row is not None and row.tailscale_host == ("100.64.0.9" if failure.startswith("address") else NEW_ADDRESS)
 
@@ -771,6 +772,7 @@ def test_an_unauditable_guest_at_the_address_read_gets_no_removal_advice_after_t
 
     unread = rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
     assert caught.value.hint == f"{UnauditableGuest('box', 'pve', 100).hint} {unread}"
+    assert caught.value.rerun_safe is False
 
 
 def test_a_providers_own_error_at_the_address_read_keeps_its_hint_and_adds_the_unread_guidance(
@@ -870,6 +872,7 @@ def test_an_operation_log_write_that_fails_after_the_script_was_dispatched_raise
         else rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
     )
     assert caught.value.hint == expected
+    assert caught.value.rerun_safe is False
 
 
 @pytest.mark.parametrize("outcome", ["failed", "completed"])
@@ -900,6 +903,7 @@ def test_an_operation_log_that_cannot_be_closed_never_brings_back_rerun_advice(
     with pytest.raises(StateError) as caught:
         vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
 
+    assert caught.value.rerun_safe is False
     if outcome == "failed":
         # The script's own failure, with its guidance, and the log failure noted on it.
         assert caught.value.__cause__ is None

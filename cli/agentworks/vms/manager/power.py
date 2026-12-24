@@ -536,12 +536,13 @@ def rekey_vm(
             vm_node, resolver, ops_ctx, auth_key = _auth_key_boundary(
                 db, config, vm, secret=secret, prompt=prompt, interaction=interaction
             )
-            # The resolver's close and the lock's release run inside the boundary below, so a failure there
-            # after the script may have run is still the rekey's, and one while an error unwinds never
-            # replaces that error.
-            cleanup.enter_context(keeping_primary_error(contextlib.closing(resolver)))
-            # Sanctioned to prompt: --wait-for-share pauses about the rekey in progress.
-            cleanup.enter_context(keeping_primary_error(vm_node.locked(vm_exclusive(name), prompts=True)))
+            cleanup.callback(resolver.close)
+            # Sanctioned to prompt: --wait-for-share pauses about the rekey in progress. The lock's release
+            # runs inside the boundary below, so a failing one after the script may have run is still the
+            # rekey's, and one while an error unwinds never replaces that error.
+            cleanup.enter_context(
+                keeping_primary_error(vm_node.locked(vm_exclusive(name), prompts=True), label="the VM's lock")
+            )
             require_vm_unchanged(db, vm)
             vm = _require_vm(db, name)
             _guard_incomplete_vm(vm)
@@ -648,7 +649,9 @@ def rekey_vm(
         # fixes, and an OSError may as well be a provider's dropped connection.
         if reached is None:
             raise
-        # A StateError prints no debug-rerun footer (``cli/_entry.py``), so it needs no ``rerun_safe`` mark.
-        raise StateError(
+        failure = StateError(
             f"{reached}, but the command then failed: {error}", entity_kind="vm", entity_name=name, hint=guidance
-        ) from error
+        )
+        # The key may be spent, which is the case ``rerun_safe`` names, whatever a client makes of it.
+        failure.rerun_safe = False
+        raise failure from error
