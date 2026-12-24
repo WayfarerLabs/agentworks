@@ -39,7 +39,21 @@ def test_directory_is_an_opaque_failure(tmp_path: Path) -> None:
     assert str(tmp_path) not in str(raised.value)
 
 
-@pytest.mark.parametrize("path", ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0", "/proc/thread-self/fd/0"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/dev/stdin",
+        "/dev/fd/0",
+        "/proc/self/fd/0",
+        "/proc/thread-self/fd/0",
+        "/DEV/stdin",
+        "/DeV/STDOUT",
+        "/dev/StDeRr",
+        "/DEV/Fd/0",
+        "/PROC/SELF/FD/0",
+        "/PrOc/Thread-Self/Fd/0",
+    ],
+)
 def test_descriptor_alias_is_refused_before_open(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
     def unexpected_open(*args: object, **kwargs: object) -> int:
         pytest.fail("descriptor alias reached open")
