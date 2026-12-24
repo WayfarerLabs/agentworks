@@ -1,0 +1,227 @@
+"""Actual native credential chains in fresh processes with synthetic inputs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="isolated POSIX credential-chain fixture")
+
+SCRIPT = """
+import json, sys
+from contextlib import ExitStack
+from agentworks.plugins.aws.secrets_auth import _CheckedSession
+with ExitStack() as resources:
+    try:
+        session = _CheckedSession(resources, sys.argv[1] == "allow", sys.argv[2] or None)
+        session.guard_credentials("us-east-1")
+        credentials = session.get_credentials()
+        frozen = credentials.get_frozen_credentials() if credentials else None
+        result = {"method": credentials.method if credentials else None,
+                  "key": frozen.access_key if frozen else None}
+    except Exception as error:
+        result = {"error": type(error).__name__}
+    result["remaining"] = sys.stdin.read()
+    print(json.dumps(result))
+"""
+
+
+def native(
+    tmp_path: Path,
+    config: str = "",
+    credentials: str = "",
+    *,
+    profile: str = "",
+    allow: bool = False,
+    extra: dict[str, str] | None = None,
+    script: str = SCRIPT,
+) -> dict:
+    (tmp_path / "config").write_text(config)
+    (tmp_path / "credentials").write_text(credentials)
+    environment = {
+        "HOME": str(tmp_path),
+        "PATH": os.defpath,
+        "AWS_CONFIG_FILE": str(tmp_path / "config"),
+        "AWS_SHARED_CREDENTIALS_FILE": str(tmp_path / "credentials"),
+        "BOTO_CONFIG": str(tmp_path / "missing-boto"),
+        "AWS_EC2_METADATA_DISABLED": "true",
+        **(extra or {}),
+    }
+    # A regular redirected stdin also passes native os.path.isfile checks.
+    stdin = tmp_path / "input"
+    stdin.write_text("synthetic-stdin-marker")
+    with stdin.open() as stream:
+        result = subprocess.run(
+            [sys.executable, "-c", script, "allow" if allow else "none", profile],
+            env=environment,
+            stdin=stream,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        )
+    return cast("dict", json.loads(result.stdout))
+
+
+def test_native_environment_precedes_profiles_but_explicit_profile_wins(tmp_path: Path):
+    credentials = "[work]\naws_access_key_id = profile-key\naws_secret_access_key = profile-secret\n"
+    env = {"AWS_ACCESS_KEY_ID": "environment-key", "AWS_SECRET_ACCESS_KEY": "environment-secret"}
+    assert native(tmp_path, credentials=credentials, extra=env)["key"] == "environment-key"
+    assert native(tmp_path, credentials=credentials, extra=env, profile="work")["key"] == "profile-key"
+
+
+def test_native_config_nested_sections_and_shared_credential_precedence(tmp_path: Path):
+    result = native(
+        tmp_path,
+        config=(
+            "[profile work]\naws_access_key_id=config-key\naws_secret_access_key=config-secret\n"
+            "s3=\n  addressing_style=path\n"
+        ),
+        credentials="[work]\naws_access_key_id=shared-key\naws_secret_access_key=shared-secret\n",
+        profile="work",
+    )
+    assert result["method"] == "shared-credentials-file"
+    assert result["key"] == "shared-key"
+
+
+@pytest.mark.parametrize("allow", [False, True])
+def test_real_native_process_parser_with_closed_input(tmp_path: Path, allow: bool):
+    process = tmp_path / "process.py"
+    process.write_text(
+        'import json,sys\nassert sys.stdin.read() == ""\n'
+        'print(json.dumps({"Version":1,"AccessKeyId":"process-key","SecretAccessKey":"process-secret"}))\n'
+    )
+    result = native(
+        tmp_path,
+        config=f"[profile work]\ncredential_process = {sys.executable} {process}\n",
+        profile="work",
+        allow=allow,
+    )
+    if allow:
+        assert result["method"] == "custom-process"
+        assert result["key"] == "process-key"
+    else:
+        assert result["error"] == "OperatorImpactRequired"
+    assert result["remaining"] == "synthetic-stdin-marker"
+
+
+@pytest.mark.parametrize(
+    "variable", ["AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "BOTO_CONFIG", "AWS_CREDENTIAL_FILE"]
+)
+@pytest.mark.parametrize("alias", ["/dev/stdin", "/proc/self/fd/0"])
+def test_reached_native_file_loaders_never_consume_regular_stdin(tmp_path: Path, variable: str, alias: str):
+    result = native(tmp_path, extra={variable: alias})
+    assert result["error"] == "OSError"
+    assert result["remaining"] == "synthetic-stdin-marker"
+
+
+def test_deferred_web_identity_checks_actual_token_read(tmp_path: Path):
+    result = native(
+        tmp_path,
+        extra={"AWS_WEB_IDENTITY_TOKEN_FILE": "/dev/stdin", "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/test"},
+    )
+    assert result["error"] == "OSError"
+    assert result["remaining"] == "synthetic-stdin-marker"
+
+
+def test_container_token_file_is_checked_before_metadata_http(tmp_path: Path):
+    result = native(
+        tmp_path,
+        extra={
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://127.0.0.1:9/credentials",
+            "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE": "/dev/stdin",
+        },
+    )
+    assert result["error"] == "OSError"
+    assert result["remaining"] == "synthetic-stdin-marker"
+
+
+def test_native_mfa_prompt_is_refused_without_reading_terminal(tmp_path: Path):
+    result = native(
+        tmp_path,
+        config=(
+            "[profile work]\nrole_arn=arn:aws:iam::123456789012:role/test\n"
+            "source_profile=base\nmfa_serial=arn:aws:iam::123456789012:mfa/test\n"
+        ),
+        credentials="[base]\naws_access_key_id=base-key\naws_secret_access_key=base-secret\n",
+        profile="work",
+        allow=True,
+    )
+    assert result["error"] == "CredentialRetrievalError"
+    assert result["remaining"] == "synthetic-stdin-marker"
+
+
+def test_nested_source_profile_process_keeps_impact_guard(tmp_path: Path):
+    result = native(
+        tmp_path,
+        config=(
+            "[profile work]\nrole_arn=arn:aws:iam::123456789012:role/test\n"
+            "source_profile=base\n[profile base]\ncredential_process=unreachable-process\n"
+        ),
+        profile="work",
+    )
+    assert result["error"] == "OperatorImpactRequired"
+    assert result["remaining"] == "synthetic-stdin-marker"
+
+
+def test_native_sso_cache_loader_refuses_descriptor_alias(tmp_path: Path):
+    cache = tmp_path / ".aws" / "sso" / "cache"
+    cache.mkdir(parents=True)
+    start = "https://synthetic.awsapps.com/start"
+    (cache / (hashlib.sha1(start.encode()).hexdigest() + ".json")).symlink_to("/dev/stdin")
+    result = native(
+        tmp_path,
+        config=(
+            "[profile work]\nsso_start_url=" + start + "\nsso_region=us-east-1\n"
+            "sso_account_id=123456789012\nsso_role_name=test\n"
+        ),
+        profile="work",
+    )
+    # Native JSONFileCache projects an unreadable present cache as KeyError.
+    assert result["error"] == "KeyError"
+    assert result["remaining"] == "synthetic-stdin-marker"
+
+
+def test_real_sdk_service_payload_and_metadata_lifecycle(tmp_path: Path):
+    script = """
+import json
+from contextlib import ExitStack
+from botocore.stub import Stubber
+from botocore.credentials import create_credential_resolver
+from agentworks.plugins.aws.secrets_auth import _CheckedSession
+from agentworks.plugins.aws.secrets import _value
+closed = []
+with ExitStack() as resources:
+    session = _CheckedSession(resources, False, None)
+    resolver = create_credential_resolver(session, region_name="us-east-1")
+    for provider in resolver.providers:
+        if provider.METHOD in ("container-role", "iam-role"):
+            fetcher = provider._fetcher if provider.METHOD == "container-role" else provider._role_fetcher
+            original = fetcher._session.close
+            def close(method=provider.METHOD, original=original):
+                closed.append(method)
+                original()
+            fetcher._session.close = close
+    session._guard(resolver.providers)
+    session.register_component("credential_provider", resolver)
+    client = session.create_client("secretsmanager", region_name="us-east-1")
+    with Stubber(client) as stub:
+        stub.add_response("get_secret_value", {"SecretBinary": b"c2VjcmV0"}, {"SecretId": "token"})
+        value = _value(client.get_secret_value(SecretId="token"))
+        stub.assert_no_pending_responses()
+    timeouts = [client.meta.config.connect_timeout, client.meta.config.read_timeout]
+print(json.dumps({"value": value, "closed": sorted(closed), "timeouts": timeouts}))
+"""
+    result = native(
+        tmp_path,
+        extra={"AWS_ACCESS_KEY_ID": "synthetic-key", "AWS_SECRET_ACCESS_KEY": "synthetic-secret"},
+        script=script,
+    )
+    assert result == {"value": "c2VjcmV0", "closed": ["container-role", "iam-role"], "timeouts": [10, 30]}

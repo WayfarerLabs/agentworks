@@ -207,6 +207,12 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `spec.backend.name: azure-keyvault`, and add that source's name to the chain.
 # `agw resource explain secret-backend/azure-keyvault` documents its source
 # fields; `agw guide show concept-azure` links to Azure setup guidance.
+# For AWS Secrets Manager, enable `aws`, declare a source selecting
+# `spec.backend.name: aws-secrets-manager` with an explicit `region` and optional
+# native `profile`, and add that source name to the chain. Mappings accept a
+# name/complete ARN, a name table with version_id or version_stage, or tags only.
+# Tag selection needs ListSecrets on Resource "*" separately from scoped read.
+# `agw resource explain secret-backend/aws-secrets-manager` lists the fields.
 
 #[secret_config]
 #sources = ["env-var", "work-op", "prompt"]     # example; default is ["env-var", "prompt"].

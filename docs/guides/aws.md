@@ -1,4 +1,85 @@
-# Using Amazon EC2 with Agentworks
+# Using AWS with Agentworks
+
+The opt-in `aws` plugin provides the `aws-ec2` VM platform and the `aws-secrets-manager` secret
+backend. Enable it with `[plugins] system = ["aws"]`.
+
+## Secrets Manager
+
+Declare a source in your resources directory and add its name to `[secret_config].sources` in the
+desired precedence order:
+
+```yaml
+apiVersion: agentworks/v1
+kind: secret-source
+metadata:
+  name: work-aws
+spec:
+  backend:
+    name: aws-secrets-manager
+    region: us-east-1
+    profile: work
+```
+
+`profile` is optional. Authentication follows the native AWS credential chain, including native
+explicit-profile precedence and role source profiles. Keep bootstrap credentials in the native AWS
+mechanisms; this source never resolves its own bootstrap credentials through another declared
+secret.
+
+In a secret's `spec.backend_mappings`, select a name or complete ARN:
+
+```yaml
+backend_mappings:
+  work-aws: application/token
+```
+
+A table with `name` may add `version_id` or `version_stage`, exclusively. Without either, AWS reads
+`AWSCURRENT`. To follow a credential rotated into a new secret item, use an exclusive tags-only
+table:
+
+```yaml
+backend_mappings:
+  work-aws:
+    tags:
+      application: build-bot
+      credential: token
+```
+
+Tags match every exact key/value pair, including case, whitespace, Unicode and empty values. Keys
+contain 1 to 128 characters, values up to 256; at most 50 pairs are accepted. Control and format
+characters are refused. The backend enumerates all pages without prefix filters and excludes planned
+deletions. It chooses the unique newest matching item by `CreatedDate`, then reads that item's
+`AWSCURRENT`. Equal newest times across distinct items fail. Version creation, modification and
+rotation timestamps do not rank items.
+
+Only a complete successful listing with no match is ordinary absence. A failed listing or selected
+read, including deletion between listing and read, fails without trying an older item. Preview shows
+the selected complete ARN without the value. AWS listing may omit changes from the preceding five
+minutes; selection reflects the observed listing and is not an atomic rotation snapshot.
+
+Grant `secretsmanager:ListSecrets` on `Resource: "*"` for tag selection. Grant
+`secretsmanager:GetSecretValue` separately on the intended secret ARNs and, where required,
+`kms:Decrypt` on the relevant key. A direct address requires no listing permission. Do not paste
+credential values into configuration or logs.
+
+`SecretString` and SDK binary bytes must be whole valid UTF-8 without NUL. Empty and multiline
+values are preserved; JSON is returned whole. Binary payloads receive no second base64 decoding.
+File declarations use this same resolver and the existing declaration encoding transform once, so a
+changing selected ARN propagates through normal applied-file evidence.
+
+Preview with operator impact `none` stops before a reached `credential_process` and reports
+indeterminate. Allowed preview and resolution run that process with closed stdin, a finite timeout
+and no inherited terminal. MFA prompts fail authentication for every intent; authenticate the native
+profile ahead of time using supported cached credentials. Credential files must resolve to regular
+files; descriptor aliases, pipes and devices are refused. HTTP phases and retries are finite,
+without a total source-wide wall deadline.
+
+Use `agw resource explain secret-backend/aws-secrets-manager` for source and mapping fields. See the
+AWS documentation for
+[GetSecretValue](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_GetSecretValue.html)
+and
+[ListSecrets](https://docs.aws.amazon.com/secretsmanager/latest/apireference/API_ListSecrets.html).
+
+## Amazon EC2
 
 Agentworks provisions Debian VMs on Amazon EC2 through the opt-in `aws` system plugin. Each
 `aws-ec2` VM site targets one region and may name a subnet. If no subnet is configured, Agentworks
