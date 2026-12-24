@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from agentworks import network_latency
 from agentworks.errors import ConnectivityError, TokenRejectedError
 from agentworks.execution.root_script import ChannelUnreachable, RawRun
 from agentworks.plugins.proxmox import guest_agent
@@ -103,6 +104,17 @@ def test_no_request_outlasts_its_bound_or_the_request_timeout(deadline: float, t
 
     # The ping is bounded by the agent wait, the dispatch and the poll by the deadline.
     assert api.timeouts == [REQUEST_TIMEOUT_SECONDS, timeout, timeout]
+
+
+def test_the_deadline_takes_the_network_latency_allowance() -> None:
+    """Every caller goes through here, create's own channel included, and each dispatch and poll crosses the link."""
+    network_latency.set_allowance(20)
+    api = FakeAPI([{"exited": True, "exitcode": 0}])
+
+    run(api, deadline=5)
+
+    # The ping is bounded by the agent wait; the dispatch and the poll by the deadline plus the allowance.
+    assert api.timeouts == [REQUEST_TIMEOUT_SECONDS, 25, 25]
 
 
 def test_the_deadline_starts_once_the_agent_answers() -> None:

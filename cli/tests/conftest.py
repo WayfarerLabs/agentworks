@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -77,6 +79,42 @@ requires_posix_shell = pytest.mark.skipif(
     not Path("/bin/sh").exists(),
     reason="requires a POSIX shell (skipped on the Windows controller)",
 )
+
+
+@pytest.fixture
+def bash_completion(tmp_path: Path) -> tuple[str, Path]:
+    """Check the actual Bash and standard loader used by supported completion controls."""
+    shell = shutil.which("bash")
+    if shell is None:
+        pytest.skip("requires Bash")
+    loader = next(
+        (
+            path
+            for path in (Path("/usr/share/bash-completion/bash_completion"), Path("/etc/bash_completion"))
+            if path.is_file()
+        ),
+        None,
+    )
+    if loader is None:
+        pytest.skip("requires the standard bash-completion loader")
+    capability = subprocess.run(
+        [
+            shell,
+            "--noprofile",
+            "--norc",
+            "-c",
+            'type compopt >/dev/null && source "$1" && declare -F _init_completion',
+            "bash",
+            str(loader),
+        ],
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    if capability.returncode:
+        pytest.skip("requires compopt and the standard bash-completion loader")
+    return shell, loader
 
 
 def current_user_name() -> str:
@@ -315,13 +353,27 @@ def _reset_cli_request_flags() -> Generator[None, None, None]:
 
     output.set_non_interactive(False)
     output.set_suppress_deprecations(False)
-    output.reset_deprecation_warning_scope()
+    output.reset_warning_scope()
     try:
         yield
     finally:
         output.set_non_interactive(False)
         output.set_suppress_deprecations(False)
-        output.reset_deprecation_warning_scope()
+        output.reset_warning_scope()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_network_latency(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test with no network-latency allowance, whatever the developer's shell sets.
+
+    The root callback seeds the allowance from the environment on each
+    ``CliRunner`` invocation, so the variable is removed and the seeded value
+    is restored after the test.
+    """
+    from agentworks import network_latency
+
+    monkeypatch.delenv(network_latency.VARIABLE, raising=False)
+    monkeypatch.setattr(network_latency, "_allowance", 0.0)
 
 
 @pytest.fixture(autouse=True)

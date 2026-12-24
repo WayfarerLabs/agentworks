@@ -50,9 +50,10 @@ Three properties are load-bearing:
   a boundary.
 
   The gate resolves nothing else. A started VM that does not answer over SSH
-  fails naming ``agw vm recover``, whose own boundary resolves the Tailscale
-  auth key its repair may need, so no gate prompts for a key or carries a
-  conditional one.
+  fails with a hint to check the path with ``tailscale ping`` before allowing
+  more time or running ``agw vm recover``; recover's own boundary resolves
+  the Tailscale auth key its repair may need, so no gate prompts for a key or
+  carries a conditional one.
 """
 
 from __future__ import annotations

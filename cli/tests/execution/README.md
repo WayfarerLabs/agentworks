@@ -37,8 +37,9 @@ returns canned outcomes without ssh.
 - `test_to_file.py`: the `ToFile` sink: an existing path refused before dispatch, bytes unchanged,
   and the file kept only for `Completed(0)`. Marked `windows`, where binary mode is what keeps CR
   LF.
-- `test_reachability.py`: what `reachability.wait` polls, what it raises on the first attempt, and
-  the confirming probe, over the recording fake.
+- `test_reachability.py`: what `reachability.wait` polls, what it raises on the first attempt, the
+  confirming probe, and the time window that bounds it at any network-latency allowance, over the
+  recording fake and a fake clock.
 - `test_oplog.py`: the operation log record holds a request's shape and never its secrets.
 - `test_operation_log_file.py`: the operation log file's one redacting sink, its close and its
   sharing between threads, and finding a VM's logs by their exact name.
@@ -127,11 +128,12 @@ interpreter the L lane uses, on a temporary tree with its lock in a sticky direc
 conflicts, truncated input, links at the destination, a parent and the lock path, the lock's mode,
 wait and sharing, cleanup after a failure or `SIGTERM`, and pruning. `test_file_program_metadata.py`
 runs it the same way (`_file_program_support.py` holds the shared harness) for metadata preservation
-and the temporary file's privacy until publication. Their sudo lane (a lock root created first,
-owner preservation, a root-owned write) needs the runner's passwordless `sudo -n` and follows the
-elevation vectors' rule. `test_files.py` covers `Files`: the status-to-error mapping and refusals
-before dispatch over the recording access, and a round trip, a link refusal and the private lock
-over the L lane.
+and the temporary file's privacy until publication, and `test_file_program_identity.py` for the
+identities writes print, removal by identity, and `observe`. Their sudo lane (a lock root created
+first, owner preservation, a root-owned write) needs the runner's passwordless `sudo -n` and follows
+the elevation vectors' rule. `test_files.py` covers `Files`: the status-to-error mapping and
+refusals before dispatch over the recording access, and a round trip, a link refusal and the private
+lock over the L lane.
 
 The terminal vectors join the same list:
 

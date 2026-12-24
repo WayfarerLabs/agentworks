@@ -12,6 +12,7 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager
 from agentworks.sessions.manager import _teardown
 from agentworks.vms import manager as vm_manager
+from tests.declared_files._apply_support import applying_no_files
 from tests.native_locks._lock_support import labelled
 from tests.runtime_state.runtime_support import REFUSE, running_session, seed_vm
 from tests.runtime_state.runtime_support import runtime as runtime
@@ -33,7 +34,7 @@ def _pause_account_setup(monkeypatch: pytest.MonkeyPatch, pause: Pause) -> None:
 def _pause_account_setup_at(monkeypatch: pytest.MonkeyPatch, reached: Callable[[], object]) -> None:
     # A new account's ownership probe finds nothing; the account setup itself is the pause.
     monkeypatch.setattr(agent_initializer, "create_new_agent_user", lambda *a, **k: None)
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", lambda *a, **k: reached())
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(lambda *a, **k: reached()))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
 
 

@@ -15,17 +15,24 @@ through them verifies against the store; it changes only local state and exits n
 still lacks a record. `agw vm import-host-keys --help` covers a VM with no matching entry, and
 `agw vm recover NAME`, which changes the VM, can instead record keys the operator confirms.
 
+Current reinit also enables present and future approved Tailscale subnet routes without checking
+local-network overlaps, warning and listing the routes currently reported. Use
+`agw vm reinit NAME --no-accept-routes` to disable acceptance instead. A later rekey requests the
+bare VM name by default, so update clients using its old MagicDNS name or supply
+`--hostname-prefix PREFIX`. Reinit itself leaves the name unchanged. See `agw vm reinit --help`,
+`agw vm rekey --help`, and `agw guide show concept-tailscale` before choosing these effects.
+
 Once a VM has a record, one `agw vm reinit NAME` removes sshd and sudoers grants and the admin's
 group access to agent tmux servers, none of which is used any more. That changes the VM: afterwards
 the operator's own `ssh -o SetEnv` and `sudo` no longer pass `AGENTWORKS_*` or arbitrary variables.
-Reinit also deletes the workspace tmuxinator projects earlier releases generated and the admin's
-links to them, even a generated `.tmuxinator.yml` a repository committed. Named consoles replace
-those projects; do not start an old one by hand before reinit. Then `agw console restart NAME`
-rebuilds each running named console, whose shells and agent-session windows change only when
-rebuilt; restarting replaces the console's tmux windows. Skipping a VM's reinit keeps the unused
-grants and the old project files in place, and a console that is not restarted keeps its old
-windows, which cannot reconnect to agent sessions once the VM is reinitialized. The 0.20 upgrade
-guide in the repository's `docs/guides/` has the full sequence.
+Named consoles replace the old generated workspace tmuxinator projects. In 0.22.0, reinit leaves
+remaining project files and admin discovery links alone; inspect and remove obsolete ones yourself.
+The `tmuxinator` field is refused in authored workspace declarations and automatically removed from
+stored workspace settings. Then `agw console restart NAME` rebuilds each running named console,
+whose shells and agent-session windows change only when rebuilt; restarting replaces the console's
+tmux windows. Skipping a VM's reinit keeps the unused grants in place, and a console that is not
+restarted keeps its old windows, which cannot reconnect to agent sessions once the VM is
+reinitialized. The 0.20 upgrade guide in the repository's `docs/guides/` has the full sequence.
 
 ## Adopt desired runtime intent
 
@@ -70,6 +77,12 @@ Keep the normal pre-migration database snapshot. An older binary refuses the new
 requires a full compatible pre-migration backup and the matching release. Restore does not undo
 external runtime changes. Use `agw database --help` for backup and restore operations and
 `agw guide show concept-management` for recovery signposts. Refresh completions after upgrading.
+
+Bash completions require `compopt` (Bash 4.0 or newer) and the loaded standard bash-completion
+library. Enable your system's loader in `.bashrc`, providing `_init_completion`, before loading the
+refreshed script. Missing prerequisites cause refusal with guidance. Older Bash can still run the
+CLI; use a newer Bash with bash-completion loaded, or `agw completion install --shell zsh` from Zsh
+for completions.
 
 ## Retired resource model
 

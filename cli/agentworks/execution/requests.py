@@ -96,8 +96,10 @@ class FromFile:
 class BoundedRequestOptions(RequestOptions):
     """The options of a request that runs to a result, which a deadline can bound.
 
-    ``deadline`` bounds the local wait in seconds; it never claims the guest
-    command stopped. ``elevated`` runs the whole operation as root under
+    ``deadline`` bounds the local wait in seconds, sized for a fast link:
+    the wait gets the operator's network-latency allowance on top
+    (:mod:`agentworks.network_latency`). It never claims the guest command
+    stopped. ``elevated`` runs the whole operation as root under
     ``sudo -n``: it is the prefix of the connection's first-stage command, not
     part of the request message, and an agent-bound access refuses it. A
     :class:`LoginShell` has neither, so an elevated attach cannot be written.

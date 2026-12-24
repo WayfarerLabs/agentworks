@@ -1,6 +1,6 @@
 # 13. CLI-side Secret Injection for VM Shells
 
-Date: 2026-06-06 (amended 2026-08-09 and 2026-11-18)
+Date: 2026-06-06 (amended 2026-08-09, 2026-11-18 and 2026-12-16)
 
 ## Status
 
@@ -15,6 +15,11 @@ the request on the SSH client's stdin, never as `-o SetEnv` arguments or on a gu
 stands, and Negative 2's command-line exposure no longer applies, since no secret appears in any
 argument vector on either machine. The Decision and Positives below describe the `SetEnv` delivery
 that this replaced.
+
+Amended: the decision holds for `env`. A declared secret file, a `files` entry whose content is a
+secret, holds its value at rest on the VM for the life of its scope, an explicit exception with its
+own bounds ([ADR 0028](0028-secret-files-at-rest-at-their-scope.md)). `env` remains the way to
+deliver a secret that never rests on the VM, and the Decision and Consequences below describe it.
 
 ## Context
 

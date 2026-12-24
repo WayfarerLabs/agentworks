@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import Field
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
+from agentworks.declared_files.entry import VMFiles, file_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.schema import CapabilityConfig, NonEmptyStr, ResourceRef, SecretRef
@@ -49,6 +50,8 @@ def effective_references(
 
     by_env = {key: declared_by for key in effective.env if (declared_by := owner(("env", key))) is not None}
     refs: list[ResourceReference] = list(env_references(effective.env, source, by_env))
+    by_file = {key: declared_by for key in effective.files if (declared_by := owner(("files", key))) is not None}
+    refs.extend(file_references(effective.files, source, by_file))
     refs.extend(artifact_references(effective.artifacts, source, provenance))
     refs.extend(
         _ResourceReq(
@@ -183,6 +186,15 @@ class VMTemplate(DeclaredResource):
     """Environment variables exported on this VM, as a plaintext value or
     a ``{secret: <name>}`` reference per key. Merged child-overrides-parent
     at resolution."""
+
+    files: VMFiles = Field(default_factory=dict)
+    """Files written on this VM as root, keyed by absolute path, each as
+    ``{text: <content>}``, ``{secret: <name>}`` or ``{source: <reference>}``.
+    Mode 0644, or 0600 for a secret. A path may not lie in /home or /root,
+    or be one Agentworks setup writes, and a secret may not lie in
+    /etc/skel or /usr/etc/skel, which new accounts are copied from. Merged
+    by path, child over parent; the next vm reinit applies changes and
+    removes files no longer declared."""
 
     # Bare-string only, no ``{secret: ...}`` polymorphism: the field IS the
     # secret reference. The marker carries NO default_template, and the row

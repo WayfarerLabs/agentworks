@@ -102,7 +102,7 @@ def _run[W, R](
 ) -> WorkerOutcome[R]:
     def run() -> WorkerOutcome[R]:
         operation_label.set(command)
-        with cancellation.bind(event), output.target(identity, presentation=presentation):
+        with cancellation.bind(event), output.target(identity, presentation=presentation), output.worker():
             cancellation.checkpoint()
             try:
                 return WorkerOutcome(value=execute(work), started=True)

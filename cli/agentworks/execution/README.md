@@ -45,6 +45,39 @@ and `cwd` (absolute; `None` is the home directory); the first three also take `d
 local waiting; it never claims the guest command stopped). `vm exec` sends a `Script` under the
 identity's default shell, with several arguments shell-joined.
 
+### The network-latency allowance
+
+A deadline is sized for a fast link. The operator's network-latency allowance
+(`AGW_MAX_NETWORK_LATENCY_SECONDS`, `agentworks/network_latency.py`: 0 to 3600 seconds, 0 unless
+set) is the extra time a slow link needs, added once where a remote deadline becomes a timer:
+
+- `VMAccess.run`, for every request's `deadline`: probes, status observation, file operations and
+  detached work alike.
+- ssh's `ConnectTimeout` (`ssh_process.connect_timeout`, rounded up to whole seconds), on every VM
+  and host connection.
+- The terminal handover: the client's waits on the parking connection in `attach.py`, and the
+  guest's wait for its terminal half, `attach.handover_wait()` (`HANDOVER_WAIT_SECONDS` plus the
+  allowance), which the envelope carries to the launcher as `handover_wait`. The client's collect
+  bound is derived from the same wait plus `HANDOVER_COLLECT_MARGIN_SECONDS`, so the guest's refusal
+  arrives first.
+- Platform channels that cross a network: a remote Lima host's commands, root channel and detached
+  runs, `PublicSSH`'s root scripts, and Proxmox's guest-agent root channel, whose script deadline is
+  timed here while each dispatch and status poll crosses the link to the API.
+- Platform status reads bounded over a network: Proxmox's (within which each socket wait of its HTTP
+  requests stays capped at 30 seconds) and GCP's instance read.
+
+Nothing else takes it. A request with no deadline stays unbounded. ssh's `ServerAliveInterval` and
+`ServerAliveCountMax` detect a dead connection, which a slow link is not. Local processes
+(`wsl.exe`, a local `limactl`) cross no network. The fast power-state check
+(`tailscale ping --timeout=5s` within a 10-second process bound) only falls back to the slower
+platform read when it times out. Cloud SDK operation budgets (AWS, Azure, GCP's long operations) are
+already minutes long and have no shared chokepoint. Public-address `PROBE_WAIT_SECONDS` is a boot
+budget: each probe's deadline (10 seconds plus the allowance) is cut to what remains of it, so the
+wait never outlasts it and a slow link gets fewer probes inside it. The CLI parses the variable once
+at entry, except for a generated completion callback, a local read that sends no remote request
+(`completions/README.md`); a caller that never goes through the CLI gets 0. The operation log
+records each request's nominal deadline.
+
 `Script` and `PythonProgram` take `login` and `interactive`, for a payload that must see the
 environment the account's login or interactive startup builds, as a harness's own shell would. A
 script's source and a program's source travel in the request and reach the guest as an in-memory
@@ -90,11 +123,16 @@ rebuilds the payload's environment from root's passwd entry. An agent-bound acce
 elevated request with `PermissionDenied` before anything resolves, and the guest's `sudo -n` is the
 second layer. `LoginShell` and `TerminalCommand` have no such option, so an attach never elevates.
 
-`reachability.wait(access, wording=)` is the one retry loop: it polls a fixed `true` probe (16
+`reachability.wait(access, wording=)` is the one retry loop: it polls a fixed `true` probe (up to 16
 attempts, 10 seconds each, 5 seconds apart, a second probe confirming an answer that followed a
-failure) and returns whether the VM answered. It polls only `CONNECTION`, `TRUNCATED` and `DEADLINE`
-and raises every other outcome at once, so a changed host key or a refused key is neither waited out
-nor repeated against the VM's sshd. The caller decides what an exhausted wait means.
+failure) and returns whether the VM answered. It is bounded by time as well: each attempt's 10
+seconds are cut to what a window of 251 seconds has left (16 probes that each run a second past
+their deadline, so real overruns never cost the last one), and take the network-latency allowance on
+top like any request's deadline, so a slow link gets fewer, longer probes and a wait that ends about
+one allowance past the window. A confirmation always runs at full length, and may end past it too.
+It polls only `CONNECTION`, `TRUNCATED` and `DEADLINE` and raises every other outcome at once, so a
+changed host key or a refused key is neither waited out nor repeated against the VM's sshd. The
+caller decides what an exhausted wait means.
 
 `execution.enrollment_access(vm, config, log=)` is the admin's access in Enroll mode, which may
 record a new host key. Create's first contact is its only caller; every other access verifies
@@ -176,40 +214,59 @@ arrived; then stdout is read to its end and the guest's status stands. With no s
 of the guest file program (`file_program.py`, sent as a `PythonProgram` like agw-launch's source,
 with no import-time effect): the operation and one JSON object of parameters are its arguments, and
 content travels as `Bytes` on stdin, never as an argument. So do the digests `write`, `write_if` and
-`remove_if` compare and verify, so the operation log, which records arguments, holds no content and
-no digest of it. The deadline bounds every request.
+`remove_if` compare and verify, the length `write` and `write_if` check, and `observe`'s paths and
+places, which have no size of their own while each argument is capped, so the operation log, which
+records arguments, holds no content, no digest or length of it and no batch. The deadline bounds
+every request.
 
 | Method                                          | Does                                                                                                     |
 | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `read(path, limit=1 MiB)`                       | The file's bytes, or `None` when the file or a parent is absent                                          |
 | `stat(path)`                                    | `Absent()`, `Directory()` or `RegularFile(digest, mode)`, hashed on the guest                            |
+| `observe(paths, forbidden=, owner=, group=)`    | A `FilesObservation`: each path's state and the forbidden places it reaches, and the names' uid and gid  |
 | `write(path, data, mode=, owner=, group=, ...)` | Replaces the file whatever it holds, with that mode and ownership; creates missing parents               |
 | `write_if(path, data, expected=, mode=, ...)`   | Replaces the file only while its digest is `expected` (`None`: still absent)                             |
 | `update(path, data, observed=, mode=, ...)`     | `write_if` against what the caller read; data equal to `observed` sends nothing, returns false           |
-| `remove_if(path, expected=)`                    | Removes the file only while its digest is `expected`                                                     |
+| `remove_if(path, expected= or identity=)`       | Removes the file only while its digest is `expected`, or its `FileIdentity` is `identity`                |
 | `ensure_directory(path, mode=, owner=, group=)` | Creates the directory and missing parents with `mode`; with an owner or group, converges an existing one |
 | `prune_empty_parents(path, root=)`              | Removes empty parents up to and including `root`; returns a `Pruned`                                     |
 
-Each takes `elevated`, which an agent's access refuses before dispatch. Paths must be absolute and
-normalized (`guest_path`). Nothing is read or written through a symbolic link: every component is
-opened relative to its parent without following links, and a link or the wrong type anywhere on the
-path is `PathRefused(UNSUITABLE)`, a permission denial `PathRefused(DENIED)`. `write` and `write_if`
-read their whole content and check its size and SHA-256 before creating anything, so a dropped
-connection publishes nothing (`FileContentMismatch`); each writes a sibling temporary file that
-stays private to the writer through every check of the destination and gets its final owner, group
-and mode only after them, before the rename, so it never grants access the published file does not
-and the destination never holds the content without them. Each write creates a fresh temporary name
-exclusively and removes only the file it created, so no write removes or replaces a sibling it did
-not make; one a write killed outright left stays, since nothing proves it is that write's. `write`
-keeps nothing of the file it replaces, and a link or anything but a regular file there is refused.
-With `write_if`, `preserve_metadata=True` gives the temporary file the existing file's owner, group,
-mode and extended attributes instead, and a changed destination is `FileConflict`, with nothing
-written. `update` is how a caller that reads, decides and writes publishes: an unchanged file keeps
-its inode, mode and ACLs, and a file another writer changed since the read is `FileConflict`, never
-retried. `ensure_directory` leaves an existing directory as it is, unless given an `owner` or
-`group`: then it opens the directory, new or existing, without following a link and sets them and
-`mode` on that descriptor, which is how an elevated caller places a directory inside another
-account's home. `read` and `stat` keep their streams out of the operation log.
+With no group named, `observe`'s gid is the owner's primary group, and `write` and `write_if` take a
+group as a name or a gid. Each takes `elevated`, which an agent's access refuses before dispatch.
+Paths must be absolute and normalized (`guest_path`). Nothing is read or written through a symbolic
+link: every component is opened relative to its parent without following links, and a link or the
+wrong type anywhere on the path is `PathRefused(UNSUITABLE)`, a permission denial
+`PathRefused(DENIED)`. `write` and `write_if` read their whole content and check its size and
+SHA-256 before creating anything, so a dropped connection publishes nothing (`FileContentMismatch`);
+each writes a sibling temporary file that stays private to the writer through every check of the
+destination and gets its final owner, group and mode only after them, before the rename, so it never
+grants access the published file does not and the destination never holds the content without them.
+Each write creates a fresh temporary name exclusively and removes only the file it created, so no
+write removes or replaces a sibling it did not make; one a write killed outright left stays, since
+nothing proves it is that write's. `write` keeps nothing of the file it replaces, and a link or
+anything but a regular file there is refused. With `write_if`, `preserve_metadata=True` gives the
+temporary file the existing file's owner, group, mode and extended attributes instead, and a changed
+destination is `FileConflict`, with nothing written. `update` is how a caller that reads, decides
+and writes publishes: an unchanged file keeps its inode, mode and ACLs, and a file another writer
+changed since the read is `FileConflict`, never retried. `ensure_directory` leaves an existing
+directory as it is, unless given an `owner` or `group`: then it opens the directory, new or
+existing, without following a link and sets them and `mode` on that descriptor, which is how an
+elevated caller places a directory inside another account's home. `read`, `stat` and `observe` keep
+their streams out of the operation log.
+
+`write` and `write_if` return the published file's `FileIdentity`: its device, inode and change
+time, read on the guest through the descriptor that wrote it, after the rename that changes the
+change time. `remove_if(identity=)` compares that identity, not content, so a caller can retire a
+file whose bytes it does not hold; a file edited in place or recreated at the path since has another
+identity once a clock tick has passed, and is `FileConflict`. `observe` is the batched read: one
+request walks every path as the writers do and reports `Absent()`, `Directory()`, `Link()`,
+`OtherType()`, `Denied()`, `Unreadable(error)` for any other error reaching or reading that path, or
+an `ObservedFile` with its digest, mode, owner, group and identity; no one path's error fails the
+batch. It stats each forbidden place on the guest, following a link on the place itself, and names
+in `reaches` each place that is a directory a path's walk entered below `/`, or is what is at the
+path, by device and inode, so a link to a place or a bind mount of one is caught whatever its
+spelling; comparing spellings is the caller's. Its reply is captured up to 64 MiB, about 250,000
+states.
 
 Every mutating operation holds one VM-wide lock, `/run/lock/agentworks-files.lock`, from its walk to
 its last system call, whichever identity runs it: opened read-only, created world-readable only when
@@ -300,12 +357,13 @@ to that socket, collects the launcher and the request, and execs the login shell
 command on the terminal. A terminal command that cannot be found exits 127, and one that cannot be
 executed 126; a working directory that cannot be entered is refused while parking, before the
 terminal is touched. No guest text reaches a command line, and the parked launcher removes its
-directory when the second connection is served, when the client closes its end, after 30 seconds, or
-on `SIGHUP` or `SIGTERM`. The client gives up on a parking connection that never reports `parked`
-within 60 seconds (its own bound for connecting and running the account's startup files; the 30
-seconds above start only after `parked`), and raises before the terminal is touched. On Windows the
-parking client starts off the operator's console (`share_console=False`; `ssh_process.spawn` says
-why). `clear_screen_on_exit` clears the visible screen after the terminal is restored and before the
+directory when the second connection is served, when the client closes its end, after the envelope's
+`handover_wait` (30 seconds plus the network-latency allowance), or on `SIGHUP` or `SIGTERM`. The
+client gives up on a parking connection that never reports `parked` within 60 seconds plus the
+allowance (its own bound for connecting and running the account's startup files; the handover wait
+starts only after `parked`), and raises before the terminal is touched. On Windows the parking
+client starts off the operator's console (`share_console=False`; `ssh_process.spawn` says why).
+`clear_screen_on_exit` clears the visible screen after the terminal is restored and before the
 notice about a dropped connection, for a full-screen attach on a terminal that does not restore
 cleanly (`[terminal] clear_on_detach`).
 
@@ -323,11 +381,10 @@ it; the pane runs it as the account that parked (`handover.account`), the only o
 the socket. A pane another account's tmux server creates, such as an agent's pane in the admin's
 console, takes `command(switch_user=True)`, which puts `sudo -n -u <account>` in front. sudo's
 `env_reset` passes `TERM` and none of tmux's other four variables, so such a shell has `TERM` alone
-of them (conformance vector `T2-pane-through-sudo`). Leaving the block normally waits up to
-`HANDOVER_COLLECT_SECONDS` (the launcher's `HANDOVER_WAIT_SECONDS`, 30, and a margin) for the
-launcher's trailer and sets `handover.collected`; leaving it on an exception (the pane could not be
-created) closes the parking stdin at once, so the launcher cleans up. Either way the connection has
-ended afterwards.
+of them (conformance vector `T2-pane-through-sudo`). Leaving the block normally waits up to the
+launcher's handover wait plus a 5-second margin for the launcher's trailer and sets
+`handover.collected`; leaving it on an exception (the pane could not be created) closes the parking
+stdin at once, so the launcher cleans up. Either way the connection has ended afterwards.
 
 The variables that describe the terminal come from whoever owns it, since they say what the shell
 runs on and are no one's environment. An attach's terminal is the operator's, reached over ssh: its

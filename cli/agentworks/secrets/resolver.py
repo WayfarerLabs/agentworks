@@ -69,6 +69,7 @@ class Resolver:
         self._decls: dict[str, SecretDecl] = {}
         self._gate_values: dict[str, str] = {}
         self._failed_gates: set[str] = set()
+        self._selected_identifiers: dict[str, str] = {}
         self._values: dict[str, str] | None = None
         self._closed = False
 
@@ -83,6 +84,7 @@ class Resolver:
         if self._values is not None:
             self._values.clear()
         self._values = None
+        self._selected_identifiers.clear()
         self._failed_gates.clear()
         self._decls.clear()
 
@@ -188,6 +190,7 @@ class Resolver:
         else:
             batch = self._resolve_declarations(missing)
             resolved = {**self._gate_values, **batch.complete_or_raise()}
+            self._selected_identifiers.update(batch.selected_identifiers)
         self._values = resolved
 
     def resolve_gate(self, name: str) -> str:
@@ -217,6 +220,7 @@ class Resolver:
             raise
         self.register((decl,))
         self._gate_values[name] = projected[name]
+        self._selected_identifiers.update(batch.selected_identifiers)
         return self._gate_values[name]
 
     def _check_failed_gates(self, names: Iterable[str]) -> None:
@@ -287,3 +291,15 @@ class Resolver:
                 "skipped that step."
             )
         return dict(self._values)
+
+    @property
+    def selected_identifiers(self) -> dict[str, str]:
+        """The provider item each value was read from, by secret name, for the names whose backend named one.
+
+        Same must-have-resolved contract as :attr:`values`, whose names these
+        are among. They are identifiers, never values.
+        """
+        self._require_open()
+        if self._values is None:
+            raise StateError("selected identifiers requested before the operation's resolve pass ran")
+        return dict(self._selected_identifiers)

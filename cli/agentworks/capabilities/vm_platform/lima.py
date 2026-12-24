@@ -27,7 +27,6 @@ from agentworks.capabilities.vm_platform.base import (
     VMPlatform,
 )
 from agentworks.capabilities.vm_platform.bootstrap_script import (
-    REBOOT_SENTINEL_PATH,
     generate_bootstrap_script,
     parse_bootstrap_steps,
     run_once_script,
@@ -50,6 +49,7 @@ from agentworks.execution.errors import ClientUnsupported
 from agentworks.naming import NAME_RE
 from agentworks.schema import AgwModel, NonEmptyStr
 from agentworks.topics import TopicProse
+from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -475,11 +475,18 @@ class LimaPlatform(VMPlatform):
                 _wait_for_tailscaled(run_as_root, instance_name, log=request.progress.record)
                 output.detail("Joining Tailscale...")
                 join_tailscale(
-                    run_as_root, request.tailscale_auth_key, node=request.hostname, log=request.progress.record
+                    run_as_root,
+                    request.tailscale_auth_key,
+                    node=request.tailscale_hostname or request.hostname,
+                    log=request.progress.record,
+                    hostname=request.tailscale_hostname,
                 )
                 output.detail("Retrieving Tailscale IP...")
                 tailnet_address = settle_tailnet_address(
-                    run_as_root, node=request.hostname, rerun_hint=CREATE_RERUN_HINT, log=request.progress.record
+                    run_as_root,
+                    node=request.tailscale_hostname or request.hostname,
+                    rerun_hint=CREATE_RERUN_HINT,
+                    log=request.progress.record,
                 )
             except Exception as failure:
                 output.detail(f"Cleaning up the partial Lima instance '{instance_name}'...")

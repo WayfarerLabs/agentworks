@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from agentworks.capabilities.feature import Feature, FeatureEmission, FeatureFacetConfig
 from agentworks.errors import ExternalError
 from agentworks.plugins import Plugin, seated_plugin
-from agentworks.schema import SecretRef
+from agentworks.schema import NonEmptyStr, SecretRef
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 class DoubleConfig(FeatureFacetConfig):
     """Config for every facet of the double; each field selects one behavior."""
 
-    token: Annotated[str, SecretRef(usage="the double's token")] | None = None
+    token: Annotated[NonEmptyStr, SecretRef(usage="the double's token")] | None = None
     label: str = ""
     fail: str | None = None
     """Raise an external error with this message: from init, quoting the private env and secrets the

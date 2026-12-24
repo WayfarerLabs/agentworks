@@ -10,11 +10,12 @@ import pytest
 from pydantic import ValidationError
 
 from agentworks.execution.requests import Command
-from agentworks.vms.initializer.mise import MISE_SOURCE_FILE
 from agentworks.vms.initializer.packages import _install_system_packages
+from agentworks.vms.system_layout import MISE_SOURCE_FILE
 from agentworks.vms.template import VMTemplate
 from agentworks.vms.templates import resolve_from_dict
 from tests.agents.test_agent_home_permissions import _profile_writes, _run_create_on_vm
+from tests.declared_files._apply_support import applying_no_files
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
 from tests.phase_b_support import StepGuest
 
@@ -96,7 +97,7 @@ def test_agent_callers_use_the_stored_vm_mise_overlay(
     monkeypatch.setattr(initializer, "create_new_agent_user", lambda *args, **kwargs: None)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *args, **kwargs: None)
     mutation = MagicMock()
-    monkeypatch.setattr(initializer, "create_agent_on_vm", mutation)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(mutation))
 
     if operation == "create":
         manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)

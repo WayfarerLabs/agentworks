@@ -35,6 +35,7 @@ from tests.capabilities.test_feature_setup_lifecycle import (
     _env as _authored,
 )
 from tests.capabilities.test_native_setup_lifecycle import native, vm
+from tests.declared_files._apply_support import no_files
 from tests.feature_fixtures import DoubleFeature, doubles
 from tests.nested_locks_support import holding_vm
 
@@ -85,6 +86,7 @@ def test_a_fresh_owner_composes_the_vms_emission_and_its_own_and_reads_as_curren
                 credential_redactions=(),
                 setup_plan=plan,
                 setup_values={"vm-secret": "vm-private"},
+                declared_files=no_files("agent"),
                 held=held,
             )
         else:
@@ -106,6 +108,7 @@ def test_a_fresh_owner_composes_the_vms_emission_and_its_own_and_reads_as_curren
                 template=ResolvedTemplate("default"),
                 setup_plan=plan,
                 setup_values={"vm-secret": "vm-private"},
+                declared_files=no_files("workspace"),
                 held=held,
             )
     assert failures == [] and plan is not None and plan.harness is not None
@@ -170,6 +173,8 @@ def test_vm_initialization_hands_the_vm_facets_emission_to_the_admin_in_the_same
             debian_release=DebianRelease.TRIXIE,
             operation=VMInitializationOperation.VM_REINIT,
             setup_plans=plans,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
             setup_values={},
             setup_failures=failures,
             held=held,

@@ -1,0 +1,72 @@
+"""Kind-neutral applied sets: what a scope declares, compared with what it recorded applying.
+
+Each kind projects its declared and recorded entries to comparable references
+by key, so this module knows nothing of any one kind; ``declared_files`` is the
+first to supply such a projection, and ``env`` can supply its own.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from agentworks import output
+
+if TYPE_CHECKING:
+    from collections.abc import Hashable, Mapping
+
+
+@dataclass(frozen=True)
+class SetComparison:
+    """The keys a scope's declarations add, change and remove against its record, each sorted."""
+
+    added: tuple[str, ...]
+    changed: tuple[str, ...]
+    removed: tuple[str, ...]
+
+    @property
+    def current(self) -> bool:
+        """Whether the record already holds every declared reference and nothing else."""
+        return not (self.added or self.changed or self.removed)
+
+
+def compare(wanted: Mapping[str, Hashable], recorded: Mapping[str, Hashable]) -> SetComparison:
+    """Compare ``wanted``, the declared references by key, with ``recorded``, the applied ones."""
+    return SetComparison(
+        added=tuple(sorted(key for key in wanted if key not in recorded)),
+        changed=tuple(sorted(key for key in wanted if key in recorded and wanted[key] != recorded[key])),
+        removed=tuple(sorted(key for key in recorded if key not in wanted)),
+    )
+
+
+def warn_pending(
+    kind: str,
+    owner_kind: str,
+    owner_name: str,
+    component: str,
+    comparison: SetComparison,
+    *,
+    remedy: str,
+) -> None:
+    """Warn, once per request, that a composed scope's declared ``kind`` differ from what it last applied.
+
+    A command that composes a scope without applying it calls this, naming
+    the command that does apply it as ``remedy``. A batch worker stays
+    silent, since its coordinator composes the same scopes and warns for them.
+    """
+    if comparison.current or output.in_worker():
+        return
+    scope = f"{owner_kind} {owner_name!r}" if component == owner_kind else f"{owner_kind} {owner_name!r} {component}"
+    counts = ", ".join(
+        f"{len(keys)} {change}"
+        for keys, change in (
+            (comparison.added, "added"),
+            (comparison.changed, "changed"),
+            (comparison.removed, "removed"),
+        )
+        if keys
+    )
+    output.warn_once(
+        f"Declared {kind} for {scope} differ from what was last applied ({counts}); run '{remedy}' to apply them.",
+        key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
+    )

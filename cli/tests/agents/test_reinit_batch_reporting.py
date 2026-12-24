@@ -28,6 +28,7 @@ from tests.agents.test_reinit_batch import config as config
 from tests.agents.test_reinit_batch import fleet as fleet
 from tests.agents.test_reinit_batch import outcomes as outcomes
 from tests.conftest import ManifestDoc, write_manifests
+from tests.declared_files._apply_support import applying_no_files
 
 pytestmark = pytest.mark.windows
 
@@ -186,7 +187,7 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     monkeypatch.setattr(handler, "phase_fragment", finish_fragment)
     monkeypatch.setattr(_reinit_batch, "dispatch", dispatch)
     monkeypatch.setattr(_reinit_batch, "execute_agent", execute)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     monkeypatch.setattr(Resolver, "close", dispose)
     monkeypatch.setattr(Resolver, "get", cached)
     monkeypatch.setattr(Database, "close", dispose_database)
@@ -253,7 +254,9 @@ def test_unreturned_dispatch_failure_is_not_replaced_with_invented_results(db, c
         raise fault
 
     monkeypatch.setattr(_reinit_batch, "dispatch", dispatch)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", lambda *a, **kw: attempted.append(kw["agent_name"]))
+    monkeypatch.setattr(
+        initializer, "create_agent_on_vm", applying_no_files(lambda *a, **kw: attempted.append(kw["agent_name"]))
+    )
     with pytest.raises(RuntimeError) as caught:
         manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
     assert caught.value is fault and len(returned) == 1
@@ -287,7 +290,7 @@ def test_agent_preflight_result_and_deferred_overlay_use_the_selected_target(
 
     monkeypatch.setattr(readiness, "preflight_all", checked)
     monkeypatch.setattr(instance_specs, "render_overlay_outcome", overlay)
-    monkeypatch.setattr(initializer, "create_agent_on_vm", apply)
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     manager.reinit_agents(db, config, names=["first"], jobs=1, yes=True, spec='{"shell":"zsh"}', interaction=REFUSE)
 
     emissions = captured_output.emissions

@@ -59,11 +59,12 @@ evidence. VM facts record successful checkpoints; native setup also records conf
 mutations and pending cleanup. They use a repository-owned closed key type whose valid
 instance-kind/key pairs are checked on writes and persisted reads. The keys `hardware-provenance`
 and `ssh-identity` are VM-only. `harness-native-setup` and `artifact-inputs` are valid for VM,
-agent, workspace and session owners. VM slices contain distinct `vm` and `admin` components; other
-owners contain their matching component. `replace_applied_slices` replaces only the supplied slice
-keys, with one operation and one timestamp, and preserves all unrelated evidence. Empty replacement
-is a no-op. Existing instances have no synthesized records: absence means not recorded until a
-lifecycle operation establishes evidence.
+agent, workspace and session owners, and `files` for VM, agent and workspace owners. VM slices
+contain distinct `vm` and `admin` components; other owners contain their matching component.
+`replace_applied_slices` replaces only the supplied slice keys, with one operation and one
+timestamp, and preserves all unrelated evidence. Empty replacement is a no-op. Existing instances
+have no synthesized records: absence means not recorded until a lifecycle operation establishes
+evidence.
 
 Operator-facing inspection groups these records under `lifecycle_evidence`. The `applied-state`
 record type and `hardware-provenance` key are private storage vocabulary and do not become public
@@ -99,6 +100,21 @@ malformed supported-version payload. Version skew remains a strict `StateError` 
 operator to a compatible or newer Agentworks release; malformed known payloads retain database
 repair or known-good-backup guidance. Backup uses the same codecs and distinction when it
 canonicalizes selected applied state.
+
+## Declared files applied state
+
+The `files` slice records the files a scope's `files` declarations wrote, version 2, through the
+`declared_files.record` codec. Each component holds its entries sorted by key: the key (absolute for
+`vm`, relative to the account home or workspace root otherwise), the mode written, the declaring
+layer, and a content reference. A `text` or `source` entry records the digest of the bytes written
+and a source its reference; a secret records its name and the written file's device, inode and
+change time, never a digest of its value. A `workspace` component holds no secret. The decoder
+checks each key's form but not the paths a later release reserves, so such a record still decodes.
+
+A secret entry also records `selected_identifier`, the name of the provider item the last
+application read the value from, when its backend named one. It is absent otherwise. Version 1 had
+no such field: a version-1 record still decodes, with the name not recorded, and is written as
+version 2 when the owner's files are next recorded.
 
 ## Harness applied state
 

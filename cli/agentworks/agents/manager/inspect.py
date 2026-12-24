@@ -300,6 +300,7 @@ def _agent_instance_state(
     )
     return single_declaration_instance_state(
         instance_kind="agent",
+        instance_name=agent.name,
         selection=selection,
         inspection=inspection,
         resolve=(
@@ -312,6 +313,7 @@ def _agent_instance_state(
                 instance_name=agent.name,
             )
         ),
+        files=lambda resolved: resolved.files,
     )
 
 

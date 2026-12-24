@@ -21,6 +21,7 @@ from agentworks.execution.requests import Command
 from agentworks.linux_users import managed_home
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.agents.test_delete_grant_revoke_orchestrated import _reachable, _seed
+from tests.declared_files._apply_support import applying_no_files
 from tests.vm_access_support import Call, guest_result, is_command_check, route_vm_access_to_guest
 
 if TYPE_CHECKING:
@@ -188,7 +189,7 @@ def test_agent_create_rollback_still_warns_when_the_removal_fails(
     def _boom(*a: Any, **k: Any) -> None:
         raise RuntimeError("ssh exploded")
 
-    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", _boom)
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
     guest.userdel_veto = 1
 
     with pytest.raises(ExternalError, match="ssh exploded"):

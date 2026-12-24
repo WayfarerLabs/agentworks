@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from agentworks.capabilities.vm_platform.base import parse_tailnet_address
-from agentworks.capabilities.vm_platform.public_ssh import KeyRefused, PublicSSH
+from agentworks.capabilities.vm_platform.public_ssh import PROBE_MIN_SECONDS, KeyRefused, PublicSSH
 from agentworks.capabilities.vm_platform.tailscale_join import (
     ADDRESS_READS,
     CLOUD_INIT_RECOVERABLE_STATUS,
     DEFAULT_READINESS_COMMAND,
     JOIN_FRAGMENT,
+    LOGOUT_PENDING_HINT,
     LOGOUT_SCRIPT,
     READINESS_WAIT_SECONDS,
     complete_cloud_bootstrap,
@@ -22,7 +23,7 @@ from agentworks.capabilities.vm_platform.tailscale_join import (
     read_tailnet_address,
     settle_tailnet_address,
 )
-from agentworks.errors import ConnectivityError, ProvisioningError
+from agentworks.errors import ConnectivityError, ProvisioningError, TokenRejectedError
 from agentworks.execution.errors import TrustMismatch
 from agentworks.execution.requests import Script
 from agentworks.execution.root_script import ChannelUnreachable, RawRun
@@ -67,7 +68,8 @@ def cloud(monkeypatch: pytest.MonkeyPatch) -> Callable[[FakeGuest], PublicSSH]:
 
     def channel(guest: FakeGuest) -> PublicSSH:
         target = PublicSSH("203.0.113.7", "agw", Path("/k"), TrustBinding(TrustMode.VM, "vm1"))
-        monkeypatch.setattr(target, "run_as_root", guest.run_as_root)
+        # The one dispatch every root script reaches, the readiness probes included.
+        monkeypatch.setattr(target, "_run_as_root_within", guest.run_as_root)
         return target
 
     return channel
@@ -222,14 +224,66 @@ def test_a_logout_that_ran_and_failed_names_the_node_for_the_admin_console() -> 
     "logout", [Answer(status=None), Answer(raises=ConnectivityError("dropped"))], ids=["unknown", "channel-raised"]
 )
 def test_a_logout_that_did_not_run_to_an_outcome_does_not_advise_removing_the_node(logout: Answer) -> None:
-    """Nothing says the node is stuck: removing it could take a healthy node off the tailnet."""
+    """Nothing says the node is stuck: removing it could take a healthy node off the tailnet. The logout may
+    still be pending, so waiting for it comes before the caller's way forward."""
     guest = reads_failing(Answer(status=1), logout=logout)
 
     with pytest.raises(ConnectivityError) as caught:
         settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=None)
 
     assert guest.count(LOGOUT) == 1
-    assert caught.value.hint == HINT
+    assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
+
+
+def test_a_logout_that_failed_another_way_once_it_may_have_started_says_to_wait_for_it() -> None:
+    """A refused token while polling leaves the logout possibly running, as a lost reply does."""
+    refused = TokenRejectedError("Proxmox rejected the API token while polling a root script")
+    refusal = str(refused)
+    guest = reads_failing(Answer(status=1), logout=Answer(raises=refused))
+
+    with pytest.raises(TokenRejectedError) as caught:
+        settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=None)
+
+    assert caught.value is refused
+    # The reads that ran out are named beside the refusal, which the operator still sees whole.
+    assert NODE in str(caught.value)
+    assert refusal in str(caught.value)
+    assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
+
+
+def test_a_logout_whose_record_cannot_be_written_still_says_to_wait_for_it() -> None:
+    """A logout left running at its deadline is recorded before its unknown outcome returns; losing that record
+    loses only the outcome, and the logout may still land."""
+    from agentworks.execution.results import Result
+
+    full = OSError(28, "No space left on device")
+    guest = reads_failing(Answer(status=1), logout=Answer(status=None))
+
+    def log(request: RunRequest, result: Result) -> None:
+        if isinstance(request, Script) and request.source == LOGOUT:
+            raise full
+
+    with pytest.raises(ConnectivityError) as caught:
+        settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=log)
+
+    assert caught.value.__cause__ is full
+    assert str(full) in str(caught.value)
+    assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {HINT}"
+
+
+def test_a_logout_whose_channel_could_not_reach_the_vm_is_not_pending() -> None:
+    """Nothing was dispatched, so there is no logout to wait for."""
+    unreachable = ChannelUnreachable("VM 'vm1' did not answer", hint="Restart the VM.")
+    channel = str(unreachable)
+    guest = reads_failing(Answer(status=1), logout=Answer(raises=unreachable))
+
+    with pytest.raises(ChannelUnreachable) as caught:
+        settle_tailnet_address(guest.run_as_root, node=NODE, rerun_hint=HINT, log=None)
+
+    # The reads that ran out are named beside the channel's own error, whose hint still leads.
+    assert caught.value is unreachable
+    assert NODE in str(caught.value) and channel in str(caught.value)
+    assert caught.value.hint == f"Restart the VM. {HINT}"
 
 
 def test_an_unreachable_channel_ends_the_reads_at_once() -> None:
@@ -385,7 +439,7 @@ def test_readiness_stops_at_its_bound_without_sending_the_key_and_keeps_the_refu
         complete_cloud_bootstrap(cloud(guest), KEY, node=NODE, log=None)
 
     assert set(guest.payloads) == {"true"}
-    assert clock.now >= READINESS_WAIT_SECONDS
+    assert READINESS_WAIT_SECONDS - PROBE_MIN_SECONDS <= clock.now <= READINESS_WAIT_SECONDS
     assert caught.value.hint == refused.hint
 
 
@@ -413,7 +467,7 @@ def test_an_admin_without_passwordless_sudo_fails_the_create_with_create_s_own_g
         probes.append(script)
         return RawRun(b"", b"sudo: a password is required\n")
 
-    monkeypatch.setattr(target, "run_as_root", refused)
+    monkeypatch.setattr(target, "_run_as_root_within", refused)
 
     with pytest.raises(ProvisioningError) as caught:
         complete_cloud_bootstrap(target, KEY, node=NODE, log=None)

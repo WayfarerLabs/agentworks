@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VMRow
+    from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
     from agentworks.execution.access import VMAccess
     from agentworks.execution.oplog import OperationLogFile
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
@@ -50,12 +51,17 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class ReinitCandidate:
-    """Read-only candidate belonging to its preparing flow, not a worker input."""
+    """Read-only candidate belonging to its preparing flow, not a worker input.
+
+    ``files`` plans the agent's declared files from ``template`` and its
+    layers; a flow captures its sources after :func:`prepare_setup`.
+    """
 
     agent: AgentRow
     vm: VMRow
     registry: Registry
     template: ResolvedAgentTemplate
+    files: FilesPlan
     request: LockRequest
     declaration: tuple[object, ...]
     original_overlay: DesiredOverlayRecord | None
@@ -105,6 +111,7 @@ def prepare_candidate(
     """Validate the complete prospective declaration without writes or source access."""
     from agentworks.agents.templates import resolve_template_with_provenance
     from agentworks.bootstrap import load_request_registry
+    from agentworks.declared_files.prepare import files_plan
     from agentworks.instance_specs import ensure_effective_references_enabled
     from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
     from agentworks.resources.access import ensure_recipe_enabled
@@ -139,6 +146,7 @@ def prepare_candidate(
         overlay=None if candidate is None else cast("AgentTemplate", candidate.declaration),
         instance_name=name,
     )
+    files = files_plan("agent", layered)
     pending = project_agent_live_resource(
         name=name,
         vm_name=agent.vm_name,
@@ -163,6 +171,7 @@ def prepare_candidate(
         vm,
         registry,
         layered.value,
+        files,
         agent_reinit_request(db, agent),
         saved,
         original,
@@ -212,7 +221,15 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
         template = agent_template_node(registry, candidate.template)
         nodes = walk(live_agent_node(agent, node), template)
         plan = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
-        names = tuple(dict.fromkeys((*secret_union(nodes), *(() if plan is None else plan.secret_names(registry)))))
+        names = tuple(
+            dict.fromkeys(
+                (
+                    *secret_union(nodes),
+                    *(() if plan is None else plan.secret_names(registry)),
+                    *candidate.files.secret_names,
+                )
+            )
+        )
         return ReinitSetup(
             candidate,
             node,
@@ -270,11 +287,17 @@ def execute_setup(
     config: Config,
     setup: ReinitSetup,
     *,
+    declared_files: PreparedFiles,
     values: Mapping[str, str],
     held: NativeLockSet,
     log: OperationLogFile,
 ) -> ReinitExecution:
-    """Apply one prepared setup using supplied values and existing target authority."""
+    """Apply one prepared setup using supplied values and existing target authority.
+
+    ``declared_files`` are the candidate's planned files with their sources
+    captured; each change to them is recorded as it is made, so a failure
+    keeps the changes before it.
+    """
     from agentworks.agents.initializer import create_agent_on_vm
     from agentworks.capabilities.base import RunContext
     from agentworks.git_credentials import credential_requests
@@ -303,12 +326,15 @@ def execute_setup(
     applied = None
     converted = None
     try:
-        create_agent_on_vm(
+        from agentworks.declared_files.apply import direct_checkpoint
+
+        applied_files = create_agent_on_vm(
             vm,
             config,
             registry,
             candidate.template,
             agent.linux_user,
+            db=db,
             agent_name=name,
             credential_requests=credentials,
             logger=log,
@@ -316,6 +342,9 @@ def execute_setup(
                 db, registry, vm.name, vm.admin_template
             ).git_force_safe_directory,
             mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
+            declared_files=declared_files,
+            values=values,
+            files_checkpoint=direct_checkpoint(db, "agent", name, "agent", operation="agent-reinit"),
         )
         if setup.plan is not None:
             applied = apply_agent_setup(
@@ -330,6 +359,7 @@ def execute_setup(
                 logger=log,
                 held=held,
                 operation="agent-reinit",
+                reserved=applied_files.reserved,
             )
         _replay_grants(db, config, setup, held=held, log=log)
         from agentworks.legacy_claude import checkpoint_conversion, legacy_component

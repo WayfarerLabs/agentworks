@@ -81,6 +81,10 @@ def create_agent(
         instance_name=name,
     )
     agent_tmpl = layered_agent_tmpl.value
+    from agentworks.declared_files.prepare import files_plan
+
+    # Declared files that cannot all be applied refuse before anything prompts or resolves.
+    agent_files_plan = files_plan("agent", layered_agent_tmpl)
     vm = _require_vm(db, vm_name)
     from agentworks.resources.live_publish import project_agent_live_resource
 
@@ -175,6 +179,10 @@ def create_agent(
     setup_plan = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl)
     if setup_plan is not None:
         setup_plan.register(resolver, registry)
+    from agentworks.declared_files.prepare import prepare_files
+
+    declared_files = prepare_files(agent_files_plan)
+    declared_files.plan.register_secrets(resolver)
 
     scope = OperationScope(
         level=ScopeLevel.AGENT,
@@ -255,6 +263,7 @@ def create_agent(
                 credential_redactions=git_redactions,
                 setup_failures=setup_failures,
                 setup_plan=setup_plan,
+                declared_files=declared_files.with_selected_identifiers(resolver.selected_identifiers),
                 setup_values=resolver.values,
                 grant_all_workspaces=grant_all_workspaces,
                 overlay=overlay,

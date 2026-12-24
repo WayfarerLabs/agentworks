@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agentworks.db import DatabaseOpenPlan, SchemaState, VMStatus, inspect_schema, open_database_safely
+from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.errors import StateError
 from agentworks.execution import cancellation
 from agentworks.orchestration.secrets import ScopedSecrets
@@ -104,7 +105,11 @@ def _execute_locked(
             log = OperationLogFile(target.vm.name, "agent-reinit", redactions=tuple(values.values()))
             path = log.display_path
             try:
-                execution = execute_setup(db, config, setup, values=values, held=held, log=log)
+                # The template compared above is the plan's, so the coordinator's bytes are its sources'.
+                declared_files = PreparedFiles(candidate.files, target.captured_files, work.selected_identifiers)
+                execution = execute_setup(
+                    db, config, setup, declared_files=declared_files, values=values, held=held, log=log
+                )
                 raise_setup_failures(list(execution.failures))
                 validate_completion(db, config, setup, execution)
                 if vms.observe_vm_runtime(context) is not VMStatus.RUNNING:

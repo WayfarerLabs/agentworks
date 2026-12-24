@@ -10,6 +10,7 @@ from pydantic import AliasChoices, BaseModel, Discriminator, Field
 from agentworks.schema import (
     MAPPING_KEY,
     AgwModel,
+    NonEmptyStr,
     RefOwner,
     ScalarShorthand,
     SecretRef,
@@ -36,7 +37,7 @@ class PlainArm(AgwModel):
 class SecretArm(AgwModel):
     """A named secret source."""
 
-    secret: Annotated[str, SecretRef(usage="the fixture source")]
+    secret: Annotated[NonEmptyStr, SecretRef(usage="the fixture source")]
 
 
 Source = Annotated[PlainArm | SecretArm, StructuralUnion()]

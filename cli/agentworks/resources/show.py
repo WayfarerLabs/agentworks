@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_never
 
 from agentworks import output
+from agentworks.declared_files.entry import project_file_texts
 from agentworks.declared_resource import FRAMEWORK_FIELDS, METADATA_FIELDS, DeclaredResource, EnvelopeMetadata
 from agentworks.doctor import HealthCheck, checks_for_resource, health_check_data
 from agentworks.machine_output import JsonObject, project_json_value, project_origin
@@ -63,7 +64,7 @@ class ResourceShow:
 
 
 def project_declaration(kind: str, resource: DeclaredResource) -> JsonObject:
-    """Reconstruct one normalized manifest from a loaded declarable row."""
+    """Reconstruct one normalized manifest from a loaded declarable row, with no declared file's ``text``."""
     declared_fields = set(type(resource).model_fields) - FRAMEWORK_FIELDS
     dumped = resource.model_dump(mode="json", include=declared_fields, exclude_none=True)
     json_dumped = project_json_value(dumped)
@@ -71,11 +72,13 @@ def project_declaration(kind: str, resource: DeclaredResource) -> JsonObject:
         raise AssertionError("a declared resource must project to a JSON object")
 
     metadata: JsonObject = {name: json_dumped[name] for name in EnvelopeMetadata.model_fields if name in json_dumped}
-    spec: JsonObject = {
-        name: json_dumped[name]
-        for name in type(resource).model_fields
-        if name not in METADATA_FIELDS and name not in FRAMEWORK_FIELDS and name in json_dumped
-    }
+    spec: JsonObject = project_file_texts(
+        {
+            name: json_dumped[name]
+            for name in type(resource).model_fields
+            if name not in METADATA_FIELDS and name not in FRAMEWORK_FIELDS and name in json_dumped
+        }
+    )
     return {
         "apiVersion": API_VERSION,
         "kind": kind,

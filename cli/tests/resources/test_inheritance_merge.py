@@ -33,6 +33,7 @@ import pytest
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict as resolve_agent
 from agentworks.artifacts.declarations import ArtifactsConfig
+from agentworks.declared_files.entry import FileEntry
 from agentworks.env.entry import EnvEntry
 from agentworks.schema import CapabilityBlock, CapabilityConfig
 from agentworks.sessions.template import SessionTemplate
@@ -67,6 +68,7 @@ class _Kind:
 
 
 _ENV = {"API_KEY": EnvEntry({"secret": "api-secret"})}
+_FILE = FileEntry({"text": "declared"})
 
 KINDS = {
     "vm-template": _Kind(
@@ -85,6 +87,7 @@ KINDS = {
             "features": {"unseated": CapabilityConfig.model_validate({})},
             "harness_integrations": {"shell": CapabilityConfig.model_validate({})},
             "env": _ENV,
+            "files": {"/etc/team.conf": _FILE},
             "artifacts": ArtifactsConfig(bundles=["team"]),
             "tailscale_auth_key": "prod-ts-key",
         },
@@ -111,6 +114,7 @@ KINDS = {
             "features": {"unseated": CapabilityConfig.model_validate({})},
             "harness_integrations": {"shell": CapabilityConfig.model_validate({})},
             "env": _ENV,
+            "files": {".config/team.conf": _FILE},
             "artifacts": ArtifactsConfig(bundles=["team"]),
         },
     ),
@@ -124,6 +128,7 @@ KINDS = {
             "features": {"unseated": CapabilityConfig.model_validate({})},
             "harness_integrations": {"shell": CapabilityConfig.model_validate({})},
             "env": _ENV,
+            "files": {".team.conf": _FILE},
             "artifacts": ArtifactsConfig(bundles=["team"]),
         },
     ),

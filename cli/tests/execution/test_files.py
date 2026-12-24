@@ -22,14 +22,30 @@ from agentworks.execution.errors import (
     PathRefused,
     PermissionDenied,
 )
-from agentworks.execution.files import Absent, Directory, Files, Pruned, RegularFile, guest_path
+from agentworks.execution.files import (
+    Absent,
+    Denied,
+    Directory,
+    FileIdentity,
+    Files,
+    Link,
+    ObservedFile,
+    ObservedPath,
+    OtherType,
+    Pruned,
+    RegularFile,
+    Unreadable,
+    guest_path,
+)
 from agentworks.execution.oplog import format_record
-from agentworks.execution.requests import PythonProgram
+from agentworks.execution.requests import Bytes, PythonProgram
 from agentworks.execution.results import Completed, Result, Unknown, UnknownReason
 from tests.vm_access_support import Admin, Agent, RecordingVMAccess, account_shell, local_vm_access
 from tests.vm_access_support import local_files as recorded_local_files
 
 DIGEST = hashlib.sha256(b"current").hexdigest()
+WRITTEN = Result(Completed(0), b"[2049,7,99]\n")
+"""A write's reply: the identity of the file it published."""
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="the file program walks paths with Linux's O_PATH")
 
@@ -133,8 +149,8 @@ def test_an_incomplete_outcome_raises_its_transport_error() -> None:
         files.write_if("/home/a/file", b"x", expected=None, mode=0o600, parent_mode=0o700)
 
 
-def test_the_operation_log_holds_no_content_and_no_digest_of_it() -> None:
-    files, access = recording(Result(Completed(0)), Result(Completed(0)), Result(Completed(0)))
+def test_the_operation_log_holds_no_content_and_no_digest_or_length_of_it() -> None:
+    files, access = recording(WRITTEN, WRITTEN, Result(Completed(0)))
 
     files.write_if("/home/a/file", b"secret content", expected=DIGEST, mode=0o640, parent_mode=0o750, group="ws")
     files.write("/home/a/file", b"secret content", mode=0o640, parent_mode=0o750, owner="a", group="ws")
@@ -144,6 +160,138 @@ def test_the_operation_log_holds_no_content_and_no_digest_of_it() -> None:
     assert "/home/a/file" in records
     for secret in ("secret content", DIGEST, hashlib.sha256(b"secret content").hexdigest()):
         assert secret not in records
+    for request in access.requests():
+        assert isinstance(request, PythonProgram)
+        assert "size" not in json.loads(request.args[1])
+
+
+# -- Identities ----------------------------------------------------------------------------------
+
+
+def test_writes_return_the_identity_the_program_printed() -> None:
+    files, _ = recording(WRITTEN, WRITTEN)
+
+    conditional = files.write_if("/home/a/file", b"x", expected=None, mode=0o600, parent_mode=0o700)
+    unconditional = files.write("/home/a/file", b"x", mode=0o600, parent_mode=0o700)
+
+    assert conditional == unconditional == FileIdentity(2049, 7, 99)
+
+
+@pytest.mark.parametrize("reply", [b"", b"[1, 2]", b"[1, 2, -3]", b"[1, 2, true]", b'{"dev": 1}'])
+def test_an_unreadable_write_reply_is_an_external_error(reply: bytes) -> None:
+    from agentworks.errors import ExternalError
+
+    files, _ = recording(Result(Completed(0), reply))
+
+    with pytest.raises(ExternalError):
+        files.write_if("/home/a/file", b"x", expected=None, mode=0o600, parent_mode=0o700)
+
+
+def test_remove_if_by_identity_sends_the_identity_and_no_digest() -> None:
+    files, access = recording(Result(Completed(0)))
+
+    files.remove_if("/home/a/file", identity=FileIdentity(2049, 7, 99))
+
+    request = access.requests()[0]
+    assert isinstance(request, PythonProgram) and isinstance(request.stdin, Bytes)
+    assert json.loads(request.args[1]) == {"path": "/home/a/file", "identity": [2049, 7, 99]}
+    assert json.loads(request.stdin.data) == {"expected": None}
+
+
+def test_remove_if_takes_exactly_one_of_a_digest_and_an_identity() -> None:
+    files, access = recording()
+
+    with pytest.raises(TypeError):
+        files.remove_if("/home/a/file")  # type: ignore[call-overload]
+    with pytest.raises(TypeError):
+        files.remove_if("/home/a/file", expected=DIGEST, identity=FileIdentity(1, 2, 3))  # type: ignore[call-overload]
+    assert access.requests() == []
+
+
+# -- Observe ------------------------------------------------------------------------------------
+
+
+def _observe_reply(*states: dict, uid: int | None = 0, gid: int | None = None) -> Result:
+    return Result(Completed(0), json.dumps({"uid": uid, "gid": gid, "paths": list(states)}).encode() + b"\n")
+
+
+def test_observe_sends_its_batch_on_stdin_and_keeps_its_reply_out_of_the_log() -> None:
+    files, access = recording(_observe_reply({"kind": "absent", "reaches": []}))
+
+    files.observe(["/srv/ws/file", "/srv/ws/file"], forbidden=["/srv/ws"], owner="root", group="root", elevated=True)
+
+    (call,) = access.calls
+    request = call.request
+    assert isinstance(request, PythonProgram) and isinstance(request.stdin, Bytes)
+    assert "/srv/ws" not in "".join(request.args)
+    assert json.loads(request.stdin.data) == {"paths": ["/srv/ws/file"], "forbidden": ["/srv/ws"]}
+    assert (request.elevated, request.log_streams) == (True, False)
+    assert call.options["stdout"].limit == 64 * 1_048_576
+
+
+def test_observe_decodes_each_state_and_names_the_places_reached() -> None:
+    file_state = {
+        "kind": "file",
+        "mode": 0o600,
+        "uid": 0,
+        "gid": 0,
+        "identity": [2049, 7, 99],
+        "digest": DIGEST,
+        "reaches": [1],
+    }
+    kinds = ["absent", "directory", "link", "other", "denied"]
+    unreadable = {"kind": "unreadable", "error": "ENAMETOOLONG", "reaches": []}
+    files, _ = recording(
+        _observe_reply(file_state, *({"kind": kind, "reaches": []} for kind in kinds), unreadable, gid=7)
+    )
+    paths = ["/a/file", "/a/absent", "/a/dir", "/a/link", "/a/other", "/a/denied", "/a/unreadable"]
+
+    observation = files.observe(paths, forbidden=["/srv/ws", "/etc/grant"], owner="root", group="adm")
+
+    assert observation.uid == 0 and observation.gid == 7
+    assert observation.paths == {
+        "/a/file": ObservedPath(ObservedFile(DIGEST, 0o600, 0, 0, FileIdentity(2049, 7, 99)), ("/etc/grant",)),
+        "/a/absent": ObservedPath(Absent(), ()),
+        "/a/dir": ObservedPath(Directory(), ()),
+        "/a/link": ObservedPath(Link(), ()),
+        "/a/other": ObservedPath(OtherType(), ()),
+        "/a/denied": ObservedPath(Denied(), ()),
+        "/a/unreadable": ObservedPath(Unreadable("ENAMETOOLONG"), ()),
+    }
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"kind": "socket", "reaches": []},
+        {"kind": "absent", "reaches": [2]},
+        {"kind": "absent"},
+        {"kind": "unreadable", "reaches": []},
+        {"kind": "unreadable", "error": "", "reaches": []},
+        {"kind": "unreadable", "error": "E\nIO", "reaches": []},
+        {"kind": "file", "mode": 0o600, "uid": 0, "gid": 0, "identity": [1, 2], "digest": DIGEST, "reaches": []},
+        {"kind": "file", "mode": 0o600, "uid": -1, "gid": 0, "identity": [1, 2, 3], "digest": DIGEST, "reaches": []},
+        {"kind": "file", "mode": 0o600, "uid": 0, "gid": 0, "identity": [1, 2, 3], "digest": "short", "reaches": []},
+    ],
+)
+def test_an_unreadable_observe_reply_is_an_external_error(state: dict) -> None:
+    from agentworks.errors import ExternalError
+
+    files, _ = recording(_observe_reply(state), _observe_reply(state, state))
+
+    with pytest.raises(ExternalError):
+        files.observe(["/a/file"], forbidden=["/srv/ws"])
+    with pytest.raises(ExternalError):
+        files.observe(["/a/file"], forbidden=["/srv/ws"])
+
+
+def test_a_failed_observe_raises_without_its_streams() -> None:
+    files, _ = recording(Result(Completed(1)))
+
+    with pytest.raises(CommandFailed) as failed:
+        files.observe(["/a/file"])
+
+    assert failed.value.streams_logged is False
 
 
 # -- Update ------------------------------------------------------------------------------------
@@ -257,8 +405,14 @@ def test_operations_round_trip_on_a_real_filesystem(local_files: Files, tmp_path
     package = tmp_path / "package"
     destination = package / "nested" / "file"
 
-    local_files.write_if(str(destination), b"first", expected=None, mode=0o640, parent_mode=0o700)
+    written = local_files.write_if(str(destination), b"first", expected=None, mode=0o640, parent_mode=0o700)
     first = hashlib.sha256(b"first").hexdigest()
+    metadata = destination.stat()
+    assert written == FileIdentity(metadata.st_dev, metadata.st_ino, metadata.st_ctime_ns)
+    observed = local_files.observe([str(destination)], forbidden=[str(package)]).paths[str(destination)]
+    assert observed == ObservedPath(
+        ObservedFile(first, 0o640, metadata.st_uid, metadata.st_gid, written), (str(package),)
+    )
     assert local_files.read(str(destination)) == b"first"
     assert local_files.stat(str(destination)) == RegularFile(first, 0o640)
     assert local_files.stat(str(destination.parent)) == Directory()
@@ -270,8 +424,10 @@ def test_operations_round_trip_on_a_real_filesystem(local_files: Files, tmp_path
     local_files.ensure_directory(str(package / "made"), mode=0o700)
     assert local_files.stat(str(package / "made")) == Directory()
     local_files.write(str(package / "written"), b"whatever was there", mode=0o644, parent_mode=0o700)
-    local_files.write(str(package / "written"), b"replaced", mode=0o600, parent_mode=0o700)
+    replaced = local_files.write(str(package / "written"), b"replaced", mode=0o600, parent_mode=0o700)
     assert local_files.stat(str(package / "written")) == RegularFile(hashlib.sha256(b"replaced").hexdigest(), 0o600)
+    local_files.remove_if(str(package / "written"), identity=replaced)
+    assert not (package / "written").exists()
 
 
 def test_programs_run_on_this_machine_take_the_private_lock(
@@ -293,3 +449,33 @@ def test_a_link_is_refused_as_unsuitable(local_files: Files, tmp_path: Path) -> 
         local_files.read(str(tmp_path / "link"))
 
     assert refused.value.reason is PathRefusal.UNSUITABLE
+
+
+def test_an_observe_batch_past_one_argument_s_cap_and_one_mib_of_reply_is_one_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    if sys.platform != "linux":
+        pytest.skip("the L lane runs agw-launch, a Linux guest program, on this machine")
+    from agentworks.execution.envelope import MAX_STRING_BYTES
+    from agentworks.execution.requests import CAPTURE_LIMIT_BYTES
+
+    logged: list[tuple[object, Result]] = []
+    access = local_vm_access(
+        monkeypatch, home=tmp_path, shell=account_shell(tmp_path), log=lambda *record: logged.append(record)
+    )
+    tree = tmp_path / ("batch-" + "d" * 100)
+    tree.mkdir()
+    paths = []
+    for index in range(6000):
+        (tree / f"file-{index:05}").write_bytes(b"x")
+        paths.append(str(tree / f"file-{index:05}"))
+    assert len("".join(paths)) > MAX_STRING_BYTES
+
+    observation = access.files(deadline=120).observe(paths)
+
+    ((request, result),) = logged
+    assert isinstance(request, PythonProgram)
+    assert len(result.stdout) > CAPTURE_LIMIT_BYTES
+    assert str(tree) not in "".join(request.args)
+    assert list(observation.paths) == paths
+    assert {type(observed.state) for observed in observation.paths.values()} == {ObservedFile}

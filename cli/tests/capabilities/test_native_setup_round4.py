@@ -23,6 +23,7 @@ from agentworks.origin import Origin
 from agentworks.owner_setup.outcomes import SetupFailure, describe_setup_failures, sanitize_setup_diagnostic
 from tests.artifacts.test_routing import graph
 from tests.capabilities.test_native_setup_dispatch import setup_case as setup_case
+from tests.declared_files._apply_support import applying_no_files
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.nested_locks_support import run_setup_held
 
@@ -391,7 +392,7 @@ def test_selected_unsupported_repoint_preserves_native_progress_before_core_or_s
     write_native_setup(db, "agent", "dev", previous, operation="agent-init")
     core = Mock()
     resolve = Mock()
-    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", core)
+    monkeypatch.setattr("agentworks.agents.initializer.create_agent_on_vm", applying_no_files(core))
     monkeypatch.setattr(Resolver, "resolve", resolve)
     with pytest.raises(StateError) as caught:
         manager.reinit_agent(

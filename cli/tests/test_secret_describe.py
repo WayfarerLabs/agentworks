@@ -8,17 +8,23 @@ from textwrap import dedent
 import pytest
 
 from agentworks.bootstrap import build_registry
-from agentworks.capabilities.secret_backend import IndeterminateReason, OperatorImpact, TtyInteractionAccess
+from agentworks.capabilities.secret_backend import (
+    IndeterminateReason,
+    OperatorImpact,
+    PreviewAvailable,
+    TtyInteractionAccess,
+)
 from agentworks.config import load_config
 from agentworks.secrets.inspect import (
     SecretDescription,
     StaticResolution,
     StaticResolutionCategory,
     describe_secret,
+    render_secret_description,
     secret_description_data,
 )
-from agentworks.secrets.preview import AggregateNoCandidate, PreviewStatus, ResolutionPreview
-from tests.conftest import ManifestDoc, write_manifests
+from agentworks.secrets.preview import AggregateNoCandidate, PreviewStatus, ResolutionPreview, SourcePreviewAttempt
+from tests.conftest import CapturedOutput, ManifestDoc, write_manifests
 
 
 def test_json_v1_static_resolution_categories_remain_frozen() -> None:
@@ -45,6 +51,7 @@ def test_secret_description_rejects_unsafe_name_independently_of_preview() -> No
             origin=None,
             description="test secret",
             hint=None,
+            encoding=None,
             references=(),
             used_by=(),
             source_mappings=(),
@@ -58,7 +65,7 @@ def test_secret_description_rejects_unsafe_name_independently_of_preview() -> No
         )
 
 
-def _configured_secret(tmp_path: Path) -> tuple[object, object]:
+def _configured_secret(tmp_path: Path, *, encoding: str | None = None) -> tuple[object, object]:
     public_key = tmp_path / "id.pub"
     private_key = tmp_path / "id"
     public_key.write_text("ssh-ed25519 X")
@@ -82,7 +89,7 @@ def _configured_secret(tmp_path: Path) -> tuple[object, object]:
             "secret",
             "api-key",
             description="API key",
-            spec={"backend_mappings": {"env-var": "TEST_API_KEY"}},
+            spec={"backend_mappings": {"env-var": "TEST_API_KEY"}, "encoding": encoding},
         ),
     )
     config = load_config(config_path, warn_issues=False)
@@ -186,3 +193,75 @@ def test_json_v1_static_fields_remain_and_provider_preview_is_nested(
     preview = resolution["preview"]
     assert isinstance(preview, dict)
     assert preview["status"] == "available"
+
+
+@pytest.mark.parametrize("encoding", [None, "base64"])
+def test_encoding_inspection_is_value_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str | None
+) -> None:
+    config, registry = _configured_secret(tmp_path, encoding=encoding)
+    plaintext = "encoding-inspection-private"
+    delivered = "ZW5jb2RpbmctaW5zcGVjdGlvbi1wcml2YXRl"
+    monkeypatch.setenv("TEST_API_KEY", plaintext)
+    monkeypatch.setattr(
+        "agentworks.capabilities.secret_backend.env_var._EnvVarClient.resolve",
+        lambda *_args: pytest.fail("inspection resolved a value"),
+    )
+    description = describe_secret(
+        config,  # type: ignore[arg-type]
+        registry,  # type: ignore[arg-type]
+        "api-key",
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+    )
+    data = secret_description_data(description)
+    assert description.encoding == encoding
+    assert isinstance(data["secret"], dict)
+    assert data["secret"]["encoding"] == encoding
+    assert description.preview.status is PreviewStatus.AVAILABLE
+    assert plaintext not in repr(description) + repr(data)
+    assert delivered not in repr(description) + repr(data)
+
+
+def test_selected_provider_item_reaches_human_and_json_describe(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+) -> None:
+    config, registry = _configured_secret(tmp_path)
+    selected = PreviewAvailable("agent--build-bot--20261211")
+    preview = ResolutionPreview(
+        "api-key", selected, "env-var", "TEST_API_KEY", (SourcePreviewAttempt("env-var", "TEST_API_KEY", selected),)
+    )
+    monkeypatch.setattr("agentworks.secrets.inspect.preview_batch", lambda *args, **kwargs: {"api-key": preview})
+    description = describe_secret(
+        config,  # type: ignore[arg-type]
+        registry,  # type: ignore[arg-type]
+        "api-key",
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+    )
+
+    data = secret_description_data(description)
+    secret = data["secret"]
+    assert isinstance(secret, dict)
+    resolution = secret["resolution"]
+    assert isinstance(resolution, dict)
+    assert resolution["preview"] == {
+        "status": "available",
+        "source": "env-var",
+        "identifier": "TEST_API_KEY",
+        "selected_identifier": "agent--build-bot--20261211",
+        "attempts": [
+            {
+                "source": "env-var",
+                "identifier": "TEST_API_KEY",
+                "status": "available",
+                "selected_identifier": "agent--build-bot--20261211",
+            }
+        ],
+    }
+
+    render_secret_description(description)
+    preview_lines = [line for line in captured_output.detail if "agent--build-bot--20261211" in line]
+    assert len(preview_lines) == 2

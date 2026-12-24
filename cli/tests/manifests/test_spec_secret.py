@@ -9,6 +9,11 @@ the freeform bound.
 
 from __future__ import annotations
 
+import pytest
+from jsonschema import Draft202012Validator
+from pydantic import ValidationError
+
+from agentworks.manifests.emit import document_schema
 from agentworks.naming import MAX_SECRET_NAME_LENGTH
 from agentworks.secrets.base import SecretDecl
 
@@ -16,13 +21,14 @@ from ._specs import WHERE, decode, rejection
 
 
 def test_every_field_round_trips() -> None:
-    spec = {"hint": "generate at npmjs.com", "backend_mappings": {"env-var": "NPM_TOKEN"}}
+    spec = {"hint": "generate at npmjs.com", "encoding": "base64", "backend_mappings": {"env-var": "NPM_TOKEN"}}
 
     assert decode("secret", "npm-token", dict(spec), description="npm registry token") == SecretDecl(
         name="npm-token",
         description="npm registry token",
         declared_at=WHERE,
         hint="generate at npmjs.com",
+        encoding="base64",
         backend_mappings={"env-var": "NPM_TOKEN"},
     )
 
@@ -85,13 +91,9 @@ def test_a_non_table_backend_mappings_says_table() -> None:
     )
 
 
-# The unknown-key refusal, which for this kind is also the statement that
-# ``backend_mappings`` and ``hint`` are the whole spec surface, is pinned in
-# ``test_loader_and_envelope.py::test_an_unknown_spec_key_is_a_located_error``
-# against the same kind and the same expected-field list, reached through
-# ``load_manifests`` over a real file so it carries the location too. The
-# sibling kinds keep their own copy of this test because each names a
-# DIFFERENT field list.
+# The located refusal for an unknown spec field is covered by
+# ``test_loader_and_envelope.py::test_an_unknown_spec_key_is_a_located_error``,
+# using a real manifest to check its document and resource location.
 
 
 # -- The name cap, which applies only to what an operator wrote ---------------
@@ -120,3 +122,36 @@ def test_a_synthesized_row_keeps_a_non_conforming_name() -> None:
     summoned it used, and issue #279's shipped decision is that those stay
     tolerant so a non-conforming reference still resolves."""
     assert SecretDecl(name="GITHUB_TOKEN", description="d").name == "GITHUB_TOKEN"
+
+
+@pytest.mark.parametrize("encoding", [None, "base64", "hex", "BASE64", True, 1, [], {}])
+def test_encoding_validation_matches_emitted_schema(encoding: object) -> None:
+    spec = {"encoding": encoding}
+    document = {
+        "apiVersion": "agentworks/v1",
+        "kind": "secret",
+        "metadata": {"name": "token", "description": "test token"},
+        "spec": spec,
+    }
+    accepted = encoding is None or encoding == "base64"
+    assert Draft202012Validator(document_schema("secret")).is_valid(document) is accepted
+    if accepted:
+        row = decode("secret", "token", spec, description="test token")
+        assert row.encoding == encoding
+        assert (
+            decode(
+                "secret",
+                "token",
+                row.model_dump(include={"hint", "encoding", "backend_mappings"}),
+                description="test token",
+            )
+            == row
+        )
+    else:
+        with pytest.raises(ValidationError):
+            SecretDecl.model_validate({"name": "token", "description": "test token", **spec})
+
+
+def test_encoding_is_opt_in_for_declared_and_synthesized_secrets() -> None:
+    assert decode("secret", "token", {}, description="test token").encoding is None
+    assert SecretDecl(name="token", description="").encoding is None

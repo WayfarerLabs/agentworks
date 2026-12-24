@@ -39,6 +39,7 @@ def reinit_one(
     interaction: TtyInteractionPolicy,
 ) -> None:
     """Preserve ordinary consent, source policy, setup, final refresh and recovery."""
+    from agentworks.declared_files.prepare import prepare_files
     from agentworks.execution.oplog import OperationLogFile
     from agentworks.git_credentials import announce_git_credentials, credential_redactions
     from agentworks.orchestration.activation import activation_gate, gate_secret_resolver
@@ -54,6 +55,7 @@ def reinit_one(
     with ExitStack() as resources:
         resources.enter_context(report_overlay_outcome(overlay_outcome))
         setup = prepare_setup(db, config, candidate)
+        declared_files = prepare_files(candidate.files)
         resolver = Resolver(config, candidate.registry, interaction=interaction)
         resources.callback(resolver.close)
         for secret in setup.secret_names:
@@ -92,7 +94,15 @@ def reinit_one(
                 )
                 log = OperationLogFile(candidate.vm.name, "agent-reinit", redactions=redactions)
                 try:
-                    result = execute_setup(db, config, setup, values=values, held=held, log=log)
+                    result = execute_setup(
+                        db,
+                        config,
+                        setup,
+                        declared_files=declared_files.with_selected_identifiers(resolver.selected_identifiers),
+                        values=values,
+                        held=held,
+                        log=log,
+                    )
                 finally:
                     log.close()
                 sync_ssh_config(config, db)
