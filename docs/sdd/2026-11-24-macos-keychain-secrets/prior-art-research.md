@@ -4,8 +4,8 @@
 
 Research on 2026-11-24 used protected main `1c13df6c1`, Apple documentation, and Apple's published
 Security source at `db15acbe6a7f257a859ad9a3bb86097bfe0679d9`. No keychains or operator credentials
-were read. The one-file-keychain proposal awaits acceptance in Agention thread 6. A small native
-worker is justified by a process-local UI flag and exact byte handling.
+were read. The one-file-keychain proposal awaits acceptance in Agention thread `#159`. A small
+native worker is justified by a process-local UI flag and exact byte handling.
 
 ## Store selection
 
@@ -91,3 +91,26 @@ exact UTF-8 and empty values, cancellation, concurrent state changes, and cleanu
 | Pinned Apple Security source                | Primary implementation evidence for file-keychain routing, UI credentials, output and errors; runtime macOS behavior still needs validation. |
 | PyObjC source                               | Primary wrapper implementation; alternative assessment only.                                                                                 |
 | Protected-main plugin and backend contracts | Exact portable registration, lifecycle, preview and closed-result requirements.                                                              |
+
+## Declared-file compatibility, 2026-12-24
+
+The operator requested alignment with PRs #1046, #1080, #1081 and #1082. At main `54ba3adcd`, PRs
+1046, 1081 and 1082 are merged and #1080 is pending at `92a463c4e`. Primary repository evidence:
+
+- [ADR 0028](../../adrs/0028-secret-files-at-rest-at-their-scope.md) and
+  [ADR 0013](../../adrs/0013-cli-side-secret-injection.md) define the explicit file-persistence
+  exception and workstation resolution before guest changes.
+- `cli/agentworks/declared_files/prepare.py` encodes delivered text as UTF-8 and accepts the
+  resolver's selected identifiers. `record.py` stores declared names, file identity and optional
+  selected item identity, not plaintext or a persisted value digest. Transient comparisons may hash
+  content; a prohibition on persisted digests does not mean hashing never occurs.
+- `cli/agentworks/capabilities/secret_backend/README.md` leaves selection metadata unset for an
+  explicit item address. `declared_files/inspection.py` shows historical metadata without provider
+  work. Rotation is observed on reapplication and is not declaration drift.
+- `cli/agentworks/secrets/base.py` and `secrets/resolve.py` own the once-per-secret base64 encoding
+  transform. A file receives the delivered text; it does not decode an encoded value.
+
+Design consequence: use ordinary resolved text for file consumers; add exact-byte, shared-batch,
+reapplication and persistence-containment acceptance evidence. Do not infer a need for provider tag
+selectors, listing permissions, binary payload support or concrete-version provenance from file
+consumption alone. The HLA records the pending #1080 taxonomy boundary.

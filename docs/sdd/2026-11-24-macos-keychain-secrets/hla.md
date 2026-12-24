@@ -2,7 +2,7 @@
 
 ## Integration
 
-Proposed response to the draft requirements, pending acceptance in Agention thread 6.
+Proposed response to the draft requirements, pending acceptance in Agention thread `#159`.
 
 Ship `macos-keychain` as an opt-in system plugin and version-3 secret backend, in the same
 distribution as other first-party plugins. Imports and models remain portable. Offline readiness
@@ -21,10 +21,14 @@ worker process so zero-impact preview can disable that control without changing 
 setting. This is isolation for a concrete native global, not a new plugin execution framework.
 
 Start the worker only inside the selected preview or resolution method, using the current Python
-executable and the packaged module. Send a validated batch over private pipes; do not place values
-in arguments, files, or logs. The worker does not inherit usable terminal input or a controlling
-terminal. A parent-enforced shrinking source-turn deadline covers startup, all lookups, and cleanup.
-Termination must reap the worker and close pipes. Never forward stderr or traceback text.
+executable and packaged module. Use the existing bounded `subprocess.run` shape with batch input,
+captured byte streams and a remaining-time timeout. Its input pipe carries only the validated batch;
+no terminal input is inherited. Detach the controlling terminal where supported. Do not place values
+in arguments, files or logs. The parent owns cancellation, child reaping and pipe cleanup; never
+forward stderr or tracebacks. Use one source-turn budget across the batch, checking elapsed time
+around launch and cleanup. Native process creation cannot always be stopped on every platform, so do
+not promise an absolute wall deadline that includes an uninterruptible launch. No bespoke pipe
+controller is needed solely to wrap the standard subprocess lifecycle.
 
 Use a small lazy `ctypes` binding to the macOS Security and CoreFoundation frameworks. Declare exact
 ABI signatures and ownership. Each child owns one intent and batch: set its native interaction
@@ -46,9 +50,12 @@ keychain close API to invent.
 
 Preview fetches and validates the data inside the child, then returns only a closed availability,
 missing, failure, or indeterminate status. Resolution may return the validated string through the
-private result pipe and then the framework's redacted `BackendResolved` boundary. Validate worker
-output as external process input, including complete result keys, tags, types, framing, intent
-legality, and exit status. Reject partial or malformed output without displaying it.
+private result pipe and then the framework's redacted `BackendResolved` boundary. Parse one JSON
+document into the existing closed result types. Check exit status, complete requested result keys
+and preview-versus-resolution legality at this external-process boundary. Truncated, malformed or
+incomplete replies fail as `BACKEND_PROTOCOL` without displaying the reply. Preview workers never
+transmit a value field. Do not add a parallel protocol schema framework or revalidate the typed
+interior after constructing those results.
 
 Only a specific item-not-found status after a valid source preflight is ordinary missing. Source
 absence, denial, cancellation, native interaction restrictions, timeout, and invalid text remain
@@ -66,3 +73,42 @@ Tests on Linux/Windows cover portability and parent protocol/lifecycle semantics
 private project, complexity, and correctness/security reviews precede ready handoff. The standard
 published integration tester must exercise this exact build on macOS; its native observations, not
 simulated status codes, determine live coverage.
+
+## Declared files and selection evidence
+
+The merged declared-files consumer registers ordinary secret names in the existing resolution pass
+and UTF-8-encodes the delivered strings. Preserve strict UTF-8-encodable text, including empty
+strings and exact line endings; reject invalid text before it reaches file preparation. This
+prevents a later encoder exception from retaining the plaintext. Backend results precede the shared
+secret-level encoding transformation; do not apply it again in the backend or file sink.
+
+Current mappings address an item explicitly, so preview and resolution leave `selected_identifier`
+unset. A version alias or stage selecting a version of that named item does not change this rule and
+is not concrete-version provenance. If an independently accepted future item selector is added, both
+successful preview and resolution supply its provider-grammar-validated selected item name. Never
+put a value, digest or credential in that field.
+
+The shared resolver and prepared-files handover carry selection metadata into applied record
+version 2. Instance describe exposes it as `last_selected_identifier`: historical evidence of the
+last successful file application, not a new provider lookup. Reapplication observes rotation and may
+update that evidence without rewriting identical bytes. No automatic refresh or provider-drift
+comparison is added. Reuse ADR 0013/0028 and the shared file implementation rather than duplicating
+its lifecycle, redaction or bookkeeping inside each backend.
+
+## Current integration baseline
+
+Design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
+[declared files #1046](https://github.com/WayfarerLabs/agentworks/pull/1046),
+[1Password tags/exact text #1081](https://github.com/WayfarerLabs/agentworks/pull/1081), and
+[selection evidence #1082](https://github.com/WayfarerLabs/agentworks/pull/1082). Azure and
+1Password are available sibling examples. The version-3 backend contract already admits optional
+selection evidence; this design needs no contract-version bump or new file API.
+
+[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080), inspected at `92a463c4e`, is still
+a draft. It proposes the closed `PERMISSION_DENIED` reason and clearer mixed-structural-union
+errors. Before implementation handoff, recheck its disposition and the actual shared enum/schema.
+Use the new reason only after that shared contract lands or with an explicit dependency on its
+owner's branch; otherwise retain the supported closed taxonomy. Do not add a provider-local enum, a
+string fallback or a copy of generic schema error logic. Authentication, access denial, invalid
+version state and ambiguous refusal remain failures, never ordinary absence. A generic HTTP 403 is
+not by itself sufficient evidence of the particular refusal cause.
