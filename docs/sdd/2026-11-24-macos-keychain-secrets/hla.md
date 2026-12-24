@@ -83,10 +83,10 @@ prevents a later encoder exception from retaining the plaintext. Backend results
 secret-level encoding transformation; do not apply it again in the backend or file sink.
 
 Current mappings address an item explicitly, so preview and resolution leave `selected_identifier`
-unset. A version alias or stage selecting a version of that named item does not change this rule and
-is not concrete-version provenance. If an independently accepted future item selector is added, both
-successful preview and resolution supply its provider-grammar-validated selected item name. Never
-put a value, digest or credential in that field.
+unset. The explicit service/account mapping identifies the item; this metadata is not a native
+persistent reference or credential carrier. If an independently accepted future item selector is
+added, both successful preview and resolution supply its provider-grammar-validated selected item
+name. Never put a value, digest or credential in that field.
 
 The shared resolver and prepared-files handover carry selection metadata into applied record
 version 2. Instance describe exposes it as `last_selected_identifier`: historical evidence of the

@@ -4,7 +4,7 @@
 
 This proposal awaits authenticated operator acceptance and designation in Agention thread `#159`.
 Implementation has not started. The operator included macOS Keychain in the secret work and directed
-in thread 3, message 2:
+in Agention thread `#153`, message 2:
 
 > Include it but each of these should be shipped individually
 
