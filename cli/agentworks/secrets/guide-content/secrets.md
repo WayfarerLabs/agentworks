@@ -17,8 +17,12 @@ manifest. Use `agw resource sample secret-source` to start a source manifest and
 `agw resource sample secret` for a manifest to adapt.
 
 The optional `onepassword` plugin supplies the 1Password backend, and the `azure` plugin supplies
-Azure Key Vault. Enable the selected plugin, declare its source, and map each secret to that
-source's lookup. `agw resource explain secret-backend/onepassword` and
+Azure Key Vault. The `aws` plugin supplies AWS Secrets Manager; use
+`agw resource explain secret-backend/aws-secrets-manager` for its current fields and
+[the AWS guide](https://github.com/WayfarerLabs/agentworks/blob/main/docs/guides/aws.md#secrets-manager)
+for source setup, permissions and credential interaction limits. Enable the selected plugin, declare
+its source, and map each secret to that source's lookup.
+`agw resource explain secret-backend/onepassword` and
 `agw resource explain secret-backend/azure-keyvault` show the current fields. Use
 `agw guide show concept-azure` for Azure documentation links.
 
@@ -40,14 +44,14 @@ A `files` entry `{secret: NAME}` on a VM, admin or agent template writes the sec
 file and keeps it there at rest for the life of that scope, while an `env` secret's value is never
 persisted to disk. A workspace takes no secret file, since its group shares its files. The `files`
 record holds the secret's name, the identity of the file written and, for a lookup that selects a
-provider item (an Azure Key Vault tag lookup), that item's name, never the value or a digest of it.
-A rotated secret is therefore not shown as a pending change. `agw vm describe` and
-`agw agent describe` show the recorded item as `last_selected_identifier`: what the last application
-read, not what matches now. `agw vm reinit` writes the current value of the VM's and the admin's
-secret files, and `agw agent reinit` an agent's. A VM secret file is 0600 by default and root's
-alone, and a declared mode stays owner-only, so a secret every agent needs is declared on each
-agent, for example on an agent template they share. `agw guide show concept-templating` covers
-declaring files.
+provider item (an Azure Key Vault or AWS Secrets Manager tag lookup), that item's identifier, never
+the value or a digest of it. A rotated secret is therefore not shown as a pending change.
+`agw vm describe` and `agw agent describe` show the recorded item as `last_selected_identifier`:
+what the last application read, not what matches now. `agw vm reinit` writes the current value of
+the VM's and the admin's secret files, and `agw agent reinit` an agent's. A VM secret file is 0600
+by default and root's alone, and a declared mode stays owner-only, so a secret every agent needs is
+declared on each agent, for example on an agent template they share.
+`agw guide show concept-templating` covers declaring files.
 
 Never display, log, or retain a resolved secret. Pass it only to the authorized sink. Secret values
 may contain structured multiline text; source verification proves resolvability, not suitability for

@@ -225,3 +225,70 @@ print(json.dumps({"value": value, "closed": sorted(closed), "timeouts": timeouts
         script=script,
     )
     assert result == {"value": "c2VjcmV0", "closed": ["container-role", "iam-role"], "timeouts": [10, 30]}
+
+
+def test_native_sso_missing_role_during_signing_cannot_fall_through_resolver(tmp_path: Path):
+    start = "https://synthetic.awsapps.com/start"
+    cache = tmp_path / ".aws" / "sso" / "cache"
+    cache.mkdir(parents=True)
+    (cache / (hashlib.sha1(start.encode()).hexdigest() + ".json")).write_text(
+        json.dumps(
+            {
+                "accessToken": "synthetic-sso-token",
+                "expiresAt": "2099-01-01T00:00:00Z",
+            }
+        )
+    )
+    script = """
+import json
+from botocore.stub import Stubber
+from agentworks.plugins.aws import secrets_auth
+from agentworks.plugins.aws.secrets import AwsSecretsManagerBackend
+from agentworks.plugins.aws.secrets_config import AwsSecretsSourceConfig
+from agentworks.capabilities.secret_backend import TtyInteractionAccess
+from agentworks.capabilities.secret_backend.env_var import EnvVarBackend, EnvVarSourceConfig
+from agentworks.resources.graph import Readiness
+from agentworks.schema import CapabilityBlock
+from agentworks.secrets import SecretDecl, SecretSourceDecl
+from agentworks.secrets.resolve import ActiveSource, resolve_batch
+operations = []
+def factory(*, region, profile, allow_process, resources):
+    session = secrets_auth._CheckedSession(resources, allow_process, profile)
+    original = session.create_client
+    def create(service, **kwargs):
+        client = original(service, **kwargs)
+        if service == "sso":
+            operations.append(service)
+            stub = Stubber(client)
+            stub.add_client_error("get_role_credentials", service_error_code="ResourceNotFoundException",
+                                  expected_params={"roleName":"test", "accountId":"123456789012",
+                                                   "accessToken":"synthetic-sso-token"})
+            stub.activate()
+            resources.callback(stub.deactivate)
+        return client
+    session.create_client = create
+    session.guard_credentials(region)
+    return session.create_client("secretsmanager", region_name=region)
+secrets_auth.secrets_client = factory
+config = AwsSecretsSourceConfig(name="aws-secrets-manager", region="us-east-1", profile="work")
+source = ActiveSource(source=SecretSourceDecl(name="work", backend=CapabilityBlock.of(
+    "aws-secrets-manager", region="us-east-1", profile="work")),
+    backend_class=AwsSecretsManagerBackend, config=config, readiness=Readiness.ready())
+fallback = ActiveSource(source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
+    backend_class=EnvVarBackend, config=EnvVarSourceConfig(name="env-var"), readiness=Readiness.ready())
+batch = resolve_batch([SecretDecl(name="token", description="test", backend_mappings={"work":"token"})],
+    [source, fallback], tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None)
+outcome = batch.outcomes[0]
+print(json.dumps({"status":outcome.status, "reason":outcome.result.reason,
+                  "source":outcome.source, "operations":operations}))
+"""
+    result = native(
+        tmp_path,
+        config=(
+            "[profile work]\nsso_start_url=" + start + "\nsso_region=us-east-1\n"
+            "sso_account_id=123456789012\nsso_role_name=test\n"
+        ),
+        extra={"AW_SECRET_TOKEN": "fallback-value"},
+        script=script,
+    )
+    assert result == {"status": "failed", "reason": "lookup-rejected", "source": "work", "operations": ["sso"]}

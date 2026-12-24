@@ -649,15 +649,16 @@ Agentworks ships optional vendor, tool, and installer catalogs as **system plugi
 bundles that are installed but off by default. The shipped build installs `apt` (five apt sources
 and their five package sets), `install-command` (six user install commands), `azure` (the `azure-vm`
 VM platform, the `azdo` git-credential provider, the `azure-keyvault` secret backend, and the
-`az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the `aws-ec2` VM platform),
-`gcp` (the `gcp-gce` VM platform and optional guest `gcloud-cli` apt package), `onepassword` (the
-`onepassword` secret backend), `claude` (the `claude-code` harness integration and the `claude` CLI
-install-command), `codex` (the `codex` harness integration and the `codex` CLI install-command),
-`grok` (the `grok-build` harness integration and the Grok Build CLI install-command), and
-`antigravity` (the native `agy` harness integration and user installer). See the
-[Antigravity CLI guide](../docs/guides/antigravity-cli.md) for configuration and per-user sign-in.
-This is a different sense of "plugin" from [Claude Code Plugins](#claude-code-plugins) below, which
-installs marketplace plugins into Claude Code itself.
+`az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the `aws-ec2` VM platform
+and `aws-secrets-manager` secret backend), `gcp` (the `gcp-gce` VM platform and optional guest
+`gcloud-cli` apt package), `onepassword` (the `onepassword` secret backend), `claude` (the
+`claude-code` harness integration and the `claude` CLI install-command), `codex` (the `codex`
+harness integration and the `codex` CLI install-command), `grok` (the `grok-build` harness
+integration and the Grok Build CLI install-command), and `antigravity` (the native `agy` harness
+integration and user installer). See the [Antigravity CLI guide](../docs/guides/antigravity-cli.md)
+for configuration and per-user sign-in. This is a different sense of "plugin" from
+[Claude Code Plugins](#claude-code-plugins) below, which installs marketplace plugins into Claude
+Code itself.
 
 Opt in by name in `config.toml`:
 

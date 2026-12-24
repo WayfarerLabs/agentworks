@@ -128,7 +128,6 @@ class _CheckedSession(Session):  # type: ignore[misc]
         super().__init__(profile=profile)
         self._resources = resources
         self._allow_process = allow_process
-        self._owned_http: set[int] = set()
         self.set_default_client_config(
             Config(connect_timeout=10, read_timeout=30, retries={"max_attempts": 2, "mode": "standard"})
         )
@@ -183,9 +182,9 @@ class _CheckedSession(Session):  # type: ignore[misc]
             elif isinstance(provider, AssumeRoleWithWebIdentityProvider):
                 provider._token_loader_cls = _TokenLoader
             elif isinstance(provider, InstanceMetadataProvider):
-                self._own_http(provider._role_fetcher._session)
+                self._resources.callback(provider._role_fetcher._session.close)
             elif isinstance(provider, ContainerProvider):
-                self._own_http(provider._fetcher._session)
+                self._resources.callback(provider._fetcher._session.close)
                 provider._build_headers = lambda provider=provider: _container_headers(provider)
             elif isinstance(provider, SSOProvider):
                 cache = _CheckedCache(provider._SSO_TOKEN_CACHE_DIR)
@@ -203,11 +202,6 @@ class _CheckedSession(Session):  # type: ignore[misc]
 
                 builder.providers = guarded_profiles
         return providers
-
-    def _own_http(self, session: Any) -> None:
-        if id(session) not in self._owned_http:
-            self._owned_http.add(id(session))
-            self._resources.callback(session.close)
 
     def guard_credentials(self, region: str) -> None:
         resolver = create_credential_resolver(self, region_name=region)

@@ -69,7 +69,7 @@ def _quiet_provider_logging() -> Iterator[None]:
             logger.propagate = propagate
 
 
-def _provider_failure(exc: Exception) -> BackendFailed | BackendMissing:
+def _provider_failure(exc: Exception, *, reading_value: bool) -> BackendFailed | BackendMissing:
     """Project structured native errors without retaining provider diagnostic text."""
     from botocore.exceptions import (
         ClientError,
@@ -90,7 +90,9 @@ def _provider_failure(exc: Exception) -> BackendFailed | BackendMissing:
     if isinstance(exc, ClientError):
         code = exc.response.get("Error", {}).get("Code")
         if code == "ResourceNotFoundException":
-            return BackendMissing()
+            if reading_value and exc.operation_name == "GetSecretValue":
+                return BackendMissing()
+            return BackendFailed(FailureReason.LOOKUP_REJECTED)
         if code in {"UnrecognizedClientException", "InvalidClientTokenId", "ExpiredTokenException", "ExpiredToken"}:
             return BackendFailed(FailureReason.AUTHENTICATION)
         if code in {
@@ -195,6 +197,7 @@ class _AwsSecretsClient:
             return BackendFailed(FailureReason.INVALID_MAPPING)
         lookup = request.mapping.root
         selected: str | None = None
+        reading_value = False
         try:
             if isinstance(lookup, AwsSecretTagLookup):
                 selection = select_tagged(self._listing(), lookup.tags)
@@ -208,11 +211,13 @@ class _AwsSecretsClient:
                     arguments["VersionId"] = lookup.version_id
                 elif lookup.version_stage is not None:
                     arguments["VersionStage"] = lookup.version_stage
-            payload = self._client().get_secret_value(**arguments)
+            client = self._client()
+            reading_value = True
+            payload = client.get_secret_value(**arguments)
         except (UserAbort, concurrent.futures.CancelledError, OperatorImpactRequired):
             raise
         except Exception as exc:
-            failure = _provider_failure(exc)
+            failure = _provider_failure(exc, reading_value=reading_value)
             if isinstance(failure, BackendMissing) and isinstance(lookup, AwsSecretTagLookup):
                 return BackendFailed(FailureReason.LOOKUP_REJECTED)
             return failure

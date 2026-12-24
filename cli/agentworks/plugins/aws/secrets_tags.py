@@ -53,8 +53,6 @@ def select_tagged(listed: list[object], requested: Mapping[str, str]) -> str | B
             secret_arn(arn)
         except ValueError:
             return BackendFailed(FailureReason.EXTERNAL)
-        if arn in candidates and candidates[arn] != created:
-            return BackendFailed(FailureReason.EXTERNAL)
         candidates[arn] = created
     if not candidates:
         return BackendMissing()
