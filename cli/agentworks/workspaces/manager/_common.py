@@ -76,7 +76,10 @@ def _guard_vm_status(vm: VMRow) -> None:
                 f"VM '{vm.name}' is in 'failed' state.",
                 entity_kind="vm",
                 entity_name=vm.name,
-                hint="Run 'vm delete' and recreate.",
+                hint=(
+                    f"If provisioning completed, retry with 'agw vm reinit {vm.name}'; "
+                    "otherwise delete and recreate the VM."
+                ),
             )
         else:
             raise StateError(
