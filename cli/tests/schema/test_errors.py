@@ -32,6 +32,7 @@ from agentworks.schema import (
     StructuralUnion,
     config_error_from,
     filled_defaults,
+    structural_union_error,
 )
 from agentworks.schema import errors as schema_errors
 from agentworks.schema.errors import _problems
@@ -197,22 +198,73 @@ def test_a_structural_table_is_blamed_at_its_own_keys_never_at_keys_inside_a_val
     assert not any("SENTINEL" in problem.render() for problem in problems)
 
 
+def test_a_structural_conflict_names_a_declarer_only_when_its_keys_share_one() -> None:
+    exc = _fails(LookupHolder, {"lookups": {"kv": {"name": "n", "tags": {"agent": "a"}}}})
+    name, tags = ("lookups", "kv", "name"), ("lookups", "kv", "tags")
+
+    def origins(provenance: dict[tuple[str | int, ...], RefOwner]) -> list[str | None]:
+        return [problem.inherited_from for problem in _problems(exc, LookupHolder, OWNER, provenance)]
+
+    assert origins({name: BASE_OWNER, tags: BASE_OWNER}) == [BASE_OWNER.display]
+    assert origins({name: BASE_OWNER, tags: OTHER_BASE_OWNER}) == [None]
+    assert origins({name: BASE_OWNER}) == [None]
+    assert origins({tags: BASE_OWNER}) == [None]
+
+
+class Host(AgwModel):
+    """An arm whose one required key the other arm requires too."""
+
+    host: str
+
+
+class HostPort(AgwModel):
+    """The arm that a second required key tells apart."""
+
+    host: str
+    port: int
+
+
+class EndpointHolder(AgwModel):
+    """A structural union whose arms share a required key."""
+
+    t: Annotated[HostPort | Host, StructuralUnion()]
+
+
+class Inner(AgwModel):
+    """A block with its own missing and unknown fields to report."""
+
+    first: str
+    second: str
+
+
+class NestedArm(AgwModel):
+    """An arm holding a block."""
+
+    inner: Inner
+
+
+class NestedHolder(AgwModel):
+    """A structural union with a block inside one arm."""
+
+    t: Annotated[NestedArm | Host, StructuralUnion()]
+
+
 @pytest.mark.parametrize(
-    ("keys", "conflict"),
+    ("model", "value", "paths"),
     [
-        ({"name", "tags"}, [("name",), ("tags",)]),
-        ({"name", "version", "tags"}, [("name", "version"), ("tags",)]),
-        ({"name", "tags", "note"}, [("name",), ("tags",)]),
-        ({"name", "version", "note"}, []),
-        ({"version"}, []),
-        ({"note"}, []),
-        (set(), []),
+        (EndpointHolder, {"host": "h", "port": "x"}, ["t.port"]),
+        (EndpointHolder, {"host": 8, "port": 1}, ["t.host"]),
+        (EndpointHolder, {"host": 8}, ["t.host"]),
+        (NestedHolder, {"inner": {"first": "a", "other": 1}}, ["t.inner.second", "t.inner.other"]),
     ],
 )
-def test_conflicting_keys_are_only_those_no_arm_accepts_together(
-    keys: set[str], conflict: list[tuple[str, ...]]
+def test_the_addressed_structural_arm_keeps_its_own_reports(
+    model: type[AgwModel], value: object, paths: list[str]
 ) -> None:
-    assert schema_errors._conflicting_keys((LookupByName, LookupByTags), keys) == conflict
+    """Neither a required key both arms share nor a nested block's own
+    missing and unknown fields hide which arm the table addresses."""
+    assert structural_union_error(model) is None
+    assert [problem.path for problem in _problems(_fails(model, {"t": value}), model, OWNER)] == paths
 
 
 def test_a_wrong_type_says_what_the_field_must_be() -> None:

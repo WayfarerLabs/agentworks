@@ -227,19 +227,15 @@ class _Problem:
     union_member: type[BaseModel] | None = None
     """The model arm whose validation produced this problem."""
 
-    arm_key: str | None = None
-    """The key this problem names directly inside the structural union's
-    table, or ``None`` when it is about the table itself or something
-    deeper. Only such a problem says anything about the table's own keys."""
-
     unknown_field: bool = False
     """Whether this came from Pydantic's structured unknown-field error."""
 
-    union_table: object = None
-    """The structural union's raw value, on a report that carries it: a
-    field missing from an arm. Every other report's input is a value INSIDE
-    the table, which must never be read as the table: a tag mapping's own
-    keys would then be blamed as unknown fields."""
+    table_keys: frozenset[object] | None = None
+    """What this problem says about the keys of the structural union's own
+    table: every written key when a field is missing from it, the one
+    refused key when a field is unknown in it. ``None`` for every other
+    problem, whose input is a value INSIDE the table and must never be read
+    as the table. Empty is a real answer: a table with no keys."""
 
     def render(self) -> str:
         text = f"{self.path}: {self.message}" if self.path else self.message
@@ -273,10 +269,23 @@ def _problem(
         union_path=address.union_path,
         structural_arms=address.structural_arms,
         union_member=address.union_member,
-        arm_key=address.arm_key,
         unknown_field=detail["type"] == "extra_forbidden",
-        union_table=detail.get("input") if detail["type"] == "missing" and address.arm_key is not None else None,
+        table_keys=_table_keys(detail, address.arm_key),
     )
+
+
+def _table_keys(detail: ErrorDetails, arm_key: str | None) -> frozenset[object] | None:
+    """See :attr:`_Problem.table_keys`."""
+    if arm_key is None:
+        return None
+    match detail["type"]:
+        case "missing":
+            table = detail.get("input")
+            return frozenset(table) if isinstance(table, Mapping) else None
+        case "extra_forbidden":
+            return frozenset({arm_key})
+        case _:
+            return None
 
 
 def _unsafe_mapping_prefixes(
@@ -367,37 +376,33 @@ def _collapsed_structural(problems: list[_Problem]) -> list[_Problem]:
             continue
         emitted.add(key)
         group = groups[key]
-        table = _structural_table(group)
-        if table is None:
+        about_table = [item for item in group if item.table_keys is not None]
+        if not about_table:
             collapsed.extend(group)
             continue
-        selected = structural_arm_for(problem.structural_arms, table)
+        selected = _addressed_arm(problem.structural_arms, about_table)
         if selected is not None:
             collapsed.extend(item for item in group if item.union_member is selected)
             continue
-        collapsed.extend(_structural_shape_problems(problem, table))
+        collapsed.extend(_structural_shape_problems(problem, about_table))
     return collapsed
 
 
-def _structural_table(group: list[_Problem]) -> Mapping[object, object] | None:
-    """The raw table a structural union rejected, or ``None`` when its value
-    was no table.
+def _addressed_arm(arms: tuple[type[BaseModel], ...], about_table: list[_Problem]) -> type[BaseModel] | None:
+    """The one arm the rejected table addresses, or ``None``.
 
-    Pydantic hands over the table itself only with a missing field. When no
-    arm misses one, the table is rebuilt from the keys the arms refused:
-    any other key is one every arm accepts, so it has no part in which arm
-    the table addresses. The rebuilt table carries keys and no values.
+    A missing field carries every written key, which selects the arm as the
+    schema walkers do. When no arm misses a field, every arm's required keys
+    are present, so an arm accepts the table exactly when it refused no key.
     """
-    for item in group:
-        if isinstance(item.union_table, Mapping):
-            return item.union_table
-    refused: dict[object, object] = {
-        item.arm_key: None for item in group if item.unknown_field and item.arm_key is not None
-    }
-    return refused or None
+    written = next((item.table_keys for item in about_table if not item.unknown_field), None)
+    if written is not None:
+        return structural_arm_for(arms, dict.fromkeys(written))
+    accepting = [arm for arm in arms if all(item.union_member is not arm for item in about_table)]
+    return accepting[0] if len(accepting) == 1 else None
 
 
-def _structural_shape_problems(problem: _Problem, table: Mapping[object, object]) -> list[_Problem]:
+def _structural_shape_problems(problem: _Problem, about_table: list[_Problem]) -> list[_Problem]:
     """Useful errors for a table whose keys identify no structural arm.
 
     An unknown key is reported at that key. Known keys that no single arm
@@ -406,22 +411,30 @@ def _structural_shape_problems(problem: _Problem, table: Mapping[object, object]
     """
     arms = problem.structural_arms
     fields = {name for arm in arms for name in arm.model_fields}
-    keys = {key for key in table if isinstance(key, str)} if all(isinstance(key, str) for key in table) else set()
-    unknown = sorted(keys - fields)
-    problems = [
+    seen = frozenset[object]().union(*(item.table_keys or () for item in about_table))
+    keys = {key for key in seen if isinstance(key, str)} if all(isinstance(key, str) for key in seen) else set()
+
+    def refusing(names: set[str]) -> list[_Problem]:
+        return [item for item in about_table if item.unknown_field and item.table_keys and item.table_keys <= names]
+
+    unknown = [
         _Problem(
             path=".".join(filter(None, (problem.union_path, name))),
             message=f"unknown field; expected one of: {', '.join(sorted(fields))}",
-            inherited_from=problem.inherited_from,
+            inherited_from=_agreed_origin(refusing({name})),
             unknown_field=True,
         )
-        for name in unknown
+        for name in sorted(keys - fields)
     ]
-    conflict = _conflicting_keys(arms, keys)
-    if problems and not conflict:
-        return problems
+    known = keys & fields
+    conflict: list[str] = []
+    if not any(known <= arm.model_fields.keys() for arm in arms):
+        written = dict.fromkeys(name for arm in arms for name in arm.model_fields if name in known)
+        conflict = [name for name in written if any(name not in arm.model_fields for arm in arms)]
+    if unknown and not conflict:
+        return unknown
     alternatives = []
-    for arm in problem.structural_arms:
+    for arm in arms:
         required = []
         for name, field in arm.model_fields.items():
             marker = shape_of(field).marker
@@ -429,24 +442,24 @@ def _structural_shape_problems(problem: _Problem, table: Mapping[object, object]
                 required.append(name)
         alternatives.append(" + ".join(required) or "no required fields")
     if conflict:
-        groups = [" + ".join(group) for group in conflict]
-        refusal = f"{_joined(groups, 'and')} cannot be used together"
+        refusal = f"{_joined(conflict, 'and')} cannot {'all ' if len(conflict) > 2 else ''}be used together"
     else:
         refusal = "must match exactly one table shape"
-    message = f"{refusal}; required fields by alternative: {' or '.join(alternatives)}"
-    return [*problems, _Problem(path=problem.union_path or "", message=message, inherited_from=problem.inherited_from)]
+    return [
+        *unknown,
+        _Problem(
+            path=problem.union_path or "",
+            message=f"{refusal}; required fields by alternative: {' or '.join(alternatives)}",
+            inherited_from=_agreed_origin(refusing(set(conflict)) if conflict else about_table),
+        ),
+    ]
 
 
-def _conflicting_keys(arms: tuple[type[BaseModel], ...], keys: set[str]) -> list[tuple[str, ...]]:
-    """The written keys that no single arm accepts together, grouped by the
-    arm that accepts them, or nothing when one arm accepts them all. A key
-    every arm accepts is in no conflict."""
-    known = [[name for name in arm.model_fields if name in keys] for arm in arms]
-    shared = set(known[0]).intersection(*known[1:])
-    groups = [group for names in known if (group := tuple(name for name in names if name not in shared))]
-    maximal = [group for group in groups if not any(set(group) < set(other) for other in groups)]
-    distinct = list(dict.fromkeys(maximal))
-    return distinct if len(distinct) > 1 else []
+def _agreed_origin(problems: list[_Problem]) -> str | None:
+    """Where one line standing for ``problems`` was inherited from, when
+    they all name the same declarer."""
+    origins = {item.inherited_from for item in problems}
+    return origins.pop() if len(origins) == 1 else None
 
 
 def _merged_alternatives(problems: list[_Problem]) -> list[_Problem]:
@@ -993,7 +1006,9 @@ class _Address:
     structural_arms: tuple[type[BaseModel], ...] = ()
     union_member: type[BaseModel] | None = None
     arm_key: str | None = None
-    """See :attr:`_Problem.arm_key`."""
+    """The key the ``loc`` ends on when that key sits directly inside a union
+    member, or ``None`` when the error is about the member itself or
+    something deeper in it."""
 
 
 def _resolve_path(
