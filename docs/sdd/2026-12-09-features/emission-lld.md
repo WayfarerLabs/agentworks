@@ -63,8 +63,9 @@ declaration order wins" is also the order a later reader sees.
 
 ### One rule for where emission is visible
 
-**A `SecretTarget` is always authored-only. Emission is overlaid only where env is composed into
-values, and in `agw env show`.**
+**Everything that describes what the operator wrote reads authored env only. Emission is overlaid
+where env is composed into values, where the secrets for that are collected, and in
+`agw env show`.**
 
 A `SecretTarget` (`secrets/orchestration.py:70`) is used for three things that must all describe
 what the operator wrote: declaration hashes that decide whether setup evidence is stale
@@ -79,8 +80,8 @@ target breaks each of them:
   the emission is gone by the time env is composed, `compose_env` raises for an unresolved secret
   (`env/compose.py:66-75`) in the middle of the operation.
 
-So targets do not change, and the cost is stated: a secret that an inner emitted literal shadows is
-still resolved, and may prompt, although its value is not used.
+So a target's authored tables never hold emission, and the cost is stated: a secret that an inner
+emitted literal shadows is still resolved, and may prompt, although its value is not used.
 
 Accepted consequence: when an ancestor's emission changes, descendants' harness evidence stays
 `current` even though their integrations ran with the old value, as it does today for nothing else.
@@ -171,6 +172,43 @@ that name. The result is the env the harness `start` and the pane receive. It is
 A running session keeps the env it launched with, as it does when authored env changes. Removing an
 activation removes its emission at the next owning operation; sessions pick that up at their next
 launch.
+
+## Emitted env that names a secret
+
+A feature may hand on a secret it was given, by name. `FeatureEmission.env` then maps a name to
+either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses (`env/entry.py`).
+
+- **Acceptance.** The secret must be one of the activation's own (`Feature.secret_names()`): a
+  feature hands on only what the operator gave it. A workspace facet may not name one: nothing runs
+  it again, so retiring that secret would stop every session there with no repair. A string equal to
+  a resolved secret is still refused, and the error now says to name the secret instead.
+- **Storage.** The record holds `{"secret": <name>}`, under a new payload version. Never a value,
+  and no source: each launch resolves the current value, so rotation needs no reinit.
+- **Collection.** A `SecretTarget` keeps its authored tables and gains the emitted layers beside
+  them. Its declaration view (`effective_env`), which hashes and placeholder validation read, stays
+  authored only. Its secret names become those of the authored winners and of the emitted entries
+  that win, and `compute_needed_secrets` and `require_targets_resolved` read that. `compose_env`
+  takes the emitted layers from the same place, so the collected set and the composed set cannot
+  drift.
+- **When a record changes in between.** An emitted secret that was not resolved means the record was
+  rewritten after the command collected its secrets. That is a conflict, not the drift bug an
+  unresolved authored secret is: `compose_env` refuses with `StateConflictError`, asking to run the
+  command again. Commands that rebuild their targets under the lock refuse earlier, before their
+  first change, through `require_targets_resolved`. `recheck.layer_inputs` does not change: adding
+  emission there would make a reinit refuse the records it has just written, and would refuse
+  changes that need no new secret. Shell and exec, which hold no lock across composition, collect
+  and compose from one read.
+- **Setup.** An owner's prepare collects the secrets its ancestors' emission names, and never its
+  own previous emission's. Resolution is all or nothing and comes first, so collecting those would
+  let a retired secret block the one command that replaces the record. A failed feature therefore
+  keeps only those of its emitted secret names its current activation still names, whose values the
+  operation has resolved.
+- **A secret no longer declared** resolves by name through the configured sources, under the secret
+  kind's rule for undeclared names, and fails as an unresolvable secret does. Every collection site
+  passes `allow_transient_auto_declare` for emitted names, the setup inputs' included
+  (`harness_setup/inputs.py:83`).
+- **Inspection.** `agw env show` shows the emitting feature and redacts the value, as for an
+  authored secret.
 
 ## Emitted hints
 
