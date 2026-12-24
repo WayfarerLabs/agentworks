@@ -46,9 +46,12 @@ unsupported instead of misreading it.
 
 - **Success** replaces the record's emission with what the facet returned, including when the facet
   reported an entry incomplete and still returned.
-- **Failure** keeps the record's previous emission (an assumption awaiting the operator). The record
-  shows incomplete. The residual risk is a facet that failed after changing state: its old emission
-  may describe something no longer true until the owner is repaired.
+- **Failure** keeps the record's previous emission (an assumption awaiting the operator), with two
+  exceptions: a feature that keeps scope files and whose config changed
+  ([`files-lld.md`](files-lld.md)), and secret names its activation no longer holds
+  ([below](#emitted-env-that-names-a-secret)). The record shows incomplete. The residual risk is a
+  facet that failed after changing state: its old emission may describe something no longer true
+  until the owner is repaired.
 - **Retirement** clears the record's emission before the retire operation runs, so a retirement that
   stays pending never keeps emitting.
 - **Workspaces** have no reinit, so a workspace facet's emission is fixed at creation for the life
@@ -202,7 +205,17 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
   own previous emission's. Resolution is all or nothing and comes first, so collecting those would
   let a retired secret block the one command that replaces the record. A failed feature therefore
   keeps only those of its emitted secret names its current activation still names, whose values the
-  operation has resolved.
+  operation has resolved. Two consequences:
+  - `vm reinit` prepares the VM and its admin together, and the VM's record is one the command is
+    about to replace. So the admin's plan collects nothing from it. The admin composes with what the
+    VM's features emit in the same run, whose secrets the VM's plan has already registered.
+  - The owner's previous emission is left out of deciding which entry wins as well. Otherwise an old
+    literal could hide an ancestor's secret at collection that the first feature, which runs without
+    that literal, then needs.
+- **Setup conflicts are found before the first change.** Agent create, agent reinit (single and
+  batch) and workspace create rebuild their setup plan's target under the lock with their ancestors'
+  current emission, and call `require_targets_resolved` before they change the VM. Without that, a
+  `vm reinit` that finished during a secret prompt would be noticed only once the account existed.
 - **A secret no longer declared** resolves by name through the configured sources, under the secret
   kind's rule for undeclared names, and fails as an unresolvable secret does. Every collection site
   passes `allow_transient_auto_declare` for emitted names, the setup inputs' included
