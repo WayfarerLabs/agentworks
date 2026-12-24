@@ -16,11 +16,16 @@ manifest. Use `agw resource sample secret-source` to start a source manifest and
 `agw resource explain secret` for declaration fields, including optional delivery encoding, and
 `agw resource sample secret` for a manifest to adapt.
 
-The optional `onepassword` plugin supplies the 1Password backend, and the `azure` plugin supplies
-Azure Key Vault. Enable the selected plugin, declare its source, and map each secret to that
-source's lookup. `agw resource explain secret-backend/onepassword` and
-`agw resource explain secret-backend/azure-keyvault` show the current fields. Use
-`agw guide show concept-azure` for Azure documentation links.
+The optional `onepassword` plugin supplies the 1Password backend, the `azure` plugin supplies Azure
+Key Vault, and the `gcp` plugin supplies Google Secret Manager. Enable the selected plugin, declare
+its source, and map each secret to that source's lookup.
+`agw resource explain secret-backend/onepassword` and
+`agw resource explain secret-backend/azure-keyvault` show the current fields. For Google Secret
+Manager, use `agw resource explain secret-backend/gcp-secret-manager` and the
+[GCP setup guidance](../../../../docs/guides/gcp.md#secret-manager). Direct mappings read a version
+or alias; a labels-only mapping selects the unique newest matching secret item and reads latest.
+Label discovery needs list permission in addition to access. Use `agw guide show concept-azure` for
+Azure documentation links.
 
 Both `agw secret describe NAME` and `agw secret verify NAME...` default to no operator impact. A
 backend may still read a provider value and safely discard it when it can do so without operator
@@ -40,14 +45,15 @@ A `files` entry `{secret: NAME}` on a VM, admin or agent template writes the sec
 file and keeps it there at rest for the life of that scope, while an `env` secret's value is never
 persisted to disk. A workspace takes no secret file, since its group shares its files. The `files`
 record holds the secret's name, the identity of the file written and, for a lookup that selects a
-provider item (an Azure Key Vault tag lookup), that item's name, never the value or a digest of it.
-A rotated secret is therefore not shown as a pending change. `agw vm describe` and
-`agw agent describe` show the recorded item as `last_selected_identifier`: what the last application
-read, not what matches now. `agw vm reinit` writes the current value of the VM's and the admin's
-secret files, and `agw agent reinit` an agent's. A VM secret file is 0600 by default and root's
-alone, and a declared mode stays owner-only, so a secret every agent needs is declared on each
-agent, for example on an agent template they share. `agw guide show concept-templating` covers
-declaring files.
+provider item (an Azure Key Vault tag lookup or Google Secret Manager label lookup), that item's
+name, never the value or a digest of it. For Google Secret Manager this is the selected
+`Secret.name` resource, without a concrete version claim. A rotated secret is therefore not shown as
+a pending change. `agw vm describe` and `agw agent describe` show the recorded item as
+`last_selected_identifier`: what the last application read, not what matches now. `agw vm reinit`
+writes the current value of the VM's and the admin's secret files, and `agw agent reinit` an
+agent's. A VM secret file is 0600 by default and root's alone, and a declared mode stays owner-only,
+so a secret every agent needs is declared on each agent, for example on an agent template they
+share. `agw guide show concept-templating` covers declaring files.
 
 Never display, log, or retain a resolved secret. Pass it only to the authorized sink. Secret values
 may contain structured multiline text; source verification proves resolvability, not suitability for

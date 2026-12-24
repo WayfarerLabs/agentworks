@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from google.auth.transport import Request, Response
+from requests.structures import CaseInsensitiveDict
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -34,6 +35,14 @@ class AuthResponse(Response):
         return self._headers
 
 
+class _HttpSchemesOnly(urllib.request.BaseHandler):
+    """Gate every opener dispatch, including redirect and proxy re-entry."""
+
+    def default_open(self, request: urllib.request.Request) -> None:
+        if request.type not in {"http", "https"}:
+            raise ValueError("unsupported authentication HTTP scheme")
+
+
 class AuthRequest(Request):
     """Operation-owned implementation of Google's public HTTP request protocol.
 
@@ -43,7 +52,7 @@ class AuthRequest(Request):
     """
 
     def __init__(self) -> None:
-        self._opener = urllib.request.build_opener()
+        self._opener = urllib.request.build_opener(_HttpSchemesOnly())
 
     def __call__(
         self,
@@ -71,7 +80,9 @@ class AuthRequest(Request):
             except urllib.error.HTTPError as error:
                 response = error
             with response:
-                return AuthResponse(int(response.status or 0), response.read(), dict(response.headers.items()))
+                return AuthResponse(
+                    int(response.status or 0), response.read(), CaseInsensitiveDict(response.headers.items())
+                )
         except (OSError, ValueError, TypeError):
             pass
         raise TransportError("authentication HTTP request failed") from None  # type: ignore[no-untyped-call]
