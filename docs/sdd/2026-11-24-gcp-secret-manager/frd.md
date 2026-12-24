@@ -2,6 +2,9 @@
 
 ## Status and authority
 
+Current status: accepted by the operator in the ruling below, including their additional selector
+direction. The earlier draft-status text records the proposal before that acceptance.
+
 This proposal awaits authenticated operator acceptance and designation in Agention thread `#161`.
 Implementation has not started. The operator requested GCP support and directed in Agention thread
 `#153`, message 2 that each backend ship individually. The continuing authenticated goal requires
@@ -73,3 +76,17 @@ File-consumer acceptance additionally covers one declared secret referenced by b
 a declared file, exact UTF-8 bytes, unchanged explicit-address behavior, rotation only on scope
 reapplication, offline inspection and no plaintext/digest in persistent bookkeeping or diagnostics.
 Use the current shared consumer tests for lifecycle guarantees rather than cloning them per backend.
+
+## Operator ruling, 2026-12-24
+
+In authenticated Agention thread `#161`, message 5, the operator selected "Accept this scope" and
+added:
+
+> And same deal, we'll accept tags here too, right?
+
+In the same authenticated thread, message 7, the operator selected:
+
+> Secret Manager labels (Recommended)
+
+in answer to whether the metadata selector should use Secret Manager key/value labels or Google
+Resource Manager tags.

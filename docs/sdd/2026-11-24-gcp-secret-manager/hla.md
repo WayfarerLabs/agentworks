@@ -2,7 +2,8 @@
 
 ## Integration and addressing
 
-Proposed response to the draft requirements, pending acceptance in Agention thread `#161`.
+Response to requirements accepted in Agention thread `#161`, message 5, with the Secret Manager
+label choice in message 7. The selector extension is reviewed before implementation handoff.
 
 Contribute `gcp-secret-manager` as a version-3 secret backend from the existing `gcp` plugin. Reuse
 the source registry, mapping validation, closed results, preview and source precedence. Do not add a
@@ -84,11 +85,11 @@ strings and exact line endings; reject invalid text before it reaches file prepa
 prevents a later encoder exception from retaining the plaintext. Backend results precede the shared
 secret-level encoding transformation; do not apply it again in the backend or file sink.
 
-Current mappings address an item explicitly, so preview and resolution leave `selected_identifier`
+Direct mappings address an item explicitly, so preview and resolution leave `selected_identifier`
 unset. A version alias or stage selecting a version of that named item does not change this rule and
-is not concrete-version provenance. If an independently accepted future item selector is added, both
-successful preview and resolution supply its provider-grammar-validated selected item name. Never
-put a value, digest or credential in that field.
+is not concrete-version provenance. The operator-accepted metadata selector described below supplies
+its provider-grammar-validated selected item identity in both successful preview and resolution.
+Never put a value, digest or credential in that field.
 
 The shared resolver and prepared-files handover carry selection metadata into applied record
 version 2. Instance describe exposes it as `last_selected_identifier`: historical evidence of the
@@ -146,3 +147,55 @@ provider text. Include SDK interceptor logger branches in diagnostic containment
 timeout does not prove its auth callback has stopped: verify callback completion and resource
 lifetime, keeping auth HTTP resources and diagnostic containment alive until that work ends. Finite
 auth HTTP phases and source cleanup remain required without a hard wall-deadline claim.
+
+## Accepted labels selector
+
+Keep the existing scalar/name arm and its historical version options. Add a distinct closed
+`labels`-only mapping arm, mutually exclusive with direct-name and version fields. It selects the
+current/latest version of a newly selected item; explicit historical access remains available
+through the direct arm. No hidden fallback from a selected invalid item or inaccessible version is
+permitted. A static description identifies the metadata selector, never an unperformed selection.
+
+On the first reached selector lookup, enumerate the source's native metadata listing to exhaustion,
+including empty intermediate pages. Use no server filter initially: exact all-pair matching occurs
+locally, so provider prefix/substring rules cannot silently change selection. Reuse metadata within
+that operation's source turn only, without persistent metadata or plaintext caches. Detect repeated
+continuation tokens and malformed relevant metadata; a partial listing cannot establish a winner or
+ordinary absence.
+
+Choose the unique newest observed matching item by `Secret.create_time`, not version creation,
+modification or rotation time. Preserve the provider timestamp's full precision. Distinct items tied
+at the newest instant fail as `LOOKUP_REJECTED`; repeated appearances of the same native identity
+must not create a false tie. Matching items missing metadata needed for ordering fail rather than
+being quietly treated as oldest. A successfully exhausted listing with no matches is ordinary
+missing.
+
+Read the selected native Secret resource name. Any listing failure or selected-item read failure is
+hard failure, including a deletion race after selection. Do not choose an older match, hide denial
+as absence, or fall back to another source after a selected-item error. Return a selected identifier
+only after validating both provider identity and payload. Resolution and preview use the same
+selection and validation; preview returns no plaintext.
+
+The listing is not an atomic snapshot and can lag recent mutations. Document the winner as the
+unique newest match observed in the completed listing, without immediate-rotation or transactional
+claims. Reapplication is still required for declared files. Metadata selectors add listing
+permission; direct lookups must continue to work without it.
+
+GCP-specific shape: use the truthful `labels` spelling, with a nonempty map of up to 64 exact pairs.
+Keys contain 1 to 63 characters; values 0 to 63. Enforce the native character/UTF-8-byte limits
+without silently reducing the permitted Unicode grammar to ASCII. Empty values are valid. These are
+Secret Manager labels; no Resource Manager tag-binding API is involved. The SDK's input-only
+`Secret.tags` is not readable selector metadata.
+
+Use the existing authenticated direct gRPC transport's `list_secrets` callable. Global parent is
+`projects/{project}`; regional parent is `projects/{project}/locations/{location}`, paired with its
+existing source endpoint. Include native parent routing metadata. Follow every `next_page_token`;
+neither an empty page nor `total_size` proves exhaustion. Native `:` filters are case-insensitive
+substrings, so match label pairs locally.
+
+Sort `Secret.create_time`, preserving nanoseconds. Validate and report the selected `Secret.name`,
+then access that resource's `versions/latest`; an inaccessible latest version must not cause a
+search for another item or version. Metadata selection does not make `selected_identifier` a
+version-provenance field. Listing needs `secretmanager.secrets.list` on the source parent, while
+access separately needs `secretmanager.versions.access`. A successful list does not prove access
+permission. Label/list changes can be eventually consistent.

@@ -178,3 +178,29 @@ construction belongs inside the selected method; do not claim universal zero-net
 construction. This route avoids private session replacement and high-level certificate discovery.
 Verify these seams at the versions chosen during implementation, since the current package-install
 rule requires checking latest stable versions then.
+
+## Accepted selector extension, 2026-12-24
+
+The operator accepted the original scope plus metadata selection in Agention thread `#161`. This
+supersedes the earlier observation that file consumption alone did not require selectors: the
+selector is now explicitly requested. The existing file-provenance contract carries the selected
+item identity; it does not need a new persistent version field.
+
+Primary Google evidence:
+
+- [Label requirements](https://docs.cloud.google.com/secret-manager/docs/add-labels-to-secrets):
+  label counts, lengths and Unicode grammar; empty values are valid.
+- [Global list](https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/list)
+  and
+  [regional list](https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.locations.secrets/list):
+  scoped metadata, pagination and list permission.
+- [Filtering](https://docs.cloud.google.com/secret-manager/docs/filtering): `:` is a
+  case-insensitive substring operation, so do not use it as exact-pair evidence.
+- [Access/consistency](https://docs.cloud.google.com/secret-manager/docs/access-secret-version):
+  latest-version behavior and eventual consistency qualifications.
+
+The released SDK exposes `list_secrets` on the same public gRPC transport, with parent routing
+metadata, and the native Secret message supplies readable labels and item creation time. Its `tags`
+field is input-only and cannot implement read-time Resource Manager tags. Design consequence: use
+exact local label matching, preserve native creation-time nanoseconds, read the unique observed
+winner's latest version, and record its validated Secret resource name for file evidence.

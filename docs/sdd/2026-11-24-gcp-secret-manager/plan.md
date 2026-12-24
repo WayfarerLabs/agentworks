@@ -13,7 +13,7 @@ deliveries and final operator confirmation.
 
 ## Design
 
-- [ ] Obtain authenticated requirements acceptance and SDD designation.
+- [x] Obtain authenticated requirements acceptance and SDD designation.
 - [x] Complete repository and primary Google API/SDK research without live service or credential
       access.
 - [x] Review the proposed FRD, architecture, research and plan at one pinned artifact head.
@@ -67,3 +67,28 @@ Independent project and complexity lanes cleared the revised proposal at `cc7b19
 typography, diff and locked-SDD checks pass; no runtime tests or provider operation are claimed for
 this documentation-only revision. The final review-record update changes no implementation. CI and
 the coherent checkpoint handoff remain pending.
+
+## Accepted scope extension, 2026-12-24
+
+The operator accepted this SDD in Agention thread `#161`, message 5, including the added selector
+direction transcribed verbatim in the FRD. The earlier acceptance-pending statements are historical
+checkpoint records. Implementation is now authorized under the continuing goal.
+
+- [x] Complete provider-specific selector research and update architecture/acceptance evidence for
+      metadata matching, newest-item selection, ambiguous ties, list permissions and consistency,
+      selected-read races, and selected-identifier propagation into declared files.
+- [ ] Review the selector extension before delegating implementation and hand off the accepted
+      requirements, current architecture and source-boundary tests to the implementation owner.
+
+The native metadata meaning is being clarified in Agention thread `#161`, message 6: Secret Manager
+labels versus Resource Manager tags. That answer gates selector-specific work; the accepted
+explicit-address and authentication scope remains authorized.
+
+The operator resolved that clarification in message 7 by selecting Secret Manager labels. The
+selector uses the service's key/value labels rather than Resource Manager tag-binding APIs.
+
+Selector acceptance evidence additionally covers exact all-pair matching, empty/Unicode values,
+complete pagination and empty intermediate pages, newest matches across pages, ties and timestamp
+precision, repeated metadata/tokens, valid no-match versus failed listing, selected-read deletion
+races, separate list/access permissions, direct mappings without any listing, and selected item
+identity propagation into file records. Live evidence must qualify provider consistency limits.
