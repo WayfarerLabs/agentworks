@@ -809,7 +809,7 @@ use.
 
 **Which plugins you need follows from what your resources reference.** Enable `apt` for its shipped
 apt source and package rows; `install-command` for its shipped user install-command rows;
-`onepassword` if a declared secret source selects the `onepassword` backend; `proxmox` if a
+`onepassword` or `macos-keychain` if a declared secret source selects that backend; `proxmox` if a
 `vm-site` uses the `proxmox` platform; `gcp` if you use `gcp-gce` or a template installs the
 `gcloud-cli` apt package; `aws` if you use `aws-ec2`; `azure` if you use the `azure-vm` platform,
 the `azdo` (Azure DevOps) git-credential provider, the `azure-keyvault` secret backend, or the

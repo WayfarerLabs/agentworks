@@ -107,6 +107,64 @@ has not supplied conclusive stable evidence for a narrower absence token.
 The value is read as UTF-8 and delivered as `op` writes it, line endings included. Output that is
 not valid UTF-8 fails as `malformed-value`.
 
+## Configuring macOS Keychain
+
+Enable the `macos-keychain` system plugin and declare a source on macOS:
+
+```yaml
+apiVersion: agentworks/v1
+kind: secret-source
+metadata:
+  name: local-keychain
+spec:
+  backend:
+    name: macos-keychain
+    keychain: ~/Library/Keychains/login.keychain-db
+    timeout: 300
+```
+
+`keychain` selects one existing traditional file keychain. Omit it to use the user's native default
+keychain. The backend never searches the whole keychain search list. Add `local-keychain` to
+`[secret_config].sources` in the desired precedence order and map each secret explicitly:
+
+```yaml
+apiVersion: agentworks/v1
+kind: secret
+metadata:
+  name: tool-config
+  description: Configuration text for the tool
+spec:
+  backend_mappings:
+    local-keychain:
+      service: example-tool
+      account: agent
+```
+
+`service` and `account` are exact, nonempty generic-password attributes; there is no name convention
+or scalar shorthand. This backend reads traditional file-keychain generic passwords, not Apple
+Passwords, iCloud/data-protection items, Internet passwords, certificates or keys. It does not
+create keychains or write items. Only proven item absence in a usable source permits fallback; a
+locked, denied, cancelled, invalid or unavailable source is not ordinary missing.
+
+Zero-impact preview suppresses native UI and can remain indeterminate for a locked or protected
+item. Allowed preview and resolution may show native unlock or access dialogs, even with
+`--non-interactive`, which controls TTY input only. Approval can unlock the shared keychain or
+persist an access grant for the executing Python interpreter, potentially allowing other scripts
+using it. Cleanup does not undo grants or lock the keychain again. Authentication cancellation
+aborts the command. The source's positive `timeout` bounds one child-process batch, including
+dialogs; process creation can delay cancellation on some platforms.
+
+Values are strict UTF-8 text, preserving empty values, whitespace and line endings. Invalid UTF-8 or
+NUL fails as `malformed-value`. Environment variables and declared secret files receive the same
+whole text through the ordinary secret resolver; a declaration's optional `encoding: base64` is
+applied once by the shared resolver. A declared secret file keeps this text at rest for its scope.
+No value or digest is stored in file records, and these explicit item addresses add no
+`selected_identifier`. A later operation reads the current item value again.
+
+`agw resource explain secret-backend/macos-keychain` documents the portable configuration and
+mapping schema. Static inspection and client construction do not open a keychain. Readiness requires
+macOS; configuration and resource inspection remain available on other hosts.
+
 ## Configuring Azure Key Vault
 
 Enable the `azure` system plugin and declare a source for an existing vault:
