@@ -17,11 +17,10 @@ import pytest
 
 from agentworks.capabilities.vm_platform.cloud_init import INIT_SYSTEM_PACKAGES
 from agentworks.capabilities.vm_platform.sudoers import repair_admin_sudoers_script
-from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.debian import DebianRelease
 from agentworks.declared_files.apply import DeclaredFileRefused
 from agentworks.declared_files.prepare import PreparedFiles
-from agentworks.declared_files.record import PlaintextContent, RecordedFile, read_files, write_files
+from agentworks.declared_files.record import read_files
 from agentworks.errors import StateError
 from agentworks.execution.errors import (
     CommandFailed,
@@ -53,7 +52,6 @@ from agentworks.vms.system_layout import (
     SSH_PRESERVE_KEYS_PATH,
 )
 from agentworks.vms.templates import ResolvedVMTemplate
-from agentworks.workspaces.retired_tmuxinator import _LINKS_SCRIPT, _PROJECTS_SCRIPT, PROJECT_NAME
 from tests.declared_files._apply_support import ModeledGuest, no_files, plan, request_parameters
 from tests.phase_b_support import StepGuest, is_file_operation
 from tests.test_tailscale_dns import DNS_PROBE, READ_RESOLV, RESOLVED_ACTIVE
@@ -96,22 +94,9 @@ ADMIN_GROUP = Command(("id", "-gn", "agentworks"), deadline=60)
 
 ABSENT = Result(Completed(0), json.dumps({"kind": "absent", "mode": None, "digest": None}).encode())
 
-RETIREMENT_FINISHED = Result(Completed(0), b"AGW_TMUXINATOR_FINISHED\n")
-"""What reinit's workspace tmuxinator project removal reports when it reaches every workspace."""
-
-
-def _retirement_scripts(guest: StepGuest) -> list[str]:
-    """The scripts of the workspace tmuxinator project removal's commands, in order."""
-    return [
-        request.argv[2]
-        for request in guest.commands()
-        if isinstance(request, Command) and request.argv[:2] == ("sh", "-c") and len(request.argv) > 2
-    ]
-
 
 class Guest(StepGuest):
-    """A steady guest: a hardened ``/etc/fstab``, a private admin group, empty files, no retired sshd fragment
-    and no workspace tmuxinator project left to remove.
+    """A steady guest: hardened fstab, a private admin group, empty files and no retired sshd fragment.
 
     All else succeeds.
     """
@@ -139,8 +124,6 @@ class Guest(StepGuest):
             ("stat", RETIRED_SSHD_ACCEPT_ENV_RELOAD_PENDING_PATH),
         ):
             return ABSENT
-        if isinstance(call.request, Command) and call.request.argv[:3] == ("sh", "-c", _PROJECTS_SCRIPT):
-            return RETIREMENT_FINISHED
         return None
 
 
@@ -221,73 +204,6 @@ def test_a_steady_section_runs_every_step_without_a_warning(run_section: Callabl
     root = commands.index(Command(("chmod", "00711", "--", AGENT_SOCKET_ROOT), elevated=True, deadline=60))
     [retirement] = _retirements(guest)
     assert root < commands.index(retirement)
-
-
-@pytest.mark.parametrize(
-    ("operation", "scripts"),
-    [
-        (driver.VMInitializationOperation.VM_REINIT, [_LINKS_SCRIPT, _PROJECTS_SCRIPT]),
-        (driver.VMInitializationOperation.VM_CREATE, []),
-    ],
-    ids=["reinit", "create"],
-)
-def test_only_reinit_removes_the_workspace_tmuxinator_projects(
-    db: Database, run_section: Callable[..., None], operation: driver.VMInitializationOperation, scripts: list[str]
-) -> None:
-    """A new VM has none; reinit removes them for every workspace on the VM, after the install commands."""
-    db.insert_workspace("proj", vm_name="box", workspace_path="/srv/proj", template="default", linux_group="ws-proj")
-    guest = Guest()
-
-    run_section(guest, operation=operation)
-
-    assert _retirement_scripts(guest) == scripts
-    assert guest.log.warned == []
-    if scripts:
-        commands = guest.commands()
-        [projects] = [
-            request for request in commands if isinstance(request, Command) and _PROJECTS_SCRIPT in request.argv
-        ]
-        assert projects.argv[4:] == ("/srv/proj",)
-        assert commands.index(install_run("bash", "install-user-tool")) < commands.index(projects)
-
-
-def _projects_sent(guest: Guest) -> tuple[str, ...]:
-    """The workspace paths reinit's project removal was sent."""
-    [projects] = [
-        request for request in guest.commands() if isinstance(request, Command) and _PROJECTS_SCRIPT in request.argv
-    ]
-    return projects.argv[4:]
-
-
-def test_reinit_keeps_a_workspace_project_its_files_record_holds_and_still_removes_the_others(
-    db: Database, run_section: Callable[..., None]
-) -> None:
-    db.insert_workspace("kept", vm_name="box", workspace_path="/srv/kept", template="default", linux_group="ws-kept")
-    db.insert_workspace("proj", vm_name="box", workspace_path="/srv/proj", template="default", linux_group="ws-proj")
-    project = RecordedFile(0o660, ("workspace", "kept"), PlaintextContent("a" * 64))
-    write_files(db, "workspace", "kept", "workspace", {PROJECT_NAME: project}, operation="workspace-repair")
-    guest = Guest()
-
-    run_section(guest)
-
-    assert _projects_sent(guest) == ("/srv/proj",)
-    assert guest.log.warned == []
-
-
-def test_reinit_leaves_out_with_a_warning_a_workspace_whose_files_record_does_not_decode(
-    db: Database, run_section: Callable[..., None]
-) -> None:
-    db.insert_workspace("odd", vm_name="box", workspace_path="/srv/odd", template="default", linux_group="ws-odd")
-    db.insert_workspace("proj", vm_name="box", workspace_path="/srv/proj", template="default", linux_group="ws-proj")
-    db.instance_state.replace_applied_slices(
-        "workspace", "odd", "workspace-repair", {AppliedStateKey.FILES: VersionedPayload(1, {"components": []})}
-    )
-    guest = Guest()
-
-    run_section(guest)
-
-    assert _projects_sent(guest) == ("/srv/proj",)
-    assert len(guest.log.warned) == 1
 
 
 def _retirements(guest: Guest) -> list[RunRequest]:
