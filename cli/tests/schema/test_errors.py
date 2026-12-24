@@ -211,6 +211,17 @@ def test_a_structural_conflict_names_a_declarer_only_when_its_keys_share_one() -
     assert origins({tags: BASE_OWNER}) == [None]
 
 
+def test_an_unknown_structural_key_names_its_own_declarer() -> None:
+    problems = _problems(
+        _fails(LookupHolder, {"lookups": {"kv": {"zz": 1}}}),
+        LookupHolder,
+        OWNER,
+        {("lookups", "kv", "zz"): BASE_OWNER},
+    )
+
+    assert [(problem.path, problem.inherited_from) for problem in problems] == [("lookups.kv.zz", BASE_OWNER.display)]
+
+
 class Host(AgwModel):
     """An arm whose one required key the other arm requires too."""
 
@@ -228,6 +239,20 @@ class EndpointHolder(AgwModel):
     """A structural union whose arms share a required key."""
 
     t: Annotated[HostPort | Host, StructuralUnion()]
+
+
+class CheckedHostPort(HostPort):
+    """An arm pydantic labels by its validator rather than by its name."""
+
+    @model_validator(mode="after")
+    def _check(self) -> CheckedHostPort:
+        return self
+
+
+class CheckedHolder(AgwModel):
+    """A structural union with an arm whose reports name no arm."""
+
+    t: Annotated[CheckedHostPort | Host, StructuralUnion()]
 
 
 class Inner(AgwModel):
@@ -265,6 +290,21 @@ def test_the_addressed_structural_arm_keeps_its_own_reports(
     missing and unknown fields hide which arm the table addresses."""
     assert structural_union_error(model) is None
     assert [problem.path for problem in _problems(_fails(model, {"t": value}), model, OWNER)] == paths
+
+
+@pytest.mark.parametrize(
+    ("value", "path"),
+    [
+        ({"host": "h", "port": "x"}, "t.port"),
+        ({"host": "h", "port": 1, "zz": 1}, "t.zz"),
+        ({"host": 8}, "t.host"),
+        ({"port": 1}, "t.host"),
+    ],
+    ids=["wrong-type", "refuses-a-key", "misses-a-field", "both-miss-a-field"],
+)
+def test_an_arm_the_walk_cannot_name_still_reports_its_problems(value: object, path: str) -> None:
+    assert structural_union_error(CheckedHolder) is None
+    assert path in [problem.path for problem in _problems(_fails(CheckedHolder, {"t": value}), CheckedHolder, OWNER)]
 
 
 def test_a_wrong_type_says_what_the_field_must_be() -> None:

@@ -60,7 +60,6 @@ from agentworks.schema._shape import (
     is_model,
     model_fields_of,
     shape_of,
-    structural_arm_for,
 )
 from agentworks.schema.base import NON_BLANK_PATTERN
 from agentworks.source_location import SYNTHESIZED_PATH
@@ -230,12 +229,10 @@ class _Problem:
     unknown_field: bool = False
     """Whether this came from Pydantic's structured unknown-field error."""
 
-    table_keys: frozenset[object] | None = None
-    """What this problem says about the keys of the structural union's own
-    table: every written key when a field is missing from it, the one
-    refused key when a field is unknown in it. ``None`` for every other
-    problem, whose input is a value INSIDE the table and must never be read
-    as the table. Empty is a real answer: a table with no keys."""
+    arm_key: str | None = None
+    """The key this problem says is missing from, or unknown in, the
+    structural union's own table for one arm. ``None`` for every other
+    problem, such as one about a key inside a value of that table."""
 
     def render(self) -> str:
         text = f"{self.path}: {self.message}" if self.path else self.message
@@ -270,22 +267,8 @@ def _problem(
         structural_arms=address.structural_arms,
         union_member=address.union_member,
         unknown_field=detail["type"] == "extra_forbidden",
-        table_keys=_table_keys(detail, address.arm_key),
+        arm_key=address.arm_key if detail["type"] in ("missing", "extra_forbidden") else None,
     )
-
-
-def _table_keys(detail: ErrorDetails, arm_key: str | None) -> frozenset[object] | None:
-    """See :attr:`_Problem.table_keys`."""
-    if arm_key is None:
-        return None
-    match detail["type"]:
-        case "missing":
-            table = detail.get("input")
-            return frozenset(table) if isinstance(table, Mapping) else None
-        case "extra_forbidden":
-            return frozenset({arm_key})
-        case _:
-            return None
 
 
 def _unsafe_mapping_prefixes(
@@ -376,28 +359,25 @@ def _collapsed_structural(problems: list[_Problem]) -> list[_Problem]:
             continue
         emitted.add(key)
         group = groups[key]
-        about_table = [item for item in group if item.table_keys is not None]
-        if not about_table:
+        about_table = [item for item in group if item.arm_key is not None]
+        if not about_table or any(item.union_member is None for item in about_table):
+            # Not a table, or a report whose arm the walk could not name:
+            # nothing can be inferred from which arms reported.
             collapsed.extend(group)
             continue
         selected = _addressed_arm(problem.structural_arms, about_table)
         if selected is not None:
-            collapsed.extend(item for item in group if item.union_member is selected)
+            # The addressed arm's own reports may be the ones the walk could
+            # not attribute, and a failure must never render as no problem.
+            collapsed.extend([item for item in group if item.union_member is selected] or group)
             continue
         collapsed.extend(_structural_shape_problems(problem, about_table))
     return collapsed
 
 
 def _addressed_arm(arms: tuple[type[BaseModel], ...], about_table: list[_Problem]) -> type[BaseModel] | None:
-    """The one arm the rejected table addresses, or ``None``.
-
-    A missing field carries every written key, which selects the arm as the
-    schema walkers do. When no arm misses a field, every arm's required keys
-    are present, so an arm accepts the table exactly when it refused no key.
-    """
-    written = next((item.table_keys for item in about_table if not item.unknown_field), None)
-    if written is not None:
-        return structural_arm_for(arms, dict.fromkeys(written))
+    """The one arm the rejected table addresses, or ``None``: the arm that
+    missed no field and refused no key."""
     accepting = [arm for arm in arms if all(item.union_member is not arm for item in about_table)]
     return accepting[0] if len(accepting) == 1 else None
 
@@ -411,26 +391,23 @@ def _structural_shape_problems(problem: _Problem, about_table: list[_Problem]) -
     """
     arms = problem.structural_arms
     fields = {name for arm in arms for name in arm.model_fields}
-    seen = frozenset[object]().union(*(item.table_keys or () for item in about_table))
-    keys = {key for key in seen if isinstance(key, str)} if all(isinstance(key, str) for key in seen) else set()
+    refused = {item.arm_key for item in about_table if item.unknown_field and item.arm_key is not None}
 
     def refusing(names: set[str]) -> list[_Problem]:
-        return [item for item in about_table if item.unknown_field and item.table_keys and item.table_keys <= names]
+        return [item for item in about_table if item.unknown_field and item.arm_key in names]
 
     unknown = [
         _Problem(
             path=".".join(filter(None, (problem.union_path, name))),
             message=f"unknown field; expected one of: {', '.join(sorted(fields))}",
             inherited_from=_agreed_origin(refusing({name})),
-            unknown_field=True,
         )
-        for name in sorted(keys - fields)
+        for name in sorted(refused - fields)
     ]
-    known = keys & fields
+    known = refused & fields
     conflict: list[str] = []
     if not any(known <= arm.model_fields.keys() for arm in arms):
-        written = dict.fromkeys(name for arm in arms for name in arm.model_fields if name in known)
-        conflict = [name for name in written if any(name not in arm.model_fields for arm in arms)]
+        conflict = list(dict.fromkeys(name for arm in arms for name in arm.model_fields if name in known))
     if unknown and not conflict:
         return unknown
     alternatives = []
