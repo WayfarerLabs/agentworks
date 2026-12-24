@@ -32,7 +32,8 @@ from agentworks.execution.access import Admin, Agent
 from agentworks.feature_setup.dispatch import run_feature_setup
 from agentworks.feature_setup.hints import capture_with_emitted_hints
 from agentworks.feature_setup.inputs import FeatureInputs
-from agentworks.feature_setup.model import EMITTED_SCOPE
+from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureSetupState
+from agentworks.feature_setup.scope_files import scope_files_changed
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.harness_setup.dispatch import run_setup
 from agentworks.harness_setup.inputs import SetupInputs
@@ -55,7 +56,7 @@ if TYPE_CHECKING:
     from agentworks.execution.files import Files
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
-    from agentworks.feature_setup.model import FeatureComponent
+    from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
     from agentworks.native_locks import NativeLockSet
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
@@ -184,6 +185,36 @@ def require_prepared_setup(
             entity_name=name,
             hint="Retry the operation to prepare its current setup inputs.",
         )
+
+
+def withdraw_outdated_emissions(
+    db: Database, registry: Registry, plans: tuple[OwnerSetupPlan, ...], *, operation: str
+) -> None:
+    """Under the held lock set and before the first change, end each recorded emission the operation will outdate.
+
+    The files step runs before any feature does, so an operation that stops
+    in between would otherwise leave a record that emits an identity or a
+    path whose file is replaced or gone. A dropped activation's emission
+    ends here, and so does that of a feature that keeps scope files under a
+    changed config (:func:`scope_files_changed`). The record is incomplete
+    until its feature's next init or retirement settles it.
+    """
+    for plan in plans:
+        inputs = plan.features
+        if inputs is None:
+            continue
+        state = read_feature_setup(db, inputs.kind, inputs.name)
+        bound = inputs.bind(registry)
+        records: list[FeatureRecord] = []
+        for record in state.records:
+            if record.component == inputs.component:
+                feature = bound.get(record.feature)
+                if feature is None or scope_files_changed(inputs, feature, record):
+                    record = record.model_copy(update={"complete": False, "emitted_env": {}, "emitted_hints": {}})
+            records.append(record)
+        withdrawn = FeatureSetupState(records=tuple(records))
+        if withdrawn != state:
+            write_feature_setup(db, inputs.kind, inputs.name, withdrawn, operation=operation)
 
 
 def read_applied_setup(db: Database, kind: InstanceKind, name: str) -> AppliedSetup:

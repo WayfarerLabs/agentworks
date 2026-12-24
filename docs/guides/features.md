@@ -146,7 +146,8 @@ From then on they are declared files like those in the template's own `files` ma
   compare them with what was last applied. A command that uses the owner warns while a change to
   them is pending.
 - Removing the activation removes them at the owner's next reinit, before the feature undoes the
-  rest of its setup.
+  rest of its setup. A file that was edited or replaced on the VM since Agentworks wrote it is left
+  in place with one warning, and is no longer tracked, so remove it yourself.
 - An entry you author for the same path in the template's `files` replaces the feature's. Two
   features that keep a file at one path are refused, as are paths that nest.
 
@@ -155,7 +156,8 @@ owner and so by every session that runs as that user. It is never in a session's
 Agentworks' records and output name the secret, never its value.
 
 If a feature's plugin is disabled or its config is no longer valid, describe shows the owner's files
-as `unverifiable`, and nothing is removed.
+as `unverifiable`, those you authored included, and names the feature in a `feature-unavailable`
+issue. Nothing is removed.
 
 ## Emitted environment
 
@@ -183,8 +185,8 @@ How long an emitted value lasts:
 - Each successful run of the facet replaces what it emitted before.
 - A failed run keeps the last emitted value until the owner is repaired. If the facet failed after
   changing something, that value may be out of date. The exception is a feature that
-  [keeps files](#files-a-feature-keeps): when its config changed, its files have already been
-  replaced, so what it emitted before is withdrawn until a run succeeds.
+  [keeps files](#files-a-feature-keeps): when its config changed, a reinit replaces its files first,
+  so what it emitted before is withdrawn as that reinit starts, until a run succeeds.
 - Removing the activation removes its env at the owner's next create or reinit, even if the
   retirement itself stays pending.
 - A workspace facet runs once, so its env is fixed when the workspace is created.

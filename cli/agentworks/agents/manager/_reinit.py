@@ -301,7 +301,11 @@ def execute_setup(
     from agentworks.agents.initializer import create_agent_on_vm
     from agentworks.capabilities.base import RunContext
     from agentworks.git_credentials import credential_requests
-    from agentworks.owner_setup.lifecycle import apply_agent_setup, require_prepared_setup
+    from agentworks.owner_setup.lifecycle import (
+        apply_agent_setup,
+        require_prepared_setup,
+        withdraw_outdated_emissions,
+    )
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
@@ -321,7 +325,9 @@ def execute_setup(
         )
 
     credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
-    require_prepared_setup(db, "agent", name, ("agent",), () if setup.plan is None else (setup.plan,))
+    plans = () if setup.plan is None else (setup.plan,)
+    require_prepared_setup(db, "agent", name, ("agent",), plans)
+    withdraw_outdated_emissions(db, registry, plans, operation="agent-reinit")
     failures: list[SetupFailure] = []
     applied = None
     converted = None

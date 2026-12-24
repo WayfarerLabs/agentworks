@@ -186,11 +186,13 @@ def check_agent_dotfiles_destination(db: Database, vm_name: str, *, destination:
         ) from None
     for key in sorted(recorded):
         if conflicts(checkout, key):
+            kind, declarer = recorded[key].declared_by
+            source, removal = (
+                (f"feature '{declarer}' keeps on VM '{vm_name}'", "remove that feature's activation from the VM")
+                if kind == "feature"
+                else (f"VM '{vm_name}' declares or last applied", "remove the file from the VM's files")
+            )
             raise ConfigError(
-                f"the agent's dotfiles destination {checkout} would share VM file {key}, "
-                f"which VM '{vm_name}' declares or last applied",
-                hint=(
-                    "Change the agent's dotfiles_destination, or remove the file from the VM's files and run "
-                    f"'agw vm reinit {vm_name}' first."
-                ),
+                f"the agent's dotfiles destination {checkout} would share VM file {key}, which {source}",
+                hint=f"Change the agent's dotfiles_destination, or {removal} and run 'agw vm reinit {vm_name}' first.",
             )

@@ -314,7 +314,6 @@ def _agent_instance_state(
             )
         ),
         registry=registry,
-        files=lambda resolved: resolved,
     )
 
 

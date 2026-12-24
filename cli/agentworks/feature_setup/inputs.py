@@ -3,23 +3,28 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+from agentworks.capabilities.config import validate_own_config
 from agentworks.capabilities.feature import feature_for
 from agentworks.capabilities.feature.base import FeatureFacetConfig
 from agentworks.env.render import render_plaintext
+from agentworks.errors import ConfigError
 from agentworks.interpolation import runtime_values
 from agentworks.owner_setup.scope_env import setup_environment, setup_environment_target
+from agentworks.schema import RefOwner
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from pydantic import BaseModel, JsonValue
 
     from agentworks.capabilities.feature import Feature, FeatureFacet
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
     from agentworks.env.merge import EmittedEnv
-    from agentworks.feature_setup.model import FeatureComponent
+    from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
     from agentworks.secrets.orchestration import SecretTarget
@@ -53,6 +58,18 @@ class FeatureInputs:
             registry, self.activations, facet=self.facet, owner_kind=self.kind, owner_name=self.name
         )
 
+    def recorded_config(self, implementation: type[Feature], record: FeatureRecord) -> BaseModel | None:
+        """A record's config as the facet's model, or ``None`` when it no longer validates.
+
+        Boundary: a config stored by an earlier run, read against the model as it is now.
+        """
+        try:
+            return validate_own_config(
+                implementation, record.config, owner=RefOwner(kind=self.kind, name=self.name), facet=self.facet
+            )
+        except ConfigError:
+            return None
+
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
         """Check the scope's and each activation's authored plaintext env before any secret resolves."""
         setup_environment_target(self.target).validate_context(values)
@@ -83,6 +100,11 @@ class FeatureInputs:
 
     def _private_env_field(self, name: str) -> str:
         return f"{self.kind}/{self.name}.features.{name}.env"
+
+
+def applied_config(config: BaseModel) -> dict[str, JsonValue]:
+    """The facet config as recorded: without its private env, whose values are never stored."""
+    return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
 
 
 def bind_activations(
@@ -122,7 +144,7 @@ def _bind_feature(
     implementation = feature_for(name)
     implementation.require_implementation(facet, owner_kind=owner_kind, owner_name=owner_name)
     feature = implementation(owner_name, without_reserved_env(selected.config), facet=facet, owner_kind=owner_kind)
-    accepted_scope_files(feature, facet)
+    accepted_scope_files(implementation, selected.config, facet=facet, owner_kind=owner_kind, owner_name=owner_name)
     return feature
 
 

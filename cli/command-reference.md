@@ -331,14 +331,16 @@ reference or a retired harness activation list. `current` is the resolved shape 
 operation's configuration-snapshot slice and may include evidence that its corresponding work
 succeeded. Comparisons are `{key, state, differences?}`; differences are
 `{field, recorded, current}`. Unconsumed records carry only safe type, key, version, and timestamp
-metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`; malformed
-future record types use `record-malformed` rather than an applied-state issue code. These explicit
-inspection commands can show authored plaintext declaration values, but never resolved secret
-values; handle their human and JSON output as sensitive. Human describe renders instance specs,
-complete current specs, and lifecycle-evidence value objects as block YAML without the exhaustive
-per-leaf Value sources. Single-line comparison values remain compact JSON. JSON describe and both
-human and JSON template `resource show` retain full provenance. Human describe calls the
-recorded-fact section `Lifecycle evidence`.
+metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`. A
+`feature-unavailable` issue also carries `feature`: that feature is activated in the declaration
+`slot` names but cannot say which files it keeps, as when its plugin is disabled, so the comparison
+of that declaration's files is `unverifiable`. Malformed future record types use `record-malformed`
+rather than an applied-state issue code. These explicit inspection commands can show authored
+plaintext declaration values, but never resolved secret values; handle their human and JSON output
+as sensitive. Human describe renders instance specs, complete current specs, and lifecycle-evidence
+value objects as block YAML without the exhaustive per-leaf Value sources. Single-line comparison
+values remain compact JSON. JSON describe and both human and JSON template `resource show` retain
+full provenance. Human describe calls the recorded-fact section `Lifecycle evidence`.
 
 `agw vm describe NAME --output json` uses command `vm.describe` and data `{vm, issues}`. `vm` has
 this ordered shape:
