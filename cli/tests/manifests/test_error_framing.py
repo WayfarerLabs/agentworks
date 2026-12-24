@@ -257,7 +257,7 @@ def test_a_separator_in_a_file_name_leaves_the_refusal_on_one_safe_line(
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows file names cannot hold a line feed")
 def test_a_yaml_error_keeps_its_own_lines_and_escapes_each(home: Path) -> None:
-    text = 'a: 1\n"q\u202e": [\n'
+    text = 'a: 1\n"q\u202e": [ }\n'
     plain = _yaml_refusal(_resources(home, {"plain.yaml": text}))
     (home / ".config/agentworks/resources/plain.yaml").unlink()
     hostile = _yaml_refusal(_resources(home, {"x\ny.yaml": text}))
