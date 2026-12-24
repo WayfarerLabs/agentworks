@@ -130,10 +130,29 @@ backend_mappings:
     version: 0123456789abcdef0123456789abcdef
 ```
 
+For a credential whose Azure name changes at rotation, such as a certificate that a platform
+reissues under a new name, select it by tags instead:
+
+```yaml
+backend_mappings:
+  work-kv:
+    tags:
+      agent: build-bot
+```
+
+A tag lookup lists the vault's secret metadata and reads the latest version of the newest secret
+that carries every given tag with exactly that value, is enabled, and is inside its activation and
+expiry window. Certificate-backed (managed) secrets are included. `tags` cannot be combined with
+`name` or `version`. Two matching secrets created at the same time are refused as a rejected lookup
+rather than guessed between; no match is ordinary absence. `agw secret describe` shows the selector,
+not the selected name. Listing needs metadata permission on the vault (`secrets/readMetadata` under
+Azure RBAC, or `list` under an access policy) in addition to read; a denied listing is a rejected
+lookup, never absence.
+
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
-backend only reads the selected secret version; it does not list the vault, create resources, write
-values, or grant access. Confirmed secret absence permits lookup in the next source; denied access
-or failed authentication stops lookup for that secret.
+backend reads secret values and, for tag lookups only, lists secret metadata; it does not create
+resources, write values, or grant access. Confirmed secret absence permits lookup in the next
+source; denied access or failed authentication stops lookup for that secret.
 
 Preview may read and discard a value inside the backend. Ambient no-impact preview uses environment,
 workload, and managed identities. Desktop caches and developer tools, including Azure CLI, are
