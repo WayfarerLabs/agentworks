@@ -65,7 +65,7 @@ private result pipe and then the framework's redacted `BackendResolved` boundary
 and convert one JSON document into the existing closed result types, without a second protocol
 schema. Conversion failures return `EXTERNAL` without displaying the reply. Core already validates
 complete requested result keys, intent legality and backend-returnable failure reasons; let it own
-those checks and its `BACKEND_PROTOCOL` outcome. Validate strict UTF-8 encoding at value conversion,
+those checks and their shared failure outcomes. Validate strict UTF-8 encoding at value conversion,
 since core's NUL check alone cannot protect the later declared-file encoder. Preview workers never
 transmit a value field. Do not police extra first-party fields or revalidate the typed interior.
 
@@ -109,18 +109,31 @@ its lifecycle, redaction or bookkeeping inside each backend.
 
 ## Current integration baseline
 
-Design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
+Original design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
 [declared files #1046](https://github.com/WayfarerLabs/agentworks/pull/1046),
 [1Password tags/exact text #1081](https://github.com/WayfarerLabs/agentworks/pull/1081), and
 [selection evidence #1082](https://github.com/WayfarerLabs/agentworks/pull/1082). Azure and
 1Password are available sibling examples. The version-3 backend contract already admits optional
 selection evidence; this design needs no contract-version bump or new file API.
 
-[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080), inspected at `92a463c4e`, is still
-a draft. It proposes the closed `PERMISSION_DENIED` reason and clearer mixed-structural-union
-errors. Before implementation handoff, recheck its disposition and the actual shared enum/schema.
-Use the new reason only after that shared contract lands or with an explicit dependency on its
-owner's branch; otherwise retain the supported closed taxonomy. Do not add a provider-local enum, a
-string fallback or a copy of generic schema error logic. Authentication, access denial, invalid
-version state and ambiguous refusal remain failures, never ordinary absence. A generic HTTP 403 is
-not by itself sufficient evidence of the particular refusal cause.
+[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080) is merged in the current
+integration baseline, main `fa867ce3f74c7cc81399061ced8ab68cbbabc2f3`, alongside
+[1Password resolution provenance #1084](https://github.com/WayfarerLabs/agentworks/pull/1084).
+Use the shared closed `PERMISSION_DENIED` reason only when the provider's structured response
+establishes that the authenticated identity lacks permission. Ambiguous refusals remain
+`LOOKUP_REJECTED`; bare HTTP 403 or gRPC permission-denied status does not establish that cause.
+Authentication, access denial and invalid version state remain failures, never ordinary absence.
+No provider-local enum, string fallback or copy of generic schema error logic is introduced.
+The shared core owns mixed-structural-union errors and selected-identifier validation: an unsafe
+identifier rejected by result construction becomes `UNEXPECTED`; a forged result that bypasses
+construction becomes `BACKEND_PROTOCOL`. This design uses the real shared contract without a
+contract-version bump.
+
+## Native refusal classification after PR 1080
+
+The shared permission reason is available, but Keychain's handled authentication and interaction
+statuses do not establish an authenticated identity's missing permission. Preserve their existing
+closed authentication, interaction and lookup-refusal results. Do not infer a grant-access hint
+from a locked keychain, suppressed UI, `errSecAuthFailed` or an unknown native status. Native
+cancellation and genuine item absence retain their existing handling. No new native API or status
+probe is required by this contract update.
