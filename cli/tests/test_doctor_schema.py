@@ -23,7 +23,7 @@ from agentworks.doctor_state import (
     check_database,
     check_system,
 )
-from agentworks.env.record import EnvRecord, encode_env
+from agentworks.env.record import EnvRecord, encode_env, write_env
 from agentworks.errors import StateError
 from agentworks.resources.live import LIVE_RESOURCE_KINDS
 from agentworks.ssh_identity import UnverifiableSSHIdentity, VerifiedSSHIdentity
@@ -251,6 +251,37 @@ def test_doctor_reports_each_env_record_by_whether_it_decodes(db: Database, monk
         ("future", Status.INFO, InstanceStateHealthFactType.UNCONSUMED_RECORD),
         ("malformed", Status.FAIL, InstanceStateHealthFactType.MALFORMED_RECORD),
     ]
+    [malformed] = [check for check in check_database(None).checks if check.name == "agent 'malformed' env"]
+    assert "agw agent reinit malformed" in (malformed.hint or "")
+
+
+def test_doctor_lists_each_owner_that_never_applied_its_env_once_and_no_session(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentworks.db import SessionMode
+
+    database_path = Path(db._conn.execute("PRAGMA database_list").fetchone()[2])
+    monkeypatch.setattr("agentworks.db.DB_PATH", database_path)
+    db.insert_vm("box", site="local", hostname="box")
+    db.insert_workspace("work", "/srv/work", "box", "ws-work", template="gone")
+    for name in ("applied", "damaged", "new"):
+        db.insert_agent(name, "box", f"agt-{name}")
+    db.insert_session("run", "work", "default", SessionMode.ADMIN)
+    write_env(db, "agent", "applied", EnvRecord({"agent": {}}), operation="agent-create")
+    db.instance_state.replace_applied_slices(
+        "agent", "damaged", "fixture", {AppliedStateKey.ENV: VersionedPayload(1, {})}
+    )
+
+    never_applied = {
+        check.name: check.hint or ""
+        for check in check_database(None).checks
+        if check.name.endswith(" env") and check.status is Status.WARN
+    }
+
+    assert sorted(never_applied) == ["agent 'new' env", "vm 'box' env", "workspace 'work' env"]
+    assert "agw agent reinit new" in never_applied["agent 'new' env"]
+    assert "agw vm reinit box" in never_applied["vm 'box' env"]
+    assert "agw workspace repair work" in never_applied["workspace 'work' env"]
 
 
 def test_doctor_keeps_independent_instance_state_facts_when_one_row_is_malformed(

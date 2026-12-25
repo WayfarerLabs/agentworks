@@ -14,7 +14,6 @@ import pytest
 
 from agentworks.agents import manager as agents
 from agentworks.artifacts import inspection, routing
-from agentworks.bootstrap import build_registry
 from agentworks.env.record import EnvRecord, write_env
 from agentworks.env.show import show_env
 from agentworks.errors import AgentworksError
@@ -26,7 +25,7 @@ from agentworks.workspaces import manager as workspaces
 from tests._tmux_model import TmuxModel
 from tests.console_helpers import create_console_record
 from tests.env_support import recorded
-from tests.env_world import SCOPES, SECRETS, World, apply_then_edit, manifests
+from tests.env_world import SCOPES, SECRETS, World, apply_then_edit
 from tests.env_world import runtime as runtime
 from tests.env_world import world as world
 from tests.runtime_state.runtime_support import REFUSE
@@ -369,8 +368,7 @@ def test_a_console_s_panes_park_the_recorded_env_in_their_requests(
 
 def _without_template(world: World, make_config: Callable[..., Config]) -> None:
     world.db.instance_state.clear_desired_overlay("workspace", "work")
-    world.config = make_config(manifests=[doc for doc in manifests() if doc.name != "team"])
-    world.registry = build_registry(world.config)
+    world.drop_template(make_config, "team")
 
 
 @pytest.mark.parametrize("name", ["vm-exec-workspace", "vm-shell-workspace", "env-show-agent"])

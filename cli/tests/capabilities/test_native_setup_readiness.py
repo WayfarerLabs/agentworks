@@ -241,3 +241,37 @@ def test_a_persisted_setup_declaration_encodes_unchanged_and_reads_as_current(db
     vm = db.insert_vm("vm", site="local", hostname="vm")
     monkeypatch.setattr("agentworks.harness_setup.readiness.destination_id", lambda *args, **kwargs: "a" * 64)
     assert evaluate_setup(db, inputs, "shell", vm=vm, access=Mock(), remediation="repair").current
+
+
+def test_a_setup_declaration_stored_before_the_env_records_still_reads_as_current(db, monkeypatch):
+    """The stored form is a workspace's only evidence of its setup, which nothing but a recreate can redo."""
+    stored = {
+        "config": {"name": "shell"},
+        "env": {
+            "vm": {
+                "EDITOR": {"sha256": "0f2ed9e33d29ff4f3b0f664ca1e1dc3df1f8b9b315b2af284c6e0e3dc52be290"},
+                "TOKEN": {"secret": "vm-token"},
+            },
+            "agent": {"HOME_TOOL": {"sha256": "5d3a48cbbf9fc0ff7dac906c9db87b1b043f38d5f71b3a4f8d1b26215bf9615f"}},
+        },
+    }
+    vm = db.insert_vm("vm", site="local", hostname="vm")
+    entry = EnvEntry.model_validate
+    inputs = SetupInputs(
+        kind="agent",
+        name="one",
+        component="agent",
+        activations={"shell": CapabilityConfig.model_validate({})},
+        target=SecretTarget(
+            vm={"EDITOR": entry("vim"), "TOKEN": entry({"secret": "vm-token"})},
+            agent={"HOME_TOOL": entry("${agw:user_home_dir}/.tool")},
+        ),
+    )
+    record = SetupRecord(
+        component="agent", integration="shell", destination_id="a" * 64, declaration=stored, complete=True
+    )
+    write_native_setup(db, "agent", "one", NativeSetupState(records=(record,)), operation="agent-create")
+    monkeypatch.setattr("agentworks.harness_setup.readiness.destination_id", lambda *args, **kwargs: "a" * 64)
+
+    assert inputs.declaration("shell", inputs.activations["shell"]) == stored
+    assert evaluate_setup(db, inputs, "shell", vm=vm, access=Mock(), remediation="repair").current

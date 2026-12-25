@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -20,7 +19,7 @@ from agentworks.sessions import tmux
 from agentworks.vms import manager as vms
 from agentworks.workspaces import manager as workspaces
 from tests.env_support import recorded
-from tests.env_world import SCOPES, SECRETS, World, apply_then_edit, manifests
+from tests.env_world import SCOPES, SECRETS, World, apply_then_edit
 from tests.env_world import runtime as runtime
 from tests.env_world import world as world
 from tests.runtime_state.runtime_support import REFUSE
@@ -129,17 +128,6 @@ def test_a_repair_records_its_workspace_s_declared_table(world: World) -> None:
     assert read_env(world.db, "workspace", "work") == EnvRecord({"workspace": SCOPES["workspace"]})
 
 
-def _no_setup(world: World, make_config: Callable[..., Config], *, without: str = "") -> None:
-    """Drop every template's setup, and the template named ``without``."""
-    world.config = make_config(
-        manifests=[
-            replace(doc, spec={key: value for key, value in doc.spec.items() if key != "harness_integrations"})
-            for doc in manifests()
-            if doc.name != without
-        ]
-    )
-
-
 UNREADABLE = VersionedPayload(1, {"components": {}})
 
 
@@ -152,7 +140,7 @@ def test_an_owner_without_setup_is_applied_over_a_vm_whose_env_cannot_be_read(
 ) -> None:
     """It composes nothing of the VM's, so nothing of the VM's can stop it."""
     world.setups()
-    _no_setup(world, make_config)
+    world.drop_setup(make_config)
     _damage(world, "vm", "box")
 
     workspaces.create_workspace(
@@ -170,7 +158,7 @@ def test_a_workspace_without_setup_is_created_on_a_vm_whose_template_is_gone(
     world: World, make_config: Callable[..., Config]
 ) -> None:
     world.setups()
-    _no_setup(world, make_config, without="dev")
+    world.drop_setup(make_config, and_template="dev")
     workspaces.create_workspace(
         world.db, world.config, name="fresh", vm_name="box", template_name="team", interaction=REFUSE
     )
@@ -199,7 +187,7 @@ def test_a_repair_records_nothing_and_warns_until_its_workspace_s_template_is_de
     if applied_before:
         write_env(world.db, "workspace", "work", EnvRecord({"workspace": NEW_WORKSPACE}), operation="workspace-create")
     before = world.applied("workspace", "work")
-    world.config = make_config(manifests=[doc for doc in manifests() if doc.name != "team"])
+    world.drop_template(make_config, "team")
 
     workspaces.repair_workspace(world.db, world.config, "work", interaction=REFUSE)
     assert world.applied("workspace", "work") == before

@@ -25,7 +25,7 @@ from tests.runtime_state.runtime_support import runtime as runtime
 from tests.vm_access_support import answer_destination_identity, route_vm_access_to_guest
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
     from agentworks.config import Config
     from agentworks.db import AppliedStateSlice, Database
@@ -72,16 +72,40 @@ class World:
     launched: list[dict[str, str]] = field(default_factory=list)
     """The environment each session launch hands tmux."""
 
-    def edit(self, make_config: Callable[..., Config], **env: dict[str, object]) -> None:
-        """Replace the ``env`` of each template kind named in ``env`` (its dashes as underscores)."""
-        edits = {kind.replace("_", "-"): value for kind, value in env.items()}
-        self.config = make_config(
-            manifests=[
-                replace(doc, spec={**doc.spec, "env": edits[doc.kind]}) if doc.kind in edits else doc
-                for doc in manifests()
-            ]
-        )
+    def declare(self, make_config: Callable[..., Config], docs: Iterable[ManifestDoc]) -> None:
+        """Replace the whole declared config with ``docs``."""
+        self.config = make_config(manifests=list(docs))
         self.registry = build_registry(self.config)
+
+    def edit(
+        self, make_config: Callable[..., Config], *, files: dict[str, object] | None = None, **env: dict[str, object]
+    ) -> None:
+        """Replace the ``env`` of each template kind named in ``env`` (its dashes as underscores).
+
+        ``files`` is the agent template's.
+        """
+        edits = {kind.replace("_", "-"): value for kind, value in env.items()}
+        docs = [replace(doc, spec={**doc.spec, "env": edits.get(doc.kind, doc.spec["env"])}) for doc in manifests()]
+        if files is not None:
+            docs = [
+                replace(doc, spec={**doc.spec, "files": files}) if doc.kind == "agent-template" else doc for doc in docs
+            ]
+        self.declare(make_config, docs)
+
+    def drop_template(self, make_config: Callable[..., Config], name: str) -> None:
+        """Remove the template ``name`` from config."""
+        self.declare(make_config, [doc for doc in manifests() if doc.name != name])
+
+    def drop_setup(self, make_config: Callable[..., Config], *, and_template: str = "") -> None:
+        """Remove every harness integration from config, and the template ``and_template``."""
+        self.declare(
+            make_config,
+            [
+                replace(doc, spec={key: value for key, value in doc.spec.items() if key != "harness_integrations"})
+                for doc in manifests()
+                if doc.name != and_template
+            ],
+        )
 
     def applied(self, kind: InstanceKind, name: str) -> AppliedStateSlice | None:
         """The owner's stored ``env`` record, with the operation and the time that wrote it."""
@@ -173,6 +197,5 @@ def apply_then_edit(world: World, make_config: Callable[..., Config], applies: t
         doc if doc.kind in applies else replace(doc, spec={**doc.spec, "env": {"SHARED": "edited", "ADDED": "edited"}})
         for doc in manifests()
     ]
-    world.config = make_config(manifests=edited)
-    world.registry = build_registry(world.config)
+    world.declare(make_config, edited)
     return world
