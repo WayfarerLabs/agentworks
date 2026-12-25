@@ -76,9 +76,10 @@ class SecretTarget:
     Admin and agent are mutually exclusive (the merge layer raises
     ``ValueError`` if both are set).
 
-    Targets do not carry DB rows. Callers resolve templates first and
+    Targets do not carry DB rows. Callers read each scope's env first (a
+    launch through :func:`agentworks.env.applied.applied_scopes`) and
     construct targets from the resulting env dicts, which keeps the
-    orchestrator decoupled from DB / template-resolution code and makes
+    orchestrator decoupled from DB and template-resolution code and makes
     unit tests trivially construct fake targets.
 
     Equality: ``label`` is excluded. Two targets with the same env

@@ -14,6 +14,7 @@ from agentworks.native_locks import LockRequest, native_locks
 from agentworks.native_locks.rows import agent_account_entity
 from agentworks.orchestration.secrets import ScopedSecrets, secret_union
 from agentworks.recheck import (
+    OwnerLayers,
     agent_fields,
     layer_inputs,
     require_layers_unchanged,
@@ -34,8 +35,9 @@ if TYPE_CHECKING:
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
-    from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VMRow
+    from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VersionedPayload, VMRow
     from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
+    from agentworks.env.applied import ScopeTable
     from agentworks.execution.access import VMAccess
     from agentworks.execution.oplog import OperationLogFile
     from agentworks.harness_setup.inputs import SetupInputs
@@ -45,6 +47,7 @@ if TYPE_CHECKING:
     from agentworks.manifests import ManifestSet
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.node import Node
+    from agentworks.recheck import LayerInputs
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
     from agentworks.vms.nodes import LiveVMNode
@@ -54,8 +57,9 @@ if TYPE_CHECKING:
 class ReinitCandidate:
     """Read-only candidate belonging to its preparing flow, not a worker input.
 
-    ``files`` plans the agent's declared files from ``template`` and its
-    layers; a flow captures its sources after :func:`prepare_setup`.
+    ``files`` plans the agent's declared files and ``env`` the table it
+    applies, both from ``template`` and its layers; a flow captures the files'
+    sources after :func:`prepare_setup`.
     """
 
     agent: AgentRow
@@ -63,8 +67,9 @@ class ReinitCandidate:
     registry: Registry
     template: ResolvedAgentTemplate
     files: FilesPlan
+    env: ScopeTable
     request: LockRequest
-    declaration: tuple[object, ...]
+    declaration: tuple[str | None, DesiredOverlayRecord | None]
     original_overlay: DesiredOverlayRecord | None
     candidate_overlay: InstanceOverlay[BaseModel] | None
     parsed_overlay: InstanceOverlay[BaseModel] | None
@@ -82,7 +87,7 @@ class ReinitSetup:
     template_node: AgentTemplateNode
     nodes: tuple[Node, ...]
     scope: OperationScope
-    layers: tuple[object, ...] | None
+    layers: LayerInputs
     inputs: SetupInputs | None
     secret_names: tuple[str, ...]
 
@@ -91,10 +96,12 @@ class ReinitSetup:
 class ReinitExecution:
     failures: tuple[SetupFailure, ...]
     native_setup: NativeSetupState | None
-    converted_overlay: DesiredOverlayRecord | None = None
+    converted_overlay: DesiredOverlayRecord | None
+    env: VersionedPayload
+    """The ``env`` record's payload this setup wrote."""
 
 
-def declaration(db: Database, name: str) -> tuple[object, ...]:
+def declaration(db: Database, name: str) -> tuple[str | None, DesiredOverlayRecord | None]:
     """Capture the selected binding and stored overlay, without accepting either."""
     agent = db.get_agent(name)
     return (None if agent is None else agent.template, db.instance_state.get_desired_overlay("agent", name))
@@ -113,6 +120,7 @@ def prepare_candidate(
     from agentworks.agents.templates import resolve_template_with_provenance
     from agentworks.bootstrap import load_request_registry
     from agentworks.declared_files.prepare import files_plan
+    from agentworks.env.applied import planned_table
     from agentworks.instance_specs import ensure_effective_references_enabled
     from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
     from agentworks.resources.access import ensure_recipe_enabled
@@ -173,6 +181,7 @@ def prepare_candidate(
         registry,
         layered.value,
         files,
+        planned_table(layered),
         agent_reinit_request(db, agent),
         saved,
         original,
@@ -212,35 +221,38 @@ def accept_candidate(db: Database, candidate: ReinitCandidate) -> tuple[ReinitCa
 def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> ReinitSetup:
     """Build this flow's local graph and source-free required-name footprint."""
     from agentworks.agents.nodes import agent_template_node, live_agent_node
+    from agentworks.env.applied import applied_scopes
     from agentworks.harness_setup.lifecycle import prepare_agent_setup
     from agentworks.orchestration.walk import walk
     from agentworks.vms.nodes import live_vm_node
 
+    agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
+    node = live_vm_node(db, config, registry, vm)
+    template = agent_template_node(registry, candidate.template)
+    nodes = walk(live_agent_node(agent, node), template)
     with db.snapshot():
-        agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
-        node = live_vm_node(db, config, registry, vm)
-        template = agent_template_node(registry, candidate.template)
-        nodes = walk(live_agent_node(agent, node), template)
-        inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
-        names = tuple(
-            dict.fromkeys(
-                (
-                    *secret_union(nodes),
-                    *(() if inputs is None else inputs.secret_names(registry)),
-                    *candidate.files.secret_names,
-                )
+        layers = layer_inputs(db, vm, agent=agent)
+        scopes = applied_scopes(db, registry, vm, applying={"agent": candidate.env})
+    inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template, scopes=scopes)
+    names = tuple(
+        dict.fromkeys(
+            (
+                *secret_union(nodes),
+                *(() if inputs is None else inputs.secret_names(registry)),
+                *candidate.files.secret_names,
             )
         )
-        return ReinitSetup(
-            candidate,
-            node,
-            template,
-            nodes,
-            agent_scope(db, agent.vm_name, agent.name),
-            layer_inputs(db, vm, agent=agent),
-            inputs,
-            names,
-        )
+    )
+    return ReinitSetup(
+        candidate,
+        node,
+        template,
+        nodes,
+        agent_scope(db, agent.vm_name, agent.name),
+        layers,
+        inputs,
+        names,
+    )
 
 
 def validate_setup(db: Database, config: Config, setup: ReinitSetup) -> None:
@@ -256,17 +268,19 @@ def validate_setup(db: Database, config: Config, setup: ReinitSetup) -> None:
 
 
 def validate_completion(db: Database, config: Config, setup: ReinitSetup, execution: ReinitExecution) -> None:
-    """Retain incarnation/layer fences without rejecting legitimate late join-only grants."""
+    """Retain incarnation/layer fences without rejecting legitimate late join-only grants.
+
+    The agent's own layers are compared with what this setup wrote: its
+    ``env`` record, and its converted overlay if any.
+    """
     candidate = setup.candidate
     agent = candidate.agent
     require_vm_unchanged(db, candidate.vm)
     require_unchanged("agent", agent.name, agent_fields(agent), agent_fields(db.get_agent(agent.name)))
     expected = candidate.declaration
-    layers = setup.layers
     if execution.converted_overlay is not None:
         expected = (agent.template, execution.converted_overlay)
-        if layers is not None:
-            layers = (*layers[:2], (agent.template, execution.converted_overlay))
+    layers = setup.layers._replace(agent=OwnerLayers(*expected, execution.env))
     require_unchanged("agent", agent.name, expected, declaration(db, agent.name))
     require_layers_unchanged(db, "agent", agent.name, layers, vm_name=candidate.vm.name, agent_name=agent.name)
     require_declaration_inputs_unchanged(db, config, candidate)
@@ -297,10 +311,12 @@ def execute_setup(
 
     ``declared_files`` are the candidate's planned files with their sources
     captured; each change to them is recorded as it is made, so a failure
-    keeps the changes before it.
+    keeps the changes before it. The ``env`` record is written first, since
+    applying it needs nothing of the guest.
     """
     from agentworks.agents.initializer import create_agent_on_vm
     from agentworks.capabilities.base import RunContext
+    from agentworks.env.record import EnvRecord, encode_env, write_env
     from agentworks.git_credentials import credential_requests
     from agentworks.harness_setup.lifecycle import apply_agent_setup, require_prepared_setup
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
@@ -323,6 +339,8 @@ def execute_setup(
 
     credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup.inputs is None else (setup.inputs,))
+    env = EnvRecord({"agent": candidate.env.entries})
+    write_env(db, "agent", name, env, operation="agent-reinit")
     failures: list[SetupFailure] = []
     native = None
     converted = None
@@ -392,7 +410,7 @@ def execute_setup(
             entity_name=name,
             hint=f"Operation log: {log.display_path}",
         ) from error
-    return ReinitExecution(tuple(failures), native, converted)
+    return ReinitExecution(tuple(failures), native, converted, encode_env("agent", env))
 
 
 def _replay_grants(

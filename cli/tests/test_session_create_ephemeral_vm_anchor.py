@@ -18,6 +18,7 @@ import pytest
 from agentworks.db import Database, InitStatus
 from agentworks.errors import ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
+from tests.conftest import _StubSessionTemplate, stub_session_template
 
 from ._session_ephemeral_support import (
     _install_session_prep_stubs,
@@ -26,7 +27,7 @@ from ._session_ephemeral_support import (
     _seed_two_vms,
     _stub_build_registry,
 )
-from .conftest import empty_secret_target, stub_vm_gates
+from .conftest import stub_vm_gates
 
 # Every access a command builds is the recording fake: these tests run no ssh.
 pytestmark = pytest.mark.usefixtures("vm_access_recorder")
@@ -237,7 +238,6 @@ def test_explicit_vm_agreeing_with_workspace_passes_anchor_check(
     """--vm vm-a + --workspace ws-a agree, so the anchor check passes.
     The first downstream call (ensure_active) is what we use as a
     sentinel that we got past validation."""
-    from agentworks.sessions import manager as session_manager
     from agentworks.sessions.manager import create_session
 
     db = _seed_two_vms(tmp_path)
@@ -246,15 +246,10 @@ def test_explicit_vm_agreeing_with_workspace_passes_anchor_check(
     # Template resolution is downstream of anchor cross-check but upstream
     # of ensure_active; stub it so the SimpleNamespace config doesn't
     # need session_templates.
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: None)
+    stub_session_template(monkeypatch, _StubSessionTemplate())
     # The pre-create SecretTarget joins the resolver's boundary
     # registration and reads template env; the stub above keeps the
     # SimpleNamespace config out of template resolution.
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: empty_secret_target(),
-    )
 
     called: list[str] = []
 
@@ -328,7 +323,6 @@ def test_no_vm_anchor_with_single_vm_auto_selects(tmp_path: Path, monkeypatch: p
     selects that VM without prompting (matches workspace/agent prompt
     helpers' single-item shortcut). Non-interactive mode is irrelevant
     here: no prompt is shown."""
-    from agentworks.sessions import manager as session_manager
     from agentworks.sessions.manager import create_session
 
     db = _seed_one_vm(tmp_path)  # exactly vm1
@@ -340,15 +334,10 @@ def test_no_vm_anchor_with_single_vm_auto_selects(tmp_path: Path, monkeypatch: p
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
 
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: None)
+    stub_session_template(monkeypatch, _StubSessionTemplate())
     # The pre-create SecretTarget joins the resolver's boundary
     # registration and reads template env; the stub above keeps the
     # SimpleNamespace config out of template resolution.
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: empty_secret_target(),
-    )
 
     called: list[str] = []
 

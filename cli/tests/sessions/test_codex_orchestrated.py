@@ -40,7 +40,7 @@ from agentworks.execution.results import Completed, Result
 from agentworks.plugins.codex.harness_integration import discovery_probe, recorder_probe, rollout_probe
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
-from tests.conftest import seed_vm_trust
+from tests.conftest import seed_vm_trust, stub_session_template
 from tests.vm_access_support import WRITTEN_IDENTITY, check_result, is_command_check, route_vm_access_to_guest
 
 from ..conftest import stub_build_registry, stub_session_resolvers, stub_vm_gates
@@ -136,7 +136,6 @@ def _seed_db(tmp_path: Path) -> Database:
 
 
 def _harness_integration_template(monkeypatch: pytest.MonkeyPatch, config: dict[str, object] | None = None) -> None:
-    from agentworks.sessions import manager as session_manager
 
     resolved = SimpleNamespace(
         name="codex",
@@ -145,7 +144,7 @@ def _harness_integration_template(monkeypatch: pytest.MonkeyPatch, config: dict[
         env={},
         artifacts=ArtifactsConfig(),
     )
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: resolved)
+    stub_session_template(monkeypatch, resolved)
 
 
 def _route_guest(monkeypatch: pytest.MonkeyPatch, target: _CodexGuest) -> None:

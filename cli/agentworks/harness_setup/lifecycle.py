@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.db.instance_state import InstanceKind
+    from agentworks.env.applied import EnvScopes
     from agentworks.execution.files import Files
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
@@ -142,20 +143,22 @@ def prepare_vm_setup(
 
 
 def prepare_agent_setup(
-    db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedAgentTemplate
+    db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedAgentTemplate, scopes: EnvScopes
 ) -> SetupInputs | None:
-    """Prepare this agent's VM + user chain, without admin or workspace env."""
+    """Prepare this agent's VM + user chain, without admin or workspace env.
+
+    ``scopes`` holds the VM's applied table and the one the agent is
+    applying. The caller reads them with the layers it re-checks, since the
+    artifact capture here is too slow to hold a snapshot over.
+    """
     if not _needed(db, "agent", name, "agent", template.harness_integrations, template.artifacts):
         return None
-    from agentworks.vms.templates import resolve_live_template
-
-    ancestor = resolve_live_template(db, registry, vm.name, vm.template)
     inputs = SetupInputs(
         "agent",
         name,
         "agent",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.env, agent=template.env),
+        scopes.target(),
         template.artifacts,
         capture_owner(registry, "agent", name, "agent", template.artifacts),
     )
@@ -174,20 +177,28 @@ def prepare_agent_setup(
 
 
 def prepare_workspace_setup(
-    db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedTemplate, root: str | None = None
+    db: Database,
+    registry: Registry,
+    *,
+    vm: VMRow,
+    name: str,
+    template: ResolvedTemplate,
+    scopes: EnvScopes,
+    root: str | None = None,
 ) -> SetupInputs | None:
-    """Prepare this project's VM + workspace chain, without either user env."""
+    """Prepare this project's VM + workspace chain, without either user env.
+
+    ``scopes`` holds the VM's applied table and the one the workspace is
+    applying, read as :func:`prepare_agent_setup`'s are.
+    """
     if not _needed(db, "workspace", name, "workspace", template.harness_integrations, template.artifacts):
         return None
-    from agentworks.vms.templates import resolve_live_template
-
-    ancestor = resolve_live_template(db, registry, vm.name, vm.template)
     inputs = SetupInputs(
         "workspace",
         name,
         "workspace",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.env, workspace=template.env),
+        scopes.target(),
         template.artifacts,
         capture_owner(registry, "workspace", name, "workspace", template.artifacts),
     )

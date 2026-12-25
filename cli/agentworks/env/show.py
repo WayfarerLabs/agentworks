@@ -6,8 +6,7 @@ result. Secret-backed entries are redacted by default; ``reveal_secrets``
 runs them through the configured source chain.
 
 Lives next to the env model so the inspection logic stays close to the
-producers (``effective_env``, ``per_context_identity_env``,
-``compose_env``) it inspects.
+producers (``EnvScopes``, ``per_context_identity_env``) it inspects.
 """
 
 from __future__ import annotations
@@ -17,8 +16,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
+from agentworks.env.applied import applied_scopes, planned_table
 from agentworks.env.identity import ResourceContext, per_context_identity_env
-from agentworks.env.merge import effective_env
 from agentworks.env.render import render_plaintext
 from agentworks.errors import ValidationError
 from agentworks.interpolation import runtime_values
@@ -27,14 +26,13 @@ from agentworks.secrets.policy import require_exact_tty_interaction_policy
 from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 if TYPE_CHECKING:
-    from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config  # noqa: F401 - used in signatures
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.env.applied import EnvScopes, ScopeTable
     from agentworks.env.entry import EnvEntry
+    from agentworks.env.record import EnvScope
     from agentworks.resources.registry import Registry
     from agentworks.secrets.policy import TtyInteractionPolicy
-    from agentworks.sessions.templates import ResolvedSessionTemplate
-    from agentworks.vms.templates import ResolvedVMTemplate
 
 
 # Source scopes appear in this fixed order in the rendered output (most
@@ -102,38 +100,24 @@ def show_env(
         session_name=session_name,
     )
 
-    # Per-scope env dicts (each scope contributes only its own EnvEntry map;
-    # template inheritance is already merged into the resolved templates).
     from agentworks.bootstrap import load_request_registry
 
     # This display owns an explicit base-safe overlay fallback below. It does
     # not claim a complete live graph and must remain usable when a stored
     # desired layer was written by a newer release.
     registry = load_request_registry(config, include_live_resources=False)
-    vm_env, workspace_env, admin_env, agent_env, session_env = _resolve_scope_envs(db, registry, ctx)
+    scopes = _launch_scopes(db, registry, ctx)
 
     # Build the resource context for identity vars.
     resource_ctx = _build_resource_context(ctx, registry)
     identity_env = per_context_identity_env(resource_ctx)
 
-    # Compute the merged user env (without identity overlay yet) so we can
-    # report per-key provenance from the user-defined layers; identity is
-    # applied last with its own scope label.
-    user_env_merged = effective_env(
-        vm=vm_env,
-        workspace=workspace_env,
-        admin=admin_env,
-        agent=agent_env,
-        session=session_env,
-        identity_keys=identity_env.keys(),
-    )
-    plaintext = render_plaintext(user_env_merged, runtime_values(resource_ctx), legacy_keys=session_env or {})
-    user_provenance = _per_key_provenance(
-        vm=vm_env,
-        workspace=workspace_env,
-        admin=admin_env,
-        agent=agent_env,
-        session=session_env,
+    # The authored variables a launch gets, each with its winning scope;
+    # identity is applied last with its own scope label.
+    winners = scopes.winners()
+    authored = {key: var.entry for key, (_, var) in winners.items()}
+    plaintext = render_plaintext(
+        authored, runtime_values(resource_ctx), legacy_keys={} if scopes.session is None else scopes.session.entries
     )
 
     # Reveal mode resolves each referenced secret exactly once (deduped
@@ -142,13 +126,13 @@ def show_env(
     values, errors = _reveal_values(
         config,
         registry,
-        user_env_merged,
+        authored,
         reveal=reveal_secrets,
         interaction=interaction,
     )
 
     rows: list[ResolvedEnvRow] = []
-    for key in sorted(user_env_merged.keys() | identity_env.keys()):
+    for key in sorted(authored.keys() | identity_env.keys()):
         if key in identity_env:
             # Identity wins on collision; rendered as the identity row.
             rows.append(
@@ -160,8 +144,8 @@ def show_env(
                 )
             )
             continue
-        entry = user_env_merged[key]
-        scope = user_provenance[key]
+        entry = authored[key]
+        scope = winners[key][0]
         if entry.secret is None:
             rendered, is_secret = plaintext[key], False
         else:
@@ -268,93 +252,28 @@ def _resolve_context(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_scope_envs(
-    db: Database,
-    registry: Registry,
-    ctx: _ResolvedContext,
-) -> tuple[
-    dict[str, EnvEntry],
-    dict[str, EnvEntry] | None,
-    dict[str, EnvEntry] | None,
-    dict[str, EnvEntry] | None,
-    dict[str, EnvEntry] | None,
-]:
-    """Resolve each scope's contribution as a (possibly-empty) env dict.
+def _launch_scopes(db: Database, registry: Registry, ctx: _ResolvedContext) -> EnvScopes:
+    """The scopes a launch in ``ctx`` composes: the applied ones, and a session's current declaration.
 
-    Returns (vm, workspace, admin, agent, session). ``admin`` / ``agent``
-    are mutually exclusive: a context with an agent uses the agent scope,
-    otherwise the admin scope.
+    A session's own scope is what its next launch applies.
     """
-    from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
-    from agentworks.sessions.templates import resolve_live_template as _resolve_session_template
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
-    from agentworks.workspaces.templates import resolve_live_template as _resolve_workspace_template
+    from agentworks.sessions.templates import resolve_live_template_with_provenance
 
-    vm_template: ResolvedVMTemplate = _resolve_vm_template(
+    applying: dict[EnvScope, ScopeTable] = {}
+    if ctx.session is not None:
+        applying["session"] = planned_table(
+            resolve_live_template_with_provenance(db, registry, ctx.session.name, ctx.session.template)
+        )
+    return applied_scopes(
         db,
         registry,
-        ctx.vm.name,
-        ctx.vm.template,
+        ctx.vm,
+        workspace=ctx.workspace,
+        agent=ctx.agent,
+        admin=ctx.agent is None,
+        applying=applying,
+        tolerant_workspace=True,
     )
-    vm_env = vm_template.env
-
-    workspace_env: dict[str, EnvEntry] | None = None
-    if ctx.workspace is not None:
-        # A stored instance layer can keep contributing after its selected
-        # base disappears. A workspace without either still contributes an
-        # empty scope, preserving copied-workspace compatibility.
-        from agentworks.errors import ConfigError, NotFoundError
-        from agentworks.instance_specs import ExplicitReplacementRequired, UnsupportedStoredOverlayError
-        from agentworks.workspaces.templates import resolve_ws_template_env_or_empty
-
-        try:
-            workspace_env = _resolve_workspace_template(
-                db,
-                registry,
-                ctx.workspace.name,
-                ctx.workspace.template,
-            ).env
-        except ExplicitReplacementRequired as error:
-            output.warn(
-                f"{error}; using its base template for this environment inspection."
-                + (f"\n{error.hint}" if error.hint else "")
-            )
-            workspace_env = resolve_ws_template_env_or_empty(registry, ctx.workspace.template)
-        except UnsupportedStoredOverlayError:
-            output.warn(
-                f"Stored workspace instance spec for {ctx.workspace.name!r} requires a compatible or newer "
-                "Agentworks release; using its base template for this environment inspection."
-            )
-            workspace_env = resolve_ws_template_env_or_empty(registry, ctx.workspace.template)
-        except (ValueError, ConfigError, NotFoundError):
-            workspace_env = {}
-
-    admin_env: dict[str, EnvEntry] | None = None
-    agent_env: dict[str, EnvEntry] | None = None
-    if ctx.agent is not None:
-        agent_template: ResolvedAgentTemplate = _resolve_agent_template(
-            db,
-            registry,
-            ctx.agent.name,
-            ctx.agent.template,
-        )
-        agent_env = agent_template.env
-    else:
-        from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
-
-        admin_env = _resolve_admin_template(db, registry, ctx.vm.name, ctx.vm.admin_template).env
-
-    session_env: dict[str, EnvEntry] | None = None
-    if ctx.session is not None:
-        session_template: ResolvedSessionTemplate = _resolve_session_template(
-            db,
-            registry,
-            ctx.session.name,
-            ctx.session.template,
-        )
-        session_env = session_template.env
-
-    return vm_env, workspace_env, admin_env, agent_env, session_env
 
 
 def _build_resource_context(ctx: _ResolvedContext, registry: Registry) -> ResourceContext:
@@ -380,40 +299,6 @@ def _build_resource_context(ctx: _ResolvedContext, registry: Registry) -> Resour
         session_name=ctx.session.name if ctx.session else None,
         session_kind=session_kind,
     )
-
-
-# ---------------------------------------------------------------------------
-# Provenance
-# ---------------------------------------------------------------------------
-
-
-def _per_key_provenance(
-    *,
-    vm: dict[str, EnvEntry],
-    workspace: dict[str, EnvEntry] | None,
-    admin: dict[str, EnvEntry] | None,
-    agent: dict[str, EnvEntry] | None,
-    session: dict[str, EnvEntry] | None,
-) -> dict[str, Scope]:
-    """Return ``{key: winning_scope}`` for the user-defined env layers.
-
-    Walks the same precedence ladder as ``effective_env`` so the winning
-    scope matches the winning value.
-    """
-    provenance: dict[str, Scope] = {}
-    layers: list[tuple[Scope, dict[str, EnvEntry] | None]] = [
-        ("vm", vm),
-        ("workspace", workspace),
-        ("admin", admin),
-        ("agent", agent),
-        ("session", session),
-    ]
-    for scope, env_dict in layers:
-        if env_dict is None:
-            continue
-        for key in env_dict:
-            provenance[key] = scope
-    return provenance
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,6 @@ import pytest
 
 from agentworks.bootstrap import load_request_registry
 from agentworks.env.entry import EnvEntry
-from agentworks.errors import StateError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
@@ -48,7 +47,7 @@ def test_setup_registration_uses_the_same_validated_source_free_footprint(tmp_pa
 
 
 @pytest.mark.windows
-def test_setup_footprint_does_not_auto_declare_a_missing_environment_secret(tmp_path):
+def test_setup_footprint_names_an_ancestor_s_recorded_secret_the_config_no_longer_declares(tmp_path):
     config = write_operator_config(tmp_path)
     registry = load_request_registry(config, include_live_resources=False)
     inputs = SetupInputs(
@@ -56,7 +55,6 @@ def test_setup_footprint_does_not_auto_declare_a_missing_environment_secret(tmp_
         "dev",
         "agent",
         {},
-        SecretTarget(vm={}, agent={"TOKEN": EnvEntry.model_validate({"secret": "undeclared"})}),
+        SecretTarget(vm={"TOKEN": EnvEntry.model_validate({"secret": "undeclared"})}, agent={}),
     )
-    with pytest.raises(StateError):
-        inputs.secret_names(registry)
+    assert inputs.secret_names(registry) == ("undeclared",)

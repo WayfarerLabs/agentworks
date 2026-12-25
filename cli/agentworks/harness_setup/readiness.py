@@ -115,23 +115,23 @@ def _applicable_evidence(
     access: VMAccess,
 ) -> SetupEvidence:
     from agentworks.agents.templates import resolve_live_template as resolve_agent
+    from agentworks.env.applied import applied_scopes
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.secrets.orchestration import SecretTarget
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
     from agentworks.vms.templates import resolve_live_template as resolve_vm
     from agentworks.workspaces.templates import resolve_live_template as resolve_workspace
 
-    vm_template = resolve_vm(db, registry, vm.name, vm.template)
     inputs: SetupInputs
     location = None
     username = None
     if facet == "vm":
+        vm_template = resolve_vm(db, registry, vm.name, vm.template)
         inputs = SetupInputs(
             kind="vm",
             name=vm.name,
             component="vm",
             activations=vm_template.harness_integrations,
-            target=SecretTarget(vm=vm_template.env),
+            target=applied_scopes(db, registry, vm).target(),
         )
         remedy = f"Enable the integration activation and run 'agw vm reinit {vm.name}'."
     elif facet == "user":
@@ -142,7 +142,7 @@ def _applicable_evidence(
                 name=vm.name,
                 component="admin",
                 activations=admin.active_harness_integrations,
-                target=SecretTarget(vm=vm_template.env, admin=admin.env),
+                target=applied_scopes(db, registry, vm, admin=True).target(),
             )
             username = vm.admin_username
             remedy = f"Enable the integration activation and run 'agw vm reinit {vm.name}'."
@@ -156,7 +156,7 @@ def _applicable_evidence(
                 name=agent.name,
                 component="agent",
                 activations=template.harness_integrations,
-                target=SecretTarget(vm=vm_template.env, agent=template.env),
+                target=applied_scopes(db, registry, vm, agent=agent).target(),
             )
             username = agent.linux_user
             remedy = f"Enable the integration activation and run 'agw agent reinit {agent.name}'."
@@ -170,7 +170,7 @@ def _applicable_evidence(
             name=workspace.name,
             component="workspace",
             activations=project.harness_integrations,
-            target=SecretTarget(vm=vm_template.env, workspace=project.env),
+            target=applied_scopes(db, registry, vm, workspace=workspace).target(),
         )
         location = workspace.workspace_path
         remedy = f"Inspect {workspace.workspace_path} and explicitly recreate workspace '{workspace.name}' with setup."

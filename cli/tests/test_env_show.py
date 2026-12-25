@@ -636,7 +636,7 @@ def test_a_workspace_layer_needing_replacement_warns_with_its_own_repair_and_use
     scopes = _resolve_vm_admin_env_scopes(db, load_request_registry(config, live_database=db), vm, ws=ws)
 
     assert {row.key: row.rendered_value for row in rows}["WS_VAR"] == "ws-val"
-    assert scopes.workspace is not None and "WS_VAR" in scopes.workspace
+    assert scopes.workspace is not None and "WS_VAR" in scopes.workspace.entries
     warnings = [warning for warning in captured_output.warnings if str(refused.value) in warning]
     assert len(warnings) == 2
     assert all(refused.value.hint is not None and refused.value.hint in warning for warning in warnings)

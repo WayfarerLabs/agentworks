@@ -39,6 +39,7 @@ import pytest
 
 from agentworks import output
 from agentworks.db import Database, InitStatus
+from tests.conftest import _StubSessionTemplate, stub_session_template
 
 from .conftest import stub_build_registry, stub_vm_gates
 from .vm_access_support import route_vm_access_to_guest
@@ -111,20 +112,12 @@ def _stub_for_post_prompt_flow(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Stub the downstream flow so a prompt-driven test can exit cleanly
     once the prompt has returned. Returns the call-log list the test can
     inspect."""
-    from agentworks.sessions import manager as session_manager
-
-    from .conftest import empty_secret_target
 
     called: list[str] = []
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: None)
+    stub_session_template(monkeypatch, _StubSessionTemplate())
     # The pre-create SecretTarget joins the resolver's boundary
     # registration and reads template env; the stub above keeps the
     # SimpleNamespace config out of template resolution.
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: empty_secret_target(),
-    )
 
     def _spy(*a: object, **k: object) -> None:
         called.append("build_graph")

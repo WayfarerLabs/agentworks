@@ -186,7 +186,7 @@ def test_backup_exports_each_env_record_and_keeps_a_future_one_as_it_is(
     db.update_vm_tailscale("bvm", "100.64.0.8")
     db.insert_agent("a", "bvm", "agt-a")
     recorded = encode_env(
-        EnvRecord({"vm": {"EDITOR": RecordedVar(("vm", "bvm"), EnvEntry.model_validate("vim"))}, "admin": {}})
+        "vm", EnvRecord({"vm": {"EDITOR": RecordedVar(("vm", "bvm"), EnvEntry.model_validate("vim"))}, "admin": {}})
     )
     future = VersionedPayload(2, {"later": True})
     for kind, name, payload in (("vm", "bvm", recorded), ("agent", "a", future)):

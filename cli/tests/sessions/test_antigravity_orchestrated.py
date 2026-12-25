@@ -15,7 +15,13 @@ from agentworks.execution.requests import PythonProgram
 from agentworks.execution.results import Completed, Result
 from agentworks.plugins.antigravity.conversation_probe import conversation_probe
 from agentworks.secrets.policy import TtyInteractionPolicy
-from tests.conftest import seed_vm_trust, stub_build_registry, stub_session_resolvers, stub_vm_gates
+from tests.conftest import (
+    seed_vm_trust,
+    stub_build_registry,
+    stub_session_resolvers,
+    stub_session_template,
+    stub_vm_gates,
+)
 from tests.vm_access_support import check_result, is_command_check, route_vm_access_to_guest
 
 if TYPE_CHECKING:
@@ -81,7 +87,7 @@ def test_strict_refusal_precedes_runtime_replacement(
         env={},
         artifacts=ArtifactsConfig(),
     )
-    monkeypatch.setattr(manager, "_resolve_template", lambda *args, **kwargs: resolved)
+    stub_session_template(monkeypatch, resolved)
     monkeypatch.setattr(manager, "_ensure_pid", lambda current, **kwargs: current)
     monkeypatch.setattr(manager, "check_session_status", lambda *args, **kwargs: SessionStatus.RUNNING)
     monkeypatch.setattr(

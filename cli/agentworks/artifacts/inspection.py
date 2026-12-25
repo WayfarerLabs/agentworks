@@ -15,7 +15,6 @@ from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 
 if TYPE_CHECKING:
     from agentworks.artifacts.application import ArtifactSkip
@@ -155,52 +154,59 @@ class ArtifactInspection:
 
 
 def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) -> tuple[SetupInputs, ...]:
-    """Resolve declarations only; lifecycle preparation would acquire sources."""
+    """Read declarations and applied env only; lifecycle preparation would acquire sources."""
     from agentworks.agents.templates import resolve_live_template as agent_template
+    from agentworks.env.applied import EnvScopes, applied_scopes
     from agentworks.sessions.templates import resolve_live_template as session_template
     from agentworks.vms.admin_templates import resolve_live_template as admin_template
     from agentworks.vms.templates import resolve_live_template as vm_template
     from agentworks.workspaces.templates import resolve_live_template as workspace_template
 
     vm = vm_template(db, registry, context.vm.name, context.vm.template)
-    owners = [SetupInputs("vm", context.vm.name, "vm", vm.harness_integrations, SecretTarget(vm=vm.env), vm.artifacts)]
-    user_env, admin_env, workspace_env = None, None, None
+    scopes = applied_scopes(
+        db,
+        registry,
+        context.vm,
+        workspace=context.workspace,
+        agent=context.agent,
+        admin=context.admin,
+        session=context.session,
+    )
+    vm_target = EnvScopes(vm=scopes.vm).target()
+    owners = [SetupInputs("vm", context.vm.name, "vm", vm.harness_integrations, vm_target, vm.artifacts)]
     if context.admin:
         user = admin_template(db, registry, context.vm.name, context.vm.admin_template)
-        admin_env = user.env
         owners.append(
             SetupInputs(
                 "vm",
                 context.vm.name,
                 "admin",
                 user.active_harness_integrations,
-                SecretTarget(vm=vm.env, admin=user.env),
+                EnvScopes(vm=scopes.vm, admin=scopes.admin).target(),
                 user.artifacts,
             )
         )
     elif context.agent is not None:
         agent = agent_template(db, registry, context.agent.name, context.agent.template)
-        user_env = agent.env
         owners.append(
             SetupInputs(
                 "agent",
                 context.agent.name,
                 "agent",
                 agent.harness_integrations,
-                SecretTarget(vm=vm.env, agent=agent.env),
+                EnvScopes(vm=scopes.vm, agent=scopes.agent).target(),
                 agent.artifacts,
             )
         )
     if context.workspace is not None:
         workspace = workspace_template(db, registry, context.workspace.name, context.workspace.template)
-        workspace_env = workspace.env
         owners.append(
             SetupInputs(
                 "workspace",
                 context.workspace.name,
                 "workspace",
                 workspace.harness_integrations,
-                SecretTarget(vm=vm.env, workspace=workspace.env),
+                EnvScopes(vm=scopes.vm, workspace=scopes.workspace).target(),
                 workspace.artifacts,
             )
         )
@@ -212,7 +218,7 @@ def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) ->
                 context.session.name,
                 "session",
                 {session.harness_integration: CapabilityConfig.model_validate(session.harness_integration_config)},
-                SecretTarget(vm=vm.env, admin=admin_env, agent=user_env, workspace=workspace_env, session=session.env),
+                scopes.target(),
                 session.artifacts,
             )
         )

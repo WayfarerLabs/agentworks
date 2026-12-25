@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from agentworks.artifacts.declarations import ArtifactsConfig
-from agentworks.errors import ConfigError, NotFoundError, unknown_template_error
+from agentworks.errors import NotFoundError, unknown_template_error
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -179,22 +179,6 @@ def resolve_strict_template_with_provenance(
     if declaration is not None and not isinstance(declaration, WorkspaceTemplate):
         raise AssertionError("a workspace overlay must decode to a workspace template")
     return resolve_template_with_provenance(registry, template_name, overlay=declaration, instance_name=instance_name)
-
-
-def resolve_ws_template_env_or_empty(
-    registry: Registry,
-    template_name: str | None,
-) -> dict[str, EnvEntry]:
-    """Return config-only workspace template env, or empty when unavailable.
-
-    Copied workspaces carry a synthetic template marker, and a stored template
-    can later disappear from config. Keep this compatibility helper for callers
-    that have no live workspace identity with which to load a desired overlay.
-    """
-    try:
-        return resolve_template(registry, template_name).env
-    except (ValueError, ConfigError, NotFoundError):
-        return {}
 
 
 def effective_template(templates: Mapping[str, WorkspaceTemplate], name: str) -> ResolvedTemplate:

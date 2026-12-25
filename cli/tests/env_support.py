@@ -6,13 +6,21 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from agentworks.db import SessionMode, VersionedPayload
 from agentworks.env import EnvEntry
+from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
 from agentworks.env.record import RecordedVar
+from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
 from agentworks.instance_specs import parse_instance_spec, parse_vm_instance_specs
 from tests.conftest import ManifestDoc
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.env.record import EnvScope
+    from agentworks.harness_setup.inputs import SetupInputs
+    from agentworks.resources.registry import Registry
+    from agentworks.workspaces.templates import ResolvedTemplate
 
 MANIFESTS = (
     ManifestDoc("vm-template", "base", {"env": {"EDITOR": "vim", "SHARED": "vm", "VM_HOME": "/base"}}),
@@ -69,13 +77,18 @@ class Fleet(NamedTuple):
     session: SessionRow
 
 
-def seed_fleet(db: Database) -> Fleet:
+def seed_fleet(db: Database, *, site: str = "lima-local") -> Fleet:
     """One owner of each kind, on :data:`MANIFESTS`' templates, each with an instance spec and no ``env`` record."""
-    vm = db.insert_vm("box", site="lima-local", hostname="box", template="dev", admin_template="ops")
+    vm = db.insert_vm("box", site=site, hostname="box", template="dev", admin_template="ops")
     workspace = db.insert_workspace("work", "/srv/work", "box", "ws-work", template="team")
     agent = db.insert_agent("builder", "box", "agt-builder", template="coder")
     session = db.insert_session(
-        "run", "work", "task", SessionMode.AGENT, agent_name="builder", socket_path="/run/agentworks/run.sock"
+        "run",
+        "work",
+        "task",
+        SessionMode.AGENT,
+        agent_name="builder",
+        socket_path="/run/agentworks/agent-tmux-sockets/agt-builder/run.sock",
     )
     overlays = parse_vm_instance_specs(
         '{"env":{"VM_TOKEN":{"secret":"vm-token"}}}', '{"env":{"ADMIN_TOKEN":"overridden"}}'
@@ -98,3 +111,51 @@ def put_workspace_spec(db: Database, spec: str | VersionedPayload) -> None:
     """Store the fleet workspace's instance spec, as authored or as a raw stored payload."""
     payload = parse_instance_spec("workspace", spec).payload if isinstance(spec, str) else spec
     db.instance_state.put_desired_overlay("workspace", "work", payload)
+
+
+def table(env: Mapping[str, EnvEntry]) -> ScopeTable:
+    """``env`` as a table one template declares."""
+    return ScopeTable({key: RecordedVar(("vm-template", "fixture"), entry) for key, entry in env.items()})
+
+
+def _setup_scopes(
+    db: Database,
+    registry: Registry,
+    vm: VMRow,
+    scope: EnvScope,
+    env: Mapping[str, EnvEntry],
+    vm_env: Mapping[str, EnvEntry] | None,
+) -> EnvScopes:
+    applying = {scope: table(env)}
+    if vm_env is not None:
+        applying["vm"] = table(vm_env)
+    return applied_scopes(db, registry, vm, applying=applying)
+
+
+def prepare_agent(
+    db: Database,
+    registry: Registry,
+    *,
+    vm: VMRow,
+    name: str,
+    template: ResolvedAgentTemplate,
+    vm_env: Mapping[str, EnvEntry] | None = None,
+) -> SetupInputs | None:
+    """An agent's setup as its verbs prepare it, applying ``template``'s env over the VM's, or over ``vm_env``."""
+    scopes = _setup_scopes(db, registry, vm, "agent", template.env, vm_env)
+    return prepare_agent_setup(db, registry, vm=vm, name=name, template=template, scopes=scopes)
+
+
+def prepare_workspace(
+    db: Database,
+    registry: Registry,
+    *,
+    vm: VMRow,
+    name: str,
+    template: ResolvedTemplate,
+    root: str | None = None,
+    vm_env: Mapping[str, EnvEntry] | None = None,
+) -> SetupInputs | None:
+    """:func:`prepare_agent`'s counterpart for a workspace."""
+    scopes = _setup_scopes(db, registry, vm, "workspace", template.env, vm_env)
+    return prepare_workspace_setup(db, registry, vm=vm, name=name, template=template, scopes=scopes, root=root)

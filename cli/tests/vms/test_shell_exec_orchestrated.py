@@ -114,7 +114,7 @@ def test_graph_derives_from_row_and_env_joins_via_targets(
     for name in secret_union(nodes):
         resolver.register_name(name)
     scopes = vm_manager._resolve_vm_admin_env_scopes(db, registry, vm)
-    resolver.register_targets([vm_manager._vm_secret_target(scopes, label="vm-shell=box")])
+    resolver.register_targets([scopes.target(label="vm-shell=box")])
     resolver.resolve()
     assert set(resolver.values) == {"proxmox-token", "vm-env-secret"}
 
@@ -157,14 +157,14 @@ def test_copied_workspace_pin_resolves_env_scopes_without_a_template(
     # The copied marker resolves cleanly to an empty workspace scope; the
     # vm scope (its env-block secret ref) is untouched.
     copied_scopes = vm_manager._resolve_vm_admin_env_scopes(db, registry, vm, ws=copied)
-    assert copied_scopes.workspace == {}
-    assert "API_KEY" in copied_scopes.vm
+    assert copied_scopes.workspace is not None and copied_scopes.workspace.entries == {}
+    assert "API_KEY" in copied_scopes.vm.entries
 
     # A real template still contributes its env: the fix does not swallow
     # resolvable templates.
     proj_scopes = vm_manager._resolve_vm_admin_env_scopes(db, registry, vm, ws=proj)
     assert proj_scopes.workspace is not None
-    assert "WS_VAR" in proj_scopes.workspace
+    assert "WS_VAR" in proj_scopes.workspace.entries
 
 
 def test_vm_workspace_env_uses_base_for_an_unsupported_stored_overlay(
@@ -190,7 +190,7 @@ def test_vm_workspace_env_uses_base_for_an_unsupported_stored_overlay(
     scopes = vm_manager._resolve_vm_admin_env_scopes(db, build_registry(config), vm, ws=ws)
 
     assert scopes.workspace is not None
-    assert scopes.workspace["WS_VAR"].value == "ws-val"
+    assert scopes.workspace.env()["WS_VAR"].value == "ws-val"
     assert captured_output.warnings
     assert plaintext not in repr(captured_output.lines)
 

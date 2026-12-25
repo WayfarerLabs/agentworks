@@ -24,11 +24,9 @@ from agentworks.value_provenance import declaring_layer
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.db import Database, WorkspaceRow
     from agentworks.declared_files.entry import FileEntry
     from agentworks.declared_files.record import FilesComponent
     from agentworks.resources.inheritance import LayeredResolution
-    from agentworks.resources.registry import Registry
     from agentworks.secrets.resolver import Resolver
 
 type FileContent = TextFileEntry | SecretFileEntry | SourceFileEntry
@@ -183,20 +181,6 @@ def files_plan(component: FilesComponent, resolution: LayeredResolution[Declares
                 hint="Remove or rename one of the two keys.",
             )
     return FilesPlan(component, files)
-
-
-def workspace_files_plan(db: Database, registry: Registry, workspace: WorkspaceRow) -> FilesPlan:
-    """A persisted workspace's plan, by strict selection: its selected template with its stored overlay.
-
-    A binding that does not resolve, as when its template is gone, raises
-    rather than falling back to the overlay alone, which would leave the
-    template's files undeclared and so removed.
-    """
-    from agentworks.workspaces.templates import resolve_strict_template_with_provenance
-
-    return files_plan(
-        "workspace", resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template)
-    )
 
 
 def prepare_files(plan: FilesPlan) -> PreparedFiles:

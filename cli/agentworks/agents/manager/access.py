@@ -33,9 +33,9 @@ from ._common import (
     agent_scope,
 )
 
-# ``_resolve_agent_direct_env_scopes`` and ``_agent_direct_secret_target`` are
-# referenced through the package object (``_mgr.NAME``) at call time rather
-# than imported by value, because tests monkeypatch them on
+# ``_resolve_agent_direct_env_scopes`` is referenced through the package
+# object (``_mgr.NAME``) at call time rather than imported by value, because
+# tests monkeypatch it on
 # ``agentworks.agents.manager``; a by-value import here would freeze a copy
 # the patch could not reach.
 
@@ -141,7 +141,7 @@ def shell_agent(
 
     vm = _require_vm(db, agent.vm_name)
 
-    from agentworks.env import ResourceContext, compose_env
+    from agentworks.env import ResourceContext
 
     # Resolve workspace upfront (needed for authz check, env scope, AND
     # ctx) before any SSH probe so failures surface as clean validation
@@ -152,9 +152,9 @@ def shell_agent(
     # shell's env-chain secrets join the ONE boundary resolve (site
     # secrets + env secrets, one prompt session), after every node's
     # preflight; the activation gate opens before the sweep and its
-    # held-active span covers the whole interactive session. The same
-    # scope dicts feed both the SecretTarget and compose_env below so
-    # the two consumers can't drift.
+    # held-active span covers the whole interactive session. One
+    # EnvScopes supplies both the secret target and the composition, so
+    # the two cannot drift.
     from agentworks.bootstrap import load_request_registry
 
     registry = load_request_registry(config, live_database=db)
@@ -165,7 +165,7 @@ def shell_agent(
         config,
         registry,
         vm,
-        targets=[_mgr._agent_direct_secret_target(scopes, label=f"agent-shell={agent.name}")],
+        targets=[scopes.target(label=f"agent-shell={agent.name}")],
         scope=agent_scope(db, vm.name, agent.name),
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):
@@ -183,13 +183,7 @@ def shell_agent(
             workspace_dir=ws.workspace_path if ws else None,
             agent_name=agent.name,
         )
-        env = compose_env(
-            values=resolver.values,
-            ctx=ctx,
-            vm=scopes.vm,
-            workspace=scopes.workspace,
-            agent=scopes.agent,
-        )
+        env = scopes.compose(resolver.values, ctx)
 
         # Direct agent SSH: no admin+sudo detour. The agent's
         # authorized_keys accepts the operator's key set.
@@ -231,7 +225,7 @@ def exec_agent(
     :func:`shell_agent`: the gate opens before the preflight sweep and
     the held-active span covers the streamed remote command.
     """
-    from agentworks.env import ResourceContext, compose_env
+    from agentworks.env import ResourceContext
     from agentworks.exec_validation import normalize_exec_command
 
     # Before any database read or guard: an unsupported client refuses first.
@@ -257,8 +251,8 @@ def exec_agent(
     # exec env-chain secrets join the ONE boundary resolve (site
     # secrets + env secrets, one prompt session), after every node's
     # preflight; the gate's held-active span covers the streamed
-    # remote command. The same scope dicts feed both the SecretTarget
-    # and compose_env below so the two consumers can't drift.
+    # remote command. One EnvScopes supplies both the secret
+    # target and the composition, so the two cannot drift.
     from agentworks.bootstrap import load_request_registry
 
     registry = load_request_registry(config, live_database=db)
@@ -269,7 +263,7 @@ def exec_agent(
         config,
         registry,
         vm,
-        targets=[_mgr._agent_direct_secret_target(scopes, label=f"agent-exec={agent.name}")],
+        targets=[scopes.target(label=f"agent-exec={agent.name}")],
         scope=agent_scope(db, vm.name, agent.name),
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):
@@ -287,13 +281,7 @@ def exec_agent(
             workspace_dir=ws.workspace_path if ws else None,
             agent_name=agent.name,
         )
-        env = compose_env(
-            values=resolver.values,
-            ctx=ctx,
-            vm=scopes.vm,
-            workspace=scopes.workspace,
-            agent=scopes.agent,
-        )
+        env = scopes.compose(resolver.values, ctx)
 
         access = execution.vm_access(vm, config, Agent(agent.name, agent.linux_user))
 

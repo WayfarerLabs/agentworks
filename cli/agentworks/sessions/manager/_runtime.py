@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as _mgr
@@ -25,12 +25,12 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.env.applied import EnvScopes
     from agentworks.execution.access import VMAccess
     from agentworks.orchestration.node import Node
     from agentworks.resources import Registry
     from agentworks.secrets import SecretTarget
     from agentworks.sessions.nodes import LiveSessionNode
-    from agentworks.sessions.template import SessionTemplate
     from agentworks.sessions.templates import ResolvedSessionTemplate
     from agentworks.vms.initializer.phase_a import OperationLog
     from agentworks.vms.nodes import LiveVMNode
@@ -55,13 +55,19 @@ class SessionLaunchDefinition:
     session_node: LiveSessionNode
     nodes: tuple[Node, ...]
     scope: OperationScope
-    env_target: SecretTarget
+    env_scopes: EnvScopes
+    """What the launch composes, validates and records: its ancestors' applied env and the session's planned table."""
     replace_running: bool
     running_restart_authorized: bool
     force: bool
     intent: HarnessLaunchIntent
     inputs: tuple[object, ...]
     """What the definition was built from besides its session and VM rows: see :func:`launch_inputs`."""
+
+    @property
+    def env_target(self) -> SecretTarget:
+        """The launch's env chain, for collecting the secrets it needs."""
+        return self.env_scopes.target(label=f"session={self.session.name}")
 
 
 def launch_inputs(
@@ -162,6 +168,7 @@ def prepare_session_definition(
     """Resolve the local definition and graph before infrastructure activation."""
     from agentworks.agents.nodes import live_agent_node
     from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
+    from agentworks.env.applied import applied_scopes, planned_table
     from agentworks.orchestration.walk import walk
     from agentworks.resources.access import ensure_recipe_enabled
     from agentworks.sessions.nodes import live_session_node
@@ -170,28 +177,22 @@ def prepare_session_definition(
     workspace = _mgr._require_workspace(db, session.workspace_name)
     agent = db.get_agent(session.agent_name) if session.agent_name is not None else None
     vm = _mgr._require_vm_for_workspace(db, workspace)
-    inputs = launch_inputs(db, session, vm, workspace, agent)
+    mode = SessionMode(session.mode)
+    with db.snapshot():
+        inputs = launch_inputs(db, session, vm, workspace, agent)
+        ancestors = applied_scopes(db, registry, vm, workspace=workspace, agent=agent, admin=mode is SessionMode.ADMIN)
     if vm.vm_uuid != vm_node.row.vm_uuid:
         raise StateError("session parent changed during selection", entity_kind="session", entity_name=session.name)
     from agentworks.vms.manager import require_vm_ssh_boundary
 
     require_vm_ssh_boundary(db, config, vm)
-    template = _mgr._resolve_template(registry, session.template, db=db, instance_name=session.name)
-    from typing import cast
-
-    from agentworks.instance_specs import ensure_effective_references_enabled, get_instance_overlay
+    layered = _mgr._resolve_layered_template(registry, session.template, db=db, instance_name=session.name)
+    template = layered.value
+    env_scopes = replace(ancestors, session=planned_table(layered))
+    from agentworks.instance_specs import ensure_effective_references_enabled
     from agentworks.sessions.template import effective_references, validate_effective_harness
-    from agentworks.sessions.templates import resolve_template_with_provenance
 
-    stored_overlay = get_instance_overlay(db, "session", session.name)
-    if stored_overlay is not None:
-        layered = resolve_template_with_provenance(
-            registry,
-            session.template,
-            overlay=cast("SessionTemplate", stored_overlay.declaration),
-            instance_name=session.name,
-        )
-        template = layered.value
+    if db.instance_state.get_desired_overlay("session", session.name) is not None:
         ensure_effective_references_enabled(
             registry, effective_references(template, ("session", session.name), layered.provenance)
         )
@@ -206,9 +207,11 @@ def prepare_session_definition(
         raise NotFoundError("session agent not found", entity_kind="agent", entity_name=session.agent_name)
     agent_node = live_agent_node(agent, vm_node) if agent is not None else None
     session_node = live_session_node(session, template, agent=agent_node, workspace=workspace_node, vm=vm_node)
-    session_node.harness_integration.prepare_context(
-        _mgr._session_context_values(db, vm, workspace, session.name, SessionMode(session.mode), session.agent_name),
-        intent=intent,
+    context = _mgr._session_context_values(db, vm, workspace, session.name, mode, session.agent_name)
+    session_node.harness_integration.prepare_context(context, intent=intent)
+    nodes = tuple(walk(session_node))
+    _mgr._check_session_env(
+        db, registry, env_scopes, session_name=session.name, context=context, vm=vm, workspace=workspace, agent=agent
     )
     return SessionLaunchDefinition(
         db=db,
@@ -223,18 +226,9 @@ def prepare_session_definition(
         workspace_node=workspace_node,
         agent_node=agent_node,
         session_node=session_node,
-        nodes=tuple(walk(session_node)),
+        nodes=nodes,
         scope=_mgr._session_scope(db, session, workspace, vm),
-        env_target=_mgr._session_secret_target(
-            registry,
-            db=db,
-            vm=vm,
-            ws=workspace,
-            session_name=session.name,
-            session_template=template,
-            mode=SessionMode(session.mode),
-            agent_name=session.agent_name,
-        ),
+        env_scopes=env_scopes,
         replace_running=replace_running,
         running_restart_authorized=running_restart_authorized,
         force=force,
@@ -525,14 +519,13 @@ def validate_session_values(prepared: PreparedSessionLaunch, values: Mapping[str
     if not prepared.requires_launch:
         return
     definition = prepared.definition
-    _mgr._resolve_session_env(
+    _mgr._compose_session_env(
         definition.registry,
+        definition.env_scopes,
         values=values,
-        db=definition.db,
         vm=definition.vm,
         ws=definition.workspace,
         session_name=definition.session.name,
-        session_template=definition.template,
         mode=SessionMode(definition.session.mode),
         agent_name=definition.session.agent_name,
         linux_user=_mgr._resolve_session_linux_user(definition.db, definition.session, definition.vm),

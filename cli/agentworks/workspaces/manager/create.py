@@ -204,9 +204,11 @@ def create_workspace(
     )
     template = layered_template.value
     from agentworks.declared_files.prepare import files_plan
+    from agentworks.env.applied import applied_scopes, planned_table
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
     workspace_files_plan = files_plan("workspace", layered_template)
+    workspace_env = planned_table(layered_template)
     # Advise if the resolved template's repo remote will not resolve
     # cleanly against the declared git credentials (config-only, no
     # tokens). Each credential judges the URL by its own host/scope
@@ -282,9 +284,11 @@ def create_workspace(
     from agentworks.recheck import layer_inputs
 
     # The VM's layers the setup is prepared from, compared again under the set.
-    layers = layer_inputs(db, vm)
+    with db.snapshot():
+        layers = layer_inputs(db, vm)
+        scopes = applied_scopes(db, registry, vm, applying={"workspace": workspace_env})
     setup_inputs = prepare_workspace_setup(
-        db, registry, vm=vm, name=ws_name, template=template, root=pending_workspace.workspace_path
+        db, registry, vm=vm, name=ws_name, template=template, scopes=scopes, root=pending_workspace.workspace_path
     )
     if setup_inputs is not None:
         setup_inputs.register(resolver, registry)
@@ -343,6 +347,7 @@ def create_workspace(
             setup_inputs=setup_inputs,
             setup_values=resolver.values,
             declared_files=declared_files,
+            env=workspace_env,
             overlay=overlay,
             held=held,
         )

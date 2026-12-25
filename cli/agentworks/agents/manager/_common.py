@@ -11,7 +11,7 @@ package.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from agentworks.errors import (
     AuthorizationError,
@@ -28,9 +28,8 @@ from agentworks.naming import LINUX_USERNAME_MAX_LENGTH
 if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
-    from agentworks.env import EnvEntry
+    from agentworks.env.applied import EnvScopes
     from agentworks.resources import Registry
-    from agentworks.secrets import SecretTarget
 
 AGENT_PREFIX = "agt-"
 
@@ -117,20 +116,6 @@ def derive_linux_user(agent_name: str) -> str:
     return f"{AGENT_PREFIX}{agent_name}"
 
 
-class _AgentDirectEnvScopes(NamedTuple):
-    """Per-scope env dicts for ``agent shell`` / ``agent exec``.
-
-    The ``workspace`` field is ``None`` for shells / execs that don't
-    pin a workspace context (``agent shell`` without ``--workspace``,
-    ``agent exec`` today). When set, workspace-template env enters the
-    scope precedence ladder between vm and agent.
-    """
-
-    vm: dict[str, EnvEntry]
-    workspace: dict[str, EnvEntry] | None
-    agent: dict[str, EnvEntry]
-
-
 def _resolve_agent_direct_env_scopes(
     db: Database,
     registry: Registry,
@@ -138,39 +123,20 @@ def _resolve_agent_direct_env_scopes(
     agent: AgentRow,
     *,
     ws: WorkspaceRow | None = None,
-) -> _AgentDirectEnvScopes:
-    """Resolve per-scope env dicts for ``agent shell`` / ``agent exec``.
+) -> EnvScopes:
+    """The applied env scopes ``agent shell`` / ``agent exec`` compose: the VM, the agent and ``ws`` if given.
 
-    Both the SecretTarget (eager-resolve) and the ``compose_env`` call
-    (render) consume the result of this helper, guaranteeing they see
-    identical scope state -- no drift between "what was prompted for"
-    and "what was passed to the shell."
-
-    Scope sources mirror the scope precedence ladder:
-
-    - ``vm``: the VM's actual template env (from the ``vm.template`` DB row).
-    - ``workspace``: when ``ws`` is supplied, the workspace template's env.
-    - ``agent``: the agent row's template env (from the DB row).
-      The agent pre-exists this call and may have been created under a
-      different template than the operator's current ``--template``
-      would resolve.
-
-    As a composition root it also warns once per request for each
-    composed scope whose declared files differ from its record.
+    As a composition root it also validates their plaintext against the
+    command's context, before any secret resolves, and warns once per
+    request for each composed scope whose declared files differ from its
+    record.
     """
-    from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
-    from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
-
-    vm_tmpl = _resolve_vm_template(db, registry, vm.name, vm.template)
-    agent_tmpl = _resolve_agent_template(db, registry, agent.name, agent.template)
-    ws_env: dict[str, EnvEntry] | None = None
-    if ws is not None:
-        ws_env = _resolve_ws_template(db, registry, ws.name, ws.template).env
-    scopes = _AgentDirectEnvScopes(vm=vm_tmpl.env, workspace=ws_env, agent=agent_tmpl.env)
+    from agentworks.declared_files.inspection import warn_if_composed_pending
+    from agentworks.env.applied import applied_scopes
     from agentworks.interpolation import context_values
 
-    _agent_direct_secret_target(scopes, label=f"agent={agent.name}").validate_context(
+    scopes = applied_scopes(db, registry, vm, workspace=ws, agent=agent)
+    scopes.target(label=f"agent={agent.name}").validate_context(
         context_values(
             vm_name=vm.name,
             user=agent.linux_user,
@@ -179,36 +145,8 @@ def _resolve_agent_direct_env_scopes(
             workspace_dir=ws.workspace_path if ws else None,
         ),
     )
-    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
-
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files})
-    warn_if_pending(db, "agent", agent.name, {"agent": agent_tmpl.files})
-    if ws is not None:
-        warn_if_workspace_pending(db, registry, ws)
+    warn_if_composed_pending(db, registry, vm, workspace=ws, agent=agent)
     return scopes
-
-
-def _agent_direct_secret_target(
-    scopes: _AgentDirectEnvScopes,
-    *,
-    label: str,
-) -> SecretTarget:
-    """Build the SecretTarget for ``agent shell`` / ``agent exec`` from
-    pre-resolved scope dicts.
-
-    Single-phase: the operator opens one shell as the agent's Linux user.
-    The companion ``compose_env`` call must consume the same ``scopes``
-    so the eager-resolve prompts cover exactly what the runtime env will
-    reference (no drift).
-    """
-    from agentworks.secrets import SecretTarget
-
-    return SecretTarget(
-        vm=scopes.vm,
-        workspace=scopes.workspace,
-        agent=scopes.agent,
-        label=label,
-    )
 
 
 def _resolve_workspace_for_agent(

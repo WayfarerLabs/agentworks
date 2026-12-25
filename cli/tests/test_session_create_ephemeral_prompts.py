@@ -21,6 +21,7 @@ import pytest
 from agentworks import output
 from agentworks.errors import ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
+from tests.conftest import _StubSessionTemplate, stub_session_template
 
 from ._session_ephemeral_support import (
     _install_session_prep_stubs,
@@ -29,7 +30,7 @@ from ._session_ephemeral_support import (
     _stub_build_registry,
     _stub_for_post_prompt_flow,
 )
-from .conftest import empty_secret_target, stub_vm_gates
+from .conftest import stub_vm_gates
 
 # Every access a command builds is the recording fake: these tests run no ssh.
 pytestmark = pytest.mark.usefixtures("vm_access_recorder")
@@ -51,7 +52,6 @@ def test_admin_non_interactive_on_vm_with_agents_does_not_prompt(
     and the mode-prompt gate couldn't distinguish "operator chose admin"
     from "operator didn't say", causing a spurious ValidationError in
     non-interactive mode."""
-    from agentworks.sessions import manager as session_manager
     from agentworks.sessions.manager import create_session
 
     # vm1 with ws1 AND an existing agent on it.
@@ -61,15 +61,10 @@ def test_admin_non_interactive_on_vm_with_agents_does_not_prompt(
 
     # Stub template resolution so the SimpleNamespace doesn't need
     # session_templates; the call we want to land at is ensure_active.
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: None)
+    stub_session_template(monkeypatch, _StubSessionTemplate())
     # The pre-create SecretTarget joins the resolver's boundary
     # registration and reads template env; the stub above keeps the
     # SimpleNamespace config out of template resolution.
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: empty_secret_target(),
-    )
 
     called: list[str] = []
 

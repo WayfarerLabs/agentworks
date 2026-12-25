@@ -9,6 +9,7 @@ from agentworks import output
 from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.harness_integration import require_implemented_start
 from agentworks.db import PID_STOPPED, SessionMode, SessionStatus
+from agentworks.env.record import write_env
 from agentworks.errors import ExternalError, StateError
 from agentworks.orchestration.secrets import ScopedSecrets
 from agentworks.sessions.manager._lifecycle import (
@@ -191,14 +192,13 @@ def _execute_session_start(
     )
 
     linux_user = _mgr._resolve_session_linux_user(db, session, vm)
-    session_env = _mgr._resolve_session_env(
+    session_env = _mgr._compose_session_env(
         registry,
+        definition.env_scopes,
         values=secret_values,
-        db=db,
         vm=vm,
         ws=ws,
         session_name=name,
-        session_template=template,
         mode=SessionMode(session.mode),
         agent_name=session.agent_name,
         linux_user=linux_user,
@@ -218,16 +218,7 @@ def _execute_session_start(
         redactions=logger.redactions,
         session_uuid=session.session_uuid,
         linux_user=linux_user,
-        secret_target=_mgr._session_secret_target(
-            registry,
-            db=db,
-            vm=vm,
-            ws=ws,
-            session_name=name,
-            session_template=template,
-            mode=SessionMode(session.mode),
-            agent_name=session.agent_name,
-        ),
+        secret_target=definition.env_target,
     )
     session_node.harness_integration.prepare_artifacts(prepared_artifacts.context)
     # Ask the harness for its launch decision before any teardown. A
@@ -315,7 +306,10 @@ def _execute_session_start(
         expected_socket = admin_socket_path(linux_user, name) if is_admin else agent_socket_path(linux_user, name)
 
         def before_spawn() -> None:
-            _mark_runtime_unknown(db, session, socket_path=expected_socket, boot_id=launch_boot)
+            # Together, so whatever server startup recovery finds on the socket has the env this record names.
+            with db.transaction():
+                _mark_runtime_unknown(db, session, socket_path=expected_socket, boot_id=launch_boot)
+                write_env(db, "session", name, definition.env_scopes.launch_record(), operation=f"session-{operation}")
 
         try:
             new_sock, pid = create_tmux_session(

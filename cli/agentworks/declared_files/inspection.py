@@ -34,10 +34,11 @@ from agentworks.instance_description import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
-    from agentworks.db import Database, InstanceStateInspection, WorkspaceRow
+    from agentworks.db import AgentRow, Database, InstanceStateInspection, VMRow, WorkspaceRow
     from agentworks.declared_files.entry import FileEntry
+    from agentworks.declared_files.prepare import DeclaresFiles
     from agentworks.declared_files.record import ComponentFiles, FilesComponent, FilesRecord, RecordedFile
     from agentworks.machine_output import JsonObject, JsonValue
     from agentworks.resources import Registry
@@ -151,6 +152,39 @@ def warn_if_pending(
             compare(declared_references(component, files), recorded_references(record.get(component, {}))),
             remedy=apply_remedy(owner_kind, owner_name),
         )
+
+
+def warn_if_composed_pending(
+    db: Database,
+    registry: Registry,
+    vm: VMRow,
+    *,
+    workspace: WorkspaceRow | None = None,
+    agent: AgentRow | None = None,
+    admin: bool = False,
+) -> None:
+    """:func:`warn_if_pending` for each scope a command composes, whose current declarations it resolves."""
+    from agentworks.agents.templates import resolve_live_template as resolve_agent
+    from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
+    from agentworks.vms.templates import resolve_live_template as resolve_vm
+
+    def declared(resolve: Callable[[], DeclaresFiles]) -> DeclaredFiles | None:
+        try:
+            return resolve().files
+        except AgentworksError:
+            return None
+
+    components: dict[FilesComponent, DeclaredFiles | None] = {
+        "vm": declared(lambda: resolve_vm(db, registry, vm.name, vm.template))
+    }
+    if admin:
+        components["admin"] = declared(lambda: resolve_admin(db, registry, vm.name, vm.admin_template))
+    warn_if_pending(db, "vm", vm.name, components)
+    if workspace is not None:
+        warn_if_workspace_pending(db, registry, workspace)
+    if agent is not None:
+        files = declared(lambda: resolve_agent(db, registry, agent.name, agent.template))
+        warn_if_pending(db, "agent", agent.name, {"agent": files})
 
 
 def warn_if_workspace_pending(db: Database, registry: Registry, workspace: WorkspaceRow) -> None:

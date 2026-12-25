@@ -26,12 +26,14 @@ passes, by design, since the operator confirmed the name.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
+from agentworks.db import AppliedStateKey
 from agentworks.errors import StateConflictError
 
 if TYPE_CHECKING:
     from agentworks.db import AgentRow, ConsoleRow, ConsoleSessionRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.db.instance_state import DesiredOverlayRecord, InstanceKind, VersionedPayload
     from agentworks.native_locks import LockRequest
 
 type Fields = tuple[object, ...] | None
@@ -128,24 +130,50 @@ def console_fields(db: Database, name: str) -> Fields:
     return (console.vm_name, console.admin_shell, members)
 
 
+class OwnerLayers(NamedTuple):
+    """One owner's template binding, its desired overlay and its applied ``env`` record's payload."""
+
+    template: str | None
+    overlay: DesiredOverlayRecord | None
+    env: VersionedPayload | None
+
+
+class LayerInputs(NamedTuple):
+    """What :func:`layer_inputs` reads: each entity's layers, ``None`` for one not given or missing."""
+
+    vm: OwnerLayers | None
+    admin_template: str | None
+    workspace: OwnerLayers | None
+    agent: OwnerLayers | None
+
+
 def layer_inputs(
     db: Database, vm: VMRow | None, workspace: WorkspaceRow | None = None, agent: AgentRow | None = None
-) -> Fields:
-    """The template bindings and desired layers setup or a launch is prepared from.
+) -> LayerInputs:
+    """The template bindings, desired layers and applied ``env`` that setup or a launch is prepared from.
 
     For the VM, and the workspace and agent where given: the template
-    binding (the VM's admin binding too) and the desired overlay record,
-    which for the VM carries its vm and admin layers. Every environment
-    composed for those entities reads them, so a command that prepared its
-    setup inputs, graph or launch from them before its final set records
-    them then and refuses under the set if any differs
-    (:func:`require_layers_unchanged`).
+    binding (the VM's admin binding too), the desired overlay record, which
+    for the VM carries its vm and admin layers, and the applied ``env``
+    record's payload. Every environment composed for those entities reads
+    them, so a command that prepared its setup inputs, graph or launch from
+    them before its final set records them then and refuses under the set if
+    any differs (:func:`require_layers_unchanged`). A command that composes
+    reads them in one ``db.snapshot()`` with the scopes it composes from:
+    apart, a record that changed between the two reads and changed back
+    before the set would go unseen.
     """
-    overlay = db.instance_state.get_desired_overlay
-    return (
-        None if vm is None else (vm.template, vm.admin_template, overlay("vm", vm.name)),
-        None if workspace is None else (workspace.template, overlay("workspace", workspace.name)),
-        None if agent is None else (agent.template, overlay("agent", agent.name)),
+
+    def layers(kind: InstanceKind, name: str, template: str | None) -> OwnerLayers:
+        slices = db.instance_state.get_applied_slices(kind, name)
+        env = next((item.payload for item in slices if item.key is AppliedStateKey.ENV), None)
+        return OwnerLayers(template, db.instance_state.get_desired_overlay(kind, name), env)
+
+    return LayerInputs(
+        vm=None if vm is None else layers("vm", vm.name, vm.template),
+        admin_template=None if vm is None else vm.admin_template,
+        workspace=None if workspace is None else layers("workspace", workspace.name, workspace.template),
+        agent=None if agent is None else layers("agent", agent.name, agent.template),
     )
 
 
@@ -153,7 +181,7 @@ def require_layers_unchanged(
     db: Database,
     entity_kind: str,
     entity_name: str,
-    read: Fields,
+    read: LayerInputs,
     *,
     vm_name: str,
     workspace_name: str | None = None,

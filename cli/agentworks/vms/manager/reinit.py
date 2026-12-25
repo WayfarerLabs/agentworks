@@ -185,10 +185,15 @@ def reinit_vm(
     )
     admin = layered_admin.value
     from agentworks.declared_files.prepare import files_plan
+    from agentworks.env.applied import planned_table
+    from agentworks.env.record import EnvRecord, write_env
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
     vm_files_plan = files_plan("vm", layered_reinit_vm_tmpl)
     admin_files_plan = files_plan("admin", layered_admin)
+    env_record = EnvRecord(
+        {"vm": planned_table(layered_reinit_vm_tmpl).entries, "admin": planned_table(layered_admin).entries}
+    )
 
     # Publish this VM's candidate before the database's live resources, so the
     # stored layer a supplied admin spec supersedes is never read for it.
@@ -310,22 +315,21 @@ def reinit_vm(
         )
 
     def persist_declarations() -> None:
-        """Persist the re-point and the admin layer together, as agent reinit does.
+        """Persist the re-point, the admin layer and the applied ``env`` together.
 
         Called once every check before initialization has passed (the
         declarations, the SSH boundary, the activation gate, preflight,
         secrets and the VM contract's base checks), none of which reads
-        what this stores. Both remain if initialization then fails, so a
-        re-run retries them.
+        what this stores. All remain if initialization then fails, so a
+        re-run retries them; applying ``env`` needs nothing of the guest.
         """
         nonlocal overlay_outcome
-        if admin_template is None and admin_spec is None:
-            return
         with db.transaction():
             if admin_template is not None:
                 db.update_vm_admin_template(vm.name, admin_template)
             if admin_spec is not None:
                 overlay_outcome = replace_vm_admin_overlay(db, vm.name, supplied_admin)
+            write_env(db, "vm", vm.name, env_record, operation="vm-reinit")
         if selected_admin_template != previous_admin_template:
             output.info(
                 f"VM '{name}' admin template binding saved as {selected_admin_template!r} (previously "

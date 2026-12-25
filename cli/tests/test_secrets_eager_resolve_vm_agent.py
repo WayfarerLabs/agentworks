@@ -27,9 +27,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from agentworks.env import EnvEntry
+from agentworks.env.applied import EnvScopes, ScopeTable
 from agentworks.errors import SecretUnavailableError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.conftest import fake_installed_programs
+from tests.env_support import table
 from tests.vm_access_support import AccessRecorder, install_access_recorder
 
 from ._secrets_eager_support import _seed_basic_db, _stub_build_registry
@@ -148,14 +151,13 @@ def test_vm_shell_env_target_joins_the_bind_boundary(
     from agentworks.vms import manager as vm_manager
 
     db = _seed_basic_db(tmp_path)
-    sentinel_target = object()
+    scopes = EnvScopes(vm=table({"TOKEN": EnvEntry("text")}), admin=ScopeTable({}))
 
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: scopes,
     )
-    monkeypatch.setattr(vm_manager, "_vm_secret_target", lambda *a, **k: sentinel_target)
     # Node construction binds the site's platform before the target
     # registration this test spies on; keep it host-independent (the
     # real lima site is disabled where limactl isn't installed).
@@ -184,7 +186,7 @@ def test_vm_shell_env_target_joins_the_bind_boundary(
     with pytest.raises(_Stop):
         vm_manager.shell_vm(db, config, "vm1", interaction=TtyInteractionPolicy.REFUSE)  # type: ignore[arg-type]
 
-    assert bound_targets == [[sentinel_target]]
+    assert bound_targets == [[scopes.target()]]
     db.close()
 
 
@@ -208,7 +210,7 @@ def test_vm_shell_eager_resolve_fires_before_ssh(
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: EnvScopes(vm=ScopeTable({}), admin=ScopeTable({})),
     )
 
     def _explode(*args: object, **kwargs: object) -> None:
@@ -255,7 +257,7 @@ def test_vm_exec_eager_resolve_fires_before_ssh(
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: EnvScopes(vm=ScopeTable({}), admin=ScopeTable({})),
     )
 
     def _explode(*args: object, **kwargs: object) -> None:
@@ -303,7 +305,7 @@ def test_agent_exec_eager_resolve_fires_before_ssh(
     monkeypatch.setattr(
         agent_manager,
         "_resolve_agent_direct_env_scopes",
-        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}),
+        lambda *a, **k: EnvScopes(vm=ScopeTable({}), agent=ScopeTable({})),
     )
 
     def _explode(*args: object, **kwargs: object) -> None:
@@ -346,14 +348,13 @@ def test_agent_exec_env_target_joins_the_bind_boundary(
 
     db = _seed_basic_db(tmp_path)
     db.insert_agent("a1", "vm1", "agt-a1", template="default")
-    sentinel_target = object()
+    scopes = EnvScopes(vm=table({"TOKEN": EnvEntry("text")}), agent=ScopeTable({}))
 
     monkeypatch.setattr(
         agent_manager,
         "_resolve_agent_direct_env_scopes",
-        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}),
+        lambda *a, **k: scopes,
     )
-    monkeypatch.setattr(agent_manager, "_agent_direct_secret_target", lambda *a, **k: sentinel_target)
     # Node construction binds the site's platform before the target
     # registration this test spies on; keep it host-independent (the
     # real lima site is disabled where limactl isn't installed).
@@ -384,7 +385,7 @@ def test_agent_exec_env_target_joins_the_bind_boundary(
             interaction=TtyInteractionPolicy.REFUSE,
         )
 
-    assert bound_targets == [[sentinel_target]]
+    assert bound_targets == [[scopes.target()]]
     db.close()
 
 
@@ -416,10 +417,9 @@ def test_shell_agent_passes_workspace_scope_to_secret_target(
         # Record the ws arg so the test can pin "shell_agent passes the
         # workspace row through to the scope resolver."
         captured_scopes["ws"] = ws
-        return agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={})
+        return EnvScopes(vm=ScopeTable({}), agent=ScopeTable({}))
 
     monkeypatch.setattr(agent_manager, "_resolve_agent_direct_env_scopes", _spy_scopes)
-    monkeypatch.setattr(agent_manager, "_agent_direct_secret_target", lambda *a, **k: object())
     stub_vm_gates(monkeypatch)
 
     class _Sentinel(Exception):

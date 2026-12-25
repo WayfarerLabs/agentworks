@@ -22,10 +22,11 @@ from types import SimpleNamespace
 import pytest
 
 from agentworks.db import Database, ProvisioningStatus
+from agentworks.env.applied import EnvScopes, ScopeTable
 from agentworks.errors import AuthorizationError, NotFoundError, ValidationError
 from agentworks.execution.requests import LoginShell, Script, Shell
 from agentworks.secrets.policy import TtyInteractionPolicy
-from tests.conftest import empty_secret_target, stub_build_registry, stub_vm_gates
+from tests.conftest import stub_build_registry, stub_vm_gates
 from tests.vm_access_support import AccessRecorder
 
 # ---------------------------------------------------------------------------
@@ -72,6 +73,13 @@ def _seed_db(tmp_path: Path) -> Database:
     return db
 
 
+WORKSPACE_IDENTITY = {
+    "AGENTWORKS_WORKSPACE": "ws1",
+    "AGENTWORKS_WORKSPACE_DIR": "/opt/agentworks/workspaces/ws1",
+}
+"""The managed env of a shell in ``ws1``, the whole of it with no scope declaring any."""
+
+
 def _install_recorder(monkeypatch: pytest.MonkeyPatch) -> AccessRecorder:
     recorder = AccessRecorder()
     monkeypatch.setattr("agentworks.execution.vm_access", recorder.vm_access)
@@ -88,14 +96,12 @@ def _patch_vm_common(monkeypatch: pytest.MonkeyPatch) -> AccessRecorder:
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: EnvScopes(vm=ScopeTable({}), admin=ScopeTable({})),
     )
     # A real, empty SecretTarget: the orchestrated roots register the
     # env target on the operation's REAL resolver, so a bare object()
     # sentinel no longer survives the seam.
-    monkeypatch.setattr(vm_manager, "_vm_secret_target", lambda *a, **k: empty_secret_target())
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.env.compose_env", lambda **k: {})
     stub_vm_gates(monkeypatch)
     return _install_recorder(monkeypatch)
 
@@ -108,18 +114,12 @@ def _patch_agent_common(monkeypatch: pytest.MonkeyPatch) -> AccessRecorder:
     monkeypatch.setattr(
         agent_manager,
         "_resolve_agent_direct_env_scopes",
-        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}),
+        lambda *a, **k: EnvScopes(vm=ScopeTable({}), agent=ScopeTable({})),
     )
     # A real, empty SecretTarget: the orchestrated roots register the
     # env target on the operation's REAL resolver, so a bare object()
     # sentinel no longer survives the seam.
-    monkeypatch.setattr(
-        agent_manager,
-        "_agent_direct_secret_target",
-        lambda *a, **k: empty_secret_target(),
-    )
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.env.compose_env", lambda **k: {})
     stub_vm_gates(monkeypatch)
     return _install_recorder(monkeypatch)
 
@@ -187,7 +187,7 @@ def test_shell_vm_workspace_cds_into_workspace_path(
         == 0
     )
 
-    assert recorder.requests("attach") == [LoginShell(cwd="/opt/agentworks/workspaces/ws1", env={})]
+    assert recorder.requests("attach") == [LoginShell(cwd="/opt/agentworks/workspaces/ws1", env=WORKSPACE_IDENTITY)]
 
 
 def test_shell_vm_no_workspace_starts_in_the_home_directory(
@@ -249,7 +249,7 @@ def test_exec_vm_workspace_prefixes_cd(
 
     assert rc == 0
     assert recorder.requests("stream") == [
-        Script("echo hi", Shell.USER_DEFAULT, cwd="/opt/agentworks/workspaces/ws1", env={})
+        Script("echo hi", Shell.USER_DEFAULT, cwd="/opt/agentworks/workspaces/ws1", env=WORKSPACE_IDENTITY)
     ]
 
 
@@ -513,12 +513,10 @@ def test_shell_vm_passes_workspace_scope_to_secret_target(
         ws: object = None,
     ) -> object:
         captured_scopes["ws"] = ws
-        return vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={})
+        return EnvScopes(vm=ScopeTable({}), admin=ScopeTable({}))
 
     monkeypatch.setattr(vm_manager, "_resolve_vm_admin_env_scopes", _spy_scopes)
-    monkeypatch.setattr(vm_manager, "_vm_secret_target", lambda *a, **k: empty_secret_target())
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.env.compose_env", lambda **k: {})
     stub_vm_gates(monkeypatch)
 
     _install_recorder(monkeypatch)

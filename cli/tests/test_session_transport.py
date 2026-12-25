@@ -24,6 +24,7 @@ from agentworks.execution.access import Admin, Agent
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint, access_run_command
 from tests._runtime_probes import owner_probe_line
+from tests.conftest import stub_session_template
 from tests.vm_access_support import (
     Call,
     RecordingVMAccess,
@@ -538,10 +539,9 @@ def test_create_session_aborts_on_missing_required_command(
 
     stub_session_resolvers(monkeypatch)
     # Template that requires `claude` (not on the agent per the stub above).
-    monkeypatch.setattr(
-        session_manager,
-        "_resolve_template",
-        lambda *a, **k: SimpleNamespace(
+    stub_session_template(
+        monkeypatch,
+        SimpleNamespace(
             name="claude",
             harness_integration="shell",
             harness_integration_config={"command": "claude", "required_commands": ["claude"]},

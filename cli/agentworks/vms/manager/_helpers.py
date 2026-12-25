@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.db import SYSTEM_SLUG_KEY
@@ -24,24 +24,9 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import Database, VMRow, VMStatus, WorkspaceRow
-    from agentworks.env import EnvEntry
+    from agentworks.env.applied import EnvScopes
     from agentworks.resources import Registry
-    from agentworks.secrets import SecretTarget
     from agentworks.vms.initializer.steps import InitLog
-
-
-class _VmAdminEnvScopes(NamedTuple):
-    """Per-scope env dicts for vm-level commands (shell, exec).
-
-    The ``workspace`` field is ``None`` for vm-level commands without a
-    workspace pin (``vm shell`` / ``vm exec`` without ``--workspace``).
-    When set, workspace-template env enters the scope precedence ladder
-    between vm and admin.
-    """
-
-    vm: dict[str, EnvEntry]
-    workspace: dict[str, EnvEntry] | None
-    admin: dict[str, EnvEntry]
 
 
 def _resolve_vm_admin_env_scopes(
@@ -50,56 +35,20 @@ def _resolve_vm_admin_env_scopes(
     vm: VMRow,
     *,
     ws: WorkspaceRow | None = None,
-) -> _VmAdminEnvScopes:
-    """Resolve per-scope env dicts for vm-level commands (shell / exec).
+) -> EnvScopes:
+    """The applied env scopes a vm-level command (shell / exec) composes: the VM, the admin and ``ws`` if given.
 
-    The vm-scope env comes from the VM's actual template (the
-    ``vm.template`` DB row), NOT the config-time default, which may not
-    match.
-
-    When ``ws`` is supplied (``vm shell --workspace`` / ``vm exec
-    --workspace``), the workspace template's env enters the chain.
-
-    As a composition root it also warns once per request for each
-    composed scope whose declared files differ from its record.
+    As a composition root it also validates their plaintext against the
+    command's context, before any secret resolves, and warns once per
+    request for each composed scope whose declared files differ from its
+    record.
     """
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
-
-    vm_template = _resolve_vm_template(db, registry, vm.name, vm.template)
-
-    ws_env: dict[str, EnvEntry] | None = None
-    if ws is not None:
-        # A stored instance layer can keep contributing after its selected
-        # base disappears. A workspace without either still contributes an
-        # empty scope, preserving copied-workspace compatibility.
-        from agentworks.errors import ConfigError, NotFoundError
-        from agentworks.instance_specs import ExplicitReplacementRequired, UnsupportedStoredOverlayError
-        from agentworks.workspaces.templates import resolve_live_template, resolve_ws_template_env_or_empty
-
-        try:
-            ws_env = resolve_live_template(db, registry, ws.name, ws.template).env
-        except ExplicitReplacementRequired as error:
-            output.warn(
-                f"{error}; using its base template for this environment operation."
-                + (f"\n{error.hint}" if error.hint else "")
-            )
-            ws_env = resolve_ws_template_env_or_empty(registry, ws.template)
-        except UnsupportedStoredOverlayError:
-            output.warn(
-                f"Stored workspace instance spec for {ws.name!r} requires a compatible or newer "
-                "Agentworks release; using its base template for this environment operation."
-            )
-            ws_env = resolve_ws_template_env_or_empty(registry, ws.template)
-        except (ValueError, ConfigError, NotFoundError):
-            ws_env = {}
-
-    from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
-
-    admin_template = resolve_admin_template(db, registry, vm.name, vm.admin_template)
-    scopes = _VmAdminEnvScopes(vm=vm_template.env, workspace=ws_env, admin=admin_template.env)
+    from agentworks.declared_files.inspection import warn_if_composed_pending
+    from agentworks.env.applied import applied_scopes
     from agentworks.interpolation import context_values
 
-    _vm_secret_target(scopes, label=f"vm={vm.name}").validate_context(
+    scopes = applied_scopes(db, registry, vm, workspace=ws, admin=True, tolerant_workspace=True)
+    scopes.target(label=f"vm={vm.name}").validate_context(
         context_values(
             vm_name=vm.name,
             user=vm.admin_username,
@@ -108,33 +57,8 @@ def _resolve_vm_admin_env_scopes(
             workspace_dir=ws.workspace_path if ws else None,
         ),
     )
-    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
-
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_template.files, "admin": admin_template.files})
-    if ws is not None:
-        warn_if_workspace_pending(db, registry, ws)
+    warn_if_composed_pending(db, registry, vm, workspace=ws, admin=True)
     return scopes
-
-
-def _vm_secret_target(
-    scopes: _VmAdminEnvScopes,
-    *,
-    label: str,
-) -> SecretTarget:
-    """Build the SecretTarget for VM-level commands from pre-resolved scopes.
-
-    Callers resolve scopes via ``_resolve_vm_admin_env_scopes`` once and
-    feed the result to BOTH this builder (for eager-resolve) and
-    ``compose_env`` (for render) so the two consumers can't drift.
-    """
-    from agentworks.secrets import SecretTarget
-
-    return SecretTarget(
-        vm=scopes.vm,
-        workspace=scopes.workspace,
-        admin=scopes.admin,
-        label=label,
-    )
 
 
 def _resolve_workspace_for_vm(

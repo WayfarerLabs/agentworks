@@ -42,7 +42,7 @@ from agentworks.secrets.orchestration import (
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
 from agentworks.vms import manager as vm_manager
-from tests.conftest import seed_vm_trust
+from tests.conftest import seed_vm_trust, stub_session_template
 from tests.vm_access_support import (
     WRITTEN_IDENTITY,
     AccessRecorder,
@@ -135,12 +135,10 @@ def _requiring_template(monkeypatch: pytest.MonkeyPatch, *commands: str) -> None
     """Override the stubbed session template with one that requires
     ``commands`` (the fork's probe needs a non-empty set to fire a real
     probe command)."""
-    from agentworks.sessions import manager as session_manager
 
-    monkeypatch.setattr(
-        session_manager,
-        "_resolve_template",
-        lambda *a, **k: SimpleNamespace(
+    stub_session_template(
+        monkeypatch,
+        SimpleNamespace(
             name="claude",
             harness_integration="shell",
             harness_integration_config={"command": "claude", "required_commands": list(commands)},
@@ -1508,10 +1506,9 @@ def _template(
     resume_command: str | None = None,
     required_commands: list[str] | None = None,
 ) -> None:
-    """Stub ``_resolve_template`` with a ``shell``-integration resolved
+    """Stub the session template with a ``shell``-integration resolved
     template built from the friendly flat kwargs (the integration now owns
     the command strings; the pane command is its start output)."""
-    from agentworks.sessions import manager as session_manager
 
     config: dict[str, object] = {"command": command}
     if resume_command is not None:
@@ -1525,7 +1522,7 @@ def _template(
         env={},
         artifacts=ArtifactsConfig(),
     )
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: resolved)
+    stub_session_template(monkeypatch, resolved)
 
 
 def _capture_pane_command(monkeypatch: pytest.MonkeyPatch, captured: dict[str, str]) -> None:
@@ -2133,11 +2130,8 @@ def test_invalid_env_reference_refuses_before_secret_resolution(
 
     db, events = _restart_fixture(tmp_path, monkeypatch)
     _template(monkeypatch, command="tool")
-    template = manager._resolve_template(None, None)
+    template = manager._resolve_layered_template(None, None).value
     template.env = {"CONFIG": EnvEntry("${agw:unknown}")}
-    from agentworks.sessions.manager._env import _session_secret_target
-
-    monkeypatch.setattr(manager, "_session_secret_target", _session_secret_target)
     before = db.get_session("s1")
     with pytest.raises(AgentworksError):
         manager.restart_session(
@@ -2449,29 +2443,19 @@ def test_a_failed_compound_create_unwinds_through_the_real_deletes_beside_unrela
     db.close()
 
 
-def test_create_refuses_a_rebinding_that_needs_a_secret_its_resolve_never_asked_for(
+def test_create_refuses_an_agent_rebound_after_its_resolve(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An ``agent reinit --update-template`` committed after the resolve binds an env
-    that references a new secret; the create refuses before it touches the guest."""
-    from agentworks.env.entry import EnvEntry
+    """An ``agent reinit --update-template`` committed after the resolve refuses the create before it
+    touches the guest."""
     from agentworks.errors import StateConflictError
-    from agentworks.secrets import SecretTarget
-    from agentworks.sessions import manager as session_manager
     from agentworks.sessions.manager import _create, create_session
 
     events: list[str] = []
     db = _create_stubs(tmp_path, monkeypatch, events)
     db.insert_agent("a1", "vm1", "agt-a1")
 
-    def target(*args: Any, existing_agent: Any = None, **kwargs: Any) -> SecretTarget:
-        """The agent's env chain: the rebound template references a secret."""
-        rebound = existing_agent is not None and existing_agent.template == "secretive"
-        env = {"TOKEN": EnvEntry.model_validate({"secret": "new-token"})} if rebound else {}
-        return SecretTarget(vm={}, agent=env)
-
-    monkeypatch.setattr(session_manager, "_session_secret_target_pre_create", target)
     resolve = _create._preflight_and_resolve
 
     def resolve_then_rebind(*args: Any, **kwargs: Any) -> dict[str, str]:

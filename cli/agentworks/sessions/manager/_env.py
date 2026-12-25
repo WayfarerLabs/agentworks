@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from agentworks.db import SessionMode
 from agentworks.errors import (
@@ -14,34 +14,30 @@ from agentworks.errors import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
-    from agentworks.declared_files.inspection import DeclaredFiles
-    from agentworks.declared_files.record import FilesComponent
-    from agentworks.env import EnvEntry
+    from agentworks.env.applied import EnvScopes
+    from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
-    from agentworks.secrets import SecretTarget
     from agentworks.sessions.template import SessionTemplate
     from agentworks.sessions.templates import ResolvedSessionTemplate
-    from agentworks.workspaces.templates import ResolvedTemplate as ResolvedWorkspaceTemplate
 
 
-def _resolve_template(
+def _resolve_layered_template(
     registry: Registry,
     template_name: str | None,
     *,
     db: Database | None = None,
     instance_name: str | None = None,
     overlay: SessionTemplate | None = None,
-) -> ResolvedSessionTemplate:
-    """Resolve a session template by name, applying inheritance."""
-    from agentworks.sessions.templates import resolve_live_template, resolve_template
+) -> LayeredResolution[ResolvedSessionTemplate]:
+    """Resolve a session template by name with its layer provenance, applying inheritance."""
+    from agentworks.sessions.templates import resolve_live_template_with_provenance, resolve_template_with_provenance
 
     try:
         if db is not None and instance_name is not None:
-            return resolve_live_template(db, registry, instance_name, template_name)
-        return resolve_template(
+            return resolve_live_template_with_provenance(db, registry, instance_name, template_name)
+        return resolve_template_with_provenance(
             registry,
             template_name,
             overlay=overlay,
@@ -117,95 +113,28 @@ def _display_live_harness_integration(
         return "-"
 
 
-class _SessionEnvScopes(NamedTuple):
-    """Per-scope env dicts for session create, start, and restart.
-
-    Named-tuple shape (rather than a 5-tuple) keeps callers readable and
-    leaves room for a new scope without breaking unpacking sites.
-    """
-
-    vm: dict[str, EnvEntry]
-    workspace: dict[str, EnvEntry]
-    admin: dict[str, EnvEntry] | None
-    agent: dict[str, EnvEntry] | None
-    session: dict[str, EnvEntry]
-
-
-def _resolve_session_env_scopes(
-    registry: Registry,
-    *,
+def _check_session_env(
     db: Database,
-    vm: VMRow,
-    ws: WorkspaceRow,
+    registry: Registry,
+    scopes: EnvScopes,
+    *,
     session_name: str,
-    session_template: ResolvedSessionTemplate,
-    mode: SessionMode,
-    agent_name: str | None,
-) -> _SessionEnvScopes:
-    """Resolve the per-scope env dicts (vm, workspace, admin, agent, session)
-    for session create, start, and restart.
+    context: Mapping[str, str],
+    vm: VMRow,
+    workspace: WorkspaceRow | None,
+    agent: AgentRow | None,
+) -> None:
+    """Check the env a session will launch with, before any of its secrets resolve.
 
-    Returns the dicts ``effective_env`` would consume. Shared by
-    ``_resolve_session_env`` (which composes them through
-    ``compose_env`` into the rendered shell env) and the eager-prompting
-    orchestration helper ``_session_secret_target`` (which wraps them as
-    a ``SecretTarget`` for resolve_for_command, before any state
-    mutation). Sharing this helper avoids duplicate template resolution
-    and guarantees the two consumers see identical scope state.
-
-    As a composition root it also warns once per request for each
-    composed scope whose declared files differ from its record.
+    Validates its plaintext against the launch's ``context`` and warns once
+    per request for each composed scope whose declared files differ from its
+    record. A ``workspace`` or ``agent`` the command creates has no row yet,
+    so it is ``None`` and nothing of it can be pending.
     """
-    from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
-    from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
-    from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
+    from agentworks.declared_files.inspection import warn_if_composed_pending
 
-    vm_template = _resolve_vm_template(db, registry, vm.name, vm.template)
-    workspace_template = _resolve_ws_template(db, registry, ws.name, ws.template)
-
-    admin_env: dict[str, EnvEntry] | None
-    agent_env: dict[str, EnvEntry] | None
-    vm_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": vm_template.files}
-    agent_files: tuple[str, DeclaredFiles] | None = None
-    if mode == SessionMode.ADMIN:
-        admin_template = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
-        admin_env = admin_template.env
-        vm_files["admin"] = admin_template.files
-        agent_env = None
-    else:
-        assert agent_name is not None  # caller enforces; agent mode requires an agent
-        admin_env = None
-        agent_row = db.get_agent(agent_name)
-        if agent_row is None:
-            raise NotFoundError(
-                f"agent '{agent_name}' not found",
-                entity_kind="agent",
-                entity_name=agent_name,
-            )
-        resolved_agent_template = _resolve_agent_template(db, registry, agent_row.name, agent_row.template)
-        agent_env = resolved_agent_template.env
-        agent_files = (agent_row.name, resolved_agent_template.files)
-
-    scopes = _SessionEnvScopes(
-        vm=vm_template.env,
-        workspace=workspace_template.env,
-        admin=admin_env,
-        agent=agent_env,
-        session=session_template.env,
-    )
-    from agentworks.secrets import SecretTarget
-
-    SecretTarget(**scopes._asdict(), label=f"session={session_name}").validate_context(
-        _session_context_values(db, vm, ws, session_name, mode, agent_name)
-    )
-    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
-
-    warn_if_pending(db, "vm", vm.name, vm_files)
-    warn_if_workspace_pending(db, registry, ws)
-    if agent_files is not None:
-        warn_if_pending(db, "agent", agent_files[0], {"agent": agent_files[1]})
-    return scopes
+    scopes.target(label=f"session={session_name}").validate_context(context)
+    warn_if_composed_pending(db, registry, vm, workspace=workspace, agent=agent, admin=scopes.admin is not None)
 
 
 def _session_context_values(
@@ -236,161 +165,20 @@ def _session_context_values(
     )
 
 
-def _session_secret_target_pre_create(
-    db: Database,
+def _compose_session_env(
     registry: Registry,
-    *,
-    name: str,
-    context: Mapping[str, str],
-    vm: VMRow,
-    session_template: ResolvedSessionTemplate,
-    new_workspace: bool,
-    resolved_workspace_template: ResolvedWorkspaceTemplate | None,
-    existing_workspace: WorkspaceRow | None,
-    new_agent: bool,
-    resolved_agent_template: ResolvedAgentTemplate | None,
-    existing_agent: AgentRow | None,
-    is_admin_mode: bool,
-) -> SecretTarget:
-    """Build a SecretTarget for ``create_session`` *before* any state mutation.
-
-    Unlike :func:`_session_secret_target`, which takes the post-create
-    workspace and agent rows, this resolves the env chain from a mix of
-    template-name inputs (for ephemeral resources) and existing rows. Used
-    once at the top of ``create_session`` so the eager-resolve runs before
-    any of the optional ephemeral creates.
-
-    As a composition root it also warns once per request for each
-    composed scope whose declared files differ from its record; a
-    workspace or agent this command creates has no row yet and is skipped.
-    """
-    from agentworks.agents.templates import resolve_live_template as _resolve_live_agent_tmpl
-    from agentworks.secrets import SecretTarget
-    from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_tmpl
-    from agentworks.workspaces.templates import resolve_live_template as _resolve_live_ws_tmpl
-
-    vm_template = _resolve_vm_tmpl(db, registry, vm.name, vm.template)
-
-    if new_workspace:
-        assert resolved_workspace_template is not None
-        workspace_env = resolved_workspace_template.env
-    else:
-        assert existing_workspace is not None
-        workspace_env = _resolve_live_ws_tmpl(
-            db,
-            registry,
-            existing_workspace.name,
-            existing_workspace.template,
-        ).env
-
-    agent_env: dict[str, EnvEntry] | None = None
-    admin_scope: dict[str, EnvEntry] | None = None
-    vm_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": vm_template.files}
-    agent_files: tuple[str, DeclaredFiles] | None = None
-    if is_admin_mode:
-        admin_template = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
-        admin_scope = admin_template.env
-        vm_files["admin"] = admin_template.files
-    elif new_agent:
-        assert resolved_agent_template is not None
-        agent_env = resolved_agent_template.env
-    elif existing_agent is not None:
-        live_agent_template = _resolve_live_agent_tmpl(db, registry, existing_agent.name, existing_agent.template)
-        agent_env = live_agent_template.env
-        agent_files = (existing_agent.name, live_agent_template.files)
-
-    target = SecretTarget(
-        vm=vm_template.env,
-        workspace=workspace_env,
-        admin=admin_scope,
-        agent=agent_env,
-        session=session_template.env,
-        label=f"session={name}",
-    )
-    target.validate_context(context)
-    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
-
-    warn_if_pending(db, "vm", vm.name, vm_files)
-    if not new_workspace:
-        assert existing_workspace is not None
-        warn_if_workspace_pending(db, registry, existing_workspace)
-    if agent_files is not None:
-        warn_if_pending(db, "agent", agent_files[0], {"agent": agent_files[1]})
-    return target
-
-
-def _session_secret_target(
-    registry: Registry,
-    *,
-    db: Database,
-    vm: VMRow,
-    ws: WorkspaceRow,
-    session_name: str,
-    session_template: ResolvedSessionTemplate,
-    mode: SessionMode,
-    agent_name: str | None,
-) -> SecretTarget:
-    """Build a SecretTarget for a session, for eager-prompting orchestration.
-
-    Constructed from the same template chain that ``_resolve_session_env``
-    would consume. Plaintext rendering does not change the secret-reference union.
-    """
-    from agentworks.secrets import SecretTarget
-
-    scopes = _resolve_session_env_scopes(
-        registry,
-        db=db,
-        vm=vm,
-        ws=ws,
-        session_name=session_name,
-        session_template=session_template,
-        mode=mode,
-        agent_name=agent_name,
-    )
-    return SecretTarget(
-        vm=scopes.vm,
-        workspace=scopes.workspace,
-        admin=scopes.admin,
-        agent=scopes.agent,
-        session=scopes.session,
-        label=f"session={session_name}",
-    )
-
-
-def _resolve_session_env(
-    registry: Registry,
+    scopes: EnvScopes,
     *,
     values: Mapping[str, str],
-    db: Database,
     vm: VMRow,
     ws: WorkspaceRow,
     session_name: str,
-    session_template: ResolvedSessionTemplate,
     mode: SessionMode,
     agent_name: str | None,
     linux_user: str,
 ) -> dict[str, str]:
-    """Compose the shell-open env for session create, start, and restart.
-
-    Resolves the per-VM / per-workspace / per-agent templates, builds the
-    ResourceContext and runs the merged dict through
-    ``compose_env`` (which renders secrets from the command's
-    pre-resolved ``values`` and overlays per-context identity vars).
-    """
-    from agentworks.env import ResourceContext, compose_env
-
-    scopes = _resolve_session_env_scopes(
-        registry,
-        db=db,
-        vm=vm,
-        ws=ws,
-        session_name=session_name,
-        session_template=session_template,
-        mode=mode,
-        agent_name=agent_name,
-    )
-
+    """Compose the env a session launches with from its scopes and the command's pre-resolved secret ``values``."""
+    from agentworks.env import ResourceContext
     from agentworks.vms.sites import site_platform_name
 
     ctx = ResourceContext(
@@ -404,16 +192,7 @@ def _resolve_session_env(
         session_name=session_name,
         session_kind="admin" if mode == SessionMode.ADMIN else "agent",
     )
-
-    resolved = compose_env(
-        values=values,
-        ctx=ctx,
-        vm=scopes.vm,
-        workspace=scopes.workspace,
-        admin=scopes.admin,
-        agent=scopes.agent,
-        session=scopes.session,
-    )
+    resolved = scopes.compose(values, ctx)
     reserved = {"_AGW_SESSION_UUID", "_AGW_RUN_ID", "AGENTWORKS_SESSION_UUID", "AGENTWORKS_RUN_ID"}.intersection(
         resolved
     )

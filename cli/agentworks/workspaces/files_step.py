@@ -3,8 +3,9 @@
 Every declared file is the admin's, in the workspace's group, observed as
 root. Create applies the template's files once the workspace's directory
 exists and before its native setup, and records them in the transaction that
-inserts the row. Repair prepares them before its gate from the stored binding
-by strict selection (:func:`prepare_repair_files`), and applies them once the
+inserts the row. Repair resolves the stored binding by strict selection
+(:func:`resolve_repair_binding`), prepares its files before its gate
+(:func:`prepare_repair_files`), and applies them once the
 admin is in the workspace's group, recording each change as it is made
 (:func:`repair_workspace_files`).
 """
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING
 from agentworks import output
 from agentworks.declared_files.apply import AppliedComponent, apply_files, direct_checkpoint
 from agentworks.declared_files.places import workspace_place, workspace_root
-from agentworks.declared_files.prepare import PreparedFiles, prepare_files, workspace_files_plan
+from agentworks.declared_files.prepare import PreparedFiles, files_plan, prepare_files
 from agentworks.declared_files.record import read_files
 from agentworks.errors import AgentworksError, NotFoundError
 
@@ -25,7 +26,9 @@ if TYPE_CHECKING:
     from agentworks.db import Database, WorkspaceRow
     from agentworks.declared_files.apply import Checkpoint
     from agentworks.execution.files import Files
+    from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
+    from agentworks.workspaces.templates import ResolvedTemplate
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,9 @@ class HeldPreparation:
 
     error: AgentworksError
 
+
+type RepairBinding = LayeredResolution[ResolvedTemplate] | UnresolvedBinding | HeldPreparation
+"""What ``workspace repair`` applies from: the workspace's declaration, or why it has none."""
 
 type RepairFiles = PreparedFiles | UnresolvedBinding | HeldPreparation
 """What ``workspace repair`` prepared for its files step before its gate."""
@@ -76,24 +82,33 @@ def apply_workspace_files(
     return apply_files(files, files, place, prepared, {}, recorded, checkpoint)
 
 
-def prepare_repair_files(db: Database, registry: Registry, workspace: WorkspaceRow) -> RepairFiles:
-    """Plan and capture ``workspace``'s files from its stored binding, holding any failure for the files step.
+def resolve_repair_binding(db: Database, registry: Registry, workspace: WorkspaceRow) -> RepairBinding:
+    """Resolve ``workspace``'s stored binding by strict selection, holding any failure but a missing template.
 
-    A binding strict selection cannot resolve is :class:`UnresolvedBinding`.
-    Any other ``AgentworksError`` (merged keys that nest, a source that
-    cannot be captured) is held rather than raised, so repair's other steps
-    still run. A stored overlay that no longer validates never reaches here:
-    the request registry refuses it as it loads, before the gate. Nothing
-    here prompts: a workspace's files register no secret.
+    A stored overlay that no longer validates never reaches here: the request
+    registry refuses it as it loads, before the gate.
     """
+    from agentworks.workspaces.templates import resolve_strict_template_with_provenance
+
     try:
-        plan = workspace_files_plan(db, registry, workspace)
+        return resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template)
     except NotFoundError:
         return UnresolvedBinding("default" if workspace.template is None else workspace.template)
     except AgentworksError as error:
         return HeldPreparation(error)
+
+
+def prepare_repair_files(binding: RepairBinding) -> RepairFiles:
+    """Plan and capture the files ``binding`` declares, holding any failure for the files step.
+
+    An ``AgentworksError`` (merged keys that nest, a source that cannot be
+    captured) is held rather than raised, so repair's other steps still run.
+    Nothing here prompts: a workspace's files register no secret.
+    """
+    if isinstance(binding, (UnresolvedBinding, HeldPreparation)):
+        return binding
     try:
-        return prepare_files(plan)
+        return prepare_files(files_plan("workspace", binding))
     except AgentworksError as error:
         return HeldPreparation(error)
 
@@ -110,18 +125,12 @@ def repair_workspace_files(
     """Apply ``workspace``'s files as repair prepared them, recording each change directly.
 
     A held preparation failure raises before anything is observed. An
-    unresolved binding changes nothing, keeping every path and its record,
-    and warns, naming the template, when a record exists.
+    unresolved binding changes nothing, keeping every path and its record.
     """
     match prepared:
         case HeldPreparation(error=error):
             raise error
-        case UnresolvedBinding(template=template):
-            if read_files(db, "workspace", workspace.name).get("workspace"):
-                output.warn(
-                    f"The declared files of workspace '{workspace.name}' were left as they are: its template "
-                    f"'{template}' does not resolve, so which files it declares is unknown."
-                )
+        case UnresolvedBinding():
             return AppliedComponent.nothing()
     return apply_workspace_files(
         db,

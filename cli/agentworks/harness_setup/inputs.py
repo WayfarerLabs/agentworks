@@ -67,7 +67,11 @@ class SetupInputs:
         )
 
     def secret_names(self, registry: Registry) -> tuple[str, ...]:
-        """Validate authored setup inputs and collect their source-free footprint."""
+        """Validate authored setup inputs and collect their source-free footprint.
+
+        An ancestor's applied ``env`` may name a secret the config no longer
+        declares, which still resolves by name.
+        """
         from agentworks.capabilities.harness_integration.activations import activation_references, validate_activations
         from agentworks.secrets.orchestration import compute_needed_secrets
 
@@ -80,7 +84,10 @@ class SetupInputs:
                 harness_integration_for(name).require_setup_implementation(
                     facet, owner_kind=self.kind, owner_name=self.name
                 )
-        names = [decl.name for decl in compute_needed_secrets([self.environment_target], registry)]
+        names = [
+            decl.name
+            for decl in compute_needed_secrets([self.environment_target], registry, allow_transient_auto_declare=True)
+        ]
         for reference in activation_references(self.activations, facet=self.facet, source=source, provenance={}):
             if reference.kind == "secret":
                 names.append(reference.name)

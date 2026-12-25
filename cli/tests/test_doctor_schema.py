@@ -233,7 +233,7 @@ def test_doctor_reports_each_env_record_by_whether_it_decodes(db: Database, monk
     monkeypatch.setattr("agentworks.db.DB_PATH", database_path)
     db.insert_vm("box", site="local", hostname="box")
     for name, payload in (
-        ("current", encode_env(EnvRecord({"agent": {}}))),
+        ("current", encode_env("agent", EnvRecord({"agent": {}}))),
         ("future", VersionedPayload(2, {})),
         ("malformed", VersionedPayload(1, {})),
     ):

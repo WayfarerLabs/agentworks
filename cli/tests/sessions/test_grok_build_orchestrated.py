@@ -14,7 +14,7 @@ from agentworks.execution.results import Completed, Result
 from agentworks.plugins.grok.harness_integration import session_probe
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
-from tests.conftest import seed_vm_trust
+from tests.conftest import seed_vm_trust, stub_session_template
 from tests.vm_access_support import check_result, is_command_check, route_vm_access_to_guest
 
 from ..conftest import stub_build_registry, stub_session_resolvers, stub_vm_gates
@@ -73,7 +73,6 @@ def _seed_db(tmp_path: Path) -> Database:
 
 
 def _template(monkeypatch: pytest.MonkeyPatch, config: dict[str, object] | None = None) -> None:
-    from agentworks.sessions import manager as session_manager
 
     resolved = SimpleNamespace(
         name="grok",
@@ -82,7 +81,7 @@ def _template(monkeypatch: pytest.MonkeyPatch, config: dict[str, object] | None 
         env={},
         artifacts=ArtifactsConfig(),
     )
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *args, **kwargs: resolved)
+    stub_session_template(monkeypatch, resolved)
 
 
 def _common_stubs(monkeypatch: pytest.MonkeyPatch, target: _GrokGuest) -> None:

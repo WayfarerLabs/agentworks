@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.declared_files.prepare import PreparedFiles
+    from agentworks.env.applied import ScopeTable
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
@@ -61,6 +62,7 @@ def realize_workspace(
     setup_inputs: SetupInputs | None = None,
     setup_values: Mapping[str, str] | None = None,
     declared_files: PreparedFiles,
+    env: ScopeTable,
     held: NativeLockSet,
 ) -> Path:
     """Make workspace ``name`` real on ``vm``: create the on-VM
@@ -83,7 +85,8 @@ def realize_workspace(
     The workspace's ``declared_files`` are applied once its directory exists
     and before its native setup, which leaves their paths alone, and recorded
     in the transaction that inserts the row; a create that fails removes them
-    with the directory.
+    with the directory. ``env``, the table the workspace applies, is recorded
+    in the same transaction.
 
     Runs under the caller's ``held`` set, which must cover
     :func:`workspace_create_request`; it acquires nothing.
@@ -185,6 +188,7 @@ def realize_workspace(
             vscode_path = generate_vscode_workspace(vm, config, name, workspace_path)
             output.detail(f"VS Code workspace: {format_host_path(vscode_path)}")
 
+            from agentworks.env.record import EnvRecord, write_env
             from agentworks.instance_specs import persist_creation_overlay, refuse_orphan_creation_state
 
             with db.transaction():
@@ -197,6 +201,7 @@ def realize_workspace(
                     linux_group=workspace_group(name),
                 )
                 overlay_outcome = persist_creation_overlay(db, "workspace", name, overlay)
+                write_env(db, "workspace", name, EnvRecord({"workspace": env.entries}), operation="workspace-create")
                 if applied_files.entries:
                     from agentworks.declared_files.record import write_files
 
