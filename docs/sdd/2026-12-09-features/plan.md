@@ -162,7 +162,7 @@ activation removes the file and signs the client out.
 - [x] Placement and removal around each facet's operation, session facets included, and on agent
       delete; `invocation.private_files`
 - [x] Tests per the design; guide, README and the ADR 0028 amendment
-- [ ] Draft PR opened, review dispositions recorded in its description
+- [x] Draft PR opened (#1094), review dispositions recorded in its description
 
 Done when a private file is readable by its facet at every facet level and gone afterwards on
 success, failure and interruption.
