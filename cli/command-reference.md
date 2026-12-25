@@ -658,15 +658,15 @@ line-oriented credential, header, or stdin consumer accepts the value.
 
 Actual resolution is separate. It performs one bounded source-first pass, preserves multiline
 strings, rejects NUL, falls through ordinary missing and blocked sources, and hard-stops a secret on
-invalid mapping, authentication, provider rejection, transport, timeout, or malformed-value
-failures. A complete batch that is already terminal stops before another provider source and gives
-other skipped names the core-only `batch-doomed-before-interaction` reason; explicit partial reveal
-continues independent names. For truly unattended operation, configure `env-var` or a provider
-authentication mode known to be unattended, such as supported 1Password service-account or Connect
-credentials. The static JSON v1 resolution-category vocabulary remains `attemptable`,
-`refused-interaction`, and `unavailable`; `refused-interaction` is retained for compatibility even
-when the current TTY-only path does not emit it. Do not rely on `--non-interactive` as a general
-provider-work prohibition.
+invalid mapping, authentication, denied permission, provider rejection, transport, timeout, or
+malformed-value failures. A complete batch that is already terminal stops before another provider
+source and gives other skipped names the core-only `batch-doomed-before-interaction` reason;
+explicit partial reveal continues independent names. For truly unattended operation, configure
+`env-var` or a provider authentication mode known to be unattended, such as supported 1Password
+service-account or Connect credentials. The static JSON v1 resolution-category vocabulary remains
+`attemptable`, `refused-interaction`, and `unavailable`; `refused-interaction` is retained for
+compatibility even when the current TTY-only path does not emit it. Do not rely on
+`--non-interactive` as a general provider-work prohibition.
 
 ### Desired runtime state and reconciliation
 
