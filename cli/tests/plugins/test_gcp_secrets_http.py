@@ -163,3 +163,24 @@ def test_redirect_credentials_stay_on_their_origin(monkeypatch, caplog, capsys, 
     output = capsys.readouterr()
     for value in ("synthetic-secret-token", "synthetic-cookie", "synthetic-proxy-token"):
         assert value not in caplog.text + output.out + output.err
+
+
+def test_native_negative_socket_timeout_remains_opaque_before_connect(monkeypatch) -> None:
+    import socket
+
+    native = urllib.request.build_opener
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *handlers: native(*handlers, urllib.request.ProxyHandler({}))
+    )
+    monkeypatch.setattr(
+        socket, "getaddrinfo", lambda *args: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 1))]
+    )
+
+    def forbidden(*args):
+        pytest.fail("negative timeout reached a network connect")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    with pytest.raises(TransportError) as error:
+        AuthRequest()("http://synthetic.invalid/token", timeout=-1)
+    assert error.value.__context__ is None
+    assert "synthetic.invalid" not in str(error.value)

@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import concurrent.futures
-import logging
-import threading
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+import time
+from contextlib import AbstractContextManager, ExitStack
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlencode
 
@@ -30,6 +29,7 @@ from agentworks.capabilities.secret_backend import (
     SecretSourceClient,
     TtyInteractionAccess,
 )
+from agentworks.capabilities.secret_backend.logging import quiet_provider_logging
 from agentworks.errors import ConfigError, StateError, UserAbort
 from agentworks.plugins.gcp.secrets_auth import ambient_credentials
 from agentworks.plugins.gcp.secrets_config import GcpSecretLabelLookup, GcpSecretMapping, GcpSecretSourceConfig
@@ -37,7 +37,7 @@ from agentworks.plugins.gcp.secrets_http import AuthRequest
 from agentworks.topics import TopicProse
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Mapping
     from types import TracebackType
 
     import grpc  # type: ignore[import-untyped]
@@ -51,40 +51,15 @@ if TYPE_CHECKING:
     from agentworks.resources.graph import Readiness
     from agentworks.schema import AgwModel, AgwRootModel
 
-_LOG_LOCK = threading.RLock()
 _RPC_TIMEOUT = 30.0
-
-
-@contextmanager
-def _quiet_provider_logging() -> Iterator[None]:
-    """Contain Python provider diagnostics, including existing child handlers."""
-    with _LOG_LOCK:
-        prefixes = ("google", "grpc", "urllib3")
-        names = set(prefixes)
-        names.update(
-            name for name in logging.Logger.manager.loggerDict if name.startswith(tuple(p + "." for p in prefixes))
-        )
-        saved: list[tuple[logging.Logger, list[logging.Handler], bool]] = []
-        for name in names:
-            logger = logging.getLogger(name)
-            saved.append((logger, logger.handlers, logger.propagate))
-            logger.handlers = [logging.NullHandler()]
-            logger.propagate = False
-        try:
-            yield
-        finally:
-            for logger, handlers, propagate in saved:
-                logger.handlers = handlers
-                logger.propagate = propagate
 
 
 def _failure(error: Exception) -> BackendFailed | BackendMissing:
     """Project structured SDK input without retaining native diagnostic text."""
     import grpc
-    from google.api_core import exceptions as api_errors
     from google.auth import exceptions as auth_errors
 
-    if isinstance(error, (auth_errors.GoogleAuthError, api_errors.Unauthenticated)):
+    if isinstance(error, auth_errors.GoogleAuthError):
         return BackendFailed(FailureReason.AUTHENTICATION)
     if isinstance(error, grpc.RpcError):
         status = error.code()
@@ -102,13 +77,7 @@ def _failure(error: Exception) -> BackendFailed | BackendMissing:
             grpc.StatusCode.FAILED_PRECONDITION,
         ):
             return BackendFailed(FailureReason.LOOKUP_REJECTED)
-    if isinstance(error, api_errors.NotFound):
-        return BackendMissing()
-    if isinstance(error, (api_errors.Forbidden, api_errors.BadRequest, api_errors.FailedPrecondition)):
-        return BackendFailed(FailureReason.LOOKUP_REJECTED)
-    if isinstance(error, api_errors.DeadlineExceeded):
-        return BackendFailed(FailureReason.DEADLINE_EXCEEDED)
-    if isinstance(error, (api_errors.ServiceUnavailable, OSError)):
+    if isinstance(error, OSError):
         return BackendFailed(FailureReason.CONNECTIVITY)
     return BackendFailed(FailureReason.EXTERNAL)
 
@@ -118,8 +87,6 @@ def _payload(response: AccessSecretVersionResponse) -> BackendResolved | Backend
     import google_crc32c
     from google.cloud.secretmanager_v1.types import AccessSecretVersionResponse
 
-    if not isinstance(response, AccessSecretVersionResponse):
-        return BackendFailed(FailureReason.MALFORMED_VALUE)
     protobuf = AccessSecretVersionResponse.pb(response)
     if not protobuf.HasField("payload") or not protobuf.payload.HasField("data_crc32c"):
         return BackendFailed(FailureReason.MALFORMED_VALUE)
@@ -159,7 +126,7 @@ class _GcpSecretClient:
             self._resources.callback(channel.close)
             self._transport = SecretManagerServiceGrpcTransport(host=self._config.endpoint, channel=channel)
 
-    def _call(self, method: str, request: object, routing: tuple[str, str]) -> Any:
+    def _call(self, method: str, rpc_name: str, request: object, routing: tuple[str, str]) -> Any:
         """Refresh in the caller thread; each RPC callback owns immutable headers.
 
         A timed-out RPC can retain its callback, but that callback can neither
@@ -170,14 +137,12 @@ class _GcpSecretClient:
 
         self._open()
         assert self._credential is not None and self._auth_request is not None and self._transport is not None
-        rpc: Callable[..., Any] = getattr(
-            self._transport, "".join(("_" + char.lower()) if char.isupper() else char for char in method).lstrip("_")
-        )
+        rpc: Callable[..., Any] = getattr(self._transport, method)
         for attempt in range(3):
             headers: dict[str, str] = {}
             self._credential.before_request(  # type: ignore[no-untyped-call]
                 self._auth_request,
-                method,
+                rpc_name,
                 f"https://{self._config.endpoint}/google.cloud.secretmanager.v1.SecretManagerService",
                 headers,
             )
@@ -200,6 +165,7 @@ class _GcpSecretClient:
             except grpc.RpcError as error:
                 if attempt == 2 or error.code() != grpc.StatusCode.UNAVAILABLE:
                     raise
+                time.sleep(0.1 * 2**attempt)
         raise StateError("unreachable Secret Manager retry state")
 
     def _list(self) -> tuple[Secret, ...] | BackendFailed:
@@ -213,6 +179,7 @@ class _GcpSecretClient:
         try:
             while True:
                 response = self._call(
+                    "list_secrets",
                     "ListSecrets",
                     ListSecretsRequest(parent=self._config.parent, page_token=page),
                     ("parent", self._config.parent),
@@ -222,7 +189,7 @@ class _GcpSecretClient:
                 if not page:
                     self._listed = tuple(found)
                     break
-                if type(page) is not str or page in tokens:
+                if page in tokens:
                     self._listed = BackendFailed(FailureReason.EXTERNAL)
                     break
                 tokens.add(page)
@@ -243,8 +210,6 @@ class _GcpSecretClient:
             return listed
         matched: dict[str, tuple[int, int]] = {}
         for item in listed:
-            if not isinstance(item, Secret):
-                return BackendFailed(FailureReason.EXTERNAL)
             if not lookup.labels.items() <= item.labels.items():
                 continue
             if not self._config.accepts_resource(item.name):
@@ -253,8 +218,6 @@ class _GcpSecretClient:
             if not protobuf.HasField("create_time"):
                 return BackendFailed(FailureReason.EXTERNAL)
             timestamp = protobuf.create_time
-            if not -62135596800 <= timestamp.seconds <= 253402300799 or not 0 <= timestamp.nanos < 1_000_000_000:
-                return BackendFailed(FailureReason.EXTERNAL)
             created = (timestamp.seconds, timestamp.nanos)
             if item.name in matched and matched[item.name] != created:
                 return BackendFailed(FailureReason.EXTERNAL)
@@ -281,7 +244,12 @@ class _GcpSecretClient:
                 resource = f"{winner}/versions/latest"
             else:
                 resource = f"{self._config.parent}/secrets/{lookup.name}/versions/{lookup.version}"
-            response = self._call("AccessSecretVersion", AccessSecretVersionRequest(name=resource), ("name", resource))
+            response = self._call(
+                "access_secret_version",
+                "AccessSecretVersion",
+                AccessSecretVersionRequest(name=resource),
+                ("name", resource),
+            )
             result = _payload(response)
             if isinstance(result, BackendResolved):
                 return BackendResolved(result.value, selected)
@@ -300,7 +268,7 @@ class _GcpSecretClient:
         if not isinstance(self._intent, PreviewIntent):
             raise StateError("resolution client cannot perform preview")
         results: dict[str, BackendPreview] = {}
-        with _quiet_provider_logging():
+        with quiet_provider_logging("google", "grpc", "urllib3"):
             for request in requests:
                 result = self._read(request)
                 if isinstance(result, BackendResolved):
@@ -316,12 +284,12 @@ class _GcpSecretClient:
     def resolve(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendResolution]:
         if not isinstance(self._intent, ResolutionIntent):
             raise StateError("preview client cannot perform resolution")
-        with _quiet_provider_logging():
+        with quiet_provider_logging("google", "grpc", "urllib3"):
             return {request.name: self._read(request) for request in requests}
 
     def close(self) -> None:
         failed = False
-        with _quiet_provider_logging():
+        with quiet_provider_logging("google", "grpc", "urllib3"):
             try:
                 self._resources.close()
             except (UserAbort, concurrent.futures.CancelledError):

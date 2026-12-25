@@ -99,8 +99,6 @@ class AuthRequest(Request):
                 method=method,
             )
             bound = 30.0 if timeout is None else min(float(timeout), 30.0)
-            if bound <= 0:
-                raise ValueError("nonpositive HTTP timeout")
             try:
                 response = self._opener.open(request, timeout=bound)
             except urllib.error.HTTPError as error:
