@@ -11,6 +11,7 @@ from agentworks.artifacts.inspection import resolve_context
 from agentworks.db import SessionMode
 from agentworks.errors import NotFoundError, ValidationError
 from tests.artifacts._fixtures import group
+from tests.secret_target_support import authored_target
 
 if TYPE_CHECKING:
     from agentworks.db import Database
@@ -231,7 +232,6 @@ def test_session_inspection_uses_runtime_diamond_order(db: Database, unhandled: 
     from agentworks.harness_setup.model import NativeSetupState, SetupRecord
     from agentworks.harness_setup.state import read_native_setup, write_native_setup
     from agentworks.schema import CapabilityConfig
-    from agentworks.secrets.orchestration import SecretTarget
     from tests.artifacts.test_routing import graph
 
     fixture = graph(db, active=("vm", "agent", "workspace"), counts={"vm": 3})
@@ -242,7 +242,7 @@ def test_session_inspection_uses_runtime_diamond_order(db: Database, unhandled: 
     db.insert_session("review", "workspace", "default", SessionMode.AGENT, agent_name="agent", socket_path="/socket")
     block = CapabilityConfig()
     owner = SetupInputs(
-        "session", "review", "session", {"shell": block}, SecretTarget(vm={}, agent={}, workspace={}, session={})
+        "session", "review", "session", {"shell": block}, authored_target(vm={}, agent={}, workspace={}, session={})
     )
     prepared = fixture.route().inputs
     record = SetupRecord(
@@ -494,7 +494,6 @@ def test_session_inspection_reuses_recorded_route_independently_of_current_vm_ro
     from agentworks.harness_setup.state import read_native_setup, write_native_setup
     from agentworks.package_sources import PackageCapture
     from agentworks.schema import CapabilityConfig
-    from agentworks.secrets.orchestration import SecretTarget
     from tests.artifacts.test_routing import graph
 
     fixture = graph(db, active=("vm", "agent", "workspace"), counts={"agent": 0, "workspace": 0})
@@ -510,7 +509,7 @@ def test_session_inspection_reuses_recorded_route_independently_of_current_vm_ro
     db.insert_session("review", "workspace", "default", SessionMode.AGENT, agent_name="agent", socket_path="/socket")
     block = CapabilityConfig()
     owner = SetupInputs(
-        "session", "review", "session", {"shell": block}, SecretTarget(vm={}, agent={}, workspace={}, session={})
+        "session", "review", "session", {"shell": block}, authored_target(vm={}, agent={}, workspace={}, session={})
     )
     record = SetupRecord(
         component="session",

@@ -75,16 +75,17 @@ A secret among them rests on the VM while the activation lasts, within the bound
 ### A secret is handed on by name
 
 Workloads can also need a credential in their environment. An emitted env entry is therefore a
-literal, or the name of a secret the activation's own config references. Only the name is stored.
-Each command that composes the owner's env resolves the current value with its other secrets, so a
-rotation needs no reinit and no record holds a value. A literal equal to a resolved secret is
-refused.
+literal, or the name of a secret that a config field outside the activation's private `env` and
+`files` names: what those hold is for the facet's run alone. Only the name is stored. Each command
+that composes the owner's env resolves the current value with its other secrets, so a rotation needs
+no reinit and no record holds a value. A literal equal to a resolved secret is refused.
 
 A stored name can outlive the secret it names. An owner's reinit therefore never collects its own
 previous emission, so a retired secret cannot block the operation that replaces it, and a failed
-feature keeps only the names its activation still references. A workspace facet may name none, since
-no operation would ever replace one. A command that finds a name it did not resolve, because the
-record changed while it was resolving, refuses as a conflict and is run again.
+feature keeps only the names its activation may still hand on. A command that cannot supply such a
+secret names the emitting owner and the reinit that replaces the entry. A workspace facet may name
+none, since no operation would ever replace one. A command that finds a name it did not resolve,
+because the record changed while it was resolving, refuses as a conflict and is run again.
 
 ### A feature retires through its own operation
 

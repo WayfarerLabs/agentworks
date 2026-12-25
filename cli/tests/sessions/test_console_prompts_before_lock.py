@@ -11,13 +11,13 @@ from agentworks import output
 from agentworks.errors import StateConflictError
 from agentworks.native_locks import NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import vm_exclusive
-from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import multi_console as mc
 from agentworks.sessions.multi_console import crud
 from agentworks.sessions.tmux import ProbeStatus
 from tests._consoles_support import _seed_sessions, _seed_vm, _stub_build_registry, _StubConfig  # noqa: F401
 from tests.console_helpers import create_console_record
+from tests.secret_target_support import authored_target
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -42,8 +42,8 @@ def _resolving(db: Database, monkeypatch: pytest.MonkeyPatch, during: list[bool]
             then()
         return {}
 
-    monkeypatch.setattr(mc, "_pane_secret_target", lambda *a, **k: SecretTarget(vm={}))
-    monkeypatch.setattr(mc, "_member_secret_targets", lambda *a, **k: [SecretTarget(vm={})])
+    monkeypatch.setattr(mc, "_pane_secret_target", lambda *a, **k: authored_target(vm={}))
+    monkeypatch.setattr(mc, "_member_secret_targets", lambda *a, **k: [authored_target(vm={})])
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", resolve)
 
 

@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from agentworks import output
 from agentworks.db import SYSTEM_SLUG_KEY
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import NotFoundError, ValidationError
 from agentworks.path_rendering import format_host_path
 
@@ -26,6 +25,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow, VMStatus, WorkspaceRow
     from agentworks.env import EnvEntry
+    from agentworks.env.merge import EmittedEnv
     from agentworks.resources import Registry
     from agentworks.secrets import SecretTarget
     from agentworks.vms.initializer.steps import InitLog
@@ -44,7 +44,7 @@ class _VmAdminEnvScopes(NamedTuple):
     vm: dict[str, EnvEntry]
     workspace: dict[str, EnvEntry] | None
     admin: dict[str, EnvEntry]
-    emitted: EmittedEnv = EmittedEnv()
+    emitted: EmittedEnv
 
 
 def _resolve_vm_admin_env_scopes(

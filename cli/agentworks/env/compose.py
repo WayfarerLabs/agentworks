@@ -37,7 +37,6 @@ if TYPE_CHECKING:
 
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedScope
 
 
 def compose_env(
@@ -81,7 +80,7 @@ def compose_env(
         elif entry.secret in values:
             overlay[name] = values[entry.secret]
         else:
-            owner_kind, owner_name = _emitting_owner(scope, ctx)
+            owner_kind, owner_name = emitted.owners[scope]
             raise StateConflictError(
                 f"env var {name!r}, which a feature of {owner_kind} '{owner_name}' emitted, "
                 f"names secret {entry.secret!r}, which this command did not resolve",
@@ -111,12 +110,3 @@ def compose_env(
     # Applicable identity collisions were discarded before rendering and
     # secret use. Their managed values are added only at this final step.
     return {**user_env, **overlay, **identity}
-
-
-def _emitting_owner(scope: EmittedScope, ctx: ResourceContext) -> tuple[str, str]:
-    """The owner whose record holds one emitted layer of the shell ``ctx`` describes."""
-    if scope == "workspace" and ctx.workspace_name is not None:
-        return "workspace", ctx.workspace_name
-    if scope == "user" and ctx.agent_name is not None:
-        return "agent", ctx.agent_name
-    return "vm", ctx.vm_name

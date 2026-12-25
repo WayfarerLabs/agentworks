@@ -93,19 +93,11 @@ def test_emitted_env_round_trips_and_a_later_record_wins_a_shared_name(db) -> No
     }
 
 
-def test_an_entry_that_names_a_secret_round_trips_beside_a_literal_and_every_earlier_version_reads(db) -> None:
+def test_an_entry_that_names_a_secret_round_trips_beside_a_literal(db) -> None:
     env = {"LITERAL": "x", "TOKEN": SecretEnvEntry(secret="handed-on")}
     record = FeatureRecord(component="agent", feature="double", config={}, complete=True, emitted_env=env)
     write_feature_setup(db, "agent", "owner", FeatureSetupState(records=(record,)), operation="fixture")
     assert read_feature_setup(db, "agent", "owner").emitted_env("agent") == env
-    (stored,) = db.instance_state.get_applied_slices("agent", "owner")
-
-    literal: dict[str, JsonValue] = {"component": "agent", "feature": "double", "config": {}}
-    literal["emitted_env"] = {"LITERAL": "x"}
-    for version in range(1, stored.payload.payload_version):
-        older = VersionedPayload(version, {"records": [literal]})
-        db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: older})
-        assert read_feature_setup(db, "agent", "owner").emitted_env("agent") == {"LITERAL": "x"}
 
 
 def test_a_newer_payload_is_retained_and_refused(db) -> None:
@@ -131,7 +123,6 @@ def test_a_newer_payload_is_retained_and_refused(db) -> None:
         {"emitted_hints": {"note": "x" * (MAX_HINT_BYTES + 1)}},
         {"emitted_env": {"NOT A NAME": "x"}},
         {"emitted_env": {"NAME": {"secret": ""}}},
-        {"pending_retirement": True, "emitted_env": {"A": {"secret": "handed-on"}}},
     ],
 )
 def test_contradictory_or_private_evidence_cannot_be_recorded(fields) -> None:

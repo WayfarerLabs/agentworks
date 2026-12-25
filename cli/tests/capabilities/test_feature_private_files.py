@@ -45,9 +45,9 @@ from agentworks.feature_setup.session import run_session_features
 from agentworks.feature_setup.state import read_feature_setup
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from tests.feature_fixtures import DoubleFeature, doubles, operations
 from tests.nested_locks_support import run_feature_setup_held
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import RecordingVMAccess, run_file_program_locally
 
 if TYPE_CHECKING:
@@ -173,7 +173,7 @@ class Run:
         run_feature_setup_held(
             self.db,
             Mock(),
-            FeatureInputs(self.kind, "owner", component, activations, SecretTarget(vm={})),
+            FeatureInputs(self.kind, "owner", component, activations, authored_target(vm={})),
             invocation,
             admin_files=admin.files(),
             values=_VALUES,

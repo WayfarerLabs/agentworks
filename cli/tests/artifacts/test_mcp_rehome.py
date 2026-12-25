@@ -19,12 +19,12 @@ from agentworks.harness_setup.readiness import evaluate_setup
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.owner_setup.outcomes import Redactor
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces.manager import rehome_workspace
 from tests.artifacts.test_git_excludes import file, git
 from tests.artifacts.test_workspace_exclusion_rehome import move_case as move_case
 from tests.capabilities.test_native_setup_deletion import deletion as deletion
+from tests.secret_target_support import authored_target
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux guest filesystem operations")
 
@@ -247,7 +247,7 @@ def test_rehome_brings_a_migrated_relative_rows_setup_readiness_current(db, dele
         name="project",
         component="workspace",
         activations={"shell": CapabilityConfig()},
-        target=SecretTarget(vm={}, workspace={}),
+        target=authored_target(vm={}, workspace={}),
     )
     record = SetupRecord(
         component="workspace",

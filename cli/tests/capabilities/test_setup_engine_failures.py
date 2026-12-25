@@ -29,9 +29,9 @@ from agentworks.owner_setup.outcomes import (
 )
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from tests.nested_locks_support import run_feature_setup_held, run_setup_held
 from tests.plugins._fixtures import ConformingFeature, ConformingHarnessIntegration
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ def _harness_engine(db: Database, monkeypatch: pytest.MonkeyPatch) -> Iterator[E
     monkeypatch.setattr("agentworks.harness_setup.dispatch.destination_id", lambda *args, **kwargs: "a" * 64)
     monkeypatch.setattr("agentworks.harness_setup.dispatch.ensure_harness_integration_enabled", lambda *args: None)
     monkeypatch.setattr("agentworks.artifacts.routing.setup_artifacts", lambda *args: RoutingResult(ArtifactInputs()))
-    inputs = SetupInputs("agent", "owner", "agent", _ACTIVATIONS, SecretTarget(vm={}))
+    inputs = SetupInputs("agent", "owner", "agent", _ACTIVATIONS, authored_target(vm={}))
     invocation = UserSetupInvocation(**_common(db), prior=None, checkpoint=Mock())
 
     def execute(behavior: Behavior, failures: list[SetupFailure], warn: Callable[[str], None]) -> None:
@@ -126,7 +126,7 @@ def _feature_engine(db: Database) -> Iterator[Engine]:
         )
         for name in _ACTIVATIONS
     )
-    inputs = FeatureInputs("agent", "owner", "agent", _ACTIVATIONS, SecretTarget(vm={}))
+    inputs = FeatureInputs("agent", "owner", "agent", _ACTIVATIONS, authored_target(vm={}))
     invocation = UserFeatureInvocation(**_common(db))
     context = ResourceContext(vm_name="box", platform="fixture", site="local", user="worker")
 

@@ -193,7 +193,8 @@ def run_feature_setup(
     def environment(earlier: tuple[str, ...]) -> dict[str, str]:
         """The scope env for an entry that runs after ``earlier``, the desired features declared before it."""
         own = {key: value for item in earlier for key, value in mine[item].emitted_env.items()}
-        return inputs.environment(values, context, ancestors.with_scope(EMITTED_SCOPE[inputs.component], own))
+        emitted = ancestors.with_scope(EMITTED_SCOPE[inputs.component], own, owner=(inputs.kind, inputs.name))
+        return inputs.environment(values, context, emitted)
 
     try:
         for position, (name, feature) in enumerate(bound.items()):

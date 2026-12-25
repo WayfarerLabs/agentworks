@@ -336,6 +336,88 @@ def test_a_setup_command_whose_ancestor_changed_refuses_before_it_changes_anythi
     assert read_feature_setup(db, "agent", "dev").records == (before,)
 
 
+def test_a_batch_reinit_composes_what_the_vm_emits_once_its_targets_run(
+    db: Database, box: Callable[..., Config], created: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = box(_template("agent-template", double={}))
+    db.insert_agent("other", "box", "agt-other", template="default")
+    _write(db, "vm", "box", _record("vm", TOKEN=_named("handed-on"), PLAIN="old"))
+    # No new secret is needed, so nothing about the change concerns the batch.
+    _after_resolving(monkeypatch, lambda: _write(db, "vm", "box", _record("vm", PLAIN="new")))
+
+    _setup_command(db, config, "agent-reinit-batch")
+
+    environments = [cast("Any", item.invocation).environment for item in DoubleFeature.observed]
+    assert [(env["PLAIN"], "TOKEN" in env) for env in environments] == [("new", False), ("new", False)]
+
+
+def test_a_session_for_a_new_agent_asks_for_none_of_the_admins_emitted_secrets(
+    db: Database, box: Callable[..., Config], monkeypatch: pytest.MonkeyPatch, resolve_counter: list[list[str]]
+) -> None:
+    config = box(ManifestDoc("session-template", "default", {"harness_integration": {"name": "shell"}}))
+    _write(db, "vm", "box", _record("vm", FROM_VM=_named("handed-on")), _record("admin", WHO=_named("later")))
+
+    def stop() -> None:
+        raise StateError("resolved")
+
+    _after_resolving(monkeypatch, stop)
+    with pytest.raises(StateError):
+        _setup_command(db, config, "session-create")
+    asked = {name for batch in resolve_counter for name in batch}
+    assert "handed-on" in asked and "later" not in asked
+
+
+# -- a secret nobody supplies: who named it, and what replaces the entry -------
+
+
+@pytest.mark.parametrize(
+    ("command", "emitter"),
+    [
+        ("agent-exec", ("agent", "dev")),
+        ("agent-create", ("vm", "box")),
+        ("agent-reinit", ("vm", "box")),
+        ("agent-reinit-batch", ("vm", "box")),
+        ("session-create", ("vm", "box")),
+    ],
+)
+def test_a_retired_emitted_secret_is_reported_with_its_owner_and_the_command_that_replaces_it(
+    db: Database, box: Callable[..., Config], created: list[str], command: str, emitter: tuple[str, str]
+) -> None:
+    config = box(_template("agent-template", double={}))
+    db.insert_agent("other", "box", "agt-other", template="default")
+    kind, name = emitter
+    _write(db, kind, name, _record(kind, TOKEN=_named("retired")))
+
+    with pytest.raises(SecretUnavailableError) as refused:
+        if command == "agent-exec":
+            agent_manager.exec_agent(db, config, name="dev", command=["true"], interaction=REFUSE)
+        else:
+            _setup_command(db, config, command)
+
+    assert (refused.value.entity_kind, refused.value.entity_name) == emitter
+    assert "TOKEN" in str(refused.value) and f"agw {kind} reinit {name}" in (refused.value.hint or "")
+    assert created == []
+
+
+def test_a_prompt_for_a_retired_emitted_secret_says_where_its_name_came_from(
+    db: Database, box: Callable[..., Config], monkeypatch: pytest.MonkeyPatch, vm_access_recorder: AccessRecorder
+) -> None:
+    config = box()
+    _write(db, "agent", "dev", _record("agent", TOKEN=_named("retired")))
+    prompts: list[str] = []
+
+    def prompt(message: str, *, hint: str | None = None) -> str:
+        prompts.append(f"{message} {hint}")
+        return "typed"
+
+    monkeypatch.setattr("agentworks.output.prompt_secret", prompt)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    allow = TtyInteractionPolicy.ALLOW
+    assert agent_manager.exec_agent(db, config, name="dev", command=["true"], interaction=allow) == 0
+    (shown,) = prompts
+    assert "TOKEN" in shown and "agw agent reinit dev" in shown
+
+
 # -- an owner's own previous emission never stands in its reinit's way ----------
 
 
@@ -405,14 +487,14 @@ def test_a_vm_reinit_collects_nothing_from_the_records_it_replaces_and_the_admin
 
 
 @pytest.mark.usefixtures("vm_core")
-def test_a_vm_feature_that_fails_keeps_only_the_secret_names_its_activation_still_has(
+def test_a_vm_feature_that_fails_keeps_only_the_secret_names_its_activation_may_still_hand_on(
     db: Database, box: Callable[..., Config]
 ) -> None:
     config = box(
-        _template("vm-template", double={"token": "handed-on", "fail": "refused"}),
+        _template("vm-template", double={"token": "handed-on", "env": {"P": {"secret": "later"}}, "fail": "refused"}),
         _template("admin-template", second={}),
     )
-    previous = _record("vm", KEPT=_named("handed-on"), GONE=_named("retired"), LITERAL="x")
+    previous = _record("vm", KEPT=_named("handed-on"), GONE=_named("retired"), PRIVATE=_named("later"), LITERAL="x")
     _write(db, "vm", "box", previous)
 
     with pytest.raises(AgentworksError):

@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, NamedTuple
 
 from agentworks.db import SessionMode
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import (
     AgentworksError,
     NotFoundError,
@@ -22,6 +21,7 @@ if TYPE_CHECKING:
     from agentworks.declared_files.features import DeclaresFiles
     from agentworks.declared_files.record import FilesComponent
     from agentworks.env import EnvEntry, ResourceContext
+    from agentworks.env.merge import EmittedEnv
     from agentworks.execution.access import VMAccess
     from agentworks.feature_setup.session import SessionEmission
     from agentworks.resources.registry import Registry
@@ -134,7 +134,7 @@ class _SessionEnvScopes(NamedTuple):
     admin: dict[str, EnvEntry] | None
     agent: dict[str, EnvEntry] | None
     session: dict[str, EnvEntry]
-    emitted: EmittedEnv = EmittedEnv()
+    emitted: EmittedEnv
 
 
 def _resolve_session_env_scopes(
@@ -319,7 +319,7 @@ def _session_secret_target_pre_create(
     if new_agent:
         # An owner this command creates has emitted nothing yet, and the admin's emission is not its
         # agent's. What its features will emit can name only secrets its own setup plan registers.
-        emitted = emitted.with_scope("user", {})
+        emitted = emitted.without_user()
     target = SecretTarget(
         vm=vm_template.env,
         workspace=workspace_env,

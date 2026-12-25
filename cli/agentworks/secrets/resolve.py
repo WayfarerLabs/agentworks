@@ -38,6 +38,7 @@ from agentworks.capabilities.secret_backend.client import (
 )
 from agentworks.errors import ConfigError, StateError, UserAbort
 from agentworks.schema import AgwModel, RefOwner
+from agentworks.secrets.base import HandedOnSecretDecl
 from agentworks.secrets.lookup import LookupDescriptionProtocolError, describe_lookup_exact
 from agentworks.secrets.outcomes import (
     ResolutionBlocked,
@@ -110,12 +111,14 @@ class ActiveSource:
 class ResolutionBatch:
     """A private value-bearing batch whose representation is redacted."""
 
-    __slots__ = ("_outcomes", "_values")
+    __slots__ = ("_handed_on", "_outcomes", "_values")
 
     def __init__(
         self,
         outcomes: Sequence[ResolutionOutcome],
         values: Mapping[str, str],
+        *,
+        handed_on: Mapping[str, HandedOnSecretDecl] | None = None,
     ) -> None:
         copied_outcomes = tuple(outcomes)
         names = tuple(outcome.name for outcome in copied_outcomes)
@@ -127,6 +130,7 @@ class ResolutionBatch:
             raise ValueError("resolution values must match resolved outcomes exactly")
         self._outcomes = copied_outcomes
         self._values = copied_values
+        self._handed_on = dict(handed_on or {})
 
     @property
     def outcomes(self) -> tuple[ResolutionOutcome, ...]:
@@ -144,7 +148,7 @@ class ResolutionBatch:
     def complete_or_raise(self) -> dict[str, str]:
         if all(outcome.status is ResolutionStatus.RESOLVED for outcome in self._outcomes):
             return dict(self._values)
-        raise complete_resolution_error(self._outcomes) from None
+        raise complete_resolution_error(self._outcomes, self._handed_on) from None
 
     def __repr__(self) -> str:
         outcomes = getattr(self, "_outcomes", ())
@@ -845,7 +849,11 @@ def _resolve_batch(
     for name in deduped:
         if name not in outcomes:
             outcomes[name] = _collapse_actual(name, evidence[name], sources_empty=configured_sources_empty)
-    return ResolutionBatch(tuple(outcomes[name] for name in deduped), values)
+    return ResolutionBatch(
+        tuple(outcomes[name] for name in deduped),
+        values,
+        handed_on={name: decl for name, decl in declarations.items() if isinstance(decl, HandedOnSecretDecl)},
+    )
 
 
 def resolve_batch(

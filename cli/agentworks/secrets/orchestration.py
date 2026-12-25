@@ -24,6 +24,7 @@ Usage at a manager entry point:
             workspace=workspace_template.env,
             admin=admin_template(registry).env,  # admin mode: only admin scope
             session=session_template.env,
+            emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=None),
         ),
     ]
     values = resolve_for_command(
@@ -65,7 +66,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.env.entry import EnvEntry
     from agentworks.resources.registry import Registry
-    from agentworks.secrets.base import SecretDecl
+    from agentworks.secrets.base import HandedOnSecretDecl, SecretDecl
 
 
 @dataclass(frozen=True)
@@ -85,7 +86,8 @@ class SecretTarget:
     ``emitted`` holds what features emitted at the same scopes, beside the
     authored tables and never in them. It counts only toward the secrets
     the target needs. Declaration hashes and placeholder validation read
-    the authored tables, so a target built for those leaves it empty.
+    the authored tables, so a target built for those passes an empty one. It
+    is required so that no site which collects secrets can forget it.
 
     Equality: ``label`` is excluded. Two targets with the same env
     dicts but different labels compare equal. Hashing is not supported:
@@ -99,7 +101,7 @@ class SecretTarget:
     admin: dict[str, EnvEntry] | None = None
     agent: dict[str, EnvEntry] | None = None
     session: dict[str, EnvEntry] | None = None
-    emitted: EmittedEnv = field(default_factory=EmittedEnv)
+    emitted: EmittedEnv = field(kw_only=True)
     label: str | None = field(default=None, compare=False)
     """Optional human-readable label for diagnostics. Not part of
     equality, hashing, or identity."""
@@ -135,8 +137,13 @@ class SecretTarget:
         """
         return {key: entry.secret for key, entry in self.effective_env().items() if entry.secret is not None}
 
-    def emitted_secrets(self) -> dict[str, str]:
-        """The secret each emitted entry that wins names, by env var name: the winners ``compose_env`` uses."""
+    def emitted_secrets(self) -> tuple[HandedOnSecretDecl, ...]:
+        """The secret each emitted entry that wins names: the winners ``compose_env`` uses.
+
+        Each as the declaration to use when no configuration declares the secret.
+        """
+        from agentworks.secrets.base import HandedOnSecretDecl
+
         winners = emitted_winners(
             self.emitted,
             vm=self.vm,
@@ -144,7 +151,11 @@ class SecretTarget:
             user=self.admin if self.agent is None else self.agent,
             session=self.session,
         )
-        return {key: entry.secret for key, (_, entry) in winners.items() if not isinstance(entry, str)}
+        return tuple(
+            HandedOnSecretDecl.for_entry(entry.secret, env_var=key, owner=self.emitted.owners[scope])
+            for key, (scope, entry) in winners.items()
+            if not isinstance(entry, str)
+        )
 
     def validate_context(self, values: Mapping[str, str]) -> None:
         """Check authored winning plaintext before the operation resolves secrets."""
@@ -173,14 +184,13 @@ def require_targets_resolved(
     set, from the rows the composition reads, and calls this before its
     first change.
     A template or overlay rebound in between, or a feature setup record
-    rewritten, may reference a secret no prompt asked for, which composing would otherwise meet only after the change
-    began. A rebinding that needs no new secret passes. It reads only
-    ``values`` and never prompts.
+    rewritten, may reference a secret no prompt asked for, which composing
+    would otherwise meet only after the change began. A rebinding that needs
+    no new secret passes. It reads only ``values`` and never prompts.
     """
     for target in targets:
-        if any(
-            name not in values for name in (*target.authored_secrets().values(), *target.emitted_secrets().values())
-        ):
+        needed = (*target.authored_secrets().values(), *(decl.name for decl in target.emitted_secrets()))
+        if any(name not in values for name in needed):
             raise StateConflictError(
                 message, entity_kind=entity_kind, entity_name=entity_name, hint="Run the command again."
             )
@@ -212,7 +222,8 @@ def compute_needed_secrets(
     as a mysterious "secret didn't resolve" far from the cause.
     ``allow_transient_auto_declare`` accepts such a name instead. An emitted
     name is always accepted: it comes from a stored record, and the
-    configuration that declared the secret may since have dropped it.
+    configuration that declared the secret may since have dropped it. Its
+    declaration then says which owner's feature handed the name on.
     """
     from agentworks.resources.access import secret_decls
 
@@ -220,18 +231,12 @@ def compute_needed_secrets(
     seen: set[str] = set()
     out: list[SecretDecl] = []
     for target in targets:
-        references = (
-            *((key, name, allow_transient_auto_declare) for key, name in target.authored_secrets().items()),
-            *((key, name, True) for key, name in target.emitted_secrets().items()),
-        )
-        for key, name, allow_undeclared in references:
+        for key, name in target.authored_secrets().items():
             if name in seen:
                 continue
             decl = decls.get(name)
             if decl is None:
-                if allow_undeclared:
-                    decl = _transient_auto_declared_secret(name)
-                else:
+                if not allow_transient_auto_declare:
                     # StateError, not ConfigError: the message is right that
                     # this is never an operator's config mistake (referenced
                     # secrets auto-declare at finalize), so it must not wear
@@ -242,8 +247,13 @@ def compute_needed_secrets(
                         f"Referenced secrets auto-declare at finalize, so this "
                         f"is a registry-construction bug, not an operator error.",
                     )
+                decl = _transient_auto_declared_secret(name)
             seen.add(name)
             out.append(decl)
+        for handed_on in target.emitted_secrets():
+            if handed_on.name not in seen:
+                seen.add(handed_on.name)
+                out.append(decls.get(handed_on.name) or handed_on)
     return out
 
 

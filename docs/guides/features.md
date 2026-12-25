@@ -265,8 +265,10 @@ value, and treats it as an entry you authored with `{ secret: NAME }`:
   `env`. The feature's documentation says which secrets it hands on.
 - `agw env show` shows the feature and the secret's name. The value is shown only with `--resolve`.
 - A name whose secret you no longer declare is still looked up in your secret sources. When none
-  supplies it, commands that need the owner's env refuse until the owner is reinitialized. The
-  owner's own reinit does not ask for it: `agw vm reinit` or `agw agent reinit` replaces the entry.
+  supplies it, commands that need the owner's env refuse, naming the owner whose feature handed it
+  on; a prompt for it says the same. If you retired the secret, do not supply it: run
+  `agw vm reinit NAME` or `agw agent reinit NAME` for that owner, which does not ask for it and
+  replaces the entry.
 - A failed run keeps an emitted secret only while the feature's settings still name it.
 - A workspace feature cannot emit a secret, because nothing runs it again to replace one.
 

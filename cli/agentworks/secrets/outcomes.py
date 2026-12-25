@@ -18,7 +18,9 @@ from agentworks.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
+
+    from agentworks.secrets.base import HandedOnSecretDecl
 
 
 class ResolutionStatus(StrEnum):
@@ -183,8 +185,15 @@ def format_outcome(outcome: ResolutionOutcome) -> str:
     )
 
 
-def complete_resolution_error(outcomes: Sequence[ResolutionOutcome]) -> AgentworksError:
-    """Map an incomplete value-free batch to the operation error taxonomy."""
+def complete_resolution_error(
+    outcomes: Sequence[ResolutionOutcome], handed_on: Mapping[str, HandedOnSecretDecl]
+) -> AgentworksError:
+    """Map an incomplete value-free batch to the operation error taxonomy.
+
+    ``handed_on`` holds the batch's secrets that only a feature's stored
+    emission names. A failure to supply one says so and how to replace the
+    entry, and names the emitting owner as its entity.
+    """
     failed = tuple(outcome for outcome in outcomes if outcome.status is not ResolutionStatus.RESOLVED)
     if not failed:
         raise StateError("complete_resolution_error requires an incomplete batch") from None
@@ -200,6 +209,18 @@ def complete_resolution_error(outcomes: Sequence[ResolutionOutcome]) -> Agentwor
             error_type = ExternalError
     else:
         error_type = SecretUnavailableError
-    names = ", ".join(outcome.name for outcome in failed)
-    hint = "\n".join(f"{outcome.name}: {format_outcome(outcome)}" for outcome in failed)
-    return error_type(f"secret resolution failed for: {names}", hint=hint)
+    names: list[str] = []
+    hints: list[str] = []
+    for outcome in failed:
+        emitted = handed_on.get(outcome.name)
+        names.append(outcome.name if emitted is None else f"{outcome.name} ({emitted.description})")
+        if emitted is not None:
+            hints.append(f"{outcome.name}: {emitted.hint}")
+        hints.append(f"{outcome.name}: {format_outcome(outcome)}")
+    owner = handed_on[first.name].owner if first.name in handed_on else (None, None)
+    return error_type(
+        f"secret resolution failed for: {', '.join(names)}",
+        entity_kind=owner[0],
+        entity_name=owner[1],
+        hint="\n".join(hints),
+    )

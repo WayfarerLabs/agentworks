@@ -11,8 +11,8 @@ from agentworks.artifacts.state import capture_owner, write_capture
 from agentworks.env.entry import EnvEntry
 from agentworks.harness_setup.model import NativeSetupState
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
-from agentworks.secrets.orchestration import SecretTarget
 from tests.artifacts.test_routing import graph
+from tests.secret_target_support import authored_target
 
 
 @pytest.mark.parametrize("change", ["config", "environment"])
@@ -25,7 +25,7 @@ def test_native_only_record_compares_declarations_without_artifact_inputs(db, ch
     if change == "environment":
         owner = replace(
             owner,
-            target=SecretTarget(vm={}, agent={"DRIFT": EnvEntry.model_validate("private-value")}),
+            target=authored_target(vm={}, agent={"DRIFT": EnvEntry.model_validate("private-value")}),
         )
     else:
         record = record.model_copy(update={"declaration": {"config": {"name": "previous"}, "env": {}}})

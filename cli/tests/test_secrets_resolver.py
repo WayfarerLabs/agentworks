@@ -15,11 +15,11 @@ from agentworks.bootstrap import build_registry
 from agentworks.config import load_config
 from agentworks.env import EnvEntry
 from agentworks.errors import StateError
-from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolve import ResolutionBatch
 from agentworks.secrets.resolver import Resolver
 from tests.conftest import ManifestDoc, write_manifests
+from tests.secret_target_support import authored_target
 
 
 @pytest.fixture
@@ -66,7 +66,7 @@ def test_register_targets_can_transiently_auto_declare_overlay_only_secret(
     monkeypatch.setenv("AW_SECRET_OVERLAY_ONLY", "resolved")
     resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)
     resolver.register_targets(
-        [SecretTarget(vm={"TOKEN": EnvEntry({"secret": "overlay-only"})})],
+        [authored_target(vm={"TOKEN": EnvEntry({"secret": "overlay-only"})})],
         allow_transient_auto_declare=True,
     )
 

@@ -100,8 +100,9 @@ class FeatureEmission:
     """What a facet hands back to its own scope: env entries and hints, by name.
 
     An env entry is a literal, which is never a secret's value, or a
-    ``SecretEnvEntry`` naming a secret this activation's config references;
-    a workspace facet may name none. The name is what is stored, and each
+    ``SecretEnvEntry`` naming one of :meth:`Feature.shareable_secret_names`,
+    a secret that a config field outside the private ``env`` and ``files``
+    names; a workspace facet may name none. The name is what is stored, and each
     later use resolves the secret's current value. For a vm, user or workspace
     facet, core stores both parts in the owner's record: ``env`` is
     composed below the authored env of the same scope, for later features,

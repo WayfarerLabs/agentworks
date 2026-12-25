@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NamedTuple
 
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import (
     AuthorizationError,
     NotFoundError,
@@ -30,6 +29,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
     from agentworks.env import EnvEntry
+    from agentworks.env.merge import EmittedEnv
     from agentworks.resources import Registry
     from agentworks.secrets import SecretTarget
 
@@ -131,7 +131,7 @@ class _AgentDirectEnvScopes(NamedTuple):
     vm: dict[str, EnvEntry]
     workspace: dict[str, EnvEntry] | None
     agent: dict[str, EnvEntry]
-    emitted: EmittedEnv = EmittedEnv()
+    emitted: EmittedEnv
 
 
 def _resolve_agent_direct_env_scopes(

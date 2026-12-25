@@ -309,7 +309,11 @@ def test_an_emitted_secret_name_takes_the_resolved_value_by_the_same_ladder() ->
         ctx=_ctx(),
         vm={"OUTER": EnvEntry("vm")},
         agent={"MINE": EnvEntry("agent")},
-        emitted=EmittedEnv(vm={"FROM_VM": named, "OUTER": named}, user={"MINE": named, "OUTER": named}),
+        emitted=EmittedEnv(
+            vm={"FROM_VM": named, "OUTER": named},
+            user={"MINE": named, "OUTER": named},
+            owners={"vm": ("vm", "vm-1"), "user": ("agent", "a1")},
+        ),
     )
     assert (out["FROM_VM"], out["OUTER"], out["MINE"]) == ("${agw:vm_name}", "${agw:vm_name}", "agent")
 
@@ -320,7 +324,7 @@ def test_an_emitted_secret_name_takes_the_resolved_value_by_the_same_ladder() ->
 def test_an_emitted_secret_nobody_resolved_is_a_conflict_that_names_the_emitting_owner(
     layer: EmittedScope, owner: tuple[str, str]
 ) -> None:
-    emitted = EmittedEnv().with_scope(layer, {"TOKEN": SecretEnvEntry(secret="handed-on")})
+    emitted = EmittedEnv().with_scope(layer, {"TOKEN": SecretEnvEntry(secret="handed-on")}, owner=owner)
     ctx = _ctx(workspace_name="ws", agent_name="a1")
     with pytest.raises(StateConflictError) as refused:
         compose_env(values={}, ctx=ctx, vm={}, workspace={}, agent={}, emitted=emitted)

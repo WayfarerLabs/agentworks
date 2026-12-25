@@ -1,8 +1,11 @@
 """The env that features emitted for live owners, read from their feature setup records.
 
-A site that composes env reads it once and gives the same layers to the
-``SecretTarget`` it collects secrets with and to ``compose_env``. The
-target keeps them apart from its authored tables, which alone feed
+Both the ``SecretTarget`` a command collects secrets with and its
+``compose_env`` call take these layers. VM and agent shell and exec, which
+compose under no lock, give both the same read. Sessions and consoles read
+again to compose, and refuse a record that changed in between: in their
+check under the lock, or by the conflict ``compose_env`` raises. A target
+keeps the layers apart from its authored tables, which alone feed
 declaration hashes and placeholder validation.
 """
 
@@ -50,16 +53,27 @@ def emitters(
     }
 
 
-def emitted_layers(found: Mapping[EmittedScope, Mapping[str, FeatureRecord]]) -> EmittedEnv:
-    """The layers :func:`compose_env` takes, from what :func:`emitters` found."""
-    return EmittedEnv(
-        **{
-            scope: {name: record.emitted_env[name] for name, record in winners.items()}
-            for scope, winners in found.items()
-        }
-    )
+def emitted_layers(
+    found: Mapping[EmittedScope, Mapping[str, FeatureRecord]],
+    *,
+    vm: str,
+    workspace: str | None = None,
+    agent: str | None,
+) -> EmittedEnv:
+    """The layers :func:`compose_env` takes, from what :func:`emitters` found for the same shell."""
+    owners: dict[EmittedScope, tuple[str, str]] = {
+        "vm": ("vm", vm),
+        "user": ("vm", vm) if agent is None else ("agent", agent),
+    }
+    if workspace is not None:
+        owners["workspace"] = ("workspace", workspace)
+    layers: dict[EmittedScope, dict[str, EmittedValue]] = {
+        scope: {name: record.emitted_env[name] for name, record in winners.items()} for scope, winners in found.items()
+    }
+    return EmittedEnv(**layers, owners=owners)
 
 
 def emitted_env(db: Database, *, vm: str, workspace: str | None = None, agent: str | None) -> EmittedEnv:
     """The emitted layers for the shell :func:`emitters` describes."""
-    return emitted_layers(emitters(db, vm=vm, workspace=workspace, agent=agent))
+    found = emitters(db, vm=vm, workspace=workspace, agent=agent)
+    return emitted_layers(found, vm=vm, workspace=workspace, agent=agent)

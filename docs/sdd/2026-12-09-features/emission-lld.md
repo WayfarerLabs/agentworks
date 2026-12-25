@@ -114,8 +114,8 @@ shows which feature's value is in use.
 
 ### Composition
 
-`compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one literal map per
-scope (`EmittedEnv` in `env/merge.py`: `vm`, `workspace`, and `user` for the admin or the agent). It
+`compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one map per scope
+(`EmittedEnv` in `env/merge.py`: `vm`, `workspace`, and `user` for the admin or the agent). It
 merges authored entries as today, then decides each name's winner by the ladder above. An emitted
 winner is used as is: emitted values are never interpolated, so there is nothing to escape, and they
 are never in the session table, so legacy `{{session_name}}` rewriting (`env/render.py:43-50`)
@@ -205,8 +205,8 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
 - **Setup.** An owner's prepare collects the secrets its ancestors' emission names, and never its
   own previous emission's. Resolution is all or nothing and comes first, so collecting those would
   let a retired secret block the one command that replaces the record. A failed feature therefore
-  keeps only those of its emitted secret names its current activation still names, whose values the
-  operation has resolved. Two consequences:
+  keeps only those of its emitted secret names that its current config still names outside the
+  private `env` and `files`, whose values the operation has resolved. Two consequences:
   - `vm reinit` prepares the VM and its admin together, and the VM's record is one the command is
     about to replace. So the admin's plan collects nothing from it. The admin composes with what the
     VM's features emit in the same run, whose secrets the VM's plan has already registered.
@@ -218,9 +218,10 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
   current emission, and call `require_targets_resolved` before they change the VM. Without that, a
   `vm reinit` that finished during a secret prompt would be noticed only once the account existed.
 - **A secret no longer declared** resolves by name through the configured sources, under the secret
-  kind's rule for undeclared names, and fails as an unresolvable secret does. Every collection site
-  passes `allow_transient_auto_declare` for emitted names, the setup inputs' included
-  (`harness_setup/inputs.py:83`).
+  kind's rule for undeclared names, and fails as an unresolvable secret does.
+  `compute_needed_secrets` always accepts emitted names, so no collection site passes a flag for
+  them. The prompt and the failure name the emitting owner, the variable and the reinit that
+  replaces the entry.
 - **Inspection.** `agw env show` shows the emitting feature and redacts the value, as for an
   authored secret.
 

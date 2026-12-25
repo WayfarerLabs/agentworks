@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv
     from agentworks.secrets.orchestration import SecretTarget
 
 
@@ -40,14 +39,11 @@ def setup_environment_target(target: SecretTarget) -> SecretTarget:
     )
 
 
-def setup_environment(
-    target: SecretTarget, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv
-) -> dict[str, str]:
+def setup_environment(target: SecretTarget, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
     """Render a scope's winners, authored or emitted, and supply core's complete managed identity.
 
-    ``emitted`` is what features have emitted by now. It is used in place
-    of the ``target``'s own, which is what the operation collected
-    secrets from: the ancestors' emission alone, as it was then.
+    ``target.emitted`` is what features have emitted by now, not what the
+    operation collected secrets with before any of its own features ran.
     """
     usable = setup_environment_target(target)
     merged = compose_env(
@@ -58,7 +54,7 @@ def setup_environment(
         admin=usable.admin,
         agent=usable.agent,
         session=usable.session,
-        emitted=emitted,
+        emitted=usable.emitted,
     )
     return {
         **{name: value for name, value in merged.items() if not name.startswith("AGENTWORKS_")},

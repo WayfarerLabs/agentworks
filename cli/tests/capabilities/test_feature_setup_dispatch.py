@@ -18,7 +18,7 @@ from agentworks.capabilities.feature.setup import (
 )
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.env.entry import EnvEntry, SecretEnvEntry
-from agentworks.env.identity import ResourceContext
+from agentworks.env.identity import LAUNCH_IDENTITY_ENV, ResourceContext
 from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
@@ -33,9 +33,9 @@ from agentworks.resources.graph import DisabledMark
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.base import SecretDecl
-from agentworks.secrets.orchestration import SecretTarget
 from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles, operations
 from tests.nested_locks_support import run_feature_setup_held
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 if TYPE_CHECKING:
@@ -84,7 +84,7 @@ class Case:
         self.vm = db.get_vm("box") or db.insert_vm("box", site="local", hostname="box", admin_username="admin")
         self.access = RecordingVMAccess([], Admin())
         self.context = ResourceContext(vm_name="box", platform="fixture", site="local", user="worker")
-        self.target = SecretTarget(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
+        self.target = authored_target(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
         self.failures: list[SetupFailure] = []
         self.ancestors = EmittedEnv()
 
@@ -196,7 +196,7 @@ def test_a_reserved_name_in_private_env_resolves_no_secret_and_renders_no_templa
     reserved = {"AGENTWORKS_A": {"secret": "never-resolved"}, "AGENTWORKS_B": "${agw:session_name}"}
     activations = _activations(double={"env": {**reserved, "KEPT": "x"}})
     inputs = case.inputs(activations)
-    assert inputs.secret_names(_registry()) == ("scope-secret",)
+    assert [decl.name for decl in inputs.secret_declarations(_registry())] == ["scope-secret"]
     inputs.validate_context(_registry(), {"vm_name": "box"})
     case.run(activations)
     (observed,) = DoubleFeature.observed
@@ -504,6 +504,13 @@ def test_an_emission_that_is_not_text_by_name_is_refused(env: Any) -> None:
         accepted_emission(FeatureEmission(env=env), Redactor(), nameable=())
     with pytest.raises(StateError):
         accepted_emission(FeatureEmission(hints=env), Redactor(), nameable=())
+
+
+@pytest.mark.parametrize("name", ["NOT A NAME", "AGENTWORKS_VM", min(LAUNCH_IDENTITY_ENV), "SECRET_AS_NAME"])
+def test_an_entry_that_names_a_secret_is_held_to_the_same_env_names(name: str) -> None:
+    emission = FeatureEmission(env={name: SecretEnvEntry(secret="token-secret")})
+    with pytest.raises(StateError):
+        accepted_emission(emission, Redactor(_VALUES.values()), nameable=("token-secret",))
 
 
 @pytest.mark.parametrize("component", ["agent"])

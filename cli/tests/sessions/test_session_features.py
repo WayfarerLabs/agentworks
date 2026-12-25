@@ -668,8 +668,32 @@ def test_a_launch_whose_owner_changed_while_it_resolved_is_refused_and_touches_n
     assert (db.get_session("s1") is None) == (operation == "create")
 
 
-def test_a_session_feature_may_name_only_its_own_activations_secrets(db: Database, launch: Any) -> None:
-    config = launch.config({"double": {"emit_secrets": {"OWN": "api-key"}}})
+@pytest.mark.parametrize("operation", ["create", "restart"])
+def test_a_launch_that_needs_a_retired_emitted_secret_names_the_owner_to_reinit(
+    db: Database, launch: Any, operation: str
+) -> None:
+    from agentworks.errors import SecretUnavailableError
+
+    _vm_emits(db, "retired")
+    config = launch.config({"double": {}})
+    if operation == "restart":
+        launch.running_session()
+
+    with pytest.raises(StateError if operation == "restart" else SecretUnavailableError) as refused:
+        _launch_session(db, launch, config, operation)
+
+    # A restart reports its targets' refusals together, so the owner and its repair are in the text.
+    assert "agw vm reinit box" in f"{refused.value} {refused.value.hint}"
+    if operation == "create":
+        assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", "box")
+    assert "kill" not in launch.events and "tmux_create" not in launch.events
+
+
+@pytest.mark.parametrize("named", ["api-key", "private-token"])
+def test_a_session_feature_may_name_only_a_secret_its_own_config_shares(db: Database, launch: Any, named: str) -> None:
+    # The session's own secret, then one the activation has only in its private env.
+    private = {"PRIVATE": {"secret": "private-token"}}
+    config = launch.config({"double": {"env": private, "emit_secrets": {"OWN": named}}})
     with pytest.raises(StateError):
         _launch_session(db, launch, config, "create")
     assert db.get_session("s1") is None and "tmux_create" not in launch.events

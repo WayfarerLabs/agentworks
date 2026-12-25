@@ -8,6 +8,7 @@ import pytest
 
 from agentworks.db import SessionStatus
 from agentworks.env import EnvEntry, PlaintextEnvEntry
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import AgentworksError
 from agentworks.sessions import manager, tmux
 from agentworks.sessions.manager import _env
@@ -28,7 +29,9 @@ def composed_workspace_env(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
     monkeypatch.setattr(
         _env,
         "_resolve_session_env_scopes",
-        lambda *a, **k: _env._SessionEnvScopes(vm={}, workspace={key: entry}, admin=None, agent={}, session={}),
+        lambda *a, **k: _env._SessionEnvScopes(
+            vm={}, workspace={key: entry}, admin=None, agent={}, session={}, emitted=EmittedEnv()
+        ),
     )
     monkeypatch.setattr("agentworks.vms.sites.site_platform_name", lambda *a: "linux")
 
