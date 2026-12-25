@@ -209,7 +209,8 @@ class SecretMappingError(SecretUnavailableError):
 
     This differs from a soft unavailable outcome, which permits the next
     configured source to try. Connectivity alone maps to
-    ``ConnectivityError``. Deadlines map to ``SecretUnavailableError``.
+    ``ConnectivityError`` and a permission the provider reports missing to
+    ``AuthorizationError``. Deadlines map to ``SecretUnavailableError``.
     Authentication, provider failures, malformed values, protocol violations,
     and unexpected failures map to ``ExternalError``.
     """

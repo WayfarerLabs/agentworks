@@ -683,7 +683,7 @@ def _attach_command(session: SessionRow, server: SessionTmuxServer | None) -> Te
     session's server is the agent's, and no other account is ever its client:
     the admin elevates only to switch to the agent behind the socket guard
     (``as_socket_owner_line``), which says on the terminal why it refuses a
-    socket. The agent's client runs on ``runuser``'s relay terminal, never on
+    socket. The agent's client runs on a relay terminal of its own, never on
     the admin's.
     """
     from agentworks.execution.requests import TerminalCommand

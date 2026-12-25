@@ -143,7 +143,7 @@ def test_reads_the_field_of_the_newest_item_carrying_every_tag(monkeypatch: pyte
         ),
         _READ,
     )
-    assert _resolve({**_MAPPING, "field": field}) == BackendResolved(_SECRET_VALUE)
+    assert _resolve({**_MAPPING, "field": field}) == BackendResolved(_SECRET_VALUE, _NEWEST)
     assert op.references == [f"op://{_VAULT_ID}/{_NEWEST}/{field}"]
 
 
@@ -153,7 +153,7 @@ def test_creation_times_compare_as_instants(monkeypatch: pytest.MonkeyPatch) -> 
         _listing(_item(_OLDER, "2026-12-01T05:00:00+09:00"), _item(_NEWEST, "2026-12-01T00:00:00Z")),
         _READ,
     )
-    assert _resolve() == BackendResolved(_SECRET_VALUE)
+    assert _resolve() == BackendResolved(_SECRET_VALUE, _NEWEST)
     assert op.references == [f"op://{_VAULT_ID}/{_NEWEST}/credential"]
 
 
@@ -283,7 +283,7 @@ def test_listing_and_read_share_the_source_turn_deadline(monkeypatch: pytest.Mon
     ) as client:
         results = client.resolve(_requests(_MAPPING, "first", "second"))
     assert results == {
-        "first": BackendResolved(_SECRET_VALUE),
+        "first": BackendResolved(_SECRET_VALUE, _NEWEST),
         "second": BackendFailed(FailureReason.DEADLINE_EXCEEDED),
     }
     assert op.timeouts == [9.0, 7.0, 4.0]

@@ -9,7 +9,7 @@ workspace-delete grant sweep), the group-membership primitives
 other domains call when they create or unwind grant-bearing state
 (session create's implicit grant, agent realization's grant-all pass,
 agent delete's membership cleanup), and the grant-all materialization
-pass every workspace-inserting path runs
+pass workspace creation runs
 (:func:`materialize_grant_all_agents`).
 """
 
@@ -428,7 +428,7 @@ def materialize_grant_all_agents(
     workspace ``workspace_name``: one explicit grant row plus the on-VM
     group membership per agent.
 
-    Every path that inserts a workspace row must run this pass, so the
+    Workspace creation runs this pass after inserting the row, so the
     invariant holds that a grant_all agent has a grant row for every
     workspace on its VM (issue #321). Agent reinit's reconcile (#280)
     replays ON-VM state from the recorded rows, so grant_all agents would

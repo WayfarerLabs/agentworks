@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import shlex
 import shutil
@@ -32,10 +33,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 import pytest
 
+from agentworks import terminal
 from agentworks.terminal import (
     MOUSE_TRACKING_DISABLE,
     TERMINAL_CLEAR,
@@ -679,3 +682,14 @@ with guarded_terminal():
     assert result.returncode == 0, result.stderr
     assert result.stdout == payload
     assert result.stderr == b""
+
+
+def test_escaping_unsafe_text_keeps_its_value_on_one_encodable_line() -> None:
+    text = "caf\u00e9 \U0001f511 one\ntwo\x1b[31m\u2028\u202e\U000e0001\ud800"
+
+    escaped = terminal.escape_terminal_unsafe(text)
+
+    assert not [c for c in escaped if unicodedata.category(c) in terminal.TERMINAL_UNSAFE_CATEGORIES]
+    assert escaped.encode("utf-8")
+    assert json.loads(f'"{escaped}"') == text
+    assert escaped.startswith("caf\u00e9 \U0001f511 one")
