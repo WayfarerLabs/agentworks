@@ -197,7 +197,10 @@ def test_workspace_and_agent_descriptions_retain_database_facts_when_registry_is
         assert [(issue.code, issue.slot) for issue in state.issues] == [
             (InstanceStateIssueCode.REGISTRY_UNAVAILABLE, slot.name)
         ]
-        assert [(item.key, item.state) for item in state.comparisons] == [("files", "unverifiable")]
+        assert [(item.key, item.state) for item in state.comparisons] == [
+            ("files", "unverifiable"),
+            ("env", "not-recorded"),
+        ]
 
 
 @pytest.mark.parametrize("error", [ConfigError("marker"), ValidationError("marker")])
@@ -605,6 +608,8 @@ def test_malformed_future_record_with_known_key_does_not_poison_lifecycle_eviden
         ("ssh-identity", "not-recorded"),
         ("vm-files", "match"),
         ("admin-files", "match"),
+        ("vm-env", "not-recorded"),
+        ("admin-env", "not-recorded"),
     ]
     assert [(issue.code.value, issue.record_key) for issue in state.issues] == [("record-malformed", record_key)]
 

@@ -45,8 +45,8 @@ or launch a session over one that was never applied.
    have removed. Declare a workspace template with that name first. Put in it the files the
    workspace should keep, or leave it empty if there are none.
 3. Run each command. `agw workspace repair` also applies the template's files: it rewrites the
-   declared ones, and removes a file it wrote earlier that is unchanged and no longer declared. While
-   a workspace's template is not declared, repair applies no `env` or files, and says so.
+   declared ones, and removes a file it wrote earlier that is unchanged and no longer declared.
+   While a workspace's template is not declared, repair applies no `env` or files, and says so.
 
 A workspace on the template named `default` always resolves, because Agentworks supplies an empty
 `default` when you declare none. If you once declared a `default` with files and have since removed
