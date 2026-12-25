@@ -70,8 +70,6 @@ def read_regular_file(path: str) -> bytes:
         if _descriptor_alias(configured):
             raise OSError
         resolved = _resolve_credential_path(configured)
-        if _descriptor_alias(resolved):
-            raise OSError
         flags = os.O_RDONLY
         for name in ("O_NONBLOCK", "O_NOCTTY", "O_CLOEXEC", "O_BINARY", "O_NOFOLLOW"):
             flags |= getattr(os, name, 0)
