@@ -234,6 +234,25 @@ def test_planned_deletion_and_unrelated_incomplete_tags_do_not_rank(monkeypatch:
         assert client.resolve((request({"tags": {"app": ""}}),)) == {"token": BackendResolved("whole\r\nvalue", ARN)}
 
 
+def test_newer_partial_tag_match_cannot_replace_complete_match(monkeypatch: pytest.MonkeyPatch):
+    sdk = SDK(
+        monkeypatch,
+        [
+            {
+                "SecretList": [
+                    item(ARN, Tags=[{"Key": "app", "Value": ""}, {"Key": "kind", "Value": "token"}]),
+                    item(OTHER, NOW + timedelta(seconds=1)),
+                ]
+            }
+        ],
+    )
+    with context() as client:
+        assert client.resolve((request({"tags": {"app": "", "kind": "token"}}),)) == {
+            "token": BackendResolved("whole\r\nvalue", ARN)
+        }
+    assert sdk.calls[-1] == ("get", {"SecretId": ARN})
+
+
 @pytest.mark.parametrize("tagged,listing", [(False, False), (True, False), (True, True)])
 def test_not_found_is_absence_only_for_direct_read(monkeypatch: pytest.MonkeyPatch, tagged: bool, listing: bool):
     sdk = SDK(monkeypatch, [{"SecretList": [item()]}])

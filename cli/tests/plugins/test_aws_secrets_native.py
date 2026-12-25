@@ -333,6 +333,80 @@ def test_native_sso_cache_loader_refuses_descriptor_alias(tmp_path: Path):
     assert result["remaining"] == "synthetic-stdin-marker"
 
 
+def test_named_sso_refresh_preserves_native_cache_serialization_and_reloads(tmp_path: Path):
+    cache = tmp_path / ".aws" / "sso" / "cache"
+    cache.mkdir(parents=True)
+    token_file = cache / (hashlib.sha1(b"synthetic-session").hexdigest() + ".json")
+    token_file.write_text(
+        json.dumps(
+            {
+                "accessToken": "synthetic-old-token",
+                "expiresAt": "2030-01-02T03:09:05Z",
+                "refreshToken": "synthetic-refresh",
+                "clientId": "synthetic-client",
+                "clientSecret": "synthetic-client-secret",
+                "registrationExpiresAt": "2031-01-01T00:00:00Z",
+            }
+        )
+    )
+    script = """
+import json
+from contextlib import ExitStack
+from datetime import UTC, datetime
+from pathlib import Path
+from botocore.stub import Stubber
+from agentworks.plugins.aws.secrets_auth import _CheckedSession
+now = datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC)
+operations = []
+for operation in range(2):
+    with ExitStack() as resources:
+        session = _CheckedSession(resources, False, "work")
+        original = session.create_client
+        def create(service, **kwargs):
+            operations.append(service)
+            client = original(service, **kwargs)
+            stub = Stubber(client)
+            if service == "sso-oidc" and operation == 0:
+                stub.add_response("create_token", {
+                    "accessToken":"synthetic-new-token", "expiresIn":3600, "refreshToken":"synthetic-new-refresh"}, {
+                    "grantType":"refresh_token", "clientId":"synthetic-client",
+                    "clientSecret":"synthetic-client-secret", "refreshToken":"synthetic-refresh"})
+            elif service == "sso":
+                stub.add_response("get_role_credentials", {"roleCredentials":{
+                    "accessKeyId":"synthetic-access-key", "secretAccessKey":"synthetic-secret-key",
+                    "sessionToken":"synthetic-session-token", "expiration":1924992000000}}, {
+                    "roleName":"test", "accountId":"123456789012", "accessToken":"synthetic-new-token"})
+            stub.activate()
+            resources.callback(stub.deactivate)
+            return client
+        session.create_client = create
+        session.guard_credentials("us-east-1")
+        provider = session.get_component("credential_provider").get_provider("sso")
+        provider._token_provider._now = lambda: now
+        credentials = session.get_credentials().get_frozen_credentials()
+        assert credentials.access_key == "synthetic-access-key"
+        saved = json.loads(Path(TOKEN_PATH).read_text())
+        assert saved["accessToken"] == "synthetic-new-token"
+print(json.dumps({"expires":saved["expiresAt"], "registration":saved["registrationExpiresAt"],
+                  "refresh":saved["refreshToken"], "operations":operations}))
+""".replace("TOKEN_PATH", repr(str(token_file)))
+    result = native(
+        tmp_path,
+        profile="work",
+        script=script,
+        config=(
+            "[profile work]\nsso_session=synthetic-session\nsso_account_id=123456789012\nsso_role_name=test\n"
+            "[sso-session synthetic-session]\nsso_start_url=https://synthetic.awsapps.com/start\nsso_region=us-east-1\n"
+        ),
+    )
+    assert result == {
+        "expires": "2030-01-02T04:04:05Z",
+        "registration": "2031-01-01T00:00:00Z",
+        "refresh": "synthetic-new-refresh",
+        "operations": ["sso", "sso-oidc", "sso"],
+    }
+
+
 def test_real_sdk_service_payload_and_metadata_lifecycle(tmp_path: Path):
     script = """
 import json
