@@ -9,7 +9,14 @@ from typing import Any
 
 import pytest
 
-from agentworks.plugins.macos_keychain import native
+from agentworks.capabilities.secret_backend import (
+    BackendFailed,
+    FailureReason,
+    PreviewFailed,
+)
+from agentworks.errors import UserAbort
+from agentworks.plugins.macos_keychain import native, worker
+from agentworks.plugins.macos_keychain.config import MacOSKeychainLookup, MacOSKeychainSourceConfig
 
 
 class Function:
@@ -139,3 +146,121 @@ def test_native_free_failure_does_not_report_success(monkeypatch: pytest.MonkeyP
     frameworks.free_status = -1
     monkeypatch.setattr(ctypes, "CDLL", frameworks.load)
     assert native.NativeKeychain().read(17, "service", "account") == (-1, b"")
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("lookup_status", [native.SUCCESS, native.ITEM_NOT_FOUND])
+@pytest.mark.parametrize(
+    "cleanup_status", [native.ITEM_NOT_FOUND, native.USER_CANCELLED, native.INTERACTION_REQUIRED, -1]
+)
+@pytest.mark.parametrize("preview", [False, True])
+def test_cleanup_failure_cannot_supply_lookup_or_authentication_evidence(
+    monkeypatch: pytest.MonkeyPatch, lookup_status: int, cleanup_status: int, preview: bool
+) -> None:
+    frameworks = Frameworks(b"synthetic-private-value")
+    frameworks.read_status = lookup_status
+    frameworks.free_status = cleanup_status
+    monkeypatch.setattr(ctypes, "CDLL", frameworks.load)
+    results = worker.run_batch(
+        native.NativeKeychain(),
+        MacOSKeychainSourceConfig(name="macos-keychain"),
+        {"token": MacOSKeychainLookup(service="service", account="account")},
+        preview=preview,
+        allow=not preview,
+    )
+    assert results == {
+        "token": PreviewFailed(FailureReason.LOOKUP_REJECTED)
+        if preview
+        else BackendFailed(FailureReason.LOOKUP_REJECTED)
+    }
+    assert frameworks.free_calls == [(None, ctypes.addressof(frameworks.buffer))]
+    assert frameworks.released == [17]
+    assert "synthetic-private-value" not in repr(results)
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("cleanup_status", [native.SUCCESS, native.ITEM_NOT_FOUND, native.USER_CANCELLED, -1])
+def test_genuine_lookup_cancellation_survives_cleanup_status(
+    monkeypatch: pytest.MonkeyPatch, cleanup_status: int
+) -> None:
+    frameworks = Frameworks()
+    frameworks.read_status = native.USER_CANCELLED
+    frameworks.free_status = cleanup_status
+    monkeypatch.setattr(ctypes, "CDLL", frameworks.load)
+    with pytest.raises(UserAbort):
+        worker.run_batch(
+            native.NativeKeychain(),
+            MacOSKeychainSourceConfig(name="macos-keychain"),
+            {"token": MacOSKeychainLookup(service="service", account="account")},
+            preview=False,
+            allow=True,
+        )
+    assert frameworks.free_calls == [(None, ctypes.addressof(frameworks.buffer))]
+    assert frameworks.released == [17]
+
+
+@pytest.mark.windows
+@pytest.mark.parametrize("lookup_status", [native.SUCCESS, native.ITEM_NOT_FOUND])
+@pytest.mark.parametrize("cleanup_status", [native.ITEM_NOT_FOUND, native.USER_CANCELLED, native.INTERACTION_REQUIRED])
+def test_cleanup_failure_stops_core_source_fallback(
+    monkeypatch: pytest.MonkeyPatch, lookup_status: int, cleanup_status: int
+) -> None:
+    import json
+    import subprocess
+
+    from agentworks.capabilities.secret_backend import EnvVarBackend, TtyInteractionAccess
+    from agentworks.capabilities.secret_backend.env_var import EnvVarSourceConfig
+    from agentworks.plugins.macos_keychain import backend
+    from agentworks.resources.graph import Readiness
+    from agentworks.schema import CapabilityBlock
+    from agentworks.secrets import SecretDecl, SecretSourceDecl
+    from agentworks.secrets.outcomes import ResolutionFailed
+    from agentworks.secrets.resolve import ActiveSource, resolve_batch
+
+    frameworks = Frameworks(b"synthetic-private-value")
+    frameworks.read_status = lookup_status
+    frameworks.free_status = cleanup_status
+    monkeypatch.setattr(ctypes, "CDLL", frameworks.load)
+    monkeypatch.setattr(backend, "_native_available", lambda: True)
+    monkeypatch.setenv("KEYCHAIN_SYNTHETIC_FALLBACK", "synthetic-fallback")
+
+    def execute(command, *, input, timeout):
+        request = json.loads(input)
+        results = worker.run_batch(
+            native.NativeKeychain(),
+            MacOSKeychainSourceConfig.model_validate(request["config"]),
+            {name: MacOSKeychainLookup.model_validate(mapping) for name, mapping in request["lookups"].items()},
+            preview=request["preview"],
+            allow=request["allow"],
+        )
+        reply = json.dumps({name: worker._encode(result) for name, result in results.items()}).encode()
+        return subprocess.CompletedProcess(command, 0, reply)
+
+    monkeypatch.setattr(backend, "_execute_worker", execute)
+    source = ActiveSource(
+        source=SecretSourceDecl(name="native", backend=CapabilityBlock.of("macos-keychain")),
+        backend_class=backend.MacOSKeychainBackend,
+        config=MacOSKeychainSourceConfig(name="macos-keychain"),
+        readiness=Readiness.ready(),
+    )
+    fallback = ActiveSource(
+        source=SecretSourceDecl(name="env-var", backend=CapabilityBlock.of("env-var")),
+        backend_class=EnvVarBackend,
+        config=EnvVarSourceConfig(name="env-var"),
+        readiness=Readiness.ready(),
+    )
+    declaration = SecretDecl(
+        name="token",
+        description="synthetic fixture",
+        backend_mappings={
+            "native": {"service": "service", "account": "account"},
+            "env-var": "KEYCHAIN_SYNTHETIC_FALLBACK",
+        },
+    )
+    batch = resolve_batch(
+        [declaration], [source, fallback], tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None
+    )
+    assert batch.outcomes[0].result == ResolutionFailed(FailureReason.LOOKUP_REJECTED)
+    assert frameworks.free_calls == [(None, ctypes.addressof(frameworks.buffer))]
+    assert frameworks.released == [17]
+    assert "synthetic-private-value" not in repr(batch)
