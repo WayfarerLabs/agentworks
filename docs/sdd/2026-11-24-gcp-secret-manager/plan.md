@@ -293,8 +293,8 @@ ownership/thread/lifetime and regional regressions are required before handoff.
 Worker repairs `eb534eb0f` and `a8b05014c`, integrated as `2e2bf36ef` and `a32397931`, implement the
 approved native seams and label grammar. The internal ADC helper now requires the caller's owned
 request, with no fallback adapter construction. Native blocking-mode selection honors the returned
-configured credential, including a compatible clone-returning control. Missing, noncallable or
-failing controls refuse selected authentication while preserving protected cancellation.
+configured credential, including a compatible clone-returning control. Missing or failing callable
+controls refuse selected authentication while preserving protected cancellation.
 
 Native-functional TLS/RPC cases cover global default, missing-endpoint and nondefault universe
 responses plus regional skips. They drive actual native request preparation and record one owned
