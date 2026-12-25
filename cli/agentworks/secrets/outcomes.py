@@ -10,6 +10,7 @@ from agentworks.capabilities.secret_backend import BlockReason, FailureReason
 from agentworks.capabilities.secret_backend.client import safe_identity
 from agentworks.errors import (
     AgentworksError,
+    AuthorizationError,
     ConnectivityError,
     ExternalError,
     SecretMappingError,
@@ -139,6 +140,7 @@ def _safe_diagnostic_text(value: str) -> bool:
 _FAILURE_HINTS: dict[FailureReason, str] = {
     FailureReason.INVALID_MAPPING: "check the configured secret mapping",
     FailureReason.LOOKUP_REJECTED: "check that the provider reference identifies a valid target",
+    FailureReason.PERMISSION_DENIED: "grant the source's identity the access this lookup needs, then retry",
     FailureReason.AUTHENTICATION: "authenticate the configured secret provider and retry",
     FailureReason.CONNECTIVITY: "check connectivity to the configured secret provider",
     FailureReason.DEADLINE_EXCEEDED: "retry the provider request",
@@ -192,6 +194,8 @@ def complete_resolution_error(outcomes: Sequence[ResolutionOutcome]) -> Agentwor
     if isinstance(first.result, ResolutionFailed):
         if first.result.reason in {FailureReason.INVALID_MAPPING, FailureReason.LOOKUP_REJECTED}:
             error_type: type[AgentworksError] = SecretMappingError
+        elif first.result.reason is FailureReason.PERMISSION_DENIED:
+            error_type = AuthorizationError
         elif first.result.reason is FailureReason.CONNECTIVITY:
             error_type = ConnectivityError
         elif first.result.reason is FailureReason.DEADLINE_EXCEEDED:

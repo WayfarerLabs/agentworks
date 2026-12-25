@@ -2,9 +2,9 @@
 
 The package is split by concern: ``create`` (create / describe / list),
 ``repair`` (repair, its git-identity convergence, and the rehome
-partial-state hint), ``rehome`` (rehome), ``delete`` (delete), ``copy``
-(copy), plus shared ``_common`` (VM resolution, the VM-status guard, and
-the shared workspace operation scope). This module re-exports the full
+partial-state hint), ``rehome`` (rehome), ``delete`` (delete), plus shared
+``_common`` (VM resolution, the VM-status guard, and the shared workspace
+operation scope). This module re-exports the full
 public + test surface so ``agentworks.workspaces.manager`` stays the one
 import path callers use.
 """
@@ -16,7 +16,6 @@ from agentworks.workspaces.manager._common import (
     workspace_external_explicit_granters,
     workspace_has_sessions,
 )
-from agentworks.workspaces.manager.copy import copy_workspace
 from agentworks.workspaces.manager.create import (
     create_workspace,
     describe_workspace,
@@ -32,7 +31,6 @@ from agentworks.workspaces.manager.repair import repair_workspace
 
 __all__ = [
     "_guard_vm_status",
-    "copy_workspace",
     "create_workspace",
     "delete_workspace",
     "describe_workspace",

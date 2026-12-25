@@ -69,8 +69,8 @@ files:
 
 - `text` is literal: it takes no `${agw:...}` references, and nothing in it is expanded.
 - `text` and `source` content is not secret: a VM file is world-readable, Agentworks records the
-  content's digest in its database, and a workspace file travels in `workspace copy` archives.
-  Declare anything private as a `secret`.
+  content's digest in its database, and a workspace file travels in `vm backup` archives. Declare
+  anything private as a `secret`.
 - `mode` is a quoted octal string such as `"0755"`, permission bits only, that lets the file's owner
   read it. Without it a file takes its scope's mode: a VM file is 0644 and a VM secret file 0600, an
   admin or agent file 0600, and a workspace file 0660. A secret file's mode grants its group and

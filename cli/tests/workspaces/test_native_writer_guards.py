@@ -11,14 +11,14 @@ from agentworks.agents import grants
 from agentworks.native_locks import NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import vm_exclusive
 from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.secrets.resolver import Resolver
 from agentworks.vms.manager import gated_vm_boundary
 from agentworks.workspaces import manager
 from agentworks.workspaces.guest import ensure_group
 from tests.vm_access_support import Call, install_access_recorder
+from tests.workspaces._lifecycle_support import FailingGuest, reachable, seed
 from tests.workspaces._lifecycle_support import make_config as make_config
-from tests.workspaces._lifecycle_support import reachable, seed
 from tests.workspaces._lifecycle_support import stub_ssh_identity as stub_ssh_identity
-from tests.workspaces.test_copy_orchestrated import CopyGuest, _second_vm
 
 if TYPE_CHECKING:
     from agentworks.db import Database
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 pytestmark = [pytest.mark.windows, pytest.mark.usefixtures("stub_ssh_identity")]
 
 
-def _run(operation: str, db: Database, config: Any, vm_name: str) -> None:
+def _run(operation: str, db: Database, config: Any) -> None:
     if operation == "repair":
         manager.repair_workspace(db, config, "ws1", interaction=TtyInteractionPolicy.REFUSE)
     elif operation == "grant":
@@ -35,33 +35,26 @@ def _run(operation: str, db: Database, config: Any, vm_name: str) -> None:
             db, config, agent_name="dev", workspace_names=[], grant_all=True, interaction=TtyInteractionPolicy.REFUSE
         )
     else:
-        manager.copy_workspace(
-            db, config, "ws1", dest_name="ws2", vm_name=vm_name, interaction=TtyInteractionPolicy.REFUSE
-        )
+        manager.create_workspace(db, config, name="ws2", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
 
 
-@pytest.mark.parametrize("operation,vm_name", [("repair", "box"), ("grant", "box"), ("copy", "box"), ("copy", "box2")])
-def test_group_writes_and_copy_grants_keep_the_destination_lock(
-    db: Database, make_config: Any, monkeypatch: pytest.MonkeyPatch, operation: str, vm_name: str
+@pytest.mark.parametrize("operation", ["repair", "grant", "create"])
+def test_group_writes_and_create_grants_keep_the_lock(
+    db: Database, make_config: Any, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     config = make_config()
     seed(db)
-    if vm_name == "box2":
-        _second_vm(db)
-    db.insert_agent("dev", vm_name, "agt-dev", template="default", grant_all=operation == "copy")
+    db.insert_agent("dev", "box", "agt-dev", template="default", grant_all=operation == "create")
     reachable(monkeypatch, True)
-    guest = CopyGuest([])
+    guest = FailingGuest()
     recorder = install_access_recorder(monkeypatch)
     locked_writes: list[object] = []
-    group = "ws-ws2" if operation == "copy" else "ws-ws1"
+    group = "ws-ws2" if operation == "create" else "ws-ws1"
 
     def answer(call: Call) -> Result:
         if call.request == ensure_group(group):
             # This is the native writer itself, after activation admitted the
             # operation. A competing operation must still fail at this point.
-            with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive(vm_name)):
-                pass
-            # A cross-VM copy holds its source VM shared across the unpack too.
             with pytest.raises(NativeLockBusyError), native_locks(db.path, vm_exclusive("box")):
                 pass
             locked_writes.append(call.request)
@@ -72,15 +65,15 @@ def test_group_writes_and_copy_grants_keep_the_destination_lock(
         return guest.answer(call)
 
     recorder.answer = answer
-    _run(operation, db, config, vm_name)
+    _run(operation, db, config)
 
-    # Copy creates its group and materializes grant-all membership under the
-    # same body lock. A nested acquisition would instead abort the copy.
-    assert len(locked_writes) == (2 if operation == "copy" else 1)
-    if operation == "copy":
+    # Create makes its group and materializes grant-all membership under the
+    # same body lock. A nested acquisition would instead abort the create.
+    assert len(locked_writes) == (2 if operation == "create" else 1)
+    if operation == "create":
         assert db.get_workspace("ws2") is not None
         assert db.list_agent_grants("dev")
-    with native_locks(db.path, vm_exclusive(vm_name)):
+    with native_locks(db.path, vm_exclusive("box")):
         pass
 
 
@@ -95,7 +88,7 @@ def test_contended_lock_refuses_before_guest_or_grant_state_changes(
     recorder = install_access_recorder(monkeypatch)
 
     with native_locks(db.path, vm_exclusive("box")), pytest.raises(NativeLockBusyError):
-        _run(operation, db, config, "box")
+        _run(operation, db, config)
 
     assert recorder.calls == []
     agent = db.get_agent("dev")
@@ -103,39 +96,27 @@ def test_contended_lock_refuses_before_guest_or_grant_state_changes(
     assert db.list_agent_grants("dev") == []
 
 
-@pytest.mark.parametrize(
-    ("vm_name", "contended"),
-    [("box", "box"), ("box2", "box2"), ("box2", "box")],
-    ids=["same-vm", "destination", "source"],
-)
-def test_copy_contention_after_admission_refuses_before_the_pack(
-    db: Database, make_config: Any, monkeypatch: pytest.MonkeyPatch, vm_name: str, contended: str
+def test_create_contention_after_admission_refuses_before_guest_changes(
+    db: Database, make_config: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = make_config()
     seed(db)
-    if vm_name == "box2":
-        _second_vm(db)
     reachable(monkeypatch, True)
-    guest = CopyGuest([])
     recorder = install_access_recorder(monkeypatch)
-    recorder.answer = guest.answer
-    boundary = gated_vm_boundary
+    resolve = Resolver.resolve
 
-    @contextlib.contextmanager
-    def competing_after_admission(*args: Any, **kwargs: Any):  # noqa: ANN202
-        with boundary(*args, **kwargs) as admitted:
-            if args[3].name == contended:
-                with native_locks(db.path, vm_exclusive(contended)):
-                    yield admitted
-            else:
-                yield admitted
+    with contextlib.ExitStack() as competing:
 
-    monkeypatch.setattr("agentworks.workspaces.manager.copy.gated_vm_boundary", competing_after_admission)
-    with pytest.raises(NativeLockBusyError):
-        _run("copy", db, config, vm_name)
+        def resolve_then_compete(self: Resolver) -> None:
+            resolve(self)
+            competing.enter_context(native_locks(db.path, vm_exclusive("box")))
+
+        monkeypatch.setattr(Resolver, "resolve", resolve_then_compete)
+        with pytest.raises(NativeLockBusyError):
+            _run("create", db, config)
 
     assert db.get_workspace("ws2") is None
-    assert guest.requests == []
+    assert recorder.calls == []
 
 
 @pytest.mark.parametrize("revoke_all", [False, True], ids=["named", "all"])

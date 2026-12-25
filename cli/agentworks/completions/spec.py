@@ -255,8 +255,6 @@ DYNAMIC_COMPLETIONS: dict[tuple[str, str], str] = {
     ("vm.create", "template"): "vm_templates",
     ("vm.create", "admin_template"): "admin_templates",
     ("vm.create", "site"): "sites",
-    ("workspace.copy", "source"): "workspaces",
-    ("workspace.copy", "vm"): "vms",
     ("workspace.describe", "name"): "workspaces",
     ("workspace.rehome", "name"): "workspaces",
     ("workspace.repair", "name"): "workspaces",
