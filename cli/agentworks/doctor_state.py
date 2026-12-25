@@ -250,6 +250,7 @@ def _report_instance_state(
         InstanceStateHealthFactType,
         Status,
     )
+    from agentworks.env.record import UnsupportedEnvVersionError, decode_env
     from agentworks.errors import StateError
     from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, decode_native_setup
     from agentworks.instance_specs import (
@@ -428,6 +429,15 @@ def _report_instance_state(
                     InstanceStateHealthFactType.COVERAGE,
                     metadata,
                 )
+            elif applied_record.record.key is AppliedStateKey.ENV:
+                decode_env(applied_record.record)
+                add(
+                    Status.OK,
+                    label(metadata),
+                    "env recorded",
+                    InstanceStateHealthFactType.COVERAGE,
+                    metadata,
+                )
             elif applied_record.record.key is AppliedStateKey.HARNESS_NATIVE_SETUP:
                 native = decode_native_setup(applied_record.record)
                 incomplete = any(not record.complete for record in native.records)
@@ -448,6 +458,7 @@ def _report_instance_state(
             UnsupportedNativeSetupVersionError,
             UnsupportedArtifactCaptureVersionError,
             UnsupportedFilesVersionError,
+            UnsupportedEnvVersionError,
         ):
             add(
                 Status.INFO,

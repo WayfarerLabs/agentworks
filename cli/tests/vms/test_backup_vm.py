@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, NoReturn
 import pytest
 
 from agentworks.db import AppliedStateKey, ProvisioningStatus, VersionedPayload
+from agentworks.env import EnvEntry
+from agentworks.env.record import EnvRecord, RecordedVar, encode_env
 from agentworks.errors import BackupError, StateError, UserAbort
 from agentworks.execution.results import Completed, Result
 from agentworks.instance_specs import parse_vm_instance_specs
@@ -172,6 +174,38 @@ def test_backup_refuses_a_malformed_selected_applied_payload(
             "bvm",
             interaction=TtyInteractionPolicy.REFUSE,
         )
+
+
+def test_backup_exports_each_env_record_and_keeps_a_future_one_as_it_is(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db.insert_vm("bvm", site="lima-local", hostname="bvm")
+    db.update_vm_provisioning_status("bvm", ProvisioningStatus.COMPLETE)
+    db.update_vm_tailscale("bvm", "100.64.0.8")
+    db.insert_agent("a", "bvm", "agt-a")
+    recorded = encode_env(
+        EnvRecord({"vm": {"EDITOR": RecordedVar(("vm", "bvm"), EnvEntry.model_validate("vim"))}, "admin": {}})
+    )
+    future = VersionedPayload(2, {"later": True})
+    for kind, name, payload in (("vm", "bvm", recorded), ("agent", "a", future)):
+        db.instance_state.replace_applied_slices(kind, name, "fixture", {AppliedStateKey.ENV: payload})  # type: ignore[arg-type]
+    recorder = _install_metadata_only_backup_fakes(monkeypatch)
+    recorder.access().default_outcome = Result(Completed(1))
+
+    destination = vm_backup.backup_vm(
+        db,
+        SimpleNamespace(paths=SimpleNamespace(backups=tmp_path)),  # type: ignore[arg-type]
+        "bvm",
+        interaction=TtyInteractionPolicy.REFUSE,
+    )
+
+    exported = loads((destination / "instance-applied-state.json").read_text(encoding="utf-8"))
+    assert [(item["key"], VersionedPayload(item["payload_version"], item["value"])) for item in exported] == [
+        ("env", recorded),
+        ("env", future),
+    ]
 
 
 def test_backup_refuses_an_unsupported_selected_applied_payload_version(

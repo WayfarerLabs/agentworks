@@ -187,12 +187,14 @@ def _back_up(db: Database, access: VMAccess, vm_name: str, timestamp: str, backu
         from agentworks.artifacts.state import canonicalize_captures
         from agentworks.db import AppliedStateKey
         from agentworks.declared_files.record import canonicalize_files
+        from agentworks.env.record import canonicalize_env
         from agentworks.harness_setup.state import canonicalize_native_setup
 
         canonicalizers = {
             AppliedStateKey.HARNESS_NATIVE_SETUP: canonicalize_native_setup,
             AppliedStateKey.ARTIFACT_INPUTS: canonicalize_captures,
             AppliedStateKey.FILES: canonicalize_files,
+            AppliedStateKey.ENV: canonicalize_env,
         }
         applied_state_data = []
         for record in applied_slices:

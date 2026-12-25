@@ -23,6 +23,7 @@ from agentworks.doctor_state import (
     check_database,
     check_system,
 )
+from agentworks.env.record import EnvRecord, encode_env
 from agentworks.errors import StateError
 from agentworks.resources.live import LIVE_RESOURCE_KINDS
 from agentworks.ssh_identity import UnverifiableSSHIdentity, VerifiedSSHIdentity
@@ -225,6 +226,31 @@ def test_doctor_s_missing_ssh_evidence_hint_names_a_command_that_accepts_the_vm(
         if check.instance_state is not None and check.instance_state.comparison == "not-recorded"
     )
     assert f"agw {command} box" in (comparison.hint or "")
+
+
+def test_doctor_reports_each_env_record_by_whether_it_decodes(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    database_path = Path(db._conn.execute("PRAGMA database_list").fetchone()[2])
+    monkeypatch.setattr("agentworks.db.DB_PATH", database_path)
+    db.insert_vm("box", site="local", hostname="box")
+    for name, payload in (
+        ("current", encode_env(EnvRecord({"agent": {}}))),
+        ("future", VersionedPayload(2, {})),
+        ("malformed", VersionedPayload(1, {})),
+    ):
+        db.insert_agent(name, "box", f"agt-{name}")
+        db.instance_state.replace_applied_slices("agent", name, "fixture", {AppliedStateKey.ENV: payload})
+
+    facts = [
+        (check.instance_state.instance_name, check.status, check.instance_state.fact_type)
+        for check in check_database(None).checks
+        if check.instance_state is not None and check.instance_state.record_key == "env"
+    ]
+
+    assert facts == [
+        ("current", Status.OK, InstanceStateHealthFactType.COVERAGE),
+        ("future", Status.INFO, InstanceStateHealthFactType.UNCONSUMED_RECORD),
+        ("malformed", Status.FAIL, InstanceStateHealthFactType.MALFORMED_RECORD),
+    ]
 
 
 def test_doctor_keeps_independent_instance_state_facts_when_one_row_is_malformed(

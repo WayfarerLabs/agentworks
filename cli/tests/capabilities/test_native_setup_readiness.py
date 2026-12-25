@@ -12,6 +12,7 @@ from agentworks.capabilities.harness_integration.setup import (
 )
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.db import Database
+from agentworks.env import EnvEntry
 from agentworks.errors import StateError
 from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.identity import destination_id
@@ -193,3 +194,50 @@ def test_destination_probe_preserves_previously_recorded_identities(db, location
 
     access.answer = answer
     assert destination_id(vm, access, location=location, username=username) == recorded
+
+
+# What setup persisted before its env projection was shared with the ``env`` record. An existing
+# VM holds records of this form, which must stay current rather than read as changed setup.
+PERSISTED_SETUP = (
+    '{"records":[{"artifact_files":[],"artifact_inputs":null,"claims":[],"complete":true,"component":"session",'
+    '"declaration":{"config":{"command":"","name":"shell","required_commands":[],"resume_command":""},'
+    '"env":{"agent":{"GREETING":{"sha256":"28e86ad89c14d1298f1961e890fc980ac80a0288e949e02557b3bfd04a5efc02"},'
+    '"TOOL_HOME":{"sha256":"5d3a48cbbf9fc0ff7dac906c9db87b1b043f38d5f71b3a4f8d1b26215bf9615f"}},'
+    '"session":{"AGENTWORKS_SESSION":{"sha256":"3fd30542fe3f61b14bd4a4b2dc0b6fb30fa6f63ebce52dd1778aaa8c4dc02cff"},'
+    '"NPM_TOKEN":{"secret":"npm-token"}},'
+    '"vm":{"EDITOR":{"sha256":"0f2ed9e33d29ff4f3b0f664ca1e1dc3df1f8b9b315b2af284c6e0e3dc52be290"},'
+    '"EMPTY":{"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}},'
+    '"workspace":{"TOKEN":{"secret":"team-token"}}}},"deferred":[],'
+    '"destination_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","incomplete_reasons":[],'
+    '"integration":"shell","pending_cleanup":false,"skipped":[]}]}'
+)
+
+
+def test_a_persisted_setup_declaration_encodes_unchanged_and_reads_as_current(db, monkeypatch):
+    entry = EnvEntry.model_validate
+    inputs = SetupInputs(
+        kind="session",
+        name="run",
+        component="session",
+        activations={"shell": CapabilityConfig()},
+        target=SecretTarget(
+            vm={"EDITOR": entry("vim"), "EMPTY": entry("")},
+            workspace={"TOKEN": entry({"secret": "team-token"})},
+            agent={"TOOL_HOME": entry("${agw:user_home_dir}/.tool"), "GREETING": entry("na\u00efve caf\u00e9")},
+            session={"AGENTWORKS_SESSION": entry("mine"), "NPM_TOKEN": entry({"secret": "npm-token"})},
+        ),
+    )
+
+    record = SetupRecord(
+        component="session",
+        integration="shell",
+        destination_id="a" * 64,
+        declaration=inputs.declaration("shell", inputs.activations["shell"]),
+        complete=True,
+    )
+    write_native_setup(db, "session", "run", NativeSetupState(records=(record,)), operation="session-start")
+    assert db._conn.execute("SELECT value_json FROM instance_records").fetchone()[0] == PERSISTED_SETUP
+
+    vm = db.insert_vm("vm", site="local", hostname="vm")
+    monkeypatch.setattr("agentworks.harness_setup.readiness.destination_id", lambda *args, **kwargs: "a" * 64)
+    assert evaluate_setup(db, inputs, "shell", vm=vm, access=Mock(), remediation="repair").current

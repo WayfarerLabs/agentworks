@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
@@ -11,6 +10,7 @@ from agentworks.capabilities.config import validate_capability_config
 from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
 from agentworks.env.compose import compose_env
 from agentworks.env.identity import ResourceContext, agentworks_identity_env
+from agentworks.env.record import env_reference
 from agentworks.schema import RefOwner
 
 if TYPE_CHECKING:
@@ -100,7 +100,7 @@ class SetupInputs:
         }
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
-        """Capture config, reference names, and freshness hashes without storing env values."""
+        """Capture config and each env entry's reference, as the ``env`` record's comparison projects it."""
         model = validate_capability_config(
             kind="harness-integration",
             facet=self.facet,
@@ -120,10 +120,5 @@ class SetupInputs:
             ("session", self.target.session),
         ):
             if scope is not None:
-                env[scope_name] = {
-                    key: {"secret": entry.secret}
-                    if entry.secret is not None
-                    else {"sha256": hashlib.sha256((entry.value or "").encode()).hexdigest()}
-                    for key, entry in scope.items()
-                }
+                env[scope_name] = {key: env_reference(entry).data() for key, entry in scope.items()}
         return cast("dict[str, JsonValue]", {"config": captured, "env": env})
