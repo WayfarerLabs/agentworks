@@ -60,7 +60,7 @@ implementing a narrower backend.
 
 - [x] Complete the revised proposal's private project/complexity reviews and documentation gates,
       and record the operator acceptance authorizing implementation.
-- [ ] Publish one coherent implementation handoff after the accepted scope, full gates and private
+- [x] Publish one coherent implementation handoff after the accepted scope, full gates and private
       code reviews converge.
 
 Independent project and complexity lanes cleared the revised proposal at `4811ea51a` against main
@@ -139,3 +139,31 @@ website suite passes all 160 Python and 103 Node tests, both site bases build de
 Rulesync/locked-SDD checks pass. Its file lint scanned local tool-cache contents; clean lead tree
 checks, rather than that contaminated scan, determine file quality. Exact final-head required CI
 remains a handoff gate.
+
+## Implementation handoff and feedback round 2, 2026-12-25
+
+Round 1 ended with the complete Ready handoff at `e07f3279e77a5551d71218ce14dde9bf3e21e6d9`. All 14
+required checks passed, including the three Linux Python versions, Windows and CodeQL. Project,
+complexity and generic private lanes cleared that exact head, with 127 Keychain/shared process tests
+passing. Whole-CLI style/format/typing, file quality, Rulesync and locked-SDD checks passed locally.
+The full baseline limitations above remain disclosed. No native macOS success or operator working
+confirmation is inferred from portable evidence.
+
+After the full reporting window, round 2 of the authorized three began from that head. Its fixed
+batch is the December 25 published implementation complexity review, the lead's critical reading,
+and the Copilot quota notice, which supplied no source review. The PR returned to Draft before
+changes. Feedback arriving after the batch belongs to the next round.
+
+Use standard process context ownership with explicit exceptional kill/wait and one native-batch
+timeout, retaining the accepted process-launch limitation. Remove repeated elapsed-time checks and
+the later-started worker deadline. Core owns result-map completeness, intent and reason legality;
+IPC conversion retains strict UTF-8 before declared-file delivery and opaque conversion failures.
+Use ordinary native ownership and cleanup, preserving native cancellation and refusing a value whose
+buffer release fails. The detached worker does not receive the parent's terminal signal, so
+simulated Python-cancellation flags do not justify extra native paths.
+
+These changes simplify the architecture without changing the accepted FRD. Existing 1Password
+process migration is recorded for its owner in Agention thread `153`, message 25, outside this
+backend. Actual macOS ABI, native UI/ACL, lock/unlock and grant identity still need live evidence.
+Implementation results, all three private lanes and exact green re-handoff remain pending. Merge
+tracking is in Agention thread `727`; the ask does not waive those gates.

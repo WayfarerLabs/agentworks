@@ -22,17 +22,18 @@ setting. This is isolation for a concrete native global, not a new plugin execut
 
 Start the worker only inside the selected preview or resolution method, using the current Python
 executable and packaged module. Use standard `Popen` and `communicate` with batch input, captured
-byte streams and a remaining-time timeout. An exceptional exit explicitly kills and waits for the
-child before propagating, then closes its pipes. Python's `subprocess.run` KeyboardInterrupt path
-can return before reaping a detached worker, so one small execution helper owns that lifetime. The
-same helper serves AWS's real credential-process consumer with closed stdin; its only two input
-shapes are private batch bytes and no input. Its input pipe carries only the validated batch; no
-terminal input is inherited. Detach the controlling terminal where supported. Do not place values in
-arguments, files or logs. The parent owns cancellation, child reaping and pipe cleanup; never
-forward stderr or tracebacks. Use one source-turn budget across the batch, checking elapsed time
-around launch and cleanup. Native process creation cannot always be stopped on every platform, so do
-not promise an absolute wall deadline that includes an uninterruptible launch. No bespoke pipe
-controller is needed solely to wrap the standard subprocess lifecycle.
+byte streams and one finite `communicate` timeout for the native batch. The standard `Popen` context
+owns pipe closing; an exceptional exit explicitly kills and waits for the child before propagating.
+Python's `subprocess.run` KeyboardInterrupt path can return before reaping a detached worker, so one
+small execution helper owns that lifetime. The same helper serves AWS's real credential-process
+consumer with closed stdin; its only two input shapes are private batch bytes and no input. Its
+input pipe carries only the validated batch; no terminal input is inherited. Detach the controlling
+terminal where supported. Do not place values in arguments, files or logs. The parent owns
+cancellation, child reaping and pipe cleanup; never forward stderr or tracebacks. The one parent
+timeout bounds the batch; do not add a later-started worker deadline or discard a successful reply
+through a second elapsed-time check. Native process creation cannot always be stopped on every
+platform, so do not promise an absolute wall deadline that includes an uninterruptible launch. No
+bespoke pipe controller is needed solely to wrap the standard subprocess lifecycle.
 
 Use a small lazy `ctypes` binding to the macOS Security and CoreFoundation frameworks. Declare exact
 ABI signatures and ownership. Each child owns one intent and batch: set its native interaction
@@ -48,19 +49,22 @@ other applications.
 Call `SecKeychainFindGenericPassword` with that concrete keychain and nonempty service/account
 buffers plus explicit byte lengths. Copy returned password data with its explicit length, never NUL
 termination. Release native password memory and retained references in `finally`. There is no
-keychain close API to invent.
+keychain close API to invent. The detached worker does not receive the parent's terminal interrupt;
+ordinary ownership and cleanup cover native cancellation without simulated Python-cancellation flags
+around every native call. A native password-buffer release failure refuses the value rather than
+reporting success after failed cleanup.
 
 ## Results and containment
 
 Preview fetches and validates the data inside the child, then returns only a closed availability,
 missing, failure, or indeterminate status. Resolution may return the validated string through the
-private result pipe and then the framework's redacted `BackendResolved` boundary. Parse one JSON
-document into the existing closed result types. Check exit status, complete requested result keys
-and preview-versus-resolution legality at this external-process boundary. Truncated, malformed or
-incomplete replies fail as backend-returnable `EXTERNAL` without displaying the reply. Core owns
-`BACKEND_PROTOCOL` and `UNEXPECTED`; the IPC decoder rejects both in worker replies. Preview workers
-never transmit a value field. Do not add a parallel protocol schema framework or revalidate the
-typed interior after constructing those results.
+private result pipe and then the framework's redacted `BackendResolved` boundary. Check exit status
+and convert one JSON document into the existing closed result types, without a second protocol
+schema. Conversion failures return `EXTERNAL` without displaying the reply. Core already validates
+complete requested result keys, intent legality and backend-returnable failure reasons; let it own
+those checks and its `BACKEND_PROTOCOL` outcome. Validate strict UTF-8 encoding at value conversion,
+since core's NUL check alone cannot protect the later declared-file encoder. Preview workers never
+transmit a value field. Do not police extra first-party fields or revalidate the typed interior.
 
 Only a specific item-not-found status after a valid source preflight is ordinary missing. Source
 absence, denial, cancellation, native interaction restrictions, timeout, and invalid text remain
