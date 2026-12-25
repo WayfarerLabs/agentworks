@@ -7,6 +7,73 @@ sessions, has an instance spec. The backup holds any plaintext values in those s
 `paths.backups` on trusted storage. The [command reference](../../cli/command-reference.md) says who
 can open a backup.
 
+## Restart running consoles that show agent sessions
+
+Closing a console no longer ends the agent sessions shown in it. A console started by an earlier
+release keeps its old windows until it is rebuilt, though, and closing one of those can still end
+its session. That happens with `agw console stop`, `restart`, `delete` and `remove-sessions`, and
+when you close a window from inside tmux. An agent session is at risk when its program exits on
+Ctrl-D, as a shell at an empty prompt does; admin sessions are not.
+
+So restart each such console once with 0.22, unless `agw console list --status` shows it as
+`stopped`. A restart also ends the shells opened in the console itself (extra panes and the admin
+shell), so finish work there first. Skip consoles on a VM that is not running: they have no old
+windows left, and a restart could start the VM.
+
+**The simple way** is to restart the consoles, then start any session that ended:
+
+```bash
+agw console restart my-console
+agw session list --status       # look for sessions that stopped
+agw session start my-session
+```
+
+A session that ended has lost what its program held, such as running jobs and unsaved state.
+
+**To keep every session running,** make Ctrl-D a tmux prefix key for a while, so that the Ctrl-D an
+old window types as it closes never reaches the program. On each VM with such a console:
+
+1. Open a shell on the VM with `agw vm shell my-vm`, and run:
+
+   ```bash
+   agent_tmux() {
+     sudo sh -c 'cd /; for s in /run/agentworks/agent-tmux-sockets/*/*.sock; do
+       setsid --wait timeout 10 runuser -u "$(basename "$(dirname "$s")")" -- \
+         tmux -S "$s" set-option -t "=$(basename "$s" .sock):" "$@" \
+         </dev/null >/dev/null 2>&1 || printf "Skipped: %s\n" "$(ls -dq "$s")"
+     done' sh "$@"
+   }
+   agent_tmux prefix2 C-d
+   ```
+
+   It prints only the sessions it could not change. Go on only when `agw session list --status`
+   shows each of those as `stopped`. If you start or restart an agent session before step 2 is done,
+   run the last line again.
+
+2. From your workstation, restart each console that `agw console list --status --vm my-vm` does not
+   show as `stopped`. Go on only when all of them have restarted: one that you miss is at risk again
+   after step 3.
+3. Back in the same VM shell (a new one needs the function again), end the clients that old windows
+   can leave behind, and put Ctrl-D back:
+
+   ```bash
+   sudo pkill -f \
+     '^/usr/sbin/runuser --pty -u [^ ]+ -- /bin/sh -c tmux -S /run/agentworks/agent-tmux-sockets/'
+   agent_tmux -u prefix2
+   ```
+
+   The first line also disconnects any agent `agw session attach` opened by an earlier release. The
+   sessions keep running. If the second skips a running session, run it again: Ctrl-D stays a prefix
+   key there until it succeeds.
+
+Until step 3, Ctrl-D in every running agent session on the VM, in a console or not, acts as a second
+tmux prefix key: it does not reach the program, and the next key is read as a tmux command. A
+`prefix2` from an agent's tmux configuration works again after step 3; one that was set only on the
+running session has to be set again.
+
+An agent `agw session attach` opened by an earlier release has the same problem if its connection
+drops or its terminal is closed. Leave it by detaching, which is safe, and attach again with 0.22.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects
