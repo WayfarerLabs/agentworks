@@ -278,3 +278,14 @@ product mechanisms; the lead's published critical reading records their scope. T
 standing round; later material feedback needs separate authenticated disposition. Accepted FRD and
 completed plan history remain unchanged. Implementation, all three private lanes, exact-state gates,
 renewed independent disposition and operator working confirmation remain pending.
+
+The bounded SDK investigation then found that native request preparation can start Regional Access
+Boundary HTTP in a background thread for supported attached and sibling credential families. The
+lead approves two narrow native seams: use the SDK universe getter with the owned adapter before
+public attached-credential construction on the reached global path; and apply the native blocking
+boundary-lookup control once after final credential/quota selection for all supported families.
+Preserve regional skips and native discovery, eligibility, headers, cooldown and ordinary failure
+handling. A missing callable control fails opaque authentication rather than using an unguarded path
+or another identity. This completes the existing foreground ownership contract within the current
+private round; it adds no authentication family, refresh framework or copied manager. Functional
+ownership/thread/lifetime and regional regressions are required before handoff.

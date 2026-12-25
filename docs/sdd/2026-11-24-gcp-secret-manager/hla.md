@@ -148,6 +148,18 @@ without C-owned callback threads performing credential refresh, file reads or HT
 cannot observe another call's changed headers. Own and close the channel and auth HTTP resources
 within the selected method.
 
+The locked attached credential's universe getter can otherwise create a separate HTTP adapter. For
+the reached global attached path, call the SDK's native
+`compute_engine._metadata.get_universe_domain` with the owned request, then supply the result
+through its public universe-domain constructor or clone. Preserve the native regional skip, metadata
+host, retry and missing-endpoint semantics. The same locked SDK can initiate Regional Access
+Boundary work in background threads during request preparation. After the final selected credential
+and any quota clone, use its native `_set_blocking_regional_access_boundary_lookup()` control once
+to keep that work synchronous across supported credential families. These are narrow SDK integration
+seams, not copied discovery or boundary-manager implementations. Require the expected control to be
+callable; an unsupported interface fails opaque authentication without selecting another identity.
+Retain native eligibility, header, cooldown and ordinary lookup-failure behavior.
+
 The two callers supply their snake_case transport method directly, retaining the corresponding
 native RPC name for authentication context. Do not derive transport names by runtime mangling. Retry
 only `UNAVAILABLE`, with three bounded attempts and short finite backoff between attempts; prepare
