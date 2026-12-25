@@ -71,6 +71,16 @@ def _failure(error: Exception) -> BackendFailed | BackendMissing:
             return BackendFailed(FailureReason.DEADLINE_EXCEEDED)
         if status in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.CANCELLED):
             return BackendFailed(FailureReason.CONNECTIVITY)
+        if status == grpc.StatusCode.PERMISSION_DENIED:
+            from google.api_core.exceptions import from_grpc_error
+            from google.protobuf.message import DecodeError  # type: ignore[import-untyped]
+
+            try:
+                native = from_grpc_error(error)  # type: ignore[no-untyped-call]
+            except (ValueError, DecodeError):
+                return BackendFailed(FailureReason.LOOKUP_REJECTED)
+            if native.reason == "IAM_PERMISSION_DENIED" and native.domain in {"googleapis.com", "iam.googleapis.com"}:
+                return BackendFailed(FailureReason.PERMISSION_DENIED)
         if status in (
             grpc.StatusCode.PERMISSION_DENIED,
             grpc.StatusCode.INVALID_ARGUMENT,

@@ -24,6 +24,7 @@ from google.cloud.secretmanager_v1.types import (
     Secret,
     SecretPayload,
 )
+from google.rpc import error_details_pb2, status_pb2  # type: ignore[import-untyped]
 
 from agentworks.capabilities.secret_backend import (
     ResolutionIntent,
@@ -43,6 +44,18 @@ class NoHTTPRequest(Request):
 
 PARENT = "projects/synthetic-project"
 RESOURCE = f"{PARENT}/secrets/token"
+
+
+def denial(reason: str = "IAM_PERMISSION_DENIED", domain: str = "iam.googleapis.com") -> Any:
+    """Send provider ErrorInfo through actual gRPC trailing metadata."""
+    status = status_pb2.Status(code=7, message="sensitive-provider-diagnostic")
+    status.details.add().Pack(error_details_pb2.ErrorInfo(reason=reason, domain=domain))
+
+    def reject(request: Any, rpc_context: Any) -> None:
+        rpc_context.set_trailing_metadata((("grpc-status-details-bin", status.SerializeToString()),))
+        rpc_context.abort(grpc.StatusCode.PERMISSION_DENIED, status.message)
+
+    return reject
 
 
 def payload(value: bytes = b"synthetic-value") -> AccessSecretVersionResponse:
