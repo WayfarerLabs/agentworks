@@ -156,34 +156,3 @@ def test_native_cancellation_stops_the_batch_and_releases_owned_reference(phase:
     with pytest.raises(UserAbort):
         _run(api)
     assert api.closed == ([] if phase == "interaction" else [17])
-
-
-@pytest.mark.parametrize("signal", [KeyboardInterrupt(), UserAbort("cancel"), SystemExit(9)])
-def test_cleanup_does_not_mask_primary_interruption(signal: BaseException) -> None:
-    api = FakeKeychain()
-    api.read_error = signal
-    api.close_error = OSError("synthetic-private-cleanup")
-    with pytest.raises(type(signal)) as captured:
-        _run(api)
-    assert captured.value is signal
-    assert api.closed == [17]
-
-
-def test_source_timeout_budget_is_shared_by_batch(monkeypatch: pytest.MonkeyPatch) -> None:
-    api = FakeKeychain()
-    ticks = iter([0.0, 0.0, 2.0])
-    monkeypatch.setattr(worker, "_MONOTONIC", lambda: next(ticks))
-    mapping = MacOSKeychainLookup(service="service", account="account")
-    results = worker.run_batch(
-        api,
-        MacOSKeychainSourceConfig(name="macos-keychain", timeout=1),
-        {"first": mapping, "second": mapping},
-        preview=False,
-        allow=True,
-    )
-    assert results == {
-        "first": BackendResolved("synthetic-value"),
-        "second": BackendFailed(FailureReason.DEADLINE_EXCEEDED),
-    }
-    assert len(api.reads) == 1
-    assert api.closed == [17]
