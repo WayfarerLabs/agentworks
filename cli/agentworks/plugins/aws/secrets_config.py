@@ -31,14 +31,10 @@ def _secret_address(value: str) -> str:
 
 
 def _tag_text(value: str) -> str:
-    """Validate display safety without changing an exact native tag value.
-
-    Boundary: operator-authored mapping. Empty values and spaces are native
-    tag data; prefixing the text applies the shared character rule without
-    incorrectly imposing the rule for a nonempty whole lookup identifier.
-    """
+    """Validate display safety while preserving exact native tag values."""
     try:
-        safe_identity("tag " + value)
+        if value:
+            safe_identity(value)
     except ValueError:
         raise ValueError("tag keys and values cannot contain control or format characters") from None
     return value
