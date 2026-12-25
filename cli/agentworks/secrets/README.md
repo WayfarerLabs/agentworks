@@ -143,17 +143,20 @@ spec:
 `service` and `account` are exact, nonempty generic-password attributes; there is no name convention
 or scalar shorthand. This backend reads traditional file-keychain generic passwords, not Apple
 Passwords, iCloud/data-protection items, Internet passwords, certificates or keys. It does not
-create keychains or write items. Only proven item absence in a usable source permits fallback; a
-locked, denied, cancelled, invalid or unavailable source is not ordinary missing.
+create keychains or write items. During resolution, only proven item absence in a usable source
+permits fallback; a locked, denied, cancelled, invalid or unavailable source is not ordinary
+missing. An indeterminate preview may use availability evidence from a later source.
 
 Zero-impact preview suppresses native UI and can remain indeterminate for a locked or protected
 item. Allowed preview and resolution may show native unlock or access dialogs, even with
 `--non-interactive`, which controls TTY input only. Approval can unlock the shared keychain or
 persist an access grant for the executing Python interpreter, potentially allowing other scripts
 using it. Cleanup does not undo grants or lock the keychain again. Authentication cancellation
-aborts the command. The source's positive `timeout` bounds communication with one child-process
-batch, including dialogs. Process creation is outside that timeout and can delay cancellation on
-some platforms.
+aborts the command. The source's positive `timeout` starts one shrinking deadline when the
+operation-local client opens. Mapping and configuration conversion and request encoding consume that
+budget; only the remainder is passed to child communication, including dialogs. An exhausted budget
+fails before launching a child. Repeated calls on that client share the same deadline. Process
+creation may be uninterruptible and delay cancellation, so this is not an absolute wall-clock limit.
 
 Values are strict UTF-8 text, preserving empty values, whitespace and line endings. Invalid UTF-8 or
 NUL fails as `malformed-value`. Environment variables and declared secret files receive the same
