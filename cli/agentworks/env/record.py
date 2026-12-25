@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 type EnvScope = Literal["vm", "workspace", "admin", "agent", "session"]
 """A component's name and a position on the precedence ladder alike."""
 
+LADDER: tuple[EnvScope, ...] = ("vm", "workspace", "admin", "agent", "session")
+"""The scopes from the most general to the most specific, whose variables override the rest."""
+
 _VERSION = 1
 _COMPONENTS: dict[InstanceKind, frozenset[EnvScope]] = {
     "vm": frozenset({"vm", "admin"}),
@@ -38,7 +41,6 @@ _COMPONENTS: dict[InstanceKind, frozenset[EnvScope]] = {
     "workspace": frozenset({"workspace"}),
     "session": frozenset({"session"}),
 }
-_ANCESTOR_SCOPES: tuple[EnvScope, ...] = ("vm", "workspace", "admin", "agent")
 _ENV_VAR_NAME: TypeAdapter[str] = TypeAdapter(EnvVarName)
 
 
@@ -211,7 +213,7 @@ def _decode_ancestors(value: JsonValue) -> dict[str, tuple[EnvScope, RecordedVar
         if not isinstance(item, dict) or set(item) != {"key", "scope", "declared_by", "content"}:
             raise ValueError
         key, var = _decode_var(item)
-        scope = next((known for known in _ANCESTOR_SCOPES if known == item["scope"]), None)
+        scope = next((known for known in LADDER[:-1] if known == item["scope"]), None)
         if scope is None or key in ancestors:
             raise ValueError
         ancestors[key] = (scope, var)

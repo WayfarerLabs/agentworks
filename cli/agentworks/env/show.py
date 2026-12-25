@@ -18,9 +18,9 @@ from typing import TYPE_CHECKING, Literal
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes, planned_table
 from agentworks.env.identity import ResourceContext, per_context_identity_env
 from agentworks.env.inspection import compare_env
-from agentworks.env.record import EnvScope, UnsupportedEnvVersionError, read_env
+from agentworks.env.record import LADDER, EnvScope, UnsupportedEnvVersionError, read_env
 from agentworks.env.render import render_plaintext
-from agentworks.env.view import LADDER, EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
+from agentworks.env.view import EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation import runtime_values
 from agentworks.secrets.outcomes import format_outcome
@@ -259,14 +259,7 @@ def _declared_tables(db: Database, registry: Registry, ctx: _ResolvedContext) ->
 
 def _declared_scopes(declarations: Mapping[EnvScope, ScopeTable | None]) -> EnvScopes:
     """The scopes as declared. One that does not resolve is empty here and reported by its status."""
-    tables = {scope: table or ScopeTable({}) for scope, table in declarations.items()}
-    return EnvScopes(
-        vm=tables["vm"],
-        workspace=tables.get("workspace"),
-        admin=tables.get("admin"),
-        agent=tables.get("agent"),
-        session=tables.get("session"),
-    )
+    return EnvScopes.of({scope: table or ScopeTable({}) for scope, table in declarations.items()})
 
 
 def _launch_scopes(

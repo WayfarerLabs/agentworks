@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.env.compose import compose_env
-from agentworks.env.record import EnvRecord, RecordedVar, read_env
+from agentworks.env.record import LADDER, EnvRecord, RecordedVar, read_env
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.value_provenance import declaring_layer
 
@@ -69,6 +69,17 @@ class EnvScopes:
         if self.admin is not None and self.agent is not None:
             raise ValueError("a launch runs as the admin or as an agent, never both")
 
+    @classmethod
+    def of(cls, tables: Mapping[EnvScope, ScopeTable]) -> EnvScopes:
+        """The composition of ``tables``, the VM's always among them."""
+        return cls(
+            vm=tables["vm"],
+            workspace=tables.get("workspace"),
+            admin=tables.get("admin"),
+            agent=tables.get("agent"),
+            session=tables.get("session"),
+        )
+
     def target(self, *, label: str | None = None) -> SecretTarget:
         """The target whose secrets the command collects and resolves before it composes."""
         return SecretTarget(
@@ -98,16 +109,11 @@ class EnvScopes:
 
         An authored key that managed identity replaces in this context wins nowhere.
         """
-        ladder: tuple[tuple[EnvScope, ScopeTable | None], ...] = (
-            ("vm", self.vm),
-            ("workspace", self.workspace),
-            ("admin", self.admin),
-            ("agent", self.agent),
-            ("session", self.session),
-        )
-        highest = {
-            key: (scope, var) for scope, table in ladder if table is not None for key, var in table.entries.items()
-        }
+        highest: dict[str, tuple[EnvScope, RecordedVar]] = {}
+        for scope in LADDER:
+            table: ScopeTable | None = getattr(self, scope)
+            if table is not None:
+                highest.update((key, (scope, var)) for key, var in table.entries.items())
         return {key: highest[key] for key in self.target().effective_env()}
 
     def launch_record(self) -> EnvRecord:
@@ -163,10 +169,4 @@ def applied_scopes(
         read("agent", agent, "agent")
     if session is not None:
         read("session", session, "session")
-    return EnvScopes(
-        vm=tables["vm"],
-        workspace=tables.get("workspace"),
-        admin=tables.get("admin"),
-        agent=tables.get("agent"),
-        session=tables.get("session"),
-    )
+    return EnvScopes.of(tables)

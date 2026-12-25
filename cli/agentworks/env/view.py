@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 from agentworks.applied_set import SetComparison, apply_remedy
+from agentworks.env.record import LADDER
 from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 if TYPE_CHECKING:
@@ -20,7 +21,6 @@ if TYPE_CHECKING:
 # collision with user-defined env.
 Scope = Literal["vm", "workspace", "admin", "agent", "session", "identity"]
 
-LADDER: tuple[EnvScope, ...] = ("vm", "workspace", "admin", "agent", "session")
 _SCOPE_ORDER: tuple[Scope, ...] = (*LADDER, "identity")
 
 type RowMark = Literal["changed", "removed", "never-applied"]
