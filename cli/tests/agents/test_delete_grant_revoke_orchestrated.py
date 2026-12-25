@@ -613,7 +613,10 @@ def test_delete_choreography_end_to_end_standalone(
     assert "Deleted 1 session(s)" in captured_output.detail
 
 
-SOCKET_DIR_REMOVAL = Command(("rm", "-rf", "--", "/run/agentworks/agent-tmux-sockets/agt-a1"), elevated=True)
+RUNTIME_DIRS_REMOVAL = Command(
+    ("rm", "-rf", "--", "/run/agentworks/agent-tmux-sockets/agt-a1", "/run/agentworks/feature-files/agt-a1"),
+    elevated=True,
+)
 PKILL = Command(("pkill", "-u", "agt-a1"), elevated=True)
 PGREP = Command(("pgrep", "-u", "agt-a1"), elevated=True)
 USERDEL = Command(("userdel", "-r", "agt-a1"), elevated=True)
@@ -647,35 +650,36 @@ def _delete_on_recorder(
     return requests
 
 
-def test_delete_removes_per_agent_socket_dir_best_effort(
+def test_delete_removes_the_agents_runtime_dirs_best_effort(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
 ) -> None:
     """``delete_agent_on_vm`` removes the per-agent tmux socket directory
-    (the same path create derives via ``ensure_agent_socket_dir``), as root,
-    best-effort (its status is not read), before the ``userdel``. Even when
-    the removal fails it does not abort the delete."""
-    requests = _delete_on_recorder(db, make_config, monkeypatch, SOCKET_DIR_REMOVAL, Result(Completed(1)))
+    (the same path create derives via ``ensure_agent_socket_dir``) and the
+    directory of features' private files, as root, best-effort (its status is
+    not read), before the ``userdel``. Even when the removal fails it does not
+    abort the delete."""
+    requests = _delete_on_recorder(db, make_config, monkeypatch, RUNTIME_DIRS_REMOVAL, Result(Completed(1)))
 
-    assert requests == [PKILL, SOCKET_DIR_REMOVAL, PGREP, USERDEL]
+    assert requests == [PKILL, RUNTIME_DIRS_REMOVAL, PGREP, USERDEL]
     assert captured_output.warnings == []
 
 
-def test_delete_socket_dir_runs_even_when_userdel_fails(
+def test_delete_runtime_dirs_removal_runs_even_when_userdel_fails(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
 ) -> None:
-    """Regression (#296): a failing ``userdel`` must not skip the socket-dir
-    removal. Because the ``rm`` runs BEFORE it, the socket dir is already
-    cleaned and does not re-orphan under the freed uid when ``userdel``
+    """Regression (#296): a failing ``userdel`` must not skip the
+    removal. Because the ``rm`` runs BEFORE it, the directories are already
+    gone and do not re-orphan under the freed uid when ``userdel``
     fails."""
     requests = _delete_on_recorder(db, make_config, monkeypatch, USERDEL, Result(Completed(12)))
 
-    assert requests.index(SOCKET_DIR_REMOVAL) < requests.index(USERDEL)
+    assert requests.index(RUNTIME_DIRS_REMOVAL) < requests.index(USERDEL)
 
 
 def test_delete_nested_platform_path_reuses_the_callers_composition(

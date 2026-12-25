@@ -25,6 +25,29 @@ the operator to declare the same file a second time under `files` was rejected: 
 lifetime are facts of the tool that the feature's author knows, and two declarations of one
 credential can disagree.
 
+Amended: a feature's private files are a second, narrower exception. An activation's `files` block
+is given to one facet operation, and an entry may be a secret: the operator's declaration there puts
+that secret on the VM for that operation only. It is outside the Decision below, which is about
+files that rest for the life of a scope, and is bounded as follows.
+
+- **In memory, for one operation.** The file is in a new `0700` directory under
+  `/run/agentworks/feature-files/<user>`, owned by the user the operation runs as. `/run` is a
+  tmpfs, so the file is on no disk filesystem and in no backup, though its pages can reach the VM's
+  swap. Agentworks removes the directory when the operation ends, whether it succeeded, failed or
+  was interrupted. A failed removal warns with the path.
+- **What can outlast the operation.** When the workstation or the connection is lost, the command is
+  killed or its terminal closed (SIGTERM, SIGHUP), or the removal fails, the directory stays until
+  the VM restarts, readable by that user and root. Deleting an agent removes its own before the
+  account goes, so no later account with the same uid inherits it.
+- **No value outside the file.** The value travels as a secret file's does and is redacted from the
+  operation log. No record holds the entry at all, its secret's name included.
+- **No isolation within the user.** Another process of the same user can read the file while the
+  operation runs.
+
+`/dev/shm` and `/run/user/<uid>` need no root step to create, but were rejected: when a user's last
+login ends, systemd-logind removes what they hold there, and each Agentworks request is its own
+login, so a file could vanish between two requests of the operation that needs it.
+
 ## Context
 
 Under ADR 0013, a secret reaches a VM only through `env`: the workstation resolves it at each
@@ -109,10 +132,10 @@ other existing file at a declared path is refused, and nothing is changed.
 
 ## Alternatives considered
 
-- **Per-launch delivery to a tmpfs under `/run/agentworks`**, written at each shell-open, which
-  keeps ADR 0013's non-persistence. Not chosen: a file applies at the scope that declares it, with
-  no deferral, so a tool that setup installs or runs finds it; per-launch delivery belongs to
-  session-scope files, which this decision leaves out.
+- **Per-launch delivery of a scope's files to a tmpfs under `/run/agentworks`**, written at each
+  shell-open, which keeps ADR 0013's non-persistence. Not chosen: a file applies at the scope that
+  declares it, with no deferral, so a tool that setup installs or runs finds it; per-launch delivery
+  belongs to session-scope files, which this decision leaves out.
 - **Secret files at workspace scope.** Rejected: a workspace is what `vm backup` and
   `workspace copy` archive and `workspace rehome` moves, and its tree is usually a Git clone.
   Keeping a secret out of all of those needs exclusion machinery that would be fragile, while `env`

@@ -113,9 +113,12 @@ class Example(Feature):
 - `environment`: the env the facet's scope has. A `vm` facet gets the VM's env; a `user` facet the
   VM's and that user's; a `workspace` facet the VM's and the workspace's. `request_environment()`
   returns it for a request, with anything passed as `local` added over it.
-- `private_environment`: the activation's own `env` block, rendered. See below.
+- `private_environment`: the activation's own `env` block, rendered. See
+  [Private Env](#private-env).
+- `private_files`: the path on the VM of each file in the activation's own `files` block, by name.
+  See [Private Files](#private-files).
 - `secrets`: the value of each secret this activation's config references, by secret name, those its
-  `env` block names among them.
+  `env` and `files` blocks name among them.
 - `redactor`: redacts every secret the operation resolved. Sanitize any guest text an error or a
   warning quotes with it.
 - `prior_config`: the facet config the owner's record holds, validated against the facet's current
@@ -128,8 +131,8 @@ class Example(Feature):
   `linux_group` for a `workspace` facet.
 
 A retirement carries the same execution fields and identity, plus `prior_config`: the facet config
-that last completed, validated against the facet's current model. It has no private env and no
-secrets, so a retire operation cannot authenticate with either.
+that last completed, validated against the facet's current model. It has no private env, no private
+files and no secrets, so a retire operation cannot authenticate with any of them.
 
 ## Private Env
 
@@ -153,15 +156,59 @@ owns that namespace, so the entry is not delivered.
 
 What core guarantees about a secret-backed private value: it is resolved only by an operation that
 runs that facet; it is delivered only to that activation's invocation; it is never written to
-applied state (the applied record stores the activation's config without `env`); and it is in the
-operation's redaction set. A plaintext private value is ordinary configuration, shown wherever the
-owner's declaration is shown.
+applied state (the applied record stores the activation's config without `env` and `files`); and it
+is in the operation's redaction set. A plaintext private value is ordinary configuration, shown
+wherever the owner's declaration is shown.
 
 What core cannot guarantee: a process running as the same Linux user can read the environment of a
 facet's process while it runs, and a tool may write down what it is given.
 
 A feature whose own code consumes a secret, where no tool reads it from the environment, declares a
 typed config field with the `SecretRef` marker instead and reads `invocation.secrets`.
+
+## Private Files
+
+`FeatureFacetConfig` also declares `files`, for a tool that reads a credential or a setting from a
+path. Its keys are names, not destinations, and its entries are the `text` and `secret` forms of a
+scope's own `files` block, each with an optional `mode` (`0600` by default). Core writes them just
+before the init operation and gives it each one's absolute path:
+
+```python
+key_file = invocation.private_files["key"]
+invocation.access.run(Command(("example", "login", f"--key={key_file}"), env=invocation.request_environment()))
+```
+
+The contract:
+
+- **A private file exists only while its init operation runs.** Core removes it when the operation
+  returns, raises or is interrupted. A tool that keeps the path and reads the file again later needs
+  a [scope file](#files-kept-at-the-owners-scope) instead.
+- **It is that activation's alone.** Each run's files are in a directory of their own, mode `0700`,
+  owned by the user the facet runs as, in the VM's memory-backed `/run`.
+- **Core owns the directory.** It removes the directory with whatever a facet put in it, as the user
+  the facet runs as. Leave nothing in it that this user cannot remove, such as a directory it cannot
+  write: that fails the removal.
+- **Nothing in it can be executed directly.** Debian mounts `/run` with `noexec`, whatever the
+  file's mode. Run a script through its interpreter:
+  `("/bin/sh", invocation.private_files["setup.sh"])`.
+- **`private_files` is separate from `private_environment`.** A tool that takes the path from its
+  environment is given it explicitly:
+  `request_environment({"EXAMPLE_KEY_FILE": invocation.private_files["key"]})`.
+- **A name the feature requires may be missing.** The operator chooses the names, so say which ones
+  the feature reads, and raise a config error from the init operation when one is absent. Do not
+  check it in the config model, which must validate with `env` and `files` both empty:
+  `prior_config`, a retirement and `scope_files()` all use the config without them.
+
+A file that cannot be written fails the entry as the facet's own failure would, and the init does
+not run. A removal that fails warns with the directory's path and changes nothing about the
+operation's outcome. If the workstation or the connection is lost while the facet runs, or the
+command is killed or its terminal closed (`SIGTERM`, `SIGHUP`), the removal fails or never runs. The
+directory then stays until the VM restarts or the agent is deleted, readable only by that user and
+root.
+
+What core guarantees about a secret-backed private file is what it guarantees about private env. A
+process running as the same Linux user can read the file while the facet runs, and `/run` can reach
+the VM's swap.
 
 ## Files Kept at the Owner's Scope
 
@@ -183,13 +230,13 @@ names the feature as what declared them. The contract:
 - **Only the `vm` and `user` facets may keep files.** Binding refuses a `workspace` or `session`
   activation whose feature returns any. No operation runs a workspace's features again, so a file
   could change or go while what the feature set up from it stayed.
-- **Derive them from the config without its private `env`.** Core asks a feature bound to that
-  config, so `env` reads as empty here. It asks before any lock, secret or connection, and again
-  when it describes the owner or composes its env, so the same config always returns the same files.
-  An exception raised here refuses the activation as a bad return value does.
-- **A `secret` entry names a secret that a config field outside `env` references.** A secret in the
-  private `env` is never kept at rest. Naming one in a config field is what lets the operator choose
-  to keep it, so the field's documentation says that the value stays on the VM, and where.
+- **Derive them from the config without its private `env` and `files`.** Core asks a feature bound
+  to that config, so both read as empty here. It asks before any lock, secret or connection, and
+  again when it describes the owner or composes its env, so the same config always returns the same
+  files. An exception raised here refuses the activation as a bad return value does.
+- **A `secret` entry names a secret that a config field outside `env` and `files` references.** A
+  private secret is never kept at rest. Naming one in a config field is what lets the operator
+  choose to keep it, so the field's documentation says that the value stays on the VM, and where.
 - **The owner's rules apply.** A path its `files` block could not declare is refused where the
   activation is bound, before any change. So are two features that keep a file at one path, and
   paths that nest. An entry the operator authored at the same path wins.
@@ -241,13 +288,13 @@ Emitted env is visible to everything in its scope. The contract:
 - Never emit a secret's value or anything derived from one. Core refuses a name or a literal equal
   to a secret the operation resolved, which catches only a secret handed straight back. It cannot
   see a token a tool minted. Review enforces the rest.
-- Name only a secret this activation's own config references, a private `env` entry included. A
-  workspace facet may name none: nothing runs it again, so once that secret was retired every
-  session in the workspace would be stuck.
+- Name only a secret that a config field outside `env` and `files` references, as for a kept file. A
+  private secret stays private to the facet's run. A workspace facet may name none: nothing runs it
+  again, so once that secret was retired every session in the workspace would be stuck.
 - Emitting a secret by name puts its value in the environment of everything that runs in the scope.
   The documentation of the config field it comes from says so, since the operator otherwise expects
   the value to stay private to the facet.
-- An init that fails keeps a name it emitted before only while its activation still references that
+- An init that fails keeps a name it emitted before only while such a field still references that
   secret.
 - Names are shell variable names outside `AGENTWORKS_*` and the launch's own `_AGW_` names, and an
   entry fits a request (`execution.envelope.checked_env`).
@@ -290,7 +337,7 @@ operation, and stays pending.
 
 Core keeps one record per owner component and feature (`agentworks.feature_setup.model`): whether
 setup completed, whether a retirement is pending, the reasons reported for the current attempt, and
-the config that last completed, without `env`. A feature does not read or write it.
+the config that last completed, without `env` and `files`. A feature does not read or write it.
 
 ## Shipping a Feature
 

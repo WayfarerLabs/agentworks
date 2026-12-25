@@ -137,6 +137,7 @@ def _feature_engine(db: Database) -> Iterator[Engine]:
             Mock(),
             inputs,
             invocation,
+            admin_files=invocation.files,
             values={},
             context=context,
             ancestors=EmittedEnv(),

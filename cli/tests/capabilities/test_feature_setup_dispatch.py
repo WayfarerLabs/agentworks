@@ -117,6 +117,7 @@ class Case:
             Mock() if registry is None else registry,
             inputs,
             invocation,
+            admin_files=self.access.files(),
             values=_VALUES,
             context=self.context,
             ancestors=self.ancestors,
@@ -215,7 +216,9 @@ def test_no_private_value_reaches_applied_state(case: Case, db: Database) -> Non
         )
     )
     (record,) = case.records()
-    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(mode="json", exclude={"env"})
+    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(
+        mode="json", exclude={"env", "files"}
+    )
     stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("agent", "owner"))
     assert "literal-private" not in stored and "env-private" not in stored and "token-private" not in stored
 
@@ -452,11 +455,10 @@ def test_emitted_hints_are_stored_as_captured_text_and_replaced_by_each_success(
 
 
 @pytest.mark.parametrize("component", _COMPONENTS)
-def test_an_activation_may_name_its_own_secrets_and_a_workspaces_none(case: Case, component: str) -> None:
+def test_an_activation_may_name_a_secret_its_config_names_and_a_workspaces_none(case: Case, component: str) -> None:
     naming = {
         "token": "token-secret",
-        "env": {"PRIVATE": {"secret": "env-secret"}},
-        "emit_secrets": {"TOKEN": "token-secret", "PRIVATE": "env-secret"},
+        "emit_secrets": {"TOKEN": "token-secret"},
     }
     case.run(_activations(double=naming, second={}))
     first, second = case.records()
@@ -466,12 +468,22 @@ def test_an_activation_may_name_its_own_secrets_and_a_workspaces_none(case: Case
         assert not first.complete and first.emitted_env == {} and "TOKEN" not in environment
         return
     assert first.complete and second.complete
-    assert first.emitted_env == {
-        "TOKEN": SecretEnvEntry(secret="token-secret"),
-        "PRIVATE": SecretEnvEntry(secret="env-secret"),
-    }
-    # The next feature sees the values, and is handed neither secret as its own.
-    assert (environment["TOKEN"], environment["PRIVATE"]) == ("token-private", "env-private")
+    assert first.emitted_env == {"TOKEN": SecretEnvEntry(secret="token-secret")}
+    # The next feature sees the value, and is not handed the secret as its own.
+    assert environment["TOKEN"] == "token-private"
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize("private", ["env", "files"])
+def test_an_emission_may_not_name_a_secret_given_only_as_a_private_input(case: Case, private: str) -> None:
+    given = {private: {"PRIVATE": {"secret": "env-secret"}}, "emit_secrets": {"NAME": "env-secret"}}
+    case.run(_activations(double=given))
+    (record,) = case.records()
+    assert not record.complete and record.emitted_env == {}
+    # Naming the same secret in a config field is the operator's choice to share it.
+    case.run(_activations(double={**given, "token": "env-secret"}))
+    (record,) = case.records()
+    assert record.complete and record.emitted_env == {"NAME": SecretEnvEntry(secret="env-secret")}
 
 
 @pytest.mark.parametrize("component", ["agent"])
@@ -512,7 +524,7 @@ _EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note
     ("before", "after", "withdrawn"),
     [
         ({"keep": _KEPT}, {"keep": _KEPT}, False),
-        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}}, False),
+        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}, "files": {"key": {"text": "new"}}}, False),
         ({"keep": _KEPT}, {"keep": _MOVED}, True),
         ({"keep": _KEPT}, {"keep": _KEPT, "label": "changed"}, True),
         ({"keep": _KEPT}, {}, True),
@@ -522,7 +534,7 @@ _EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note
     ],
     ids=[
         "unchanged",
-        "private-env-changed",
+        "private-inputs-changed",
         "file-changed",
         "other-field-changed",
         "file-dropped",

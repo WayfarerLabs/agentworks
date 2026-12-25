@@ -568,8 +568,9 @@ def delete_agent_on_vm(
     logger: InitLog | None = None,
 ) -> None:
     """Remove agent ``agent_name``'s Linux user from a VM, along with related on-VM
-    state: their processes are stopped, the per-agent tmux socket
-    directory is cleaned up, and the user and home directory are removed.
+    state: their processes are stopped, their tmux socket directory and
+    their directory of features' private files are removed, and the user and
+    home directory are removed.
 
     Runs as root on the admin's access. Any failure raises its typed error,
     with a hint naming the tool and where its output is, and leaves the
@@ -581,6 +582,7 @@ def delete_agent_on_vm(
     the home), it warns and names the home. A caller that tracks the
     account in a row drops it only once this returns.
     """
+    from agentworks.feature_setup.private_files import user_private_files_dir
     from agentworks.sessions.tmux import agent_socket_dir
 
     admin = execution.vm_access(vm, config, Admin(), log=None if logger is None else logger.record)
@@ -588,15 +590,17 @@ def delete_agent_on_vm(
     # tmux sockets under the per-agent socket dir removed next.
     admin.run(Command(("pkill", "-u", linux_user), elevated=True)).require_completed(vm.name)
     # Remove the per-agent tmux socket directory (created by
-    # ``ensure_agent_socket_dir`` at create time). It lives on tmpfs
-    # under /run, is owned by the agent uid, and would otherwise linger
-    # until reboot. Done BEFORE userdel and best-effort (its status is
-    # not read) so that a userdel failure (e.g. exit 12, home or
-    # mail-spool cleanup) cannot skip it and re-orphan the dir under the
-    # freed uid. The dir is separate from the home directory userdel
-    # removes, and the sockets are already dead from the pkill above, so
-    # this ordering is safe.
-    admin.run(Command(("rm", "-rf", "--", agent_socket_dir(linux_user)), elevated=True)).require_completed(vm.name)
+    # ``ensure_agent_socket_dir`` at create time) and the directory features'
+    # private files go in, which holds whatever an interrupted run left. Both
+    # live on tmpfs under /run, belong to the agent uid, and would otherwise
+    # linger until reboot, for a later account given that uid to read. Done
+    # BEFORE userdel and best-effort (its status is not read) so that a
+    # userdel failure (e.g. exit 12, home or mail-spool cleanup) cannot skip
+    # it and re-orphan them under the freed uid. They are separate from the
+    # home directory userdel removes, and the sockets are already dead from
+    # the pkill above, so this ordering is safe.
+    runtime_dirs = (agent_socket_dir(linux_user), user_private_files_dir(linux_user))
+    admin.run(Command(("rm", "-rf", "--", *runtime_dirs), elevated=True)).require_completed(vm.name)
     _await_account_stopped(admin, vm.name, linux_user, agent_name=agent_name)
     # Remove the user and their home directory
     request = Command(("userdel", "-r", linux_user), elevated=True)

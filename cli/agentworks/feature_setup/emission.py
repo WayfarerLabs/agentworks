@@ -108,7 +108,8 @@ def _accepted_env(env: object, redactor: Redactor, nameable: Collection[str]) ->
                 raise StateError(
                     f"feature emitted env '{name}' naming a secret it cannot hand on",
                     hint=(
-                        "A vm, user or session facet may name a secret its own activation references. "
+                        "A vm, user or session facet may name a secret that a config field outside "
+                        "its private env and files names. "
                         "A workspace facet may name none, since nothing runs it again."
                     ),
                 )

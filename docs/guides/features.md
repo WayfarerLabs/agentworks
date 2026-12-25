@@ -85,8 +85,8 @@ A session feature differs from the other facets in four ways:
   failed create. On start and restart the session is left as it was, still running if it was
   running.
 - **Its secrets are resolved at every launch.** A secret named in a session feature's config or
-  private `env` is asked for each time the session starts. Keep a long-lived secret in a `user`
-  feature and use a session feature for short-lived ones.
+  private `env` or `files` is asked for each time the session starts. Keep a long-lived secret in a
+  `user` feature and use a session feature for short-lived ones.
 
 Several sessions of one user can launch at the same time, so a session feature may run concurrently
 with itself. On a restart it runs while the previous run of the session is still up.
@@ -115,11 +115,13 @@ it is not part of the VM's, user's or workspace's env, so sessions, harness inte
 features and the same feature's other facets never receive it. A name beginning `AGENTWORKS_` has no
 effect there.
 
-What Agentworks does with a secret named in a private `env` block or in a feature's own config:
+What Agentworks does with a secret named in a private `env` or `files` block or in a feature's own
+config:
 
 - It resolves the secret only in an operation that runs that facet.
 - It delivers the value only to that activation.
-- It never stores the value. The applied record keeps the activation's config without `env`.
+- It never stores the value. The applied record keeps the activation's config without `env` and
+  `files`.
 - It redacts the value from the operation's log and from failure messages.
 
 What it cannot do:
@@ -130,6 +132,51 @@ What it cannot do:
 
 A plaintext value in a private `env` block is ordinary configuration. It is stored and shown
 wherever the owner's declaration is shown.
+
+## Feature private files
+
+Some tools read a credential or a setting from a file rather than from the environment. Every facet
+config accepts a `files` block for them:
+
+```yaml
+spec:
+  features:
+    example:
+      files:
+        key: { secret: example-key }
+        settings.toml:
+          text: |
+            region = "north"
+```
+
+Each entry is `text` or `secret`, in the form a scope's `files` entry has, with an optional `mode`
+that is `0600` when you omit it. The key is a name the feature looks the file up by, not a path:
+`agw resource explain feature/NAME` or the feature's own documentation says which names it reads. As
+with private `env`, only that one activation receives them.
+
+The files are on the VM only while the feature runs. Agentworks writes them just before, in a new
+directory under `/run/agentworks/feature-files/<user>` that only that user and root can enter, and
+removes the directory when the feature finishes, fails or is interrupted. For a file that must stay,
+see [Files a feature keeps](#files-a-feature-keeps).
+
+Debian mounts `/run` so that nothing on it can be executed directly, whatever the file's `mode`. A
+feature runs a private script through its interpreter, such as `sh`.
+
+What that protects, and what it does not:
+
+- `/run` is held in memory, so the files are not written to a filesystem on disk. If the VM has
+  swap, their content can reach it.
+- Other processes of the same Linux user, that user's sessions included, can read the files while
+  the feature runs. A tool may also copy what it is given.
+- If your workstation or the connection is lost while the feature runs, if you close the terminal or
+  kill the command, or if the removal fails, the directory stays until the VM restarts, readable by
+  that user. Deleting an agent removes what is left of its own. A failed removal warns with the
+  path, so you can delete it yourself.
+- `text` is ordinary configuration, shown wherever the owner's declaration is shown. Use `secret`
+  for a credential.
+
+Removing an activation gives its last run, which undoes the setup, neither the private `env` nor the
+private files.
 
 ## Files a feature keeps
 
@@ -206,9 +253,10 @@ a warning. Run `agw doctor` to inspect the record.
 
 ### Emitted secrets
 
-A feature can hand one of its activation's own secrets on to the owner's workloads, when they need
-the same credential the feature does. You declare the secret once, on the feature. Agentworks stores
-the secret's name, never its value, and treats it as an entry you authored with `{ secret: NAME }`:
+A feature can hand on a secret you named in one of its settings, when the owner's workloads need the
+same credential the feature does. It can never hand on one you named only in its private `env` or
+`files`. You declare the secret once, on the feature. Agentworks stores the secret's name, never its
+value, and treats it as an entry you authored with `{ secret: NAME }`:
 
 - Every command that uses the owner's env resolves the current value, and may prompt for it. A
   rotated value reaches the next session, exec, shell or pane with no reinit. A running session
@@ -219,7 +267,7 @@ the secret's name, never its value, and treats it as an entry you authored with 
 - A name whose secret you no longer declare is still looked up in your secret sources. When none
   supplies it, commands that need the owner's env refuse until the owner is reinitialized. The
   owner's own reinit does not ask for it: `agw vm reinit` or `agw agent reinit` replaces the entry.
-- A failed run keeps an emitted secret only while the activation still references it.
+- A failed run keeps an emitted secret only while the feature's settings still name it.
 - A workspace feature cannot emit a secret, because nothing runs it again to replace one.
 
 If an owner's setup changes while another command is resolving secrets, that command can find that

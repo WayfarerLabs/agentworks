@@ -290,6 +290,7 @@ def _start_session_slice(
                 agent_name=resolved_agent_name,
                 linux_user=linux_user,
                 access=agent_access or admin_access,
+                admin_access=admin_access,
                 redactions=logger.redactions,
             )
             session_env = launch.environment

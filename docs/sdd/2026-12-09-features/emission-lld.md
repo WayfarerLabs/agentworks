@@ -181,7 +181,8 @@ launch.
 A feature may hand on a secret it was given, by name. `FeatureEmission.env` then maps a name to
 either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses (`env/entry.py`).
 
-- **Acceptance.** The secret must be one of the activation's own (`Feature.secret_names()`): a
+- **Acceptance.** The secret must be one that a config field outside the private `env` and `files`
+  names (`Feature.shareable_secret_names()`), so what an operator declares private stays private: a
   feature hands on only what the operator gave it. A workspace facet may not name one: nothing runs
   it again, so retiring that secret would stop every session there with no repair. A string equal to
   a resolved secret is still refused, and the error now says to name the secret instead.

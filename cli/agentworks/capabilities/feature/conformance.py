@@ -21,7 +21,7 @@ def feature_conformance_error(impl: type[Feature]) -> str | None:
         if model is None:
             return (
                 f"its config_for({facet!r}) offers no model; every feature facet offers FeatureFacetConfig "
-                "or a model extending it, so the facet's private env slot always exists"
+                "or a model extending it, so the facet's private env and files slots always exist"
             )
     for facet in RETIRED_FEATURE_FACETS:
         if impl.implements(facet) and not impl.overrides(f"{facet}_retire"):
