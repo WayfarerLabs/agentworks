@@ -202,3 +202,11 @@ and restore the original handlers. An isolated temporary copy with the lock omit
 assertion; committed runtime is unchanged and the scratch is removed. All 169 selected logging and
 KeyVault tests pass, with scoped typing and Ruff checks. This supplies behavioral evidence for the
 lock rather than merely exercising a favorable thread order.
+
+Project, complexity and generic lanes cleared the runtime at `7bb632f71`, reporting 278, 182 and 104
+scoped passes respectively. Whole-CLI style/format/typing and full file/Rulesync/locked-SDD checks
+passed there. Their factual scope note is corrected: this tree converts Azure and AWS; GCP's
+separately coordinated conversion is pending. The optional tag-text reduction is taken in worker
+patch `92c0e2155`: validate nonempty text directly, retaining empty values and the same error
+translation. All 47 existing AWS module tests and scoped type/style checks pass. Final-head private
+confirmation and required CI remain pending.
