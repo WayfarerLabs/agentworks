@@ -125,12 +125,13 @@ request.
 - `PreviewAvailable(selected_identifier=None)`: a valid value was proven to exist.
   `selected_identifier` optionally names the provider item the lookup selected at preview time, for
   a lookup whose static identifier is a selector rather than an address (an Azure Key Vault tag
-  lookup names the secret it chose). It must pass the same safe-identity check as a lookup
-  identifier, is never a value, and core re-validates it, rejecting an unsafe one as a
-  backend-protocol failure. Validate a selected identifier against the provider's own name grammar
-  before returning it, because the safe-identity check allows characters such as `;` and `=` that
-  human output uses as separators. Leave it `None` when the static identifier already names the
-  item;
+  lookup names the secret it chose). It is never a value and must pass the same safe-identity check
+  as a lookup identifier. Construction enforces that check, so an unsafe one raises inside the
+  backend's own preview call, which core records as an `UNEXPECTED` failure; core checks again, and
+  an object that skipped construction is a backend-protocol failure. Validate a selected identifier
+  against the provider's own name grammar before returning it, because the safe-identity check
+  allows characters such as `;` and `=` that human output uses as separators. Leave it `None` when
+  the static identifier already names the item;
 - `PreviewMissing()`: a valid lookup proved ordinary absence;
 - `PreviewIndeterminate(OPERATOR_INPUT_REQUIRED)`: usable terminal input will supply the value if
   resolution reaches this source;
@@ -145,9 +146,8 @@ request.
 - `BackendResolved(value, selected_identifier=None)`: the only value-bearing result.
   `selected_identifier` names the provider item the value was read from, on the same terms as
   `PreviewAvailable`: set it only when the static identifier is a selector, validate it against the
-  provider's name grammar, and never put a value in it. Core re-validates it, rejecting an unsafe
-  one as a backend-protocol failure. For a declared secret file, core stores the name in the applied
-  record and describe shows it;
+  provider's name grammar, and never put a value in it. An unsafe one fails the same two ways. For a
+  declared secret file, core stores the name in the applied record and describe shows it;
 - `BackendMissing()`: a valid lookup proved ordinary absence;
 - `BackendBlocked(TTY_UNAVAILABLE | TTY_INTERACTION_DISABLED)`: a TTY fact prevented execution; or
 - `BackendFailed(reason)`: the lookup or provider operation failed.
@@ -156,6 +156,9 @@ Backend-returnable failure reasons are:
 
 - `INVALID_MAPPING`
 - `LOOKUP_REJECTED`
+- `PERMISSION_DENIED`: only when the provider's own structured answer says the authenticated
+  identity lacks permission. A refusal that could have another cause stays `LOOKUP_REJECTED`, so the
+  hint never sends an operator to grant access that is not missing
 - `AUTHENTICATION`
 - `CONNECTIVITY`
 - `DEADLINE_EXCEEDED`
@@ -169,9 +172,9 @@ outcome; a backend result or preview attempt carrying it is a protocol violation
 also has a dedicated no-candidate result when no runtime lookup ran; it is not synthetic missing.
 
 A backend returns missing only with provider-specific evidence of normal absence. Invalid mapping,
-invalid reference, ambiguous rejection, authentication trouble, timeout, connectivity trouble, and
-unknown provider failure are failed, never missing. Provider-native text is not a result field and
-must not cross the boundary.
+invalid reference, ambiguous rejection, denied permission, authentication trouble, timeout,
+connectivity trouble, and unknown provider failure are failed, never missing. Provider-native text
+is not a result field and must not cross the boundary.
 
 ## Fixed core flow
 
