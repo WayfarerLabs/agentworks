@@ -511,24 +511,9 @@ class InstanceStateRepository:
                 (instance_kind, instance_name, _DESIRED_OVERLAY, _DESIRED_KEY),
             )
 
-    def has_vm_owner_tree_desired_overlay(self, vm_name: str) -> bool:
-        """Whether a VM or any of its current descendants has a desired overlay."""
-        return bool(self._vm_owner_tree_desired_overlay_rows(vm_name, limit_one=True))
-
     def list_vm_owner_tree_desired_overlays(self, vm_name: str) -> tuple[DesiredOverlayRecord, ...]:
-        """Desired overlays belonging to one VM's current owner tree."""
-        rows = self._vm_owner_tree_desired_overlay_rows(vm_name, limit_one=False)
-        return tuple(self._to_desired(row) for row in rows)
-
-    def _vm_owner_tree_desired_overlay_rows(
-        self,
-        vm_name: str,
-        *,
-        limit_one: bool,
-    ) -> list[sqlite3.Row]:
-        """Select the closed VM backup projection before decoding payloads."""
+        """Desired overlays belonging to one VM's current owner tree, selected before any payload is decoded."""
         _validate_identity("vm", vm_name)
-        limit = " LIMIT 1" if limit_one else ""
         rows = self._connection.execute(
             "SELECT state.* FROM instance_records AS state "
             "WHERE state.record_type = ? AND state.record_key = ? AND ("
@@ -542,10 +527,10 @@ class InstanceStateRepository:
             "  ON sessions.workspace_name = workspaces.name WHERE workspaces.vm_name = ?))"
             ") ORDER BY CASE state.instance_kind "
             "WHEN 'vm' THEN 0 WHEN 'workspace' THEN 1 WHEN 'agent' THEN 2 ELSE 3 END, "
-            "state.instance_name" + limit,
+            "state.instance_name",
             (_DESIRED_OVERLAY, _DESIRED_KEY, vm_name, vm_name, vm_name, vm_name),
         ).fetchall()
-        return rows
+        return tuple(self._to_desired(row) for row in rows)
 
     def get_applied_slices(
         self,

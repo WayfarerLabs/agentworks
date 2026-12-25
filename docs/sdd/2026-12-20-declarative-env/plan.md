@@ -38,7 +38,7 @@ review finding is left undisposed, and the design PR is merged.
 - [x] Remove `agw workspace copy` ([#1089](https://github.com/WayfarerLabs/agentworks/issues/1089)).
       Done when the command, its code, tests and docs are gone, the upgrade guide says what to use
       instead, existing copies behave as before, and the PR is merged.
-- [ ] Retire Windows backup's refusal for instance overlays, as the LLD's section 12 lists. Done
+- [x] Retire Windows backup's refusal for instance overlays, as the LLD's section 12 lists. Done
       when the export test runs on Windows in CI and the PR is merged.
 - [ ] Implement `env` as the HLA's Delivery section lists it, in one PR. Done when every row of the
       LLD's test table passes, the collateral is updated, and the PR is merged.
