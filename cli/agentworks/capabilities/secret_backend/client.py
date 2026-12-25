@@ -68,6 +68,7 @@ class FailureReason(StrEnum):
 
     INVALID_MAPPING = "invalid-mapping"
     LOOKUP_REJECTED = "lookup-rejected"
+    PERMISSION_DENIED = "permission-denied"
     AUTHENTICATION = "authentication"
     CONNECTIVITY = "connectivity"
     DEADLINE_EXCEEDED = "deadline-exceeded"
