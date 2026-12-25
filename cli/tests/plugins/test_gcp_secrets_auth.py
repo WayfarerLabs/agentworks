@@ -20,7 +20,7 @@ from google.oauth2 import credentials, service_account
 
 from agentworks.plugins.gcp.secrets_auth import ambient_credentials
 from agentworks.plugins.gcp.secrets_http import AuthRequest
-from tests.plugins._gcp_secret_support import certificate
+from tests.plugins._gcp_secret_support import NoHTTPRequest, certificate
 
 
 class Response(io.BytesIO):
@@ -53,6 +53,10 @@ class HTTP:
                 "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
             }
         result = Response(value)
+        if "universe/universe-domain" in request.full_url:
+            result = Response(
+                "googleapis.com", headers={"Content-Type": "application/json", "Metadata-Flavor": "Google"}
+            )
         self.responses.append(result)
         return result
 
@@ -118,7 +122,7 @@ def federation(source: dict[str, Any]) -> dict[str, Any]:
 def test_stored_user_native_refresh_quota_checked_once_and_finite_http(inputs: HTTP, monkeypatch, tmp_path) -> None:
     path = select(monkeypatch, tmp_path, user())
     monkeypatch.setenv("GOOGLE_CLOUD_QUOTA_PROJECT", "quota-project")
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     assert isinstance(credential, credentials.Credentials)
     path.write_text("replaced-invalid-document")
     headers: dict[str, str] = {}
@@ -145,7 +149,7 @@ def test_service_account_public_loader_and_native_refresh(inputs: HTTP, monkeypa
             "token_uri": "https://oauth2.googleapis.com/token",
         },
     )
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     assert isinstance(credential, service_account.Credentials)
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]
     assert credential.token == "synthetic-token"
@@ -158,19 +162,19 @@ def test_native_local_adc_path_and_selected_invalid_never_falls_back(inputs: HTT
     directory.mkdir()
     (directory / "application_default_credentials.json").write_text(json.dumps(user()))
     monkeypatch.setenv("CLOUDSDK_CONFIG", str(directory))
-    assert isinstance(ambient_credentials(), credentials.Credentials)
+    assert isinstance(ambient_credentials(request=NoHTTPRequest()), credentials.Credentials)
     select(monkeypatch, tmp_path, {"type": "unknown"})
     with pytest.raises(DefaultCredentialsError):
-        ambient_credentials()
+        ambient_credentials(request=NoHTTPRequest())
     assert inputs.requests == []
 
 
 def test_attached_identity_native_metadata_refresh_uses_owned_request(inputs: HTTP) -> None:
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=AuthRequest())
     assert isinstance(credential, compute_engine.Credentials)
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]
     assert credential.token == "synthetic-token"
-    assert len(inputs.requests) == 2
+    assert len(inputs.requests) == 3
     assert all("metadata.google.internal" in request.full_url for request, _, _ in inputs.requests)
 
 
@@ -205,7 +209,7 @@ def test_impersonation_uses_only_publicly_supported_source_forms(
             "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/synthetic@example.invalid:generateAccessToken",
         },
     )
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     assert isinstance(credential, impersonated_credentials.Credentials)
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]
     assert credential.token == "synthetic-impersonated"
@@ -225,7 +229,7 @@ def test_workforce_stored_user_native_refresh(inputs: HTTP, monkeypatch, tmp_pat
             "client_secret": "synthetic",
         },
     )
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     assert isinstance(credential, external_account_authorized_user.Credentials)
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]
     assert credential.token == "synthetic-token"
@@ -239,7 +243,7 @@ def test_federation_native_sts_and_checked_file_at_every_refresh(
     token.write_text("synthetic-subject" if format_type == "text" else '{"token":"synthetic-subject"}')
     source = {"file": str(token), "format": {"type": format_type, "subject_token_field_name": "token"}}
     select(monkeypatch, tmp_path, federation(source))
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     assert isinstance(credential, identity_pool.Credentials)
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]
     form = parse_qs(body(inputs.requests[0][0]))
@@ -262,7 +266,7 @@ def test_federation_url_and_aws_are_public_native_credential_forms(inputs: HTTP,
             }
         ),
     )
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]
     assert credential.token == "synthetic-token"
     info = federation(
@@ -275,7 +279,7 @@ def test_federation_url_and_aws_are_public_native_credential_forms(inputs: HTTP,
     )
     info["subject_token_type"] = "urn:ietf:params:aws:token-type:aws4_request"
     select(monkeypatch, tmp_path, info)
-    assert isinstance(ambient_credentials(), aws.Credentials)
+    assert isinstance(ambient_credentials(request=NoHTTPRequest()), aws.Credentials)
 
 
 @pytest.mark.parametrize(
@@ -296,7 +300,7 @@ def test_unsupported_selected_forms_fail_before_loader_or_helpers(
     monkeypatch.setenv("GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES", "1")
     select(monkeypatch, tmp_path, info)
     with pytest.raises(DefaultCredentialsError):
-        ambient_credentials()
+        ambient_credentials(request=NoHTTPRequest())
     assert inputs.requests == []
 
 
@@ -317,7 +321,7 @@ def test_selected_credentials_reject_unsafe_inputs_without_stdin(
         path.symlink_to("/dev/stdin")
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(path))
     with pytest.raises(DefaultCredentialsError):
-        ambient_credentials()
+        ambient_credentials(request=NoHTTPRequest())
     assert inputs.requests == []
 
 
@@ -341,7 +345,7 @@ def test_native_refresh_runs_foreground_through_real_tls_rpc(inputs: HTTP, monke
 
     select(monkeypatch, tmp_path, user())
     monkeypatch.setenv("GOOGLE_CLOUD_QUOTA_PROJECT", "native-quota")
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     native_refresh = credential.refresh
     refresh_threads: list[int] = []
 
@@ -353,7 +357,7 @@ def test_native_refresh_runs_foreground_through_real_tls_rpc(inputs: HTTP, monke
     # The service uses only loopback TLS, whose grpc C transport bypasses the
     # Python HTTP boundary guarded by inputs. Native auth still uses that boundary.
     service = Service(monkeypatch)
-    monkeypatch.setattr("agentworks.plugins.gcp.secrets.ambient_credentials", lambda: credential)
+    monkeypatch.setattr("agentworks.plugins.gcp.secrets.ambient_credentials", lambda **kwargs: credential)
     service.access[:] = [grpc.StatusCode.UNAVAILABLE, payload()]
     try:
         with context() as client:
@@ -386,7 +390,7 @@ def test_native_aws_federation_refresh_uses_synthetic_environment_and_owned_http
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "synthetic-secret")
     monkeypatch.setenv("AWS_SESSION_TOKEN", "synthetic-session")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
-    credential = ambient_credentials()
+    credential = ambient_credentials(request=NoHTTPRequest())
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]
     assert credential.token == "synthetic-token"
     assert len(inputs.requests) == 1
@@ -413,7 +417,7 @@ def test_selected_file_read_preserves_cancellation(inputs: HTTP, monkeypatch, tm
 
     monkeypatch.setattr("agentworks.capabilities.secret_backend.files.read_regular_file", cancelled)
     with pytest.raises(type(error)):
-        ambient_credentials()
+        ambient_credentials(request=NoHTTPRequest())
 
 
 @pytest.mark.parametrize("kind", ["dangling", "malformed", "unreadable"])
@@ -441,14 +445,14 @@ def test_present_local_adc_never_switches_to_attached_identity(inputs: HTTP, mon
 
     monkeypatch.setattr(compute_engine, "Credentials", attached)
     with pytest.raises(DefaultCredentialsError) as error:
-        ambient_credentials()
+        ambient_credentials(request=NoHTTPRequest())
     assert error.value.__context__ is None
     assert "synthetic-sensitive-inspection-detail" not in str(error.value)
     assert inputs.requests == []
 
 
-def test_genuinely_absent_local_adc_selects_native_attached_without_metadata_io(inputs: HTTP) -> None:
-    assert isinstance(ambient_credentials(), compute_engine.Credentials)
+def test_genuinely_absent_local_adc_selects_native_regional_attached_without_metadata_io(inputs: HTTP) -> None:
+    assert isinstance(ambient_credentials(request=NoHTTPRequest(), regional=True), compute_engine.Credentials)
     assert inputs.requests == []
 
 
@@ -459,5 +463,5 @@ def test_present_local_adc_symlink_uses_native_stored_user_loader(inputs: HTTP, 
     directory.mkdir()
     (directory / "application_default_credentials.json").symlink_to(target)
     monkeypatch.setenv("CLOUDSDK_CONFIG", str(directory))
-    assert isinstance(ambient_credentials(), credentials.Credentials)
+    assert isinstance(ambient_credentials(request=NoHTTPRequest()), credentials.Credentials)
     assert inputs.requests == []

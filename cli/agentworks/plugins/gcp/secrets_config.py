@@ -23,10 +23,10 @@ def _label(value: str, *, key: bool) -> str:
     """Check operator-authored label text against the native/display boundary."""
     if not (1 if key else 0) <= len(value) <= 63 or len(value.encode("utf-8")) > 128:
         raise ValueError("label text exceeds native length limits")
-    if key and not value[0].isalpha():
-        raise ValueError("label keys must start with a letter")
-    if any(not (unicodedata.category(char) in {"Ll", "Lo", "Lm", "Nd"} or char in "_-") for char in value):
-        raise ValueError("label text must contain lowercase letters, digits, underscores or hyphens")
+    if key and unicodedata.category(value[0]) not in {"Ll", "Lo"}:
+        raise ValueError("label keys must start with a lowercase or uncased letter")
+    if any(not (unicodedata.category(char) in {"Ll", "Lo", "Nd", "Nl", "No"} or char in "_-") for char in value):
+        raise ValueError("label text must contain lowercase or uncased letters, numbers, underscores or hyphens")
     return value
 
 

@@ -295,7 +295,7 @@ def test_malformed_matching_metadata_fails_without_access(service: Service, kind
 
 
 def test_exact_all_pairs_include_empty_unicode_and_ignore_newer_nonmatch(service: Service) -> None:
-    chosen = secret("chosen", labels={"app": "bot", "équipe": "東京", "empty": ""})
+    chosen = secret("chosen", labels={"app": "bot", "équipe": "東京", "empty": "", "generation": "²Ⅷ"})
     service.pages[:] = [
         ListSecretsResponse(
             secrets=[
@@ -306,9 +306,9 @@ def test_exact_all_pairs_include_empty_unicode_and_ignore_newer_nonmatch(service
         )
     ]
     with context() as client:
-        assert client.resolve((request({"labels": {"app": "bot", "équipe": "東京", "empty": ""}}),))[
-            "token"
-        ] == BackendResolved("synthetic-value", chosen.name)
+        assert client.resolve(
+            (request({"labels": {"app": "bot", "équipe": "東京", "empty": "", "generation": "²Ⅷ"}}),)
+        )["token"] == BackendResolved("synthetic-value", chosen.name)
 
 
 def test_transport_constructor_failure_closes_owned_channel(service: Service, monkeypatch) -> None:

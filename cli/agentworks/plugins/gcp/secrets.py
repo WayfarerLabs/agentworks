@@ -113,15 +113,17 @@ class _GcpSecretClient:
         self._listed: tuple[Secret, ...] | BackendFailed | None = None
 
     def _open(self) -> None:
-        """Construct only operation-owned resources, without SDK discovery."""
+        """Own auth and transport resources, avoiding SDK project discovery."""
         import grpc
         from google.cloud.secretmanager_v1.services.secret_manager_service.transports.grpc import (
             SecretManagerServiceGrpcTransport,
         )
 
         if self._transport is None:
-            self._credential = ambient_credentials()
             self._auth_request = AuthRequest()
+            self._credential = ambient_credentials(
+                request=self._auth_request, regional=self._config.location is not None
+            )
             channel = grpc.secure_channel(f"{self._config.endpoint}:443", grpc.ssl_channel_credentials())
             self._resources.callback(channel.close)
             self._transport = SecretManagerServiceGrpcTransport(host=self._config.endpoint, channel=channel)

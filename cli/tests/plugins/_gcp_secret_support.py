@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from google.auth.credentials import Credentials
+from google.auth.transport import Request
 from google.cloud.secretmanager_v1.types import (
     AccessSecretVersionRequest,
     AccessSecretVersionResponse,
@@ -31,6 +32,14 @@ from agentworks.capabilities.secret_backend import (
 )
 from agentworks.plugins.gcp.secrets import GcpSecretManagerBackend
 from agentworks.plugins.gcp.secrets_config import GcpSecretMapping, GcpSecretSourceConfig
+
+
+class NoHTTPRequest(Request):
+    """A file-selection fixture must never need HTTP discovery."""
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("unexpected HTTP during file credential selection")
+
 
 PARENT = "projects/synthetic-project"
 RESOURCE = f"{PARENT}/secrets/token"
@@ -179,7 +188,7 @@ class Service:
 
         monkeypatch.setattr(grpc, "secure_channel", channel)
         monkeypatch.setattr(grpc, "metadata_call_credentials", metadata)
-        monkeypatch.setattr("agentworks.plugins.gcp.secrets.ambient_credentials", lambda: self.credential)
+        monkeypatch.setattr("agentworks.plugins.gcp.secrets.ambient_credentials", lambda **kwargs: self.credential)
 
     def close(self) -> None:
         self.server.stop(0).wait(3)
