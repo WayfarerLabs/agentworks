@@ -140,13 +140,11 @@ def _foreground_credential(credential: Credentials) -> Credentials:
     blocking = getattr(credential, "_set_blocking_regional_access_boundary_lookup", None)
     if callable(blocking):
         try:
-            blocking()
+            return cast("Credentials", blocking())
         except (UserAbort, concurrent.futures.CancelledError):
             raise
         except Exception:
             pass
-        else:
-            return credential
     raise DefaultCredentialsError("selected credential has no foreground boundary lookup control") from None  # type: ignore[no-untyped-call]
 
 

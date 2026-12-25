@@ -154,3 +154,34 @@ def test_attached_unavailable_native_foreground_control_is_opaque_auth_failure(i
     assert "synthetic-sensitive-sdk-detail" not in str(error.value)
     assert error.value.__context__ is None
     assert inputs.requests == []
+
+
+def test_native_clone_returning_control_selects_foreground_configured_credential(inputs, monkeypatch) -> None:
+    from google.auth.compute_engine import Credentials
+
+    http = NativeHTTP()
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: http)
+    native_blocking = Credentials._set_blocking_regional_access_boundary_lookup
+    configured: list[Credentials] = []
+
+    def clone_control(self):
+        clone = self.with_quota_project("synthetic-quota")
+        native_blocking(clone)  # type: ignore[no-untyped-call]
+        configured.append(clone)
+        return clone
+
+    monkeypatch.setattr(Credentials, "_set_blocking_regional_access_boundary_lookup", clone_control)
+    owned = AuthRequest()
+    selected = secrets_auth.ambient_credentials(request=owned)
+    assert selected is configured[0]
+    headers: dict[str, str] = {}
+    selected.before_request(
+        owned,
+        "AccessSecretVersion",
+        "https://secretmanager.googleapis.com/google.cloud.secretmanager.v1.SecretManagerService",
+        headers,
+    )  # type: ignore[no-untyped-call]
+    assert headers["x-allowed-locations"] == "0xA30"
+    assert headers["x-goog-user-project"] == "synthetic-quota"
+    assert all(thread == threading.get_ident() for _, _, thread in http.requests)
+    assert all(response.closed for response in http.responses)
