@@ -161,16 +161,16 @@ separate unchecked requirements.
 
 ## Final implementation gates and installed-guide repair, 2026-12-25
 
-All three independent private implementation lanes cleared `6f09b781f`: Agentworks project and
-Muntz each passed 102 scoped tests, and the generic correctness lane passed 72 authentication,
-HTTP and shared-reader tests. Full CLI Ruff check/format and strict mypy, full file lint,
-locked-SDD and Rulesync checks passed on that exact head.
+All three independent private implementation lanes cleared `6f09b781f`: Agentworks project and Muntz
+each passed 102 scoped tests, and the generic correctness lane passed 72 authentication, HTTP and
+shared-reader tests. Full CLI Ruff check/format and strict mypy, full file lint, locked-SDD and
+Rulesync checks passed on that exact head.
 
-Hosted Linux Python 3.12, 3.13 and 3.14 each reported 18,722 passes, 279 skips and one failure:
-the existing shipped-guidance command test rejected the GCP setup link because its relative
-destination escaped the installed guide's repository mapping. Windows and the other independent
-checks passed, but the aggregate CI gate failed. This is an in-scope collateral defect, not a
-provider-runtime failure or a green handoff.
+Hosted Linux Python 3.12, 3.13 and 3.14 each reported 18,722 passes, 279 skips and one failure: the
+existing shipped-guidance command test rejected the GCP setup link because its relative destination
+escaped the installed guide's repository mapping. Windows and the other independent checks passed,
+but the aggregate CI gate failed. This is an in-scope collateral defect, not a provider-runtime
+failure or a green handoff.
 
 Worker repair `be73ac0a7`, integrated as `17677ac4d`, replaces only that destination with the
 established permanent GitHub main documentation URL. The targeted existing test reproduced the
@@ -178,10 +178,10 @@ failure before the repair; all 145 guide tests pass afterward. Prettier, cspell,
 whitespace checks pass. No implementation or authored-prose assertion was added. The documentation
 repair still requires independent project/complexity review and exact-head CI before Ready.
 
-The earlier full local baseline at Keychain implementation `3aedcb68c` recorded 18,464 passes,
-97 skips and three unchanged timing-sensitive failures. The log-name collision test crossed a
-timestamp second; shell completion and database-lock tests exceeded existing waits. All three
-passed together on unchanged main `54ba3adcd` in 18.16 seconds. That isolated rerun does not make
-the baseline a fully green current-head suite. Website validation passed 160 Python and 103 Node
-tests, with deterministic builds at both supported bases. Live GCP evidence and authenticated
-operator confirmation remain open.
+The earlier full local baseline at Keychain implementation `3aedcb68c` recorded 18,464 passes, 97
+skips and three unchanged timing-sensitive failures. The log-name collision test crossed a timestamp
+second; shell completion and database-lock tests exceeded existing waits. All three passed together
+on unchanged main `54ba3adcd` in 18.16 seconds. That isolated rerun does not make the baseline a
+fully green current-head suite. Website validation passed 160 Python and 103 Node tests, with
+deterministic builds at both supported bases. Live GCP evidence and authenticated operator
+confirmation remain open.
