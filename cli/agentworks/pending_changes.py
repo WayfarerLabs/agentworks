@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.applied_set import apply_remedy, warn_pending
+from agentworks.applied_set import warn_pending
 from agentworks.declared_files.inspection import pending_files
 from agentworks.env.inspection import pending_env
 from agentworks.scope_declarations import scope_declarations
@@ -70,4 +70,4 @@ def _warn_owner(
     for scope in declared:
         for kind, comparisons in kinds.items():
             if (changes := comparisons.get(scope)) is not None:
-                warn_pending(kind, owner_kind, owner_name, scope, changes, remedy=apply_remedy(owner_kind, owner_name))
+                warn_pending(kind, owner_kind, owner_name, scope, changes)

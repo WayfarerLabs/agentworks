@@ -154,7 +154,7 @@ def include_launch_env(
         except StateError as error:
             issues.append(record_issue(AppliedStateKey.ENV, error, UnsupportedEnvVersionError, slot=kind))
     is_admin = session.mode == SessionMode.ADMIN.value
-    if issues or (agent is None and not is_admin):
+    if issues:
         return concluded(unverifiable, *issues)
     try:
         current = applied_scopes(

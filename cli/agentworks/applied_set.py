@@ -56,20 +56,17 @@ def apply_remedy(owner_kind: InstanceKind, owner_name: str) -> str:
 
 def warn_pending(
     kind: str,
-    owner_kind: str,
+    owner_kind: InstanceKind,
     owner_name: str,
     component: str,
     comparison: SetComparison,
-    *,
-    remedy: str,
 ) -> None:
     """Warn, once per request, that a composed scope's declared ``kind`` differ from what it last applied.
 
-    A command that composes a scope without applying it calls this, naming
-    the command that does apply it as ``remedy``. A batch worker stays
-    silent, since its coordinator composes the same scopes and warns for them.
+    A command that composes a scope without applying it calls this, and the
+    warning names the command that does apply it.
     """
-    if comparison.current or output.in_worker():
+    if comparison.current:
         return
     scope = f"{owner_kind} {owner_name!r}" if component == owner_kind else f"{owner_kind} {owner_name!r} {component}"
     counts = ", ".join(
@@ -82,6 +79,7 @@ def warn_pending(
         if keys
     )
     output.warn_once(
-        f"{scope} has declared {kind} changes that are not applied yet ({counts}); run '{remedy}' to apply them.",
+        f"{scope} has declared {kind} changes that are not applied yet ({counts}); "
+        f"run '{apply_remedy(owner_kind, owner_name)}' to apply them.",
         key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
     )
