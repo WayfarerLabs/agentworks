@@ -20,6 +20,9 @@ spec:
     profile: work
 ```
 
+The backend checks the native SDK credential hooks it uses. An incompatible installed SDK fails
+authentication before an unchecked credential path can run.
+
 `profile` is optional. Authentication follows the native AWS credential chain, including native
 explicit-profile precedence and role source profiles. Keep bootstrap credentials in the native AWS
 mechanisms; this source never resolves its own bootstrap credentials through another declared
