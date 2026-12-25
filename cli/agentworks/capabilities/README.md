@@ -250,7 +250,7 @@ default (`git-token-{owner_name}`), and that marker is the single authored place
 semantics live: the boundary fill (`filled_defaults`) renders the default into the blob before
 validation and extraction read it, and emitted JSON Schema carries it as `x-agw-ref`. Every
 `SecretRef` or `ResourceRef` carrier is declared on `NonEmptyStr` (or `NonBlankStr`), because
-registration refuses a reference name that may be empty.
+registration requires the marker carrier to declare `min_length >= 1`.
 
 The derived validation and extraction views have these contracts:
 
