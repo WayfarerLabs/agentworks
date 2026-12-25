@@ -126,6 +126,21 @@ which stops the warning in their shells.
 Agentworks does not rewrite a mise configuration that comes from your dotfiles, or one left behind
 by a template that no longer sets `mise_packages`. Rename the setting there yourself.
 
+## Codex `writable_dirs` replaces `writable_roots` from Codex's own configuration
+
+Agentworks now passes a session's `writable_dirs` to Codex as its
+`sandbox_workspace_write.writable_roots` setting instead of as `--add-dir` flags. Recent Codex
+releases refuse to resume a conversation when `--add-dir` is present, so those sessions could not be
+started or restarted.
+
+**Who is affected:** Codex sessions that set `writable_dirs`, where either is also true:
+
+- **The user's Codex configuration, such as `~/.codex/config.toml`, sets `writable_roots`.** Those
+  directories are no longer writable in the session. Add them to `writable_dirs`.
+- **`extra_args` sets `sandbox_workspace_write.writable_roots`,** for example to work around the
+  resume failure. That value replaces `writable_dirs`. Move its directories to `writable_dirs` and
+  remove it.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects

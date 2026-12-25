@@ -12,7 +12,8 @@ config key via ``-c``; ``approvals_reviewer`` (str) forwards to the
 escalations: codex documents ``user``, the default, and ``auto_review``, its
 risk-based reviewer subagent); ``reasoning_effort`` (str) and ``vim_mode``
 (bool) forward to ``model_reasoning_effort`` and ``tui.vim_mode_default`` via
-``-c``; ``writable_dirs`` (list) emits one ``--add-dir`` per entry
+``-c``; ``writable_dirs`` (list) forwards to the
+``sandbox_workspace_write.writable_roots`` config key via ``-c``
 (union-merged across template inheritance, like ``shell``'s
 ``required_commands``); ``web_search`` accepts a Codex-owned mode string via
 ``-c``, while legacy ``true`` keeps emitting ``--search`` and ``false`` keeps
@@ -235,8 +236,10 @@ class CodexConfig(AgwModel):
     child template's declared value replaces its parent's."""
 
     writable_dirs: list[Annotated[str, Interpolated()]] = Field(default_factory=list)
-    """Extra directories the sandbox may write, each forwarded as
-    ``--add-dir``. Inheritance combines parent and child entries."""
+    """Extra directories the ``workspace-write`` sandbox may write. When any
+    are set, they replace ``sandbox_workspace_write.writable_roots`` from
+    the target's own Codex configuration. Inheritance combines parent and
+    child entries."""
 
     web_search: bool | str | None = None
     """A Codex-owned web-search mode forwarded via ``-c``. For backward
@@ -285,6 +288,11 @@ _FLAG_FIELDS: tuple[tuple[str, str], ...] = (
 # codex's own unknown-field startup error in the pane instead of a
 # session that silently has no network. Re-verify on codex major bumps.
 _NETWORK_KEY = "sandbox_workspace_write.network_access"
+
+# The codex config key ``writable_dirs`` forwards to (via ``-c``), rather
+# than ``--add-dir``: codex refuses to resume a conversation when that flag
+# is on the command line (verified against 0.180.0).
+_WRITABLE_ROOTS_KEY = "sandbox_workspace_write.writable_roots"
 
 
 def _toml_basic_string(value: str) -> str:
@@ -1269,8 +1277,9 @@ class CodexIntegration(HarnessIntegration):
             tokens += ["-c", f"{_REASONING_EFFORT_KEY}={_toml_basic_string(self.config.reasoning_effort)}"]
         if self.config.vim_mode:
             tokens += ["-c", f"{_VIM_MODE_KEY}=true"]
-        for item in self._rendered_writable_dirs:
-            tokens += ["--add-dir", item]
+        if self._rendered_writable_dirs:
+            roots = ", ".join(_toml_basic_string(item) for item in self._rendered_writable_dirs)
+            tokens += ["-c", f"{_WRITABLE_ROOTS_KEY}=[{roots}]"]
         if self.config.web_search is True:
             tokens.append("--search")
         elif isinstance(self.config.web_search, str):
