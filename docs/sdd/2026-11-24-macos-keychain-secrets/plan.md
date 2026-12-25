@@ -167,3 +167,12 @@ process migration is recorded for its owner in Agention thread `153`, message 25
 backend. Actual macOS ABI, native UI/ACL, lock/unlock and grant identity still need live evidence.
 Implementation results, all three private lanes and exact green re-handoff remain pending. Merge
 tracking is in Agention thread `727`; the ask does not waive those gates.
+
+Shared process repair `bfe9a8fd0`, integrated as `c0625facc`, uses standard context ownership and
+passes six actual-child cases covering both input shapes, SIGINT/reaping, timeout, pipe cleanup and
+terminal detachment. Keychain repair `5d3510cde`, integrated as `f45fe843a`, simplifies conversion,
+timeout and native cleanup. The worker reports 736 scoped Keychain/core/declared-file/conformance
+tests passing, plus 14 final consumer tests, scoped strict typing, Ruff and README quality checks.
+Real resolver-boundary cases distinguish opaque conversion failures from core-owned protocol
+failures without leaking values. The permanent timeout guidance now states the process-creation
+limit. All three independent private lanes and required exact-head CI remain pending.
