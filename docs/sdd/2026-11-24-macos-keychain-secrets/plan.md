@@ -219,3 +219,14 @@ quota notice supplying no source review. The PR returned to Draft before edits; 
 require separate disposition. This is the last standing fix round. AWS and GCP remain unchanged for
 their complete current reports. Implementation results, private project/Muntz/generic review,
 exact-head gates and renewed independent disposition remain pending; working confirmation is open.
+
+The implementation repair `3d20b8f11`, integrated as `40aa245f1`, starts one deadline in the
+operation-local client. Mapping/configuration conversion and request serialization consume its
+allowance; exhaustion returns `deadline-exceeded` before worker launch, and successive client calls
+retain the same deadline. The shared process helper and native worker are unchanged. Nineteen
+deterministic functional cases cover preparation at three stages, partial/exact/over budget in core
+preview and resolution with an available fallback, and client reuse. The implementation delegate
+reports 781 scoped Keychain, native, core secret, declared-file, process and conformance tests
+passing, scoped typing/style checks and README file quality passing. This is portable evidence, not
+a renewed native Mac validation of this successor. Exact-state private reviews and complete gates
+remain the next handoff requirements.
