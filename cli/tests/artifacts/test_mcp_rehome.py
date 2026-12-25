@@ -1,4 +1,4 @@
-"""Copied workspace artifacts keep their current structural placement evidence."""
+"""Rehomed workspace artifacts keep their current structural placement evidence."""
 
 from __future__ import annotations
 

@@ -29,6 +29,7 @@ _PERMITTED = (
     "agentworks.path_rendering",
     "agentworks.source_location",
     "agentworks.schema",
+    "agentworks.terminal",
     "agentworks.traversal",
     "agentworks.value_provenance",
 )
