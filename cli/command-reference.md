@@ -1305,28 +1305,19 @@ under `~/.config/agentworks/known_hosts/`, and import a verified file with
 
 Manage workspaces on VMs.
 
-| Command                              | Description                         |
-| ------------------------------------ | ----------------------------------- |
-| `agw workspace create <name>`        | Create a workspace on a VM          |
-| `agw workspace describe <name>`      | Show workspace details and sessions |
-| `agw workspace list`                 | List workspaces                     |
-| `agw workspace copy <source> <name>` | Copy a workspace to a new VM        |
-| `agw workspace rehome <name>`        | Move workspace to a new path        |
-| `agw workspace repair <name>`        | Repair workspace infrastructure     |
-| `agw workspace delete <name>`        | Delete a workspace                  |
+| Command                         | Description                         |
+| ------------------------------- | ----------------------------------- |
+| `agw workspace create <name>`   | Create a workspace on a VM          |
+| `agw workspace describe <name>` | Show workspace details and sessions |
+| `agw workspace list`            | List workspaces                     |
+| `agw workspace rehome <name>`   | Move workspace to a new path        |
+| `agw workspace repair <name>`   | Repair workspace infrastructure     |
+| `agw workspace delete <name>`   | Delete a workspace                  |
 
 `workspace create <name>` takes the workspace name as a required positional. Optional flags: `--vm`,
 `--template`, `--spec`, and `--open-vscode`. `--open-vscode` opens the new workspace's VS Code
 workspace file with VS Code's `code` command; on Windows `agw` does not start VS Code and instead
 names the file to open.
-
-`workspace copy <source> <name>` copies a workspace to a new VM workspace. Accepts `--vm`. Source
-and destination can be the same VM (a clone) or different VMs. The tree travels through the
-workstation as a compressed tar stream that is never unpacked there, so modes and links survive any
-workstation, and nothing is staged on either VM. The destination extracts it as root without the
-source's owners and then gives it to the admin and the workspace group; an extraction that fails or
-is interrupted leaves the partial tree in the new directory and no workspace row, so remove the
-directory before retrying.
 
 `workspace rehome <name>` moves the workspace to `--target`, an absolute path on the VM (a trailing
 `/` is dropped), or to the configured workspace directory without it.

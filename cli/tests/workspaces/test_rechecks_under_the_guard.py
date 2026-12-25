@@ -1,4 +1,4 @@
-"""Grant, revoke, repair and copy read their rows again under the guard, and refuse what changed since.
+"""Grant, revoke and repair read their rows again under the guard, and refuse what changed since.
 
 Each command's gate is replaced by one that changes a row while it is open,
 standing in for another command that ran between the gate's prompts and the
@@ -17,7 +17,7 @@ from agentworks.errors import StateConflictError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
 from tests.conftest import locking_node
-from tests.workspaces._lifecycle_support import Guest, route, seed, seed_workspace
+from tests.workspaces._lifecycle_support import Guest, route, seed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -99,26 +99,5 @@ def test_repair_refuses_what_changed_before_its_guard(
 
     with pytest.raises(StateConflictError):
         workspace_manager.repair_workspace(db, make_config(), "ws1", interaction=TtyInteractionPolicy.REFUSE)
-
-    assert guest.requests == []
-
-
-@pytest.mark.parametrize(
-    "change",
-    [
-        lambda db: db.update_workspace_path("ws1", "/elsewhere/ws1"),
-        lambda db: seed_workspace(db, vm_name="box", name="ws2"),
-    ],
-    ids=["source-changed", "destination-appeared"],
-)
-def test_copy_refuses_what_changed_before_its_guards(
-    db: Database, guest: Guest, make_config, monkeypatch: pytest.MonkeyPatch, change: Callable[[Database], object]
-) -> None:
-    monkeypatch.setattr("agentworks.workspaces.manager.copy.gated_vm_boundary", _changing_gate(change))
-
-    with pytest.raises(StateConflictError):
-        workspace_manager.copy_workspace(
-            db, make_config(), "ws1", dest_name="ws2", vm_name="box", interaction=TtyInteractionPolicy.REFUSE
-        )
 
     assert guest.requests == []
