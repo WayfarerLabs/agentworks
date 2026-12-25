@@ -205,7 +205,6 @@ def _session_structural_description(
                 instance_state,
                 db,
                 registry,
-                inspection,
                 session=session,
                 vm=_mgr._require_vm_for_workspace(db, workspace),
                 workspace=workspace,

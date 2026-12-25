@@ -12,20 +12,13 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from agentworks.applied_inspection import NoRecord, compared, include_applied_record, record_issue
 from agentworks.applied_set import apply_remedy, compare
 from agentworks.db import AppliedStateKey, SessionMode
 from agentworks.env.applied import ScopeTable, applied_scopes
 from agentworks.env.record import UnsupportedEnvVersionError, decode_env, env_reference, read_env
 from agentworks.errors import AgentworksError, StateError
-from agentworks.instance_description import (
-    ComparisonDifference,
-    InstanceComparison,
-    InstanceStateDescription,
-    InstanceStateIssue,
-    InstanceStateIssueCode,
-    LifecycleEvidence,
-    UnconsumedRecord,
-)
+from agentworks.instance_description import InstanceComparison, InstanceStateDescription, InstanceStateIssue
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,7 +26,6 @@ if TYPE_CHECKING:
     from agentworks.applied_set import SetComparison
     from agentworks.db import (
         AgentRow,
-        AppliedStateSlice,
         Database,
         InstanceKind,
         InstanceStateInspection,
@@ -43,7 +35,7 @@ if TYPE_CHECKING:
     )
     from agentworks.env.entry import EnvEntry
     from agentworks.env.record import EnvRecord, EnvReference, EnvScope, RecordedVar
-    from agentworks.machine_output import JsonObject, JsonValue
+    from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
 
 type DeclaredEnv = Mapping[str, EnvEntry]
@@ -97,23 +89,24 @@ def include_declared_env(
     unavailable. An unavailable declaration adds no issue of its own, since
     its slot already reports why.
     """
-    stored, damaged = _stored(inspection)
-    record: EnvRecord | None = None
-    if stored is not None:
-        record, state = _with_record(state, stored)
-    elif damaged:
-        # The metadata projection already reports the damaged record's issue.
-        state = _with_evidence(state, LifecycleEvidence(_KEY, "unavailable"))
-    never_applied = stored is None and not damaged
+    included = include_applied_record(
+        state,
+        inspection,
+        AppliedStateKey.ENV,
+        decode=decode_env,
+        unsupported=UnsupportedEnvVersionError,
+        listed=_record_data,
+    )
+    record, state = included
     remedy = apply_remedy(owner_kind, owner_name)
 
     def comparison(scope: EnvScope, env: DeclaredEnv | None) -> InstanceComparison:
         key = _COMPARISON_KEYS[scope]
-        if never_applied:
+        if record is NoRecord.ABSENT:
             return InstanceComparison(key, "not-recorded", remedy=remedy)
-        if env is None or record is None:
+        if env is None or record is NoRecord.UNAVAILABLE:
             return InstanceComparison(key, "unverifiable")
-        return _compared(key, _declared_references(env), _recorded_references(record.components[scope]), remedy=remedy)
+        return compared(key, _declared_references(env), _recorded_references(record.components[scope]), remedy=remedy)
 
     comparisons = (comparison(scope, env) for scope, env in declared.items())
     return replace(state, comparisons=(*state.comparisons, *comparisons))
@@ -123,7 +116,6 @@ def include_launch_env(
     state: InstanceStateDescription,
     db: Database,
     registry: Registry,
-    inspection: InstanceStateInspection,
     *,
     session: SessionRow,
     vm: VMRow,
@@ -142,14 +134,13 @@ def include_launch_env(
 
     remedy = apply_remedy("session", session.name)
     unverifiable = InstanceComparison(_LAUNCH_KEY, "unverifiable")
-    stored, damaged = _stored(inspection)
-    if stored is None:
-        return concluded(unverifiable if damaged else InstanceComparison(_LAUNCH_KEY, "not-recorded", remedy=remedy))
     try:
-        launched = decode_env(stored)
+        launched = read_env(db, "session", session.name)
     except StateError:
         # The session's own comparison already reports its record's issue.
         return concluded(unverifiable)
+    if launched is None:
+        return concluded(InstanceComparison(_LAUNCH_KEY, "not-recorded", remedy=remedy))
     owners: tuple[tuple[InstanceKind, VMRow | WorkspaceRow | AgentRow | None], ...] = (
         ("vm", vm),
         ("workspace", workspace),
@@ -161,7 +152,7 @@ def include_launch_env(
             if owner is not None:
                 read_env(db, kind, owner.name)
         except StateError as error:
-            issues.append(InstanceStateIssue(_issue_code(error), slot=kind, record_key=_KEY))
+            issues.append(record_issue(AppliedStateKey.ENV, error, UnsupportedEnvVersionError, slot=kind))
     is_admin = session.mode == SessionMode.ADMIN.value
     if issues or (agent is None and not is_admin):
         return concluded(unverifiable, *issues)
@@ -181,53 +172,12 @@ def include_launch_env(
     ancestors = {key: var for key, (scope, var) in current.winners().items() if scope != "session"}
     recorded = {key: var for key, (_, var) in (launched.ancestors or {}).items()}
     return concluded(
-        _compared(_LAUNCH_KEY, _recorded_references(ancestors), _recorded_references(recorded), remedy=remedy)
+        compared(_LAUNCH_KEY, _recorded_references(ancestors), _recorded_references(recorded), remedy=remedy)
     )
 
 
-def _compared(
-    key: str, current: Mapping[str, EnvReference], recorded: Mapping[str, EnvReference], *, remedy: str
-) -> InstanceComparison:
-    """``match``, or ``drift`` naming each variable that differs."""
-    changes = compare(current, recorded)
-    if changes.current:
-        return InstanceComparison(key, "match")
-    differences = tuple(
-        ComparisonDifference(name, _reference_data(recorded.get(name)), _reference_data(current.get(name)))
-        for name in sorted((*changes.added, *changes.changed, *changes.removed))
-    )
-    return InstanceComparison(key, "drift", differences, remedy=remedy)
-
-
-def _stored(inspection: InstanceStateInspection) -> tuple[AppliedStateSlice | None, bool]:
-    """The stored ``env`` record, and whether there is one too damaged to read at all."""
-    stored = next(
-        (item.record for item in inspection.applied_slices if item.record.key is AppliedStateKey.ENV),
-        None,
-    )
-    return stored, any(
-        item.metadata.record_type == "applied-state" and item.metadata.record_key == _KEY
-        for item in inspection.malformed_records
-    )
-
-
-def _with_record(
-    state: InstanceStateDescription, stored: AppliedStateSlice
-) -> tuple[EnvRecord | None, InstanceStateDescription]:
-    """The decoded record with its evidence, or ``None`` with the evidence of why it is unavailable."""
-    try:
-        record = decode_env(stored)
-    except StateError as error:
-        unconsumed = (
-            (UnconsumedRecord("applied-state", _KEY, stored.payload.payload_version, stored.recorded_at),)
-            if isinstance(error, UnsupportedEnvVersionError)
-            else ()
-        )
-        return None, replace(
-            _with_evidence(state, LifecycleEvidence(_KEY, "unavailable")),
-            unconsumed_records=(*state.unconsumed_records, *unconsumed),
-            issues=(*state.issues, InstanceStateIssue(_issue_code(error), record_key=_KEY)),
-        )
+def _record_data(record: EnvRecord) -> JsonObject:
+    """The record as describe lists it, a session's with the variables its ancestors won."""
     value: JsonObject = {
         scope: [_listed(key, var) for key, var in sorted(entries.items())]
         for scope, entries in sorted(record.components.items())
@@ -236,20 +186,7 @@ def _with_record(
         value["ancestors"] = [
             {**_listed(key, var), "scope": scope} for key, (scope, var) in sorted(record.ancestors.items())
         ]
-    evidence = LifecycleEvidence(_KEY, "recorded", stored.recorded_at, stored.operation, value)
-    return record, _with_evidence(state, evidence)
-
-
-def _with_evidence(state: InstanceStateDescription, evidence: LifecycleEvidence) -> InstanceStateDescription:
-    return replace(state, lifecycle_evidence=(*state.lifecycle_evidence, evidence))
-
-
-def _issue_code(error: StateError) -> InstanceStateIssueCode:
-    return (
-        InstanceStateIssueCode.APPLIED_RECORD_UNSUPPORTED
-        if isinstance(error, UnsupportedEnvVersionError)
-        else InstanceStateIssueCode.APPLIED_RECORD_MALFORMED
-    )
+    return value
 
 
 def _listed(key: str, var: RecordedVar) -> JsonObject:
@@ -266,7 +203,3 @@ def _declared_references(env: DeclaredEnv) -> dict[str, EnvReference]:
 
 def _recorded_references(entries: Mapping[str, RecordedVar]) -> dict[str, EnvReference]:
     return {key: env_reference(var.entry) for key, var in entries.items()}
-
-
-def _reference_data(reference: EnvReference | None) -> JsonValue:
-    return None if reference is None else reference.data()

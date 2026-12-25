@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from agentworks.applied_inspection import NoRecord, compared, include_applied_record
 from agentworks.applied_set import apply_remedy, compare
 from agentworks.db import AppliedStateKey
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
@@ -23,15 +24,7 @@ from agentworks.declared_files.record import (
     read_files,
 )
 from agentworks.errors import StateError
-from agentworks.instance_description import (
-    ComparisonDifference,
-    InstanceComparison,
-    InstanceStateDescription,
-    InstanceStateIssue,
-    InstanceStateIssueCode,
-    LifecycleEvidence,
-    UnconsumedRecord,
-)
+from agentworks.instance_description import InstanceComparison, InstanceStateDescription
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -98,30 +91,27 @@ def include_declared_files(
     its slot already reports why, as an unavailable spec, an unavailable
     registry or an unresolved declaration.
     """
-    record, state = _inspected_record(state, inspection)
-    comparisons: list[InstanceComparison] = []
+    included = include_applied_record(
+        state,
+        inspection,
+        AppliedStateKey.FILES,
+        decode=decode_files,
+        unsupported=UnsupportedFilesVersionError,
+        listed=_record_data,
+    )
+    found, state = included
+    # An owner with no record has applied no files.
+    record: FilesRecord | NoRecord = {} if found is NoRecord.ABSENT else found
     remedy = apply_remedy(owner_kind, owner_name)
-    for component, files in declared.items():
+
+    def comparison(component: FilesComponent, files: DeclaredFiles | None) -> InstanceComparison:
         key = _COMPARISON_KEYS[component]
-        if files is None or record is None:
-            comparisons.append(InstanceComparison(key, "unverifiable"))
-            continue
-        wanted = declared_references(component, files)
+        if files is None or isinstance(record, NoRecord):
+            return InstanceComparison(key, "unverifiable")
         recorded = recorded_references(record.get(component, {}))
-        changes = compare(wanted, recorded)
-        differences = tuple(
-            ComparisonDifference(
-                path,
-                _reference_data(recorded.get(path)),
-                _reference_data(wanted.get(path)),
-            )
-            for path in sorted((*changes.added, *changes.changed, *changes.removed))
-        )
-        comparisons.append(
-            InstanceComparison(key, "match", ())
-            if changes.current
-            else InstanceComparison(key, "drift", differences, remedy=remedy)
-        )
+        return compared(key, declared_references(component, files), recorded, remedy=remedy)
+
+    comparisons = (comparison(component, files) for component, files in declared.items())
     return replace(state, comparisons=(*state.comparisons, *comparisons))
 
 
@@ -142,55 +132,12 @@ def pending_files(
     }
 
 
-def _inspected_record(
-    state: InstanceStateDescription, inspection: InstanceStateInspection
-) -> tuple[FilesRecord | None, InstanceStateDescription]:
-    """The decoded record, empty when none is stored, or ``None`` with the evidence of why it is unavailable."""
-    selected = next(
-        (item.record for item in inspection.applied_slices if item.record.key is AppliedStateKey.FILES),
-        None,
-    )
-    if selected is None:
-        damaged = any(
-            item.metadata.record_type == "applied-state" and item.metadata.record_key == _KEY
-            for item in inspection.malformed_records
-        )
-        if damaged:
-            # The metadata projection already reports the damaged record's issue.
-            return None, _with_evidence(state, LifecycleEvidence(_KEY, "unavailable"))
-        return {}, state
-    try:
-        record = decode_files(selected)
-    except UnsupportedFilesVersionError:
-        return None, replace(
-            _with_evidence(state, LifecycleEvidence(_KEY, "unavailable")),
-            unconsumed_records=(
-                *state.unconsumed_records,
-                UnconsumedRecord("applied-state", _KEY, selected.payload.payload_version, selected.recorded_at),
-            ),
-            issues=(
-                *state.issues,
-                InstanceStateIssue(InstanceStateIssueCode.APPLIED_RECORD_UNSUPPORTED, record_key=_KEY),
-            ),
-        )
-    except StateError:
-        return None, replace(
-            _with_evidence(state, LifecycleEvidence(_KEY, "unavailable")),
-            issues=(
-                *state.issues,
-                InstanceStateIssue(InstanceStateIssueCode.APPLIED_RECORD_MALFORMED, record_key=_KEY),
-            ),
-        )
-    value: JsonObject = {
+def _record_data(record: FilesRecord) -> JsonObject:
+    """The record as describe lists it."""
+    return {
         component: [_listed(path, entry) for path, entry in sorted(entries.items())]
         for component, entries in sorted(record.items())
     }
-    evidence = LifecycleEvidence(_KEY, "recorded", selected.recorded_at, selected.operation, value)
-    return record, _with_evidence(state, evidence)
-
-
-def _with_evidence(state: InstanceStateDescription, evidence: LifecycleEvidence) -> InstanceStateDescription:
-    return replace(state, lifecycle_evidence=(*state.lifecycle_evidence, evidence))
 
 
 def _listed(path: str, entry: RecordedFile) -> JsonValue:
@@ -204,10 +151,6 @@ def _listed(path: str, entry: RecordedFile) -> JsonValue:
     if isinstance(entry.content, SecretContent) and entry.content.selected_identifier is not None:
         listed["last_selected_identifier"] = entry.content.selected_identifier
     return listed
-
-
-def _reference_data(reference: FileReference | None) -> JsonValue:
-    return None if reference is None else reference.data()
 
 
 def _declared_reference(component: FilesComponent, entry: FileEntry) -> FileReference:

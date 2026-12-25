@@ -255,6 +255,17 @@ def test_a_running_session_from_before_the_records_is_not_recorded(world: World,
     assert (comparison.state, comparison.remedy) == ("not-recorded", "agw session restart run")
 
 
+def test_a_damaged_row_leaves_launch_env_unverifiable_only_when_it_is_an_env_record(world: World) -> None:
+    _start(world)
+    write_env(world.db, "agent", "builder", AGENT_RECORD, operation="agent-reinit")
+    for kind, name in (("agent", "builder"), ("session", "run")):
+        world.truncate(kind, name, AppliedStateKey.HARNESS_NATIVE_SETUP)
+    assert _env(_session(world)) == {"env": "match", "launch-env": "match"}
+
+    world.truncate("session", "run", AppliedStateKey.ENV)
+    assert _env(_session(world)) == {"env": "unverifiable", "launch-env": "unverifiable"}
+
+
 def test_an_ignored_identity_key_a_session_declares_is_not_a_difference(
     world: World, make_config: Callable[..., Config]
 ) -> None:
