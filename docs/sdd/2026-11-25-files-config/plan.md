@@ -1,7 +1,8 @@
 # Files config: plan
 
-Status: in implementation. The operator accepted the [FRD](./frd.md) on 2026-11-28, and the design
-merged in #968 on 2026-12-16.
+Status: locked; see [locked.md](./locked.md). The operator accepted the [FRD](./frd.md) on
+2026-11-28, the design merged in #968 on 2026-12-16, and the implementation merged in #1046 on
+2026-12-19.
 
 ## Design
 
@@ -49,11 +50,11 @@ LLD's test plan pass, and the repository's gates are green.
 - [x] Permissions, per the operator's 2026-12-16 rulings: an optional per-entry `mode` (LLD section
       2), and a warning wherever the step changes an existing file's mode or owner or drops an
       executable source's execute bit, each naming `mode` as the remedy (LLD section 6).
-- [ ] The implementation PR passes the private review loop and integration testing, its published
+- [x] The implementation PR passes the private review loop and integration testing, its published
       feedback is addressed, and it merges.
 
 Done when every box above is checked and the merged code matches the LLD.
 
 ## Closeout
 
-- [ ] Write `locked.md`.
+- [x] Write `locked.md`.

@@ -7,7 +7,7 @@ import os
 import time
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NoReturn, assert_never
+from typing import TYPE_CHECKING, assert_never
 
 import agentworks.execution as execution
 from agentworks import output
@@ -73,8 +73,6 @@ def backup_vm(
             entity_kind="vm",
             entity_name=vm_name,
         )
-    if not _host_supports_private_backup_permissions() and db.instance_state.has_vm_owner_tree_desired_overlay(vm_name):
-        _raise_windows_overlay_backup_error(vm_name)
     execution.resolve_ssh()
     registry = load_request_registry(config, live_database=db)
 
@@ -121,8 +119,6 @@ def _back_up(db: Database, access: VMAccess, vm_name: str, timestamp: str, backu
                 entity_kind="vm",
                 entity_name=vm_name,
             )
-        if not _host_supports_private_backup_permissions() and desired_overlays:
-            _raise_windows_overlay_backup_error(vm_name)
 
         # 1. VM metadata
         output.info("Exporting VM metadata...")
@@ -492,22 +488,6 @@ def _write_json(path: Path, data: object) -> None:
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         stream.write(json.dumps(data, indent=2, default=str) + "\n")
     path.chmod(0o600)
-
-
-def _host_supports_private_backup_permissions() -> bool:
-    return os.name != "nt"
-
-
-def _raise_windows_overlay_backup_error(vm_name: str) -> NoReturn:
-    raise BackupError(
-        "VM backups containing instance specs are not supported on Windows",
-        entity_kind="vm",
-        entity_name=vm_name,
-        hint=(
-            "Run the backup from a POSIX host; private-DACL export for plaintext "
-            "instance-spec environment values is not implemented yet."
-        ),
-    )
 
 
 def _create_backup_directory(path: Path, vm_name: str) -> None:
