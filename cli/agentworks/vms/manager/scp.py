@@ -12,7 +12,7 @@ from agentworks.execution.copy import check_local_copy, copy_paths
 from agentworks.native_locks import probe_locks
 from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
 from agentworks.scp import parse_operands
-from agentworks.workspaces.locks import workspace_copy_source_request
+from agentworks.workspaces.locks import workspace_scp_request
 
 from ._helpers import _guard_incomplete_vm, _require_vm, _resolve_workspace_for_vm
 from .boundary import gated_vm_boundary
@@ -39,7 +39,7 @@ def scp_vm(
     vm = _require_vm(db, operands.name)
     _guard_incomplete_vm(vm, allow_failed_init=True)
     ws = _resolve_workspace_for_vm(db, vm, workspace_name)
-    request = workspace_copy_source_request(ws) if ws is not None else None
+    request = workspace_scp_request(ws) if ws is not None else None
     if request is not None:
         probe_locks(db.path, request)
     check_local_copy(operands, recursive=recursive)
