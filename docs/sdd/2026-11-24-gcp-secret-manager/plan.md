@@ -306,3 +306,21 @@ delegate reports 405 scoped GCP, guide, reader, logging and conformance passes w
 skips, plus scoped strict typing, Ruff and documentation checks. These are synthetic SDK/transport
 fixtures, not real cloud identity or value evidence. All three exact-state private lanes, full gates
 and renewed independent disposition remain required before landing.
+
+## Upstream integration on current main, 2026-12-25
+
+The ongoing file-secret alignment instruction now brings main `b343b0e4a` into this branch. It
+includes PR 1084's 1Password selected-item recording and the workspace/backup changes. The 1Password
+adapter now supplies the already-existing `BackendResolved.selected_identifier` on resolution; this
+backend already uses that contract with the selected Secret.name resource. No shared contract
+version or accepted requirement changes. Secret files remain at VM/admin/agent scopes, with no
+workspace secret-file support. PR 1080 is not on this synchronized main; no local failure-taxonomy
+substitute is introduced.
+
+The backend, shared secret helpers and dependency declarations are byte-identical to the previous
+feature handoff. Guide conflicts, where present, retain both the new 1Password provenance teaching
+and this backend's available selector. This is upstream integration under the original alignment
+instruction, not another published feedback/fix round; the completed three-round allowance stays
+closed. Exact-state private review, required checks and renewed independent disposition are required
+before re-handoff. Earlier native/installed evidence remains attributed to its actual head, and
+operator working confirmation remains separate.
