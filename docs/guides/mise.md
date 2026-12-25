@@ -184,8 +184,9 @@ Supports relative durations (`7d`, `90d`, `6m`, `1y`) and absolute dates (`2024-
 affects fuzzy version requests (e.g., `latest`, `node@20`). Explicitly pinned versions (e.g.,
 `terraform@1.14.5`) bypass the filter.
 
-Agentworks writes the value to the account's mise configuration as mise's `minimum_release_age`,
-which needs mise 2026.4.22 or later. `agw vm reinit` upgrades mise; `agw agent reinit` does not.
+Agentworks writes the value to the account's mise configuration as mise's `minimum_release_age`. A
+mise older than 2026.4.22 ignores that setting, so the filter does not apply; `agw vm reinit`
+upgrades mise.
 
 ## Disabling mise activation
 

@@ -49,7 +49,7 @@ from agentworks.schema._shape import (
     table_addresses_block,
 )
 from agentworks.schema.interpolation import field_interpolation, interpolation_marker_error
-from agentworks.schema.markers import INTERPOLATION_SCHEMA_KEY, REF_SCHEMA_KEY, SecretRef
+from agentworks.schema.markers import INTERPOLATION_SCHEMA_KEY, REF_SCHEMA_KEY
 from agentworks.schema.shorthand import ScalarShorthand, scalar_shorthand_of, shorthand_field_error
 
 if TYPE_CHECKING:
@@ -396,10 +396,9 @@ def reference_marker_error(model_cls: type[BaseModel]) -> str | None:
 
     Refused here rather than handled at those three sites, because the
     mistake is an author's and has exactly one fix: move the marker onto
-    the element type (``list[Annotated[str, ResourceRef(...)]]``, which is
-    how every shipped collection spells it) or onto the block's own
-    field. Registration conformance runs this over an implementation's
-    declared config model, so a plugin author sees it at registration
+    the element type (``list[Annotated[NonEmptyStr, ResourceRef(...)]]``)
+    or onto the block's own field. Registration conformance runs this over
+    an implementation's declared config model, so a plugin author sees it at registration
     rather than an operator seeing its consequences at load.
 
     A marker the CLASSIFIER cannot place is refused by the same call, and
@@ -448,12 +447,11 @@ def reference_marker_error(model_cls: type[BaseModel]) -> str | None:
     (:func:`~agentworks.schema.model_is_complete`) already refuses it.
 
     One refusal is about the value rather than the placement: a
-    :class:`~agentworks.schema.SecretRef` whose value may be empty. No
-    secret is named ``""``, and an empty name that loads yields no graph
-    edge (extraction omits it), so the operator would meet it only when
-    the secret is resolved. The floor is the field's own declared
-    ``min_length`` of at least 1 (``NonEmptyStr``, ``NonBlankStr``, or
-    ``Field(min_length=1)``), read from the carrier the marker sits on:
+    reference marker whose value may be empty. No resource is named
+    ``""``, so an empty name must be refused at its field rather than
+    failing later during reference resolution. The floor is the field's
+    own declared ``min_length`` of at least 1 (``NonEmptyStr``,
+    ``NonBlankStr``, or ``Field(min_length=1)``), read from the carrier the marker sits on:
     the field's spine for a field marker, the element for an element
     marker, the key for a mapping-key marker.
     """
@@ -529,12 +527,12 @@ def _marker_error(model_cls: type[BaseModel], visiting: tuple[type[BaseModel], .
                 f"the field's own value or on one element of a list, a set, or a table, so spell "
                 f"the field as one of those (a nested collection needs a model for the inner one)"
             )
-        unfloored = _unfloored_secret_carrier(field, shape)
+        unfloored = _unfloored_reference_carrier(field, shape)
         if unfloored is not None:
             return (
-                f"{model_cls.__name__}.{name} names a secret on {unfloored} that accepts an empty "
+                f"{model_cls.__name__}.{name} carries a reference marker on {unfloored} that accepts an empty "
                 f"string, so an empty name would load and fail only when resolved; declare it "
-                f"Annotated[NonEmptyStr, SecretRef(...)]"
+                f"on NonEmptyStr (or NonBlankStr) with min_length >= 1"
             )
         if shape.item_marker is not None and shape.item_marker.default_template is not None:
             return (
@@ -566,8 +564,8 @@ def _marker_error(model_cls: type[BaseModel], visiting: tuple[type[BaseModel], .
     return None
 
 
-def _unfloored_secret_carrier(field: FieldInfo, shape: FieldShape) -> str | None:
-    """Which value of ``field`` carries a :class:`SecretRef` without a
+def _unfloored_reference_carrier(field: FieldInfo, shape: FieldShape) -> str | None:
+    """Which value of ``field`` carries a reference marker without a
     ``min_length`` floor of at least 1, or ``None`` when none does."""
     carriers = (
         ("the field", shape.marker, spine_metadata),
@@ -575,7 +573,7 @@ def _unfloored_secret_carrier(field: FieldInfo, shape: FieldShape) -> str | None
         ("each mapping key", shape.mapping_key_marker, mapping_key_metadata),
     )
     for label, marker, metadata_of in carriers:
-        if isinstance(marker, SecretRef):
+        if marker is not None:
             floor = constraints_in(metadata_of(field)).get("min_length")
             if not (isinstance(floor, int) and floor >= 1):
                 return label
