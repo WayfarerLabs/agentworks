@@ -19,12 +19,14 @@ import pytest
 
 from agentworks.db import PID_STOPPED, Database, SessionMode
 from agentworks.errors import ConnectivityError
+from agentworks.naming import LINUX_USERNAME_MAX_LENGTH, MAX_FREEFORM_NAME_LENGTH
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.multi_console import (
     add_sessions,
     remove_sessions,
     reorder_sessions,
 )
+from agentworks.sessions.tmux import MAX_SESSION_NAME_LENGTH, agent_socket_path
 from tests._consoles_support import _seed_sessions, _seed_vm, _stub_build_registry, _StubConfig  # noqa: F401
 from tests._runtime_probes import owner_probe_line, owner_switch, socket_guard
 from tests._tmux_model import TmuxModel
@@ -139,6 +141,35 @@ def test_an_agent_sessions_window_reaches_its_server_only_as_the_agent(
         (f"tmux -S {socket} has-session -t '=s'", ("bot-user", False)),
         (f"tmux -S {socket} attach -t '=s'", ("bot-user", True)),
     }
+
+
+def test_an_agent_sessions_window_command_fits_in_a_tmux_message(db: Database, scripted_guest: _ScriptedGuest) -> None:
+    """tmux refuses a command whose arguments, each with its NUL, exceed one 16 KiB message."""
+    console = "c" * MAX_FREEFORM_NAME_LENGTH
+    session = "s" * MAX_SESSION_NAME_LENGTH
+    user = "agt-".ljust(LINUX_USERNAME_MAX_LENGTH, "u")
+    _seed_vm(db, with_tailscale=True)
+    _seed_sessions(db, ["a"])
+    db.insert_agent("bot", "vm1", user)
+    db.insert_session(
+        session,
+        "ws-vm1",
+        "default",
+        SessionMode.AGENT,
+        agent_name="bot",
+        socket_path=agent_socket_path(user, session),
+    )
+    create_console(db, name=console, vm_name="vm1", session_specs=["a"])
+    scripted_guest.responses[f"has-session -t '=aw-console-{console}'"] = _FakeResult(returncode=0)
+
+    add_sessions(
+        db, _StubConfig(), console_name=console, session_specs=[session], interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    [new_window] = [command for command in scripted_guest.commands if "tmux new-window" in command]
+    _tmux, *arguments = shlex.split(new_window)
+    message_header = 32  # tmux's own few bytes, rounded up
+    assert sum(len(argument.encode()) + 1 for argument in arguments) + message_header <= 16 * 1024
 
 
 def test_add_session_live_sync_adds_window_for_bare_spec(

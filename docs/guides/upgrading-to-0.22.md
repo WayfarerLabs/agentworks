@@ -19,19 +19,20 @@ agw session start my-session
 
 A session that ended has lost what its program held, such as running jobs and unsaved state.
 
-**To keep every session running,** make Ctrl-D, which the old windows type as they close, detach
-instead of reaching the program:
+**To keep every session running,** keep Ctrl-D, which the old windows type as they close, from
+reaching the programs in them, by making it a tmux prefix key for a while:
 
 1. Open a shell on the VM with `agw vm shell my-vm`, and run:
 
    ```bash
    agent_tmux() {
      sudo sh -c 'cd /; for s in /run/agentworks/agent-tmux-sockets/*/*.sock; do
-       setsid --wait runuser -u "$(basename "$(dirname "$s")")" -- tmux -S "$s" "$@" \
+       setsid --wait runuser -u "$(basename "$(dirname "$s")")" -- \
+         tmux -S "$s" set-option -t "=$(basename "$s" .sock):" "$@" \
          </dev/null >/dev/null 2>&1 || printf "Skipped: %s\n" "$(ls -dq "$s")"
      done' sh "$@"
    }
-   agent_tmux bind-key -n C-d detach-client
+   agent_tmux prefix2 C-d
    ```
 
    A `Skipped` line names a session that was not changed. That is expected for one that is not
@@ -42,13 +43,17 @@ instead of reaching the program:
 3. Back in the same VM shell, put Ctrl-D back:
 
    ```bash
-   agent_tmux unbind-key -n C-d
+   agent_tmux -u prefix2
+   sudo pkill -f '^/usr/sbin/runuser --pty'
    ```
 
+   The second line ends any client an old window left behind, as happens on Debian 12. It types
+   nothing, and it also ends an agent `agw session attach` opened by an earlier release.
+
 This changes every running agent session on the VM, not only those in a console. Until step 3,
-pressing Ctrl-D in one of them detaches you instead of reaching the program in it. Nothing is
-stopped, and open attaches stay connected. If you had bound Ctrl-D yourself in an agent's tmux
-configuration, step 3 removes that binding until the session restarts.
+Ctrl-D in one of them acts as a second tmux prefix key: it does not reach the program, and the next
+key is read as a tmux command. A `prefix2` from an agent's tmux configuration works again after step
+3; one that was set only on the running session has to be set again.
 
 An agent `agw session attach` opened by an earlier release has the same problem if its connection
 drops or its terminal is closed. Leave it by detaching, which is safe, and attach again with 0.22.
