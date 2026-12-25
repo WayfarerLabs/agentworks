@@ -104,9 +104,9 @@ def test_regional_routing_foreground_refresh_and_immutable_retry_headers(service
 
 
 def test_full_pagination_selects_newest_nanos_once_per_operation(service: Service) -> None:
-    newer = secret("new", nanos=2)
+    newer = secret("new", nanos=123456789)
     service.pages[:] = [
-        ListSecretsResponse(secrets=[secret("old", nanos=1)], next_page_token="page-two"),
+        ListSecretsResponse(secrets=[secret("old", nanos=123456788)], next_page_token="page-two"),
         ListSecretsResponse(next_page_token="page-three"),
         ListSecretsResponse(secrets=[newer, newer]),
     ]
@@ -124,7 +124,7 @@ def test_full_pagination_selects_newest_nanos_once_per_operation(service: Servic
 @pytest.mark.parametrize(
     "pages",
     [
-        [ListSecretsResponse(secrets=[secret("one"), secret("two")])],
+        [ListSecretsResponse(secrets=[secret("one", nanos=123456789), secret("two", nanos=123456789)])],
         [
             ListSecretsResponse(secrets=[secret("one")], next_page_token="repeat"),
             ListSecretsResponse(next_page_token="repeat"),
@@ -270,7 +270,9 @@ def test_cleanup_error_is_opaque_and_does_not_replace_primary_abort(service: Ser
         raise UserAbort("cancelled")
 
 
-@pytest.mark.parametrize("kind", ["missing-time", "foreign-parent", "conflicting-duplicate"])
+@pytest.mark.parametrize(
+    "kind", ["missing-time", "invalid-nanos", "invalid-seconds", "foreign-parent", "conflicting-duplicate"]
+)
 def test_malformed_matching_metadata_fails_without_access(service: Service, kind: str) -> None:
     from google.cloud.secretmanager_v1.types import Secret
 
@@ -278,6 +280,10 @@ def test_malformed_matching_metadata_fails_without_access(service: Service, kind
     items = [item]
     if kind == "missing-time":
         Secret.pb(item).ClearField("create_time")
+    elif kind == "invalid-nanos":
+        Secret.pb(item).create_time.nanos = 1_000_000_000
+    elif kind == "invalid-seconds":
+        Secret.pb(item).create_time.seconds = 253402300800
     elif kind == "foreign-parent":
         item.name = "projects/foreign-project/secrets/candidate"
     else:

@@ -138,3 +138,21 @@ def test_environment_and_file_share_exact_value_once_encoding_and_historical_sel
     )
     assert secret("rotated").name in json.dumps(encode_files({"vm": reapplied.entries}).value)
     assert secret("first").name not in json.dumps(encode_files({"vm": reapplied.entries}).value)
+
+
+@pytest.mark.parametrize(("seconds", "nanos"), [(1, 1_000_000_000), (253402300800, 0)])
+def test_malformed_creation_time_stops_before_access_or_fallback(service: Service, monkeypatch, seconds, nanos) -> None:
+    monkeypatch.setenv("AGW_GCP_FALLBACK", "fallback-value")
+    service.pages[:] = [
+        ListSecretsResponse(
+            secrets=[
+                secret("older", seconds=1),
+                secret("malformed", seconds=seconds, nanos=nanos),
+            ]
+        )
+    ]
+    batch = resolve({"labels": {"app": "bot"}})
+    assert batch.outcomes[0].status is ResolutionStatus.FAILED
+    assert batch.outcomes[0].reason is FailureReason.EXTERNAL
+    assert batch.outcomes[0].source == "gcp"
+    assert [call[0] for call in service.calls] == ["ListSecrets"]
