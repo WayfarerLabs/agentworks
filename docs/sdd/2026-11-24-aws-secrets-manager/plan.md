@@ -171,10 +171,12 @@ changes. Feedback arriving after the batch belongs to the next round.
 The response checks native hook attributes before replacement, uses SDK pagination with complete
 cycle coverage, simplifies non-atomic candidate observations, and retains deleted-item exclusion.
 Actual native credential providers reopen selected files after `full_config`; keep those checked
-parser boundaries and verify their read behavior. Shared logging containment now has actual
-Azure/AWS/GCP consumers and one lock, so its extraction is justified. The shared process reduction
-is coordinated with Keychain; existing 1Password migration is recorded for the project owner in
-Agention thread `153`, message 25, outside these feature scopes.
+parser boundaries and verify their read behavior. Shared logging containment converts the actual
+Azure/AWS operations to one lock; GCP has the same concrete behavior and its separate conversion
+will follow in that feature's authorized round. The two converted consumers already justify the
+extraction. The shared process reduction is coordinated with Keychain; existing 1Password migration
+is recorded for the project owner in Agention thread `153`, message 25, outside these feature
+scopes.
 
 The response preserves accepted authentication, strict text, selection and file-consumer behavior.
 Implementation evidence, all three private lanes and exact green re-handoff remain pending. Merge

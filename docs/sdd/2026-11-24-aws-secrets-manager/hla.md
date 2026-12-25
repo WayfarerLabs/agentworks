@@ -72,9 +72,10 @@ from credential refresh or listing is a hard failure. Permission, decryption, in
 credential, transport, and unknown errors remain failures. Never project native exception text or
 retain it as an outward exception chain. Keep provider diagnostics contained throughout credentials,
 service work, and cleanup, including caller-installed child log handlers under debug logging. Share
-the small logging context with actual Azure and GCP consumers, using one reentrant lock,
-provider-specific logger roots, and exact handler/propagation restoration. This contains the same
-process-global state consistently rather than maintaining independent copies.
+the small logging context across Azure and AWS operations, using one reentrant lock,
+provider-specific logger roots, and exact handler/propagation restoration. The separate GCP backend
+has the same concrete behavior and will adopt this identical helper in its own authorized round;
+that conversion is pending and is not part of this AWS tree.
 
 ## Collateral and validation
 
