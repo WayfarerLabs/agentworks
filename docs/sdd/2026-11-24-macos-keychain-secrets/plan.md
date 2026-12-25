@@ -176,3 +176,13 @@ tests passing, plus 14 final consumer tests, scoped strict typing, Ruff and READ
 Real resolver-boundary cases distinguish opaque conversion failures from core-owned protocol
 failures without leaking values. The permanent timeout guidance now states the process-creation
 limit. All three independent private lanes and required exact-head CI remain pending.
+
+The private project lane then confirmed a status-provenance defect at `ca7d9c26e`: a successful
+lookup followed by a buffer-release error could become missing, cancellation or indeterminate when
+the cleanup code was interpreted as a lookup code. These are synthetic native-wrapper/worker
+observations, not claims about codes currently emitted by macOS. Repair `ac376b084` maps cleanup
+failure to a fixed opaque hard failure, including after item absence, while preserving genuine
+primary lookup cancellation. No extra ownership flags or framework are added. The actual wrapper,
+worker, IPC and resolver path now proves cleanup cannot trigger source fallback; 127 relevant tests
+pass, with scoped typing and Ruff checks. Exact-head follow-up in all three private lanes and CI
+remain required. This is a private correction within round 2, not another published fix round.
