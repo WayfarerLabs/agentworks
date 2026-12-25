@@ -289,3 +289,20 @@ handling. A missing callable control fails opaque authentication rather than usi
 or another identity. This completes the existing foreground ownership contract within the current
 private round; it adds no authentication family, refresh framework or copied manager. Functional
 ownership/thread/lifetime and regional regressions are required before handoff.
+
+Worker repairs `eb534eb0f` and `a8b05014c`, integrated as `2e2bf36ef` and `a32397931`, implement the
+approved native seams and label grammar. The internal ADC helper now requires the caller's owned
+request, with no fallback adapter construction. Native blocking-mode selection honors the returned
+configured credential, including a compatible clone-returning control. Missing, noncallable or
+failing controls refuse selected authentication while preserving protected cancellation.
+
+Native-functional TLS/RPC cases cover global default, missing-endpoint and nondefault universe
+responses plus regional skips. They drive actual native request preparation and record one owned
+request identity, caller-thread HTTP and boundary headers prepared before the RPC. Representative
+service-account, file-federation and stored-user cases preserve file precedence and quota selection;
+a native clone-returning control case proves the configured return is used. Label cases distinguish
+modifier letters from allowed numeric categories and preserve character and UTF-8 byte limits. The
+delegate reports 405 scoped GCP, guide, reader, logging and conformance passes with two Windows-only
+skips, plus scoped strict typing, Ruff and documentation checks. These are synthetic SDK/transport
+fixtures, not real cloud identity or value evidence. All three exact-state private lanes, full gates
+and renewed independent disposition remain required before landing.
