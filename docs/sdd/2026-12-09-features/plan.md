@@ -175,7 +175,7 @@ success, failure and interruption.
       blocks its owner's reinit, the admin's part of `vm reinit` included
 - [x] `agw env show` redacts and attributes it
 - [x] Tests per the design; guide and README
-- [ ] Draft PR opened, review dispositions recorded in its description
+- [x] Draft PR opened (#1099), review dispositions recorded in its description
 
 Done when a secret the test double emits by name reaches a later session, exec and setup with its
 current value, a rotation needs no reinit, and no record or output holds the value.
