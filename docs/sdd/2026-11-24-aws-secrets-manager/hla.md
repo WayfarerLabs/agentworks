@@ -43,13 +43,14 @@ definitive failures unless a concrete reached action boundary could permit progr
 At maximum-impact preview or resolution, a configured credential process may run through an
 operation-owned bounded private-process helper: captured bytes, closed stdin, a finite timeout and a
 detached terminal where required. The same small helper serves Keychain's real batch-input consumer;
-it uses standard `Popen`/`communicate`, explicitly kills and waits on exceptional exits, and closes
-its streams. This avoids `subprocess.run` returning before a detached child is reaped on SIGINT. No
-runner framework is needed. Out-of-band provider UI remains permitted by the framework's impact
-semantics. The current interaction broker requests the final declared secret, not an MFA code;
-repurposing it would mislabel the interaction. A reached native SDK MFA prompt therefore fails
-authentication without reading a terminal. Operators authenticate externally or provide an already
-usable session.
+it uses the standard `Popen` context to close its streams, one finite `communicate` timeout, and
+explicit kill/wait on exceptional exits. Process creation can delay cancellation and is not an
+absolute source wall deadline. This avoids `subprocess.run` returning before a detached child is
+reaped on SIGINT. No runner framework is needed. Out-of-band provider UI remains permitted by the
+framework's impact semantics. The current interaction broker requests the final declared secret, not
+an MFA code; repurposing it would mislabel the interaction. A reached native SDK MFA prompt
+therefore fails authentication without reading a terminal. Operators authenticate externally or
+provide an already usable session.
 
 Implement these guards per SDK session, including role `source_profile` chains created through the
 SDK's profile-provider builder. Avoid global patches and provider removal. Behavioral tests must
@@ -70,7 +71,10 @@ Map structured service error codes and SDK exception classes to existing closed 
 from credential refresh or listing is a hard failure. Permission, decryption, invalid request,
 credential, transport, and unknown errors remain failures. Never project native exception text or
 retain it as an outward exception chain. Keep provider diagnostics contained throughout credentials,
-service work, and cleanup, including caller-installed child log handlers under debug logging.
+service work, and cleanup, including caller-installed child log handlers under debug logging. Share
+the small logging context with actual Azure and GCP consumers, using one reentrant lock,
+provider-specific logger roots, and exact handler/propagation restoration. This contains the same
+process-global state consistently rather than maintaining independent copies.
 
 ## Collateral and validation
 
@@ -136,7 +140,10 @@ including empty intermediate pages. Use no server filter initially: exact all-pa
 locally, so provider prefix/substring rules cannot silently change selection. Reuse metadata within
 that operation's source turn only, without persistent metadata or plaintext caches. Detect repeated
 continuation tokens and malformed relevant metadata; a partial listing cannot establish a winner or
-ordinary absence.
+ordinary absence. Use the native SDK paginator for request assembly. Its consecutive-token check
+does not cover a longer cycle, so retain a small observed-token guard and exercise both cases with
+the real client and bounded-call assertions. Deduplicate candidates by ARN without imposing an
+atomic-listing promise on repeated tag observations.
 
 Choose the unique newest observed matching item by `CreatedDate`, not version creation, modification
 or rotation time. Preserve the provider timestamp's full precision. Distinct items tied at the
@@ -195,6 +202,10 @@ nested-option parsing. Where no public file-reader seam exists, isolate the smal
 per-provider hook and anchor it with tests of the actual locked SDK chain. This includes nested
 source-profile providers; do not remove providers to enforce interaction policy or patch module
 globals. Preserve native parsing, identity order, refresh behavior and genuine absence handling.
+Before replacing a hook, require its expected attribute to exist; an unsupported SDK shape fails
+authentication without running the unguarded native behavior. Ordinary package installations are not
+constrained by the repository lock. Retain checked parser hooks at native provider loads that reopen
+configuration or credential files after `full_config` was populated.
 
 The shared reader/Azure extraction is a separable implementation commit so the other backend can
 reuse identical code. Integration and review must preserve Azure's valid regular-file, absence and
