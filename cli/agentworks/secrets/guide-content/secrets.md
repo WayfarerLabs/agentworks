@@ -22,10 +22,10 @@ its source, and map each secret to that source's lookup.
 `agw resource explain secret-backend/onepassword` and
 `agw resource explain secret-backend/azure-keyvault` show the current fields. For Google Secret
 Manager, use `agw resource explain secret-backend/gcp-secret-manager` and the
-[GCP setup guidance](../../../../docs/guides/gcp.md#secret-manager). Direct mappings read a version
-or alias; a labels-only mapping selects the unique newest matching secret item and reads latest.
-Label discovery needs list permission in addition to access. Use `agw guide show concept-azure` for
-Azure documentation links.
+[GCP setup guidance](https://github.com/WayfarerLabs/agentworks/blob/main/docs/guides/gcp.md#secret-manager).
+Direct mappings read a version or alias; a labels-only mapping selects the unique newest matching
+secret item and reads latest. Label discovery needs list permission in addition to access. Use
+`agw guide show concept-azure` for Azure documentation links.
 
 Both `agw secret describe NAME` and `agw secret verify NAME...` default to no operator impact. A
 backend may still read a provider value and safely discard it when it can do so without operator
