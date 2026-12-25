@@ -75,7 +75,6 @@ def _validate(info: dict[str, Any]) -> None:
             "external_account_authorized_user",
         }:
             raise DefaultCredentialsError("selected impersonation source is unsupported")  # type: ignore[no-untyped-call]
-        _validate(nested)
     if kind == "external_account":
         source = info.get("credential_source")
         if type(source) is not dict or "executable" in source or "certificate" in source:

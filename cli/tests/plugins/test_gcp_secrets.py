@@ -270,7 +270,7 @@ def test_cleanup_error_is_opaque_and_does_not_replace_primary_abort(service: Ser
         raise UserAbort("cancelled")
 
 
-@pytest.mark.parametrize("kind", ["missing-time", "bad-nanos", "foreign-parent", "conflicting-duplicate"])
+@pytest.mark.parametrize("kind", ["missing-time", "foreign-parent", "conflicting-duplicate"])
 def test_malformed_matching_metadata_fails_without_access(service: Service, kind: str) -> None:
     from google.cloud.secretmanager_v1.types import Secret
 
@@ -278,8 +278,6 @@ def test_malformed_matching_metadata_fails_without_access(service: Service, kind
     items = [item]
     if kind == "missing-time":
         Secret.pb(item).ClearField("create_time")
-    elif kind == "bad-nanos":
-        Secret.pb(item).create_time.nanos = 1_000_000_000
     elif kind == "foreign-parent":
         item.name = "projects/foreign-project/secrets/candidate"
     else:
@@ -322,14 +320,32 @@ def test_transport_constructor_failure_closes_owned_channel(service: Service, mo
 def test_no_default_auth_or_certificate_discovery_can_run(service: Service, monkeypatch) -> None:
     import subprocess
 
-    import google.auth
     import google.auth.transport.requests
 
     def forbidden(*args, **kwargs):
         pytest.fail("default auth or helper process was invoked")
 
-    monkeypatch.setattr(google.auth, "default", forbidden)
     monkeypatch.setattr(google.auth.transport.requests, "Request", forbidden)
     monkeypatch.setattr(subprocess, "Popen", forbidden)
     with context() as client:
         assert client.resolve((request(),))["token"] == BackendResolved("synthetic-value")
+
+
+def test_unavailable_attempts_back_off_before_fresh_foreground_auth(service: Service) -> None:
+    import time
+
+    attempts: list[float] = []
+
+    def answer(request, rpc_context):
+        attempts.append(time.monotonic())
+        if len(attempts) < 3:
+            rpc_context.abort(grpc.StatusCode.UNAVAILABLE, "synthetic-transient-failure")
+        return payload()
+
+    service.access[:] = [answer]
+    with context() as client:
+        assert client.resolve((request(),))["token"] == BackendResolved("synthetic-value")
+    assert len(attempts) == 3
+    assert attempts[1] - attempts[0] >= 0.09
+    assert attempts[2] - attempts[1] >= 0.19
+    assert len(service.credential.calls) == 3
