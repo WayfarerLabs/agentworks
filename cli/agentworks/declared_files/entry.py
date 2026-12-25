@@ -83,7 +83,14 @@ class TextFileEntry(_DeclaredFile):
     @field_validator("text")
     @classmethod
     def _bounded(cls, text: str) -> str:
-        if len(text.encode()) > DEFAULT_CAPTURE_LIMITS.member_bytes:
+        try:
+            size = len(text.encode())
+        except UnicodeEncodeError:
+            size = None
+        # Raised here, not in the handler: the codec's error holds the whole text.
+        if size is None:
+            raise ValueFreeError("a file's text must be encodable as UTF-8")
+        if size > DEFAULT_CAPTURE_LIMITS.member_bytes:
             raise ValueFreeError(f"a file's text may hold at most {DEFAULT_CAPTURE_LIMITS.member_bytes} bytes")
         return text
 

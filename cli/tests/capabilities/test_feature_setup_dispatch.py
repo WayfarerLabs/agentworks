@@ -480,7 +480,7 @@ _EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note
     ("before", "after", "withdrawn"),
     [
         ({"keep": _KEPT}, {"keep": _KEPT}, False),
-        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}}, False),
+        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}, "files": {"key": {"text": "new"}}}, False),
         ({"keep": _KEPT}, {"keep": _MOVED}, True),
         ({"keep": _KEPT}, {"keep": _KEPT, "label": "changed"}, True),
         ({"keep": _KEPT}, {}, True),
@@ -490,7 +490,7 @@ _EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note
     ],
     ids=[
         "unchanged",
-        "private-env-changed",
+        "private-inputs-changed",
         "file-changed",
         "other-field-changed",
         "file-dropped",

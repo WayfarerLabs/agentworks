@@ -109,7 +109,9 @@ example `request_environment({"TOOL_KEY_FILE": invocation.private_files["key"]})
 
 As for private env, the applied record stores the activation's config without `files`, a secret's
 value is resolved only by operations that run the facet, and every resolved value is in the log's
-redaction set.
+redaction set. A secret whose value cannot be encoded as UTF-8 fails that activation alone, naming
+the file and keeping no reference to the codec's error, which holds the value. A `text` that cannot
+be is refused when its config is validated.
 
 ### Placement
 
@@ -130,8 +132,15 @@ later agent given the freed uid would otherwise own whatever an interrupted run 
 Core writes the files just before the facet's operation and removes the whole directory after it
 with one `rm -rf` of that exact path, on success, failure and interruption. An activation with no
 private files makes no request at all. If removal fails, core warns, naming the directory. If the
-workstation or the connection is lost mid-run, the directory survives until the VM restarts,
-readable only by that user; the guide says so.
+workstation or the connection is lost mid-run, or the command is killed or its terminal closed
+(SIGTERM, SIGHUP, which core does not handle), the directory survives until the VM restarts or the
+agent is deleted, readable only by that user; the guide says so.
+
+The user creates the run's directory in a request of its own, inside the block that removes it, and
+each write then refuses a missing parent. The guest file program waits up to 30 seconds for the
+VM-wide file lock after it has read its input, and `rm` takes no lock, so an interrupted write can
+run after the removal. Were a write to create its parents, it would bring the directory back with
+the secret in it. An interrupted directory request can at most leave an empty directory.
 
 A retire operation receives no private files, as it receives no private env.
 

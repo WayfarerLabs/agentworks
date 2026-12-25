@@ -525,9 +525,10 @@ def test_an_agent_sessions_private_files_are_the_agents_and_gone_before_the_harn
     directory = invocation.private_files["key"].removesuffix("/key")
     before, after = calls[: at_facet[0]], calls[at_facet[0] : at_start[0]]
     # The agent's own directory is made for it as root, on the admin's access; the agent does the rest.
-    assert [(call.identity, call.request.elevated) for call in before[-3:]] == [
+    assert [(call.identity, call.request.elevated) for call in before[-4:]] == [
         (Admin(), True),
         (Admin(), True),
+        (Agent("a1", "agt-a1"), False),
         (Agent("a1", "agt-a1"), False),
     ]
     assert before[-1].request.stdin.data.endswith(b"feature-private")

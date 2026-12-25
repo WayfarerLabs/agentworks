@@ -159,15 +159,19 @@ directory under `/run/agentworks/feature-files/<user>` that only that user and r
 removes the directory when the feature finishes, fails or is interrupted. For a file that must stay,
 see [Files a feature keeps](#files-a-feature-keeps).
 
+Debian mounts `/run` so that nothing on it can be executed directly, whatever the file's `mode`. A
+feature runs a private script through its interpreter, such as `sh`.
+
 What that protects, and what it does not:
 
 - `/run` is held in memory, so the files are not written to a filesystem on disk. If the VM has
   swap, their content can reach it.
 - Other processes of the same Linux user, that user's sessions included, can read the files while
   the feature runs. A tool may also copy what it is given.
-- If your workstation or the connection is lost while the feature runs, or the removal fails, the
-  directory stays until the VM restarts, readable by that user. Deleting an agent removes what is
-  left of its own. A failed removal warns with the path, so you can delete it yourself.
+- If your workstation or the connection is lost while the feature runs, if you close the terminal or
+  kill the command, or if the removal fails, the directory stays until the VM restarts, readable by
+  that user. Deleting an agent removes what is left of its own. A failed removal warns with the
+  path, so you can delete it yourself.
 - `text` is ordinary configuration, shown wherever the owner's declaration is shown. Use `secret`
   for a credential.
 

@@ -29,7 +29,7 @@ from agentworks.errors import AgentworksError, ConfigError, StateError
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import applied_config
 from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, FeatureSetupState
-from agentworks.feature_setup.private_files import private_files, private_files_on_vm
+from agentworks.feature_setup.private_files import private_files_on_vm
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
@@ -122,8 +122,6 @@ def run_feature_setup(
         if any(name not in values for name in feature.secret_names()):
             raise StateError("feature setup received an unresolved config secret")
     private = {name: inputs.private_environment(name, feature, values, context) for name, feature in bound.items()}
-    files = {name: private_files(feature, values) for name, feature in bound.items()}
-    username = invocation.username if isinstance(invocation, UserFeatureInvocation) else invocation.vm.admin_username
 
     state = read_feature_setup(db, inputs.kind, inputs.name)
     prior = {record.feature: record for record in state.of(inputs.component)}
@@ -226,13 +224,7 @@ def run_feature_setup(
                 prior_config=None if previous is None else inputs.recorded_config(type(feature), previous),
             )
             try:
-                with private_files_on_vm(
-                    files[name],
-                    files=invocation.files,
-                    admin_files=admin_files,
-                    username=username,
-                    redactor=invocation.redactor,
-                ) as paths:
+                with private_files_on_vm(feature, call, admin_files=admin_files) as paths:
                     emission = _run_init(feature, replace(call, private_files=paths))
                 emitted = accepted_emission(emission, invocation.redactor)
             except SetupInfrastructureFailure as error:

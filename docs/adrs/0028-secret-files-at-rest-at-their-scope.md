@@ -35,9 +35,10 @@ files that rest for the life of a scope, and is bounded as follows.
   tmpfs, so the file is on no disk filesystem and in no backup, though its pages can reach the VM's
   swap. Agentworks removes the directory when the operation ends, whether it succeeded, failed or
   was interrupted. A failed removal warns with the path.
-- **What can outlast the operation.** When the workstation or the connection is lost, or the removal
-  fails, the directory stays until the VM restarts, readable by that user and root. Deleting an
-  agent removes its own before the account goes, so no later account with the same uid inherits it.
+- **What can outlast the operation.** When the workstation or the connection is lost, the command is
+  killed or its terminal closed (SIGTERM, SIGHUP), or the removal fails, the directory stays until
+  the VM restarts, readable by that user and root. Deleting an agent removes its own before the
+  account goes, so no later account with the same uid inherits it.
 - **No value outside the file.** The value travels as a secret file's does and is redacted from the
   operation log. No record holds the entry at all, its secret's name included.
 - **No isolation within the user.** Another process of the same user can read the file while the

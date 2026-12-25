@@ -185,17 +185,26 @@ The contract:
   a [scope file](#files-kept-at-the-owners-scope) instead.
 - **It is that activation's alone.** Each run's files are in a directory of their own, mode `0700`,
   owned by the user the facet runs as, in the VM's memory-backed `/run`.
-- **Core owns the directory.** It removes all of it, so a file a facet puts beside its own goes too.
+- **Core owns the directory.** It removes the directory with whatever a facet put in it, as the user
+  the facet runs as. Leave nothing in it that this user cannot remove, such as a directory it cannot
+  write: that fails the removal.
+- **Nothing in it can be executed directly.** Debian mounts `/run` with `noexec`, whatever the
+  file's mode. Run a script through its interpreter:
+  `("/bin/sh", invocation.private_files["setup.sh"])`.
 - **`private_files` is separate from `private_environment`.** A tool that takes the path from its
   environment is given it explicitly:
   `request_environment({"EXAMPLE_KEY_FILE": invocation.private_files["key"]})`.
 - **A name the feature requires may be missing.** The operator chooses the names, so say which ones
-  the feature reads and fail with a config error when one is absent.
+  the feature reads, and raise a config error from the init operation when one is absent. Do not
+  check it in the config model, which must validate with `env` and `files` both empty:
+  `prior_config`, a retirement and `scope_files()` all use the config without them.
 
 A file that cannot be written fails the entry as the facet's own failure would, and the init does
 not run. A removal that fails warns with the directory's path and changes nothing about the
-operation's outcome. If the workstation or the connection is lost while the facet runs, the
-directory stays until the VM restarts or the agent is deleted, readable only by that user.
+operation's outcome. If the workstation or the connection is lost while the facet runs, or the
+command is killed or its terminal closed (`SIGTERM`, `SIGHUP`), the removal fails or never runs. The
+directory then stays until the VM restarts or the agent is deleted, readable only by that user and
+root.
 
 What core guarantees about a secret-backed private file is what it guarantees about private env. A
 process running as the same Linux user can read the file while the facet runs, and `/run` can reach

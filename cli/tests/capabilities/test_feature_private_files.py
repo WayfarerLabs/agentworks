@@ -11,6 +11,7 @@ import json
 import shutil
 import stat
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
@@ -36,8 +37,8 @@ from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ExternalError, StateError, UserAbort
 from agentworks.execution import cancellation
 from agentworks.execution.access import Admin, Agent
-from agentworks.execution.file_program import EXIT_DENIED
-from agentworks.execution.requests import Command, PythonProgram
+from agentworks.execution.file_program import EXIT_CONFLICT, EXIT_DENIED
+from agentworks.execution.requests import Bytes, Command, PythonProgram
 from agentworks.execution.results import Completed, Result
 from agentworks.feature_setup.inputs import COMPONENT_FACET, FeatureInputs
 from agentworks.feature_setup.session import run_session_features
@@ -61,7 +62,7 @@ __all__ = ["doubles"]
 
 pytestmark = pytest.mark.usefixtures("doubles")
 
-_VALUES = {"key-secret": "key-private", "other-secret": "other-private"}
+_VALUES = {"key-secret": "key-private", "other-secret": "other-private", "binary-secret": "binary-private\udcff"}
 _FILES = {
     "files": {
         "key": {"secret": "key-secret"},
@@ -314,6 +315,91 @@ def test_a_failed_removal_warns_with_the_path_and_leaves_the_outcome(
     assert len([warning for warning in captured_output.warnings if str(left) in warning]) == 1
 
 
+@pytest.mark.parametrize("outcome", [None, ExternalError("refused")], ids=repr)
+def test_an_interrupt_during_the_removal_warns_and_propagates(
+    run: Run, captured_output: CapturedOutput, outcome: BaseException | None
+) -> None:
+    def interrupted(call: Call) -> Result | None:
+        if _is_removal(call):
+            raise KeyboardInterrupt
+        return None
+
+    run.refuse = interrupted
+    if outcome is not None:
+        run.behavior = _raising(outcome)
+    with pytest.raises(KeyboardInterrupt):
+        run(double=_FILES)
+    (left,) = run.left_behind()
+    assert len([warning for warning in captured_output.warnings if str(left) in warning]) == 1
+
+
+def test_the_warning_for_a_failed_removal_redacts_secrets(run: Run, captured_output: CapturedOutput) -> None:
+    def failing(call: Call) -> Result | None:
+        if _is_removal(call):
+            raise ExternalError("rm said key-private")
+        return None
+
+    run.refuse = failing
+    run(double=_FILES)
+    (warning,) = [item for item in captured_output.warnings if str(run.root) in item]
+    assert "rm said" in warning and "key-private" not in warning
+
+
+def test_a_write_that_runs_after_the_removal_leaves_nothing(run: Run, file_lock_path: Path) -> None:
+    """The guest program holds its input while it waits for the file lock, which the removal does not take."""
+    import fcntl
+
+    delivered: list[subprocess.Popen[bytes]] = []
+
+    def interrupt_a_waiting_write(call: Call) -> Result | None:
+        request = call.request
+        if not isinstance(request, PythonProgram) or request.args[0] != "write_if":
+            return None
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        program = subprocess.Popen(
+            [sys.executable, "-I", "-S", "-c", request.source, *request.args], stdin=subprocess.PIPE
+        )
+        assert isinstance(request.stdin, Bytes) and program.stdin is not None
+        program.stdin.write(request.stdin.data)
+        program.stdin.close()
+        delivered.append(program)
+        raise KeyboardInterrupt
+
+    run.refuse = interrupt_a_waiting_write
+    with file_lock_path.open("w") as lock:
+        with pytest.raises(KeyboardInterrupt):
+            run(double=_FILES)
+        (program,) = delivered
+        assert program.poll() is None and run.left_behind() == []
+    # Closing the lock file released it.
+    assert program.wait(timeout=60) == EXIT_CONFLICT
+    assert run.left_behind() == []
+
+
+@pytest.mark.parametrize("run", ["agent", "session"], indirect=True)
+def test_a_secret_with_no_utf8_encoding_fails_its_activation_without_its_value(run: Run) -> None:
+    config = {"files": {"blob": {"secret": "binary-secret"}}}
+    if run.component == "agent":
+        run(double=config, second=_FILES)
+        assert operations() == [("second", "user_init")]
+        (failure,) = run.failures
+        assert failure.entry == "double" and "'blob'" in failure.reason
+        assert "binary-private" not in f"{failure.reason} {failure.hint}"
+    else:
+        with pytest.raises(StateError) as raised:
+            run(double=config)
+        assert "'blob'" in str(raised.value) and "binary-private" not in str(raised.value)
+        assert raised.value.__cause__ is None and raised.value.__context__ is None
+        assert run.calls == []
+
+
+def test_text_with_no_utf8_encoding_is_refused_without_the_codecs_error() -> None:
+    with pytest.raises(ValidationError) as refused:
+        FeatureFacetConfig.model_validate({"files": {"blob": {"text": "private\udcff"}}})
+    causes = [item["ctx"]["error"] for item in refused.value.errors() if "error" in item.get("ctx", {})]
+    assert causes and not any(isinstance(cause, UnicodeError) or cause.__context__ for cause in causes)
+
+
 def test_a_file_that_cannot_be_written_fails_its_entry_before_the_facet_runs(run: Run) -> None:
     written: list[Call] = []
 
@@ -355,22 +441,6 @@ def test_a_retirement_receives_no_files(run: Run) -> None:
     assert run.calls == [] and run.records() == ()
 
 
-def test_a_change_of_private_files_alone_is_no_change_of_config(run: Run) -> None:
-    """An activation that keeps scope files loses its emission on a failed change; this is not one."""
-    keeping = {"keep": {"kept.conf": {"text": "x"}}, "emit_env": {"A": "a"}}
-    run(double={**keeping, **_FILES})
-    run.behavior = _raising(ExternalError("refused"))
-    run(double={**keeping, "files": {"other": {"secret": "other-secret"}}})
-    (record,) = run.records()
-    assert not record.complete and record.emitted_env == {"A": "a"}
-    prior = cast("FeatureInvocation", DoubleFeature.observed[0].invocation).prior_config
-    assert prior is None
-    run.behavior = lambda: None
-    run(double=keeping)
-    prior = cast("FeatureInvocation", DoubleFeature.observed[-1].invocation).prior_config
-    assert isinstance(prior, FeatureFacetConfig) and prior.files == {}
-
-
 @pytest.mark.parametrize(
     "name", ["", ".", "..", "a/b", "/abs", "../up", "back\\slash", "new\nline", "nul\0", "x" * 256], ids=repr
 )
@@ -410,9 +480,3 @@ def test_layers_merge_files_by_name_and_replace_a_whole_entry() -> None:
     }
     # A file's secret joins the activation's own, so the operation resolves it at its one boundary.
     assert DoubleFeature("agent", config, facet="user", owner_kind="agent").secret_names() == ("key-secret",)
-
-
-def test_an_unresolved_file_secret_is_refused_before_anything_is_written(run: Run) -> None:
-    with pytest.raises(StateError):
-        run(double={"files": {"key": {"secret": "never-resolved"}}})
-    assert run.calls == [] and run.seen == []
