@@ -17,6 +17,8 @@ from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, r
 from agentworks.schema import CapabilityConfig
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping
+
     from agentworks.artifacts.application import ArtifactSkip
     from agentworks.artifacts.declarations import ArtifactsConfig
     from agentworks.artifacts.model import (
@@ -27,6 +29,8 @@ if TYPE_CHECKING:
     )
     from agentworks.artifacts.routing import ArtifactOwnerView
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.db.instance_state import InstanceKind
+    from agentworks.env.record import EnvScope
     from agentworks.harness_setup.model import NativeClaim
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
@@ -153,16 +157,57 @@ class ArtifactInspection:
     owners: tuple[OwnerMetadata, ...]
 
 
-def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) -> tuple[SetupInputs, ...]:
-    """Read declarations and applied env only; lifecycle preparation would acquire sources."""
+def _unreadable_env(db: Database, context: ArtifactContext) -> dict[InstanceKind, str]:
+    """Why each owner in ``context`` whose ``env`` record cannot be read is so."""
+    from agentworks.env.record import read_env
+
+    owners: tuple[tuple[InstanceKind, VMRow | WorkspaceRow | AgentRow | SessionRow | None], ...] = (
+        ("vm", context.vm),
+        ("workspace", context.workspace),
+        ("agent", context.agent),
+        ("session", context.session),
+    )
+    reasons: dict[InstanceKind, str] = {}
+    for kind, owner in owners:
+        try:
+            if owner is not None:
+                read_env(db, kind, owner.name)
+        except StateError as error:
+            reasons[kind] = f"{error}. {error.hint}"
+    return reasons
+
+
+def _env_diagnostics(component: ArtifactComponent, unreadable: Mapping[InstanceKind, str]) -> tuple[str, ...]:
+    """The unreadable records among the ones ``component``'s setup composes its env from."""
+    chains: dict[ArtifactComponent, tuple[InstanceKind, ...]] = {
+        "vm": ("vm",),
+        "admin": ("vm",),
+        "agent": ("vm", "agent"),
+        "workspace": ("vm", "workspace"),
+        "session": ("vm", "workspace", "agent", "session"),
+    }
+    return tuple(unreadable[kind] for kind in chains[component] if kind in unreadable)
+
+
+def _owner_inputs(
+    db: Database, registry: Registry, context: ArtifactContext, unreadable: Collection[InstanceKind] = ()
+) -> tuple[SetupInputs, ...]:
+    """Read declarations and applied env only; lifecycle preparation would acquire sources.
+
+    An owner in ``unreadable`` contributes no env, so whatever composes it
+    has no env to compare its setup with.
+    """
     from agentworks.agents.templates import resolve_live_template as agent_template
-    from agentworks.env.applied import EnvScopes, applied_scopes
+    from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
     from agentworks.sessions.templates import resolve_live_template as session_template
     from agentworks.vms.admin_templates import resolve_live_template as admin_template
     from agentworks.vms.templates import resolve_live_template as vm_template
     from agentworks.workspaces.templates import resolve_live_template as workspace_template
 
     vm = vm_template(db, registry, context.vm.name, context.vm.template)
+    empty: dict[EnvScope, ScopeTable] = {kind: ScopeTable({}) for kind in unreadable}
+    if context.admin and "vm" in unreadable:
+        empty["admin"] = ScopeTable({})
     scopes = applied_scopes(
         db,
         registry,
@@ -171,6 +216,7 @@ def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) ->
         agent=context.agent,
         admin=context.admin,
         session=context.session,
+        applying=empty,
     )
     vm_target = EnvScopes(vm=scopes.vm).target()
     owners = [SetupInputs("vm", context.vm.name, "vm", vm.harness_integrations, vm_target, vm.artifacts)]
@@ -252,9 +298,10 @@ def inspect_artifacts(
             workspace_name=workspace_name,
             session_name=session_name,
         )
-        owners = _owner_inputs(db, registry, context)
+        unreadable = _unreadable_env(db, context)
+        owners = _owner_inputs(db, registry, context, unreadable)
         names: dict[str, None] = {}
-        diagnostics: dict[ArtifactComponent, tuple[str, ...]] = {}
+        diagnostics = {owner.component: _env_diagnostics(owner.component, unreadable) for owner in owners}
         for owner in owners:
             names.update((name, None) for name in owner.activations)
             try:
@@ -264,9 +311,9 @@ def inspect_artifacts(
                     if record.component == owner.component
                 )
             except UnsupportedNativeSetupVersionError as error:
-                diagnostics[owner.component] = (" ".join(value for value in (str(error), error.hint) if value),)
+                diagnostics[owner.component] += (" ".join(value for value in (str(error), error.hint) if value),)
             except StateError:
-                diagnostics[owner.component] = ("Native setup evidence is malformed or unavailable.",)
+                diagnostics[owner.component] += ("Native setup evidence is malformed or unavailable.",)
         if integration_name is not None:
             try:
                 registry.lookup("harness-integration", integration_name)
@@ -292,9 +339,10 @@ def inspect_artifacts(
                     routed = session_inherited_inputs(*ancestors, integration_name=name)
                     inherited = dict(routed.inputs.deferred)
                     unavailable_reasons = routed.unavailable_reasons
-                view = inspect_owner_artifacts(db, registry, owner, name, inherited=inherited).with_unavailable_routes(
-                    unavailable_reasons
-                )
+                view = inspect_owner_artifacts(db, registry, owner, name, inherited=inherited)
+                if reasons := _env_diagnostics(owner.component, unreadable):
+                    view = view.with_unavailable_env(" ".join(reasons))
+                view = view.with_unavailable_routes(unavailable_reasons)
                 views[owner.component] = view
                 integrations[owner.component].append(_integration_metadata(owner, name, view))
         projected = []
@@ -310,7 +358,7 @@ def inspect_artifacts(
                     view.capture_status,
                     _artifact_metadata(registry, owner.artifacts, view),
                     tuple(integrations[owner.component]),
-                    diagnostics.get(owner.component, ()) + ((view.diagnostic,) if view.diagnostic else ()),
+                    diagnostics[owner.component] + ((view.diagnostic,) if view.diagnostic else ()),
                 )
             )
         return ArtifactInspection(tuple(projected))

@@ -48,6 +48,12 @@ class ArtifactOwnerView:
     def diagnostic(self) -> str:
         return " ".join(value for value in (self.reason, self.repair_hint) if value)
 
+    def with_unavailable_env(self, reason: str) -> ArtifactOwnerView:
+        """Mark a recorded setup whose env could not be compared, whatever comparing it without that env gave."""
+        if self.record is None or self.capture_status != "current" or self.status not in ("current", "stale"):
+            return self
+        return replace(self, status="unavailable", reason=reason, repair_hint=None)
+
     def with_unavailable_routes(self, reasons: tuple[str, ...]) -> ArtifactOwnerView:
         """Include unavailable incoming routes in this owner's artifact health."""
         if not reasons:
