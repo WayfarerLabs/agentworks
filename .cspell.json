@@ -196,6 +196,7 @@
     "setdefault",
     "setenv",
     "setgid",
+    "setsid",
     "setuid",
     "sgid",
     "shai",

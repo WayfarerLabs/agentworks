@@ -5,8 +5,9 @@
 Closing a console no longer ends the agent sessions shown in it. A console started by an earlier
 release keeps its old windows until it is rebuilt, so closing it can still end those sessions one
 last time. Closing includes `agw console stop`, `restart` and `delete`, and `remove-sessions` for
-the windows it removes. An agent session whose shell is waiting at an empty prompt is at risk; admin
-sessions are not. Once a console has been restarted with 0.22, closing it is safe.
+the windows it removes. An agent session is at risk when its program exits on Ctrl-D, as a shell at
+an empty prompt does; admin sessions are not. Once a console has been restarted with 0.22, closing
+it is safe.
 
 **The simple way** is to restart each running console, then start any session that ended:
 
@@ -16,25 +17,26 @@ agw session list --status       # look for sessions that stopped
 agw session start my-session
 ```
 
-A session that ended has lost what its shell held, such as running jobs and unsaved state.
+A session that ended has lost what its program held, such as running jobs and unsaved state.
 
 **To keep every session running,** make Ctrl-D, which the old windows type as they close, detach
-instead of reaching the shell:
+instead of reaching the program:
 
 1. Open a shell on the VM with `agw vm shell my-vm`, and run:
 
    ```bash
    agent_tmux() {
      sudo sh -c 'cd /; for s in /run/agentworks/agent-tmux-sockets/*/*.sock; do
-       runuser -u "$(basename "$(dirname "$s")")" -- tmux -S "$s" "$@" \
-         </dev/null >/dev/null 2>&1 || echo "Skipped: $s"
+       setsid --wait runuser -u "$(basename "$(dirname "$s")")" -- tmux -S "$s" "$@" \
+         </dev/null >/dev/null 2>&1 || printf "Skipped: %s\n" "$(ls -dq "$s")"
      done' sh "$@"
    }
    agent_tmux bind-key -n C-d detach-client
    ```
 
    A `Skipped` line names a session that was not changed. That is expected for one that is not
-   running; do not go on while a running session is skipped.
+   running; do not go on while a running session is skipped. If you start an agent session before
+   step 2 is done, run the last line again.
 
 2. From your workstation, run `agw console restart` for each running console on that VM.
 3. Back in the same VM shell, put Ctrl-D back:
