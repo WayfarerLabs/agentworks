@@ -415,12 +415,12 @@ not return values.
 
 An `env` edit waits until the resource that declares it is applied:
 
-| Declared for | Applied by                                                          |
-| ------------ | ------------------------------------------------------------------- |
-| VM or admin  | `agw vm create`, `agw vm reinit`                                    |
-| Agent        | `agw agent create`, `agw agent reinit`                              |
-| Workspace    | `agw workspace create`, `agw workspace repair`                      |
-| Session      | every launch: `agw session create`, `start`, `restart`, `reconcile` |
+| Declared for | Applied by                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| VM or admin  | `agw vm create`, `agw vm reinit`                                                            |
+| Agent        | `agw agent create`, `agw agent reinit`                                                      |
+| Workspace    | `agw workspace create`, `agw workspace repair`                                              |
+| Session      | every launch: `agw session create`, `start`, `restart`, `reconcile`, and `agw vm reconcile` |
 
 Shells and sessions use what each scope last applied. A secret's value is the exception: it resolves
 at every launch, so a rotated value needs no apply.

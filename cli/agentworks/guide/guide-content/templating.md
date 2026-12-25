@@ -42,8 +42,9 @@ command's `--help` for other resource selections.
 
 An `env` or `files` edit reaches a VM, workspace or agent only when it is applied, by
 `agw vm reinit`, `agw workspace repair` or `agw agent reinit`. A session applies its own `env` each
-time it launches. `agw env show` and the describe commands list what is waiting and the command that
-applies it, and applying a scope also runs the rest of its setup.
+time it launches. The describe commands list the `env` and `files` changes that are waiting, and
+`agw env show` lists the `env` ones. Both name the command that applies them, which also runs the
+rest of the scope's setup.
 
 Changing a reusable template affects every resource that uses it once each is applied. Inspect its
 inherited values and affected resources before editing it; retaining the current configuration is a

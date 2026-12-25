@@ -322,7 +322,8 @@ select a session integration, and selecting a session integration does not impli
 user setup.
 
 Evidence can be absent, incomplete, stale, unavailable, or current. Current means a completed
-applied-state record matches the effective declaration and destination identity. It does not mean
+applied-state record matches the effective declaration, the scope's applied `env` and the
+destination identity. An `env` edit that is not applied yet leaves setup current. It does not mean
 every native byte was revalidated; an integration can add read-only native probes when its
 prerequisite needs them. Prerequisite checks neither reopen workstation settings files nor acquire
 new setup secrets.

@@ -327,19 +327,20 @@ reference or a retired harness activation list. `current` is the resolved shape 
 `resource show`, or `{status: "unresolved", selection: {kind, name}, reason}` where reason is
 `missing-selection`, `instance-spec-unavailable`, or `registry-unavailable`. A fact is
 `{key, status}` with status `not-recorded` or `unavailable`, or status `recorded` plus
-`recorded_at`, `operation`, and a typed `value` object. Each entry is a successful lifecycle
-operation's configuration-snapshot slice and may include evidence that its corresponding work
-succeeded. Comparisons are `{key, state, differences?, remedy?}`; differences are
-`{field, recorded, current}`, and `remedy` is the command that brings the comparison to `match`,
-where one command does. Unconsumed records carry only safe type, key, version, and timestamp
-metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`; malformed
-future record types use `record-malformed` rather than an applied-state issue code. These explicit
-inspection commands can show authored plaintext declaration values, but never resolved secret
-values; handle their human and JSON output as sensitive. Human describe renders instance specs,
-complete current specs, and lifecycle-evidence value objects as block YAML without the exhaustive
-per-leaf Value sources. Single-line comparison values remain compact JSON. JSON describe and both
-human and JSON template `resource show` retain full provenance. Human describe calls the
-recorded-fact section `Lifecycle evidence`.
+`recorded_at`, `operation`, and a typed `value` object. Each entry is what one lifecycle operation
+recorded applying, and may include evidence that its corresponding work succeeded. An `env` entry is
+written before the operation's later work, so it stands even if that work, such as the rest of a
+reinit or a session's start, then fails. Comparisons are `{key, state, differences?, remedy?}`;
+differences are `{field, recorded, current}`, and `remedy` is the command that brings the comparison
+to `match`, where one command does. Unconsumed records carry only safe type, key, version, and
+timestamp metadata. An issue contains an enumerated `code` plus an optional `slot`, an optional
+`record_key`, or both; malformed future record types use `record-malformed` rather than an
+applied-state issue code. These explicit inspection commands can show authored plaintext declaration
+values, but never resolved secret values; handle their human and JSON output as sensitive. Human
+describe renders instance specs, complete current specs, and lifecycle-evidence value objects as
+block YAML without the exhaustive per-leaf Value sources. Single-line comparison values remain
+compact JSON. JSON describe and both human and JSON template `resource show` retain full provenance.
+Human describe calls the recorded-fact section `Lifecycle evidence`.
 
 `agw vm describe NAME --output json` uses command `vm.describe` and data `{vm, issues}`. `vm` has
 this ordered shape:
@@ -417,10 +418,20 @@ or a session. They compare what is declared now with what was last applied:
   command that applies it.
 - `unverifiable`: the declaration does not resolve, or the record cannot be read.
 
-A running session also has a `launch-env` comparison: `drift` when its VM, admin, workspace or agent
-has applied a changed variable since the session launched, and `not-recorded` when the session was
-launched by an earlier release. Its `remedy` restarts the session. The session's own pending changes
-are under `env` alone, and a session that is not running has no `launch-env`.
+A running session also has a `launch-env` comparison, of the variables it took from its VM, admin,
+workspace and agent at launch with what those have applied now:
+
+- `match`: the session has what they last applied.
+- `drift`: they have applied a change since the session launched. `differences` are as above, and
+  `remedy` restarts the session.
+- `not-recorded`: the session was launched by a release that does not record its `env`. `remedy`
+  restarts it.
+- `unverifiable`: the session's own record or one of theirs cannot be read, or one of them has no
+  record and its declaration does not resolve. Each of their records that cannot be read adds an
+  issue whose `slot` is `vm`, `workspace` or `agent` and whose `record_key` is `env`.
+
+The session's own pending changes are under `env` alone, and a session that is not running has no
+`launch-env`.
 
 ```bash
 agw vm list --output json
