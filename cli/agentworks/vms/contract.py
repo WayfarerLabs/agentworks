@@ -90,7 +90,7 @@ SYSTEMD = ScriptCheck(
 )
 
 # What Agentworks runs on the guest: install (initialization), tar (backup and
-# workspace copy), setsid (the WSL2 root channel) and flock (git credentials).
+# source delivery), setsid (the WSL2 root channel) and flock (git credentials).
 BASE_TOOLS = ScriptCheck(
     "base-tools",
     Severity.FAIL,

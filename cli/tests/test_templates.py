@@ -114,12 +114,9 @@ def test_unknown_template(config):  # type: ignore[no-untyped-def]
 
 def test_resolve_ws_template_env_or_empty_unknown_returns_empty(config):  # type: ignore[no-untyped-def]
     """The shared guard behind ``vm exec/shell --workspace`` and ``env
-    show``: an unresolvable template (the synthetic ``copied`` marker a
-    copied workspace records, or a template later removed from config)
-    yields an empty env dict instead of raising ``unknown_template_error``
-    (issue #285)."""
+    show``: a stored template that is not in config yields an empty env
+    dict instead of raising ``unknown_template_error`` (issue #285)."""
     registry = build_registry(config)
-    assert resolve_ws_template_env_or_empty(registry, "copied") == {}
     assert resolve_ws_template_env_or_empty(registry, "nonexistent") == {}
 
 

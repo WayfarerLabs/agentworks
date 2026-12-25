@@ -1,8 +1,8 @@
 """The canonical workspace ACL, in one place.
 
 Every workspace ACL application uses ``workspace_acl_commands``: create,
-repair, copy, rehome, and the VM init driver. A freshly created, copied, or
-rehomed workspace is already in repair's canonical state.
+repair, rehome, and the VM init driver. A freshly created or rehomed workspace
+is already in repair's canonical state.
 """
 
 from __future__ import annotations

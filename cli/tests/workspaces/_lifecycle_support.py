@@ -1,6 +1,6 @@
 """Fixtures, seeds and the guest double shared by the workspace lifecycle command tests.
 
-``workspace repair``, ``rehome``, ``delete`` and ``copy`` run through the
+``workspace repair``, ``rehome`` and ``delete`` run through the
 orchestrated model with a real config, registry, resolver and backend loop
 (env-var backend). The platform's power operations, the reachability probe and
 the admin's access are the fakes: :class:`Guest` answers the access's typed
@@ -43,7 +43,7 @@ def stub_ssh_identity(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def make_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN201
     """The shared ``make_config`` shape, plus a tmp ``[paths]`` section
-    so delete's ``.code-workspace`` unlink and copy's VS Code stub
+    so delete's ``.code-workspace`` unlink and create's VS Code stub
     never touch the operator's real directories."""
     from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
 
@@ -70,8 +70,8 @@ def seed(db: Database, *, ws: str = "ws1") -> None:
     db.insert_vm("box", site="proxmox", hostname="box")
     db.update_vm_tailscale("box", "100.64.0.9")
     seed_vm_trust("box")
-    # rehome and copy guard on init status pre-gate; the seeded row
-    # must be COMPLETE for them (repair and delete never guarded).
+    # rehome guards on init status pre-gate; the seeded row must be
+    # COMPLETE for it (repair and delete never guarded).
     db.update_vm_init_status("box", InitStatus.COMPLETE)
     seed_workspace(db, vm_name="box", name=ws)
 
@@ -299,14 +299,12 @@ class RepairProbeGuest(Guest):
         acl_churn: bool = False,
         getfacl_ok: bool = True,
         path: str = "/srv/ws1",
-        group: str = "ws-ws1",
     ) -> None:
         super().__init__()
         self._damaged = damaged
         self._acl_churn = acl_churn
         self._getfacl_ok = getfacl_ok
         self._path = path
-        self._group = group
         self._getfacl_calls = 0
 
     def _getfacl_snapshot(self) -> str:
@@ -342,22 +340,22 @@ class RepairProbeGuest(Guest):
         elif command[:2] == ("id", "-nG"):
             # The admin membership probe: already in the group, so that
             # detection-based step is a no-op in these scenarios.
-            changed = f"admin {self._group}"
+            changed = "admin ws-ws1"
         return Result(Completed(0), changed.encode()) if changed else super().respond(request)
 
 
 class ConvergingGuest(RepairProbeGuest):
     """A guest whose workspace ACL is damaged until a command applies the canonical one.
 
-    For the first repair after a create, copy or rehome: that command applies
+    For the first repair after a create or rehome: that command applies
     the canonical ACL through ``apply_workspace_acls``, and the repair's
     before and after snapshots then both read it, so the ACL step is a true
-    no-op. The workspace's path is free for create and copy, and rehome's
+    no-op. The workspace's path is free for create, and rehome's
     target is absent until its copy has run.
     """
 
-    def __init__(self, *, path: str = "/srv/ws1", group: str = "ws-ws1", rehome_target: str | None = None) -> None:
-        super().__init__(path=path, group=group)
+    def __init__(self, *, path: str = "/srv/ws1", rehome_target: str | None = None) -> None:
+        super().__init__(path=path)
         self.acl_canonical = False
         self._rehome_target = rehome_target
         self._copied = False

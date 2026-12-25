@@ -44,8 +44,8 @@ A `files` entry `{secret: NAME}` on a VM, admin or agent template writes the sec
 file and keeps it there at rest for the life of that scope, while an `env` secret's value is never
 persisted to disk. A workspace takes no secret file, since its group shares its files. The `files`
 record holds the secret's name, the identity of the file written and, for a lookup that selects a
-provider item (an Azure Key Vault or AWS Secrets Manager tag lookup), that item's identifier, never
-the value or a digest of it. A rotated secret is therefore not shown as a pending change.
+provider item (a 1Password, Azure Key Vault or AWS Secrets Manager tag lookup), that item's name or
+ID, never the value or a digest of it. A rotated secret is therefore not shown as a pending change.
 `agw vm describe` and `agw agent describe` show the recorded item as `last_selected_identifier`:
 what the last application read, not what matches now. `agw vm reinit` writes the current value of
 the VM's and the admin's secret files, and `agw agent reinit` an agent's. A VM secret file is 0600
