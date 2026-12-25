@@ -393,7 +393,8 @@ class SecretDescription:
 
     ``references`` is the inbound declared-reference list. ``used_by`` is
     the stable session-oriented JSON v1 projection derived from the finalized
-    graph's published, value-free environment targets.
+    graph's published, value-free environment targets, which follow current
+    declarations rather than applied ``env`` records.
 
     ``name`` is retained by the independently rendered human and JSON
     describe surfaces, so construction rejects unsafe identity text even
@@ -473,8 +474,10 @@ def describe_secret(
     service-layer-is-the-authority rule). The ``hint`` attribute
     points operators at ``agw secret list``.
 
-    ``used_by`` comes from the finalized Registry graph and is empty when
-    no current session reaches the secret through its effective environment.
+    ``used_by`` comes from the finalized Registry graph, which follows
+    current declarations. It is empty when no live session's declarations
+    reach the secret, though a launch still uses one named only by an
+    applied ``env`` record, which ``agw env show`` lists.
     """
     from agentworks.errors import NotFoundError
 
@@ -600,7 +603,9 @@ def render_secret_description(desc: SecretDescription) -> None:
     output.info("")
     output.info("Used by (per current config):")
     if not desc.used_by:
-        output.detail("(no live sessions reach this secret)")
+        output.detail(
+            "(no live session's current declarations reach this secret; 'agw env show' lists what a launch uses)"
+        )
     else:
         grouped: dict[str, list[str]] = {}
         for ref in desc.used_by:

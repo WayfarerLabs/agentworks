@@ -109,8 +109,8 @@ def secret_describe(
     Five sections: header (name,
     kind, origin, description, hint, encoding); ``Referenced by:`` (one row per
     matching config reference); ``Used by (per current config):`` (one
-    row per session whose effective environment reaches this secret, from
-    the finalized resource graph); ``Backend mappings:`` (per-active-source
+    row per session whose current declarations reach this secret; a launch
+    uses the applied env, which ``agw env show`` lists); ``Backend mappings:`` (per-active-source
     disposition with selected backend and provenance); ``Resolution preview:``
     (provider-aware, value-free availability). The default may perform
     non-disruptive provider work. ``--allow-interaction`` may prompt or

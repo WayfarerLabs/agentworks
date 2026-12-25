@@ -46,10 +46,12 @@ commands apply the same rule to pending resources before mutation; a failed crea
 nothing durably.
 
 `USED BY` retains the established per-kind inspection meaning. Template and site rows report their
-direct live owners, while secret rows report sessions whose effective environment reaches the
-secret. Kinds without an established live-instance projection show `-`. Use
-`graph show --direction dependents` for the complete direct topology, including an agent whose
-persisted instance spec is the only declaration that names a secret.
+direct live owners, while secret rows report sessions whose currently declared environment reaches
+the secret. A launch uses the `env` each scope last applied, which can still name a secret that no
+declaration does, so check `agw env show` before deleting a secret's value. Kinds without an
+established live-instance projection show `-`. Use `graph show --direction dependents` for the
+complete direct topology, including an agent whose persisted instance spec is the only declaration
+that names a secret.
 
 `agw resource show KIND/NAME` is the focused view of one concrete registry row. For a declarable
 resource it combines the exact matching `resource list` facts with full stored readiness, direct
