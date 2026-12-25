@@ -10,7 +10,8 @@ you pass to `--spec` or `--workspace-spec`. Settings already stored for existing
 cleaned automatically when the state database migrates.
 
 `agw vm reinit` also stops cleaning up the project files that releases before 0.20 generated. If any
-`.tmuxinator.yml` files or their links in the admin's home remain, remove them yourself.
+remain, remove the workspaces' `.tmuxinator.yml` files and the admin's
+`~/.config/tmuxinator/ws-<name>-console.yml` links yourself.
 [Named consoles](../../cli/command-reference.md#named-consoles) replace them.
 
 ## `agw vm backup` on Windows includes instance specs
@@ -102,10 +103,10 @@ pass it on every later reinit and rekey of that VM too.
 releases put your system slug in front of it, if you set one. An existing VM keeps its name until
 its next rekey; a reinit does not change it.
 
-**What to do:** after a rekey, update anything that reaches the VM by its old MagicDNS name. To
-choose a name instead, pass `--hostname-prefix PREFIX`, which gives `PREFIX-NAME`. It is not saved
-either. If another device already holds the name, Tailscale assigns a different one and the command
-warns.
+**What to do:** after a rekey, update anything that reaches the VM by its old MagicDNS name. To keep
+the old name, pass your system slug as `--hostname-prefix`; any other `PREFIX` gives `PREFIX-NAME`.
+It is not saved either. If another device already holds the name, Tailscale assigns a different one
+and the command warns.
 
 ## 1Password values arrive exactly as `op` writes them
 
@@ -187,9 +188,11 @@ loaded. In any other Bash, including the 3.2 that macOS ships, loading them prin
 a failure status and defines nothing. `agw` itself still works there, and Zsh and PowerShell
 completions have no new requirement.
 
-**What to do:** install bash-completion with your package manager and load it in `.bashrc` before
-the Agentworks completions, or use Zsh. Then run `agw completion install --shell bash` to replace
-the script that an earlier release installed.
+**What to do:** use Bash 4.0 or newer and load bash-completion in `.bashrc` before the Agentworks
+completions, or use Zsh. On macOS, install both; with Homebrew they are `bash` and
+`bash-completion@2`. Then run `agw completion install --shell bash` to replace the script that an
+earlier release installed.
 
-If a startup file that uses `set -e` loads the completions, load them conditionally so that a
-refusal does not end the shell. [Shell Completion](../../cli/README.md#shell-completion) shows how.
+If a startup file that uses `set -e` loads the completions, use a conditional `eval`, not `source`,
+so that a refusal does not end the shell. [Shell Completion](../../cli/README.md#shell-completion)
+shows the line.
