@@ -10,10 +10,10 @@ import pytest
 from agentworks.errors import StateError
 from agentworks.native_locks import LockMode, LockRequest, NativeLockBusyError, native_locks
 from agentworks.workspaces.locks import (
-    workspace_copy_requests,
     workspace_create_request,
     workspace_delete_request,
     workspace_rehome_request,
+    workspace_scp_request,
 )
 
 if TYPE_CHECKING:
@@ -61,24 +61,12 @@ def test_a_rehome_of_a_tree_and_a_rehome_inside_it_refuse_each_other(db: Databas
     _refuse_each_other(db, outer, inner)
 
 
-def test_a_delete_and_a_copy_from_inside_its_tree_refuse_each_other(db: Database) -> None:
-    outer = _workspace(db, "outer", "/data/outer")
-    inner = _workspace(db, "inner", "/data/outer/inner")
-    delete = workspace_delete_request(db, outer, "/data/outer")
-    (copy,) = workspace_copy_requests(CONFIG, inner, db.get_vm(VM), "copied").values()  # type: ignore[arg-type]
-    _refuse_each_other(db, delete, copy)
-
-
-def test_a_copy_across_vms_locks_its_source_tree_on_the_source_and_its_target_on_the_destination(
-    db: Database,
-) -> None:
-    source = _workspace(db, "src", "/data/src", vm="one")
-    db.insert_vm("two", site="stub", hostname="two")
-    requests = workspace_copy_requests(CONFIG, source, db.get_vm("two"), "dest")  # type: ignore[arg-type]
-    assert _paths(requests["one"]) == {"path/data": LockMode.SHARED, "path/data/src": LockMode.EXCLUSIVE}
-    assert _paths(requests["two"])["path/data/dest"] is LockMode.EXCLUSIVE
-    rehome_of_source_parent = workspace_rehome_request(_workspace(db, "data", "/data", vm="one"), "/srv/data")
-    _refuse_each_other(db, requests["one"], rehome_of_source_parent)
+def test_a_create_locks_its_target_tree(db: Database) -> None:
+    vm = db.insert_vm(VM, site="stub", hostname=VM)
+    assert _paths(workspace_create_request(CONFIG, vm, "new")) == {
+        "path/data": LockMode.SHARED,
+        "path/data/new": LockMode.EXCLUSIVE,
+    }
 
 
 def test_operations_on_disjoint_trees_run_together(db: Database) -> None:
@@ -105,12 +93,10 @@ def test_a_stored_spelling_is_locked_by_its_normalized_path(db: Database) -> Non
 def test_a_directory_a_stored_path_climbs_out_of_is_held_against_its_removal(db: Database) -> None:
     """The guest reaches ``/a/b/../ws`` through ``/a/b``: removing or moving ``/a/b`` meanwhile is refused."""
     legacy = _workspace(db, "legacy", "/a/b/../c/../ws")
-    vm = db.get_vm(VM)
     climbed = {"path/a/b": LockMode.SHARED, "path/a/c": LockMode.SHARED}
     delete = workspace_delete_request(db, legacy, "/a/b/../c/../ws")
     rehome = workspace_rehome_request(legacy, "/data/ws")
-    (copy,) = workspace_copy_requests(CONFIG, legacy, vm, "copied").values()  # type: ignore[arg-type]
-    for request in (delete, rehome, copy):
+    for request in (delete, rehome, workspace_scp_request(legacy)):
         assert climbed.items() <= _paths(request).items()
         assert _paths(request)["path/a/ws"] is LockMode.EXCLUSIVE
     for directory in ("/a/b", "/a/c"):

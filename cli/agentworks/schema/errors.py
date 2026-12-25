@@ -44,7 +44,7 @@ here as ``PydanticValidationError`` and this module produces
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -60,10 +60,10 @@ from agentworks.schema._shape import (
     is_model,
     model_fields_of,
     shape_of,
-    structural_arm_for,
 )
 from agentworks.schema.base import NON_BLANK_PATTERN
 from agentworks.source_location import SYNTHESIZED_PATH
+from agentworks.terminal import escape_terminal_unsafe
 from agentworks.value_provenance import longest_prefix_value
 
 if TYPE_CHECKING:
@@ -227,11 +227,13 @@ class _Problem:
     union_member: type[BaseModel] | None = None
     """The model arm whose validation produced this problem."""
 
-    union_input: object = None
-    """The raw value all member reports of this union share."""
-
     unknown_field: bool = False
     """Whether this came from Pydantic's structured unknown-field error."""
+
+    arm_key: str | None = None
+    """The key this problem says is missing from, or unknown in, the
+    structural union's own table for one arm. ``None`` for every other
+    problem, such as one about a key inside a value of that table."""
 
     def render(self) -> str:
         text = f"{self.path}: {self.message}" if self.path else self.message
@@ -265,8 +267,8 @@ def _problem(
         union_path=address.union_path,
         structural_arms=address.structural_arms,
         union_member=address.union_member,
-        union_input=detail.get("input"),
         unknown_field=detail["type"] == "extra_forbidden",
+        arm_key=address.arm_key if detail["type"] in ("missing", "extra_forbidden") else None,
     )
 
 
@@ -358,51 +360,84 @@ def _collapsed_structural(problems: list[_Problem]) -> list[_Problem]:
             continue
         emitted.add(key)
         group = groups[key]
-        raw = next((item.union_input for item in group if isinstance(item.union_input, Mapping)), problem.union_input)
-        problem = replace(problem, union_input=raw)
-        if not isinstance(problem.union_input, Mapping):
-            inferred = {item.path.rsplit(".", 1)[-1] for item in group if item.unknown_field}
-            allowed = {name for arm in problem.structural_arms for name in arm.model_fields}
-            if inferred and inferred <= allowed and len(inferred) == len(group):
-                collapsed.extend(_structural_shape_problems(replace(problem, union_input=dict.fromkeys(inferred))))
-                continue
+        about_table = [item for item in group if item.arm_key is not None]
+        if not about_table or any(item.union_member is None for item in about_table):
+            # Not a table, or a report whose arm the walk could not name:
+            # nothing can be inferred from which arms reported.
             collapsed.extend(group)
             continue
-        selected = structural_arm_for(problem.structural_arms, problem.union_input)
+        selected = _addressed_arm(problem.structural_arms, about_table)
         if selected is not None:
-            collapsed.extend(item for item in group if item.union_member is selected)
+            # The addressed arm's own reports may be the ones the walk could
+            # not attribute, and a failure must never render as no problem.
+            collapsed.extend([item for item in group if item.union_member is selected] or group)
             continue
-        collapsed.extend(_structural_shape_problems(problem))
+        collapsed.extend(_structural_shape_problems(problem, about_table))
     return collapsed
 
 
-def _structural_shape_problems(problem: _Problem) -> list[_Problem]:
-    """Useful errors for a table whose keys identify no structural arm."""
-    fields = {name for arm in problem.structural_arms for name in arm.model_fields}
-    value = problem.union_input
-    keys = set(value) if isinstance(value, Mapping) and all(isinstance(key, str) for key in value) else set()
-    unknown = sorted(keys - fields)
-    if unknown:
-        expected = ", ".join(sorted(fields))
-        return [
-            _Problem(
-                path=".".join(filter(None, (problem.union_path, name))),
-                message=f"unknown field; expected one of: {expected}",
-                inherited_from=problem.inherited_from,
-                unknown_field=True,
-            )
-            for name in unknown
-        ]
+def _addressed_arm(arms: tuple[type[BaseModel], ...], about_table: list[_Problem]) -> type[BaseModel] | None:
+    """The one arm the rejected table addresses, or ``None``: the arm that
+    missed no field and refused no key."""
+    accepting = [arm for arm in arms if all(item.union_member is not arm for item in about_table)]
+    return accepting[0] if len(accepting) == 1 else None
+
+
+def _structural_shape_problems(problem: _Problem, about_table: list[_Problem]) -> list[_Problem]:
+    """Useful errors for a table whose keys identify no structural arm.
+
+    An unknown key is reported at that key. Known keys that no single arm
+    accepts together are reported once, at the table: each is valid alone,
+    so blaming any one of them would be a guess.
+    """
+    arms = problem.structural_arms
+    fields = {name for arm in arms for name in arm.model_fields}
+    refused = {item.arm_key for item in about_table if item.unknown_field and item.arm_key is not None}
+
+    def refusing(names: set[str]) -> list[_Problem]:
+        return [item for item in about_table if item.unknown_field and item.arm_key in names]
+
+    unknown = [
+        _Problem(
+            path=".".join(filter(None, (problem.union_path, name))),
+            message=f"unknown field; expected one of: {', '.join(sorted(fields))}",
+            inherited_from=_agreed_origin(refusing({name})),
+        )
+        for name in sorted(refused - fields)
+    ]
+    known = refused & fields
+    conflict: list[str] = []
+    if not any(known <= arm.model_fields.keys() for arm in arms):
+        conflict = list(dict.fromkeys(name for arm in arms for name in arm.model_fields if name in known))
+    if unknown and not conflict:
+        return unknown
     alternatives = []
-    for arm in problem.structural_arms:
+    for arm in arms:
         required = []
         for name, field in arm.model_fields.items():
             marker = shape_of(field).marker
             if field.is_required() and not (marker is not None and marker.default_template is not None):
                 required.append(name)
         alternatives.append(" + ".join(required) or "no required fields")
-    message = "must match exactly one table shape; required fields by alternative: " + " or ".join(alternatives)
-    return [_Problem(path=problem.union_path or "", message=message, inherited_from=problem.inherited_from)]
+    if conflict:
+        refusal = f"{_joined(conflict, 'and')} cannot {'all ' if len(conflict) > 2 else ''}be used together"
+    else:
+        refusal = "must match exactly one table shape"
+    return [
+        *unknown,
+        _Problem(
+            path=problem.union_path or "",
+            message=f"{refusal}; required fields by alternative: {' or '.join(alternatives)}",
+            inherited_from=_agreed_origin(refusing(set(conflict)) if conflict else about_table),
+        ),
+    ]
+
+
+def _agreed_origin(problems: list[_Problem]) -> str | None:
+    """Where one line standing for ``problems`` was inherited from, when
+    they all name the same declarer."""
+    origins = {item.inherited_from for item in problems}
+    return origins.pop() if len(origins) == 1 else None
 
 
 def _merged_alternatives(problems: list[_Problem]) -> list[_Problem]:
@@ -421,7 +456,7 @@ def _merged_alternatives(problems: list[_Problem]) -> list[_Problem]:
         )
         collapsed[-1] = _Problem(
             path=previous.path,
-            message="must be " + _one_of(merged),
+            message="must be " + _joined(merged, "or"),
             inherited_from=previous.inherited_from,
             alternatives=merged,
             union_path=previous.union_path,
@@ -441,13 +476,13 @@ def _alternatives(detail: ErrorDetails) -> tuple[str, ...]:
     return (phrase,) if phrase is not None else ()
 
 
-def _one_of(items: Sequence[str]) -> str:
+def _joined(items: Sequence[str], conjunction: str) -> str:
     """``items`` as prose: "a", "a or b", "a, b, or c"."""
     if len(items) <= 1:
         return "".join(items)
     if len(items) == 2:
-        return f"{items[0]} or {items[1]}"
-    return ", ".join(items[:-1]) + f", or {items[-1]}"
+        return f"{items[0]} {conjunction} {items[1]}"
+    return ", ".join(items[:-1]) + f", {conjunction} {items[-1]}"
 
 
 def _normalized_provenance(
@@ -486,10 +521,17 @@ def _framed_batch(
     owner: RefOwner,
     location: SourceLocation | None,
 ) -> str:
+    """The batch as text, one line per problem.
+
+    A path, a message, or a declarer can carry operator-written text, so
+    every line is escaped where it is displayed: :func:`located` escapes the
+    one it frames, and the lines under it are escaped here. The problems keep
+    the original keys, which is what matching and attribution read.
+    """
     if len(problems) == 1:
         return located(location, _owner_framed(owner, problems[0]))
     lines = [located(location, f"{owner.display}: {len(problems)} problems")]
-    lines.extend(f"  {problem.render()}" for problem in problems[:MAX_ERROR_LINES])
+    lines.extend(f"  {escape_terminal_unsafe(problem.render())}" for problem in problems[:MAX_ERROR_LINES])
     if len(problems) > MAX_ERROR_LINES:
         lines.append(f"  ... and {len(problems) - MAX_ERROR_LINES} more")
     return "\n".join(lines)
@@ -511,11 +553,13 @@ def location_text(location: SourceLocation | None) -> str | None:
     nowhere to send anyone.
 
     The path renders home-relative, matching every other operator-facing
-    rendering of a config path.
+    rendering of a config path, and escaped, because a file name may hold a
+    line break or another character that must not reach a terminal raw. The
+    result is for display; ``location.file`` is what opens the file.
     """
     if location is None or location.file == SYNTHESIZED_PATH:
         return None
-    where = format_host_path(location.file)
+    where = escape_terminal_unsafe(format_host_path(location.file))
     return f"{where}:{location.line}" if location.line else where
 
 
@@ -532,9 +576,15 @@ def located(location: SourceLocation | None, text: str) -> str:
 
     A location an operator cannot navigate to is worse than no location,
     so :func:`location_text`'s ``None`` frames nothing at all.
+
+    ``text`` is ONE line, and the result is always one line: it may quote a
+    name or key an operator wrote, so anything unsafe on a terminal, a line
+    break included, is escaped. A caller whose message really spans lines
+    frames the first and escapes the rest itself.
     """
     where = location_text(location)
-    return text if where is None else f"{where}: {text}"
+    line = escape_terminal_unsafe(text)
+    return line if where is None else f"{where}: {line}"
 
 
 # -- Message normalization ----------------------------------------------------
@@ -948,6 +998,10 @@ class _Address:
 
     structural_arms: tuple[type[BaseModel], ...] = ()
     union_member: type[BaseModel] | None = None
+    arm_key: str | None = None
+    """The key the ``loc`` ends on when that key sits directly inside a union
+    member, or ``None`` when the error is about the member itself or
+    something deeper in it."""
 
 
 def _resolve_path(
@@ -971,6 +1025,8 @@ def _resolve_path(
     union_path: str | None = None
     structural_arms: tuple[type[BaseModel], ...] = ()
     union_member: type[BaseModel] | None = None
+    member_index: int | None = None
+    arm_key: str | None = None
     after_mapping_key = False
     terminal_key_marker = False
     last = len(loc) - 1
@@ -997,9 +1053,12 @@ def _resolve_path(
             # wins: see ``_Problem.union_path`` for why outermost.
             union_path = ".".join(parts)
             structural_arms = cursor.structural_arms
+            member_index = index
         if isinstance(cursor, _AtUnion) and isinstance(segment, str) and union_member is None:
             candidate = next((m for m in cursor.members if getattr(m, "__name__", None) == segment), None)
             union_member = candidate if is_model(candidate) else None
+        if index == last and member_index is not None and index == member_index + 1 and isinstance(segment, str):
+            arm_key = segment
         if provenance_open:
             provenance_open = _append_provenance_segment(provenance_parts, cursor, segment)
         after_mapping_key = isinstance(cursor, _AtElement) and cursor.mapping
@@ -1025,6 +1084,7 @@ def _resolve_path(
         discriminator=cursor.discriminator if isinstance(cursor, _AtTag) else None,
         structural_arms=structural_arms,
         union_member=union_member,
+        arm_key=arm_key,
     )
 
 

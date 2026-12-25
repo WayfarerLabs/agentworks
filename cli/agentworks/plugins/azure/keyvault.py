@@ -98,8 +98,25 @@ def _quiet_provider_logging() -> Iterator[None]:
             logger.propagate = propagate
 
 
+_PERMISSION_CODES = ("AccessDenied", "ForbiddenByRbac")
+"""Inner error codes of a 403 that report a missing permission.
+
+A Key Vault 403 carries the code ``Forbidden`` and names its cause in
+``innererror``: ``AccessDenied`` under an access policy and
+``ForbiddenByRbac`` under Azure RBAC. Others reported are not about the
+identity's permissions: ``SecretDisabled`` for a disabled secret,
+``ForbiddenByFirewall`` and ``ForbiddenByConnection`` for a network rule.
+"""
+
+
 def _provider_failure(exc: Exception) -> BackendFailed | BackendMissing:
-    """Project structured provider input without retaining diagnostic text."""
+    """Project structured provider input without retaining diagnostic text.
+
+    A 403 is a missing permission only when its inner code says so. Any
+    other, including one with no inner code or an unknown one, is a rejected
+    lookup: the cause is unproven, and naming a permission would send the
+    operator to grant access that may not be missing.
+    """
     from azure.core.exceptions import (
         ClientAuthenticationError,
         HttpResponseError,
@@ -117,6 +134,9 @@ def _provider_failure(exc: Exception) -> BackendFailed | BackendMissing:
             return BackendMissing()
         if exc.status_code == 401:
             return BackendFailed(FailureReason.AUTHENTICATION)
+        inner = exc.error.innererror if exc.error is not None else None
+        if exc.status_code == 403 and isinstance(inner, dict) and inner.get("code") in _PERMISSION_CODES:
+            return BackendFailed(FailureReason.PERMISSION_DENIED)
         if exc.status_code in (400, 403, 404):
             return BackendFailed(FailureReason.LOOKUP_REJECTED)
     return BackendFailed(FailureReason.EXTERNAL)
@@ -131,6 +151,9 @@ def _select_tagged(
     listed: Iterable[SecretProperties], tags: Mapping[str, str], now: datetime
 ) -> str | BackendFailed | BackendMissing:
     """Name the newest current secret carrying every given tag.
+
+    Newest compares ``created_on``, which in a listing is when the secret's
+    latest version was created, not when its name first appeared.
 
     Candidates are enabled and inside their validity window: a secret
     before its ``not_before`` is not current yet, and one at or past its
@@ -358,12 +381,14 @@ class AzureKeyVaultBackend(SecretBackend):
         version. A table with `tags` instead selects the newest enabled,
         currently valid secret carrying every given tag, including
         certificate-backed secrets, and reads its latest version; use it for a
-        credential whose name changes at rotation. Two matches created at the
-        same time are refused as a rejected lookup. An available preview names
-        the selected secret. Only the absence of any match is ordinary
-        absence; a denied or not-found listing or read is a rejected lookup.
-        Listing needs vault metadata permission (`secrets/readMetadata` under
-        Azure RBAC, `list` under an access policy) in addition to read.
+        credential whose name changes at rotation. Newest means the secret
+        whose latest version was created most recently. Two matches created at
+        the same time are refused as a rejected lookup. An available preview
+        names the selected secret. Only the absence of any match is ordinary
+        absence; a not-found listing or read is a rejected lookup. Listing
+        needs `secrets/readMetadata` under Azure RBAC, which the Key Vault
+        Secrets User role includes, or `list` under an access policy, in
+        addition to read.
         Authentication belongs to the source. Preview never returns the secret
         value.
 
