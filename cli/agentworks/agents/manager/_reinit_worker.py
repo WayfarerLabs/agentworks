@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from agentworks import output
 from agentworks.db import DatabaseOpenPlan, SchemaState, VMStatus, inspect_schema, open_database_safely
 from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.errors import StateError
@@ -29,6 +30,12 @@ if TYPE_CHECKING:
 
 def execute_agent(work: AgentWork, *, database_path: Path, config: Config) -> AgentBatchResult:
     """Never migrate, activate, prompt, resolve a source or share the caller's facade."""
+    with output.observe_warnings() as warnings:
+        result = _execute(work, database_path=database_path, config=config)
+    return replace(result, warned=warnings.seen)
+
+
+def _execute(work: AgentWork, *, database_path: Path, config: Config) -> AgentBatchResult:
     target = work.target
     values = work.values
     db: Database | None = None

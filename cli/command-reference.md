@@ -1365,11 +1365,13 @@ subset and do not prompt, look up sources, activate parents, or migrate state.
 
 Once target dispatch begins, every selected branch is attempted regardless of peer failures unless
 the operator interrupts. Progress names its target; the ordered final summary reports each outcome
-and its actual operation-log path, or why no log exists. The command succeeds only if every target
-succeeds. Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before
-releasing its resources. Completed native setup checkpoints and uncertain guest effects retain their
-ordinary retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup
-success does not claim that a harness process is running.
+and its actual operation-log path, or why no log exists. A failed or blocked target's line is an
+error; a skipped or canceled target's, and that of one that succeeded with warnings, is a warning.
+Both go to stderr. The command succeeds only if every target succeeds, with or without warnings.
+Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before releasing
+its resources. Completed native setup checkpoints and uncertain guest effects retain their ordinary
+retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup success does
+not claim that a harness process is running.
 
 ```console
 agw agent reinit build review --jobs 2 --yes

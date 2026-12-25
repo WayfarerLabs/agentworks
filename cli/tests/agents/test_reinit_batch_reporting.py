@@ -14,7 +14,7 @@ from agentworks import instance_specs, output
 from agentworks.agents import initializer, manager
 from agentworks.agents.locks import agent_reinit_request
 from agentworks.agents.manager import _reinit_batch
-from agentworks.agents.manager._reinit_batch_models import AgentBatchResult
+from agentworks.agents.manager._reinit_batch_models import AgentBatchResult, render
 from agentworks.agents.manager._reinit_worker import execute_agent
 from agentworks.db import Database
 from agentworks.errors import StateError, UserAbort
@@ -308,3 +308,32 @@ def test_agent_preflight_result_and_deferred_overlay_use_the_selected_target(
     [path] = paths
     raw_log = path.read_text()
     assert "oplog-sentinel" in raw_log and "[1/1 agent:first]" not in raw_log and "\x1b" not in raw_log
+
+
+@pytest.mark.parametrize(
+    ("result", "role"),
+    [
+        (AgentBatchResult("a", "success"), output.Role.RESULT),
+        (AgentBatchResult("a", "success", warned=True), output.Role.WARNING),
+        (AgentBatchResult("a", "failed", "why"), output.Role.ERROR),
+        (AgentBatchResult("a", "failed", "why", warned=True), output.Role.ERROR),
+        (AgentBatchResult("a", "blocked", "why"), output.Role.ERROR),
+        (AgentBatchResult("a", "skipped", "why"), output.Role.WARNING),
+        (AgentBatchResult("a", "canceled", "why"), output.Role.WARNING),
+    ],
+)
+def test_a_summary_line_has_the_role_of_its_outcome(result, role, captured_output):
+    render((result,))
+
+    assert [line.role for line in captured_output.emissions] == [role]
+
+
+def test_only_the_target_that_warned_is_summarized_as_warned(db, config, fleet, outcomes, monkeypatch):
+    def apply(*args, **kwargs):
+        if kwargs["agent_name"] == "first":
+            output.warn("startup file failed")
+
+    monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
+    manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
+
+    assert [(item.status, item.warned) for item in outcomes] == [("success", True), ("success", False)]

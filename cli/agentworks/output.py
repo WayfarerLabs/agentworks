@@ -176,7 +176,7 @@ class Role(Enum):
 
     The handler maps role + section level to concrete indentation and
     decoration (the free functions never pre-render either). ERROR is
-    emitted by :func:`error` (only from the CLI entry-point catch).
+    emitted by :func:`error`.
     STATUS is realized for inline status-token styling via
     :func:`style_status` (e.g. the ``[ok]``/``[warn]`` labels in `agw
     doctor`); it has no public whole-line ``emit`` free function of its
@@ -188,7 +188,7 @@ class Role(Enum):
     DETAIL = auto()  # detail(): de-emphasized / secondary body
     NOTICE = auto()  # notice(): mandatory operation notice, stderr
     WARNING = auto()  # warn(): non-fatal warning, stderr
-    ERROR = auto()  # error(): failed terminal outcome, stderr (entry catch)
+    ERROR = auto()  # error(): failed terminal outcome, stderr
     HEADER = auto()  # section() header
     RESULT = auto()  # result(): terminal outcome line, always level 0
     STATUS = auto()  # realized via style_status(); no whole-line emit yet
@@ -734,8 +734,37 @@ def detail(message: str) -> None:
 
 def warn(message: str) -> None:
     """Emit a non-fatal warning."""
+    observed = _observed_warnings.get()
+    if observed is not None and _target.get() == observed.target:
+        observed.seen = True
     if not presentation_suppressed():
         _emit(Role.WARNING, message, _current_level())
+
+
+@dataclass
+class ObservedWarnings:
+    """Whether an :func:`observe_warnings` block warned about its own target."""
+
+    target: Target | None
+    seen: bool = False
+
+
+_observed_warnings: ContextVar[ObservedWarnings | None] = ContextVar("_output_observed_warnings", default=None)
+
+
+@contextmanager
+def observe_warnings() -> Iterator[ObservedWarnings]:
+    """Note whether the enclosed flow warns, so its outcome line can say so.
+
+    A warning emitted for another target, or for the request as a whole
+    (``target(None)``), says nothing about this flow and is not noted.
+    """
+    observed = ObservedWarnings(_target.get())
+    token = _observed_warnings.set(observed)
+    try:
+        yield observed
+    finally:
+        _observed_warnings.reset(token)
 
 
 def notice(message: str) -> None:
@@ -760,8 +789,8 @@ def error(message: str) -> None:
     Always renders at level 0 on stderr. The handler owns the ``Error:``
     prefix (colored red on a TTY), so callers pass the message text
     without it, exactly mirroring how :func:`warn` owns ``Warning:``.
-    Emitted only from the CLI entry-point catch (``cli/_entry.py``),
-    which is the sole ``ERROR``-role site.
+    Emitted from the CLI entry-point catch (``cli/_entry.py``) and, for a
+    batch, once per failed target in its summary.
     """
     _emit(Role.ERROR, message, 0)
 
