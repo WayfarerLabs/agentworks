@@ -114,8 +114,8 @@ Agentworks now writes mise's `minimum_release_age` setting instead of `install_b
 has deprecated and warns about in every shell. Templates do not change: the field is still
 `mise_install_before`.
 
-**A mise older than 2026.4.22 ignores the new setting.** It then installs the newest release of a
-tool whose version is not pinned exactly, however recent that release is.
+**A mise older than 2026.4.22 ignores the new setting.** It then installs the newest matching
+release of a tool whose version is not pinned exactly, however recent that release is.
 
 **Who is affected:** admins and agents whose template sets `mise_packages`.
 
