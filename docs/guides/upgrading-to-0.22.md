@@ -131,12 +131,15 @@ by a template that no longer sets `mise_packages`. Rename the setting there your
 Agentworks now passes a session's `writable_dirs` to Codex as its
 `sandbox_workspace_write.writable_roots` setting instead of as `--add-dir` flags. Recent Codex
 releases refuse to resume a conversation when `--add-dir` is present, so those sessions could not be
-started or restarted.
+restarted once they had a conversation to resume.
 
-**Who is affected:** Codex sessions that set `writable_dirs`, where either is also true:
+**Who is affected:** Codex sessions that set `writable_dirs`, where any of these is also true:
 
-- **The user's Codex configuration, such as `~/.codex/config.toml`, sets `writable_roots`.** Those
-  directories are no longer writable in the session. Add them to `writable_dirs`.
+- **The user's Codex configuration, such as `~/.codex/config.toml` or a Codex profile, sets
+  `writable_roots`.** Those directories are no longer writable in the session. Add them to
+  `writable_dirs`.
+- **The user's Codex configuration sets `default_permissions`.** Codex then ignores `writable_dirs`,
+  without a warning. Grant the directories in that Codex permissions profile instead.
 - **`extra_args` sets `sandbox_workspace_write.writable_roots`,** for example to work around the
   resume failure. That value replaces `writable_dirs`. Move its directories to `writable_dirs` and
   remove it.

@@ -238,8 +238,9 @@ class CodexConfig(AgwModel):
     writable_dirs: list[Annotated[str, Interpolated()]] = Field(default_factory=list)
     """Extra directories the ``workspace-write`` sandbox may write. When any
     are set, they replace ``sandbox_workspace_write.writable_roots`` from
-    the target's own Codex configuration. Inheritance combines parent and
-    child entries."""
+    the target's own Codex configuration. Codex ignores them when that
+    configuration sets ``default_permissions``. Inheritance combines
+    parent and child entries."""
 
     web_search: bool | str | None = None
     """A Codex-owned web-search mode forwarded via ``-c``. For backward
