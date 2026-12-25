@@ -10,7 +10,8 @@ Ctrl-D, as a shell at an empty prompt does; admin sessions are not.
 
 So restart each such console once with 0.22, unless `agw console list --status` shows it as
 `stopped`. A restart also ends the shells opened in the console itself (extra panes and the admin
-shell), so finish work there first.
+shell), so finish work there first. Skip consoles on a VM that is not running: they have no old
+windows left, and a restart could start the VM.
 
 **The simple way** is to restart the consoles, then start any session that ended:
 
