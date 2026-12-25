@@ -58,15 +58,17 @@ def _mise_shims_path(home: str) -> list[str]:
 def _write_mise_config(
     files: Files,
     packages: list[str],
-    install_before: str,
+    minimum_release_age: str,
     home: str,
     log: InitLog,
 ) -> None:
     """Write ``~/.config/mise/config.toml``, 0644, from the ``mise_packages`` list, as ``files``' identity.
 
-    Packages are name@version strings (e.g., "jq@1.8.1"). A link or another
-    file at the config's path or its directory is refused, never written
-    through, and warned about in the config's own terms.
+    Packages are name@version strings (e.g., "jq@1.8.1").
+    ``minimum_release_age`` is mise's name for the setting that the template
+    field ``mise_install_before`` holds. A link or another file at the
+    config's path or its directory is refused, never written through, and
+    warned about in the config's own terms.
     """
     if not packages:
         return
@@ -74,7 +76,7 @@ def _write_mise_config(
     log.step("Mise config")
     output.info(f"Writing mise config with {output.count(len(packages), 'package')}...")
 
-    settings_lines = ["[settings]", f'install_before = "{install_before}"', ""]
+    settings_lines = ["[settings]", f'minimum_release_age = "{minimum_release_age}"', ""]
     tools_lines = ["[tools]"]
 
     for pkg in packages:

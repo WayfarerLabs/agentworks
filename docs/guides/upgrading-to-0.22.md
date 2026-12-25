@@ -146,3 +146,14 @@ To duplicate an existing working tree:
   broken links and special files such as sockets.
 
 Workspaces already made by copying are unchanged and need no action.
+
+## Reinitialize VMs before their agents to update mise's release-age setting
+
+Agentworks now writes mise's `minimum_release_age` setting in place of `install_before`, which mise
+has deprecated and warns about in every shell. Your templates do not change: the field is still
+`mise_install_before`.
+
+The warning goes away once an account's mise configuration is written again. Run `agw vm reinit` for
+each VM first, then `agw agent reinit` for its agents. The VM step also upgrades mise, and the new
+setting needs mise 2026.4.22 or later: an older mise does not know it, so the release-age filter may
+not apply.
