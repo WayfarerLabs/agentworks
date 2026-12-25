@@ -177,7 +177,7 @@ def test_interrupted_copy_preserves_source_row_partial_target_and_error(
 def test_a_dangling_link_at_the_target_is_refused_as_occupied(
     db: Database, rehome_case: RehomeCase, captured_output: CapturedOutput
 ) -> None:
-    """The target check refuses anything at the path, as create's and copy's do, not only a directory."""
+    """The target check refuses anything at the path, as create's does, not only a directory."""
     target = rehome_case.target
     target.destination.parent.mkdir(parents=True)
     target.destination.symlink_to(target.home / "absent")

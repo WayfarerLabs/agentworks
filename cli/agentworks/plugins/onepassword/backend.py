@@ -6,7 +6,6 @@ import os
 import subprocess
 import time
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
@@ -274,14 +273,6 @@ def _select_tagged(listing: str, tags: list[str]) -> _ListedItem | BackendFailed
     return selected[0]
 
 
-@dataclass(frozen=True, slots=True)
-class _Lookup:
-    """One lookup's result, and the item ID a tag lookup selected for it."""
-
-    result: BackendFailed | BackendMissing | BackendResolved
-    selected_id: str | None = None
-
-
 def _known_unattended_authentication() -> bool:
     """Return whether ambient provider facts prove a non-app auth mode."""
     if os.environ.get("OP_SERVICE_ACCOUNT_TOKEN"):
@@ -327,17 +318,18 @@ class _OnePasswordClient:
         listing = _bounded_read(args, timeout=self._remaining())
         return _select_tagged(listing, lookup.tags) if isinstance(listing, str) else listing
 
-    def _look_up(self, request: SecretLookupRequest) -> _Lookup:
+    def _look_up(self, request: SecretLookupRequest) -> BackendFailed | BackendMissing | BackendResolved:
         mapping = request.mapping
         if not isinstance(mapping, OnePasswordMapping):
-            return _Lookup(BackendFailed(FailureReason.INVALID_MAPPING))
+            return BackendFailed(FailureReason.INVALID_MAPPING)
         lookup = mapping.root
         if isinstance(lookup, str):
-            return _Lookup(self._read_reference(lookup))
+            return self._read_reference(lookup)
         item = self._select_item(lookup)
         if not isinstance(item, _ListedItem):
-            return _Lookup(item)
-        return _Lookup(self._read_reference(f"op://{item.vault.id}/{item.id}/{lookup.field}"), item.id)
+            return item
+        result = self._read_reference(f"op://{item.vault.id}/{item.id}/{lookup.field}")
+        return BackendResolved(result.value, item.id) if isinstance(result, BackendResolved) else result
 
     def preview(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendPreview]:
         if not isinstance(self._intent, PreviewIntent):
@@ -352,19 +344,19 @@ class _OnePasswordClient:
             }
         results: dict[str, BackendPreview] = {}
         for request in requests:
-            lookup = self._look_up(request)
-            if isinstance(lookup.result, BackendResolved):
-                results[request.name] = PreviewAvailable(lookup.selected_id)
-            elif isinstance(lookup.result, BackendMissing):
+            result = self._look_up(request)
+            if isinstance(result, BackendResolved):
+                results[request.name] = PreviewAvailable(result.selected_identifier)
+            elif isinstance(result, BackendMissing):
                 results[request.name] = PreviewMissing()
             else:
-                results[request.name] = PreviewFailed(lookup.result.reason)
+                results[request.name] = PreviewFailed(result.reason)
         return results
 
     def resolve(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendResolution]:
         if not isinstance(self._intent, ResolutionIntent):
             raise StateError("preview client cannot perform resolution")
-        return {request.name: self._look_up(request).result for request in requests}
+        return {request.name: self._look_up(request) for request in requests}
 
 
 class _OnePasswordContext(AbstractContextManager[SecretSourceClient]):
