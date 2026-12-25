@@ -22,15 +22,18 @@ setting. This is isolation for a concrete native global, not a new plugin execut
 
 Start the worker only inside the selected preview or resolution method, using the current Python
 executable and packaged module. Use standard `Popen` and `communicate` with batch input, captured
-byte streams and one finite `communicate` timeout for the native batch. The standard `Popen` context
-owns pipe closing; an exceptional exit explicitly kills and waits for the child before propagating.
-Python's `subprocess.run` KeyboardInterrupt path can return before reaping a detached worker, so one
-small execution helper owns that lifetime. The same helper serves AWS's real credential-process
-consumer with closed stdin; its only two input shapes are private batch bytes and no input. Its
-input pipe carries only the validated batch; no terminal input is inherited. Detach the controlling
-terminal where supported. Do not place values in arguments, files or logs. The parent owns
-cancellation, child reaping and pipe cleanup; never forward stderr or tracebacks. The one parent
-timeout bounds the batch; do not add a later-started worker deadline or discard a successful reply
+byte streams and the remaining interval from one operation-local source deadline. The client
+establishes that deadline at construction, following the existing 1Password pattern. Request
+conversion and serialization consume the same interval; refuse an exhausted handoff before launch,
+and pass only the remainder to `communicate`. The standard `Popen` context owns pipe closing; an
+exceptional exit explicitly kills and waits for the child before propagating. Python's
+`subprocess.run` KeyboardInterrupt path can return before reaping a detached worker, so one small
+execution helper owns that lifetime. The same helper serves AWS's real credential-process consumer
+with closed stdin; its only two input shapes are private batch bytes and no input. Its input pipe
+carries only the validated batch; no terminal input is inherited. Detach the controlling terminal
+where supported. Do not place values in arguments, files or logs. The parent owns cancellation,
+child reaping and pipe cleanup; never forward stderr or tracebacks. The one client deadline shrinks
+across its source turn; do not add a later-started worker deadline or discard a successful reply
 through a second elapsed-time check. Native process creation cannot always be stopped on every
 platform, so do not promise an absolute wall deadline that includes an uninterruptible launch. No
 bespoke pipe controller is needed solely to wrap the standard subprocess lifecycle.

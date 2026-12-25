@@ -186,3 +186,36 @@ primary lookup cancellation. No extra ownership flags or framework are added. Th
 worker, IPC and resolver path now proves cleanup cannot trigger source fallback; 127 relevant tests
 pass, with scoped typing and Ruff checks. Exact-head follow-up in all three private lanes and CI
 remain required. This is a private correction within round 2, not another published fix round.
+
+## Current native integration and final feedback round, 2026-12-25
+
+Round 2 ended Ready at `9f5893ac15aa1db62a70a75a35e1add23eaf93c1`, with all 14 required checks green
+and all three private lanes clear. The current independent integration report exercised the
+byte-verified installed wheel on macOS 27.2, Apple silicon and Python 3.14.10. It reports 34 CLI
+calls and two installed resolution-service calls using a real explicitly named disposable file
+Keychain. Text, empty values and permitted environment fallback matched expected bytes before and
+after rotation. Expected missing/locked verification refusals were distinguished from available
+results; no runtime timeout overrun was reproduced.
+
+The tester reports complete fixture cleanup and unchanged original profile, SSH metadata and
+Keychain preferences. Packaging and hosted checks are separate evidence from those native calls.
+Default-keychain selection, interactive authentication/cancellation, CLI reveal formatting, guest
+delivery/reinitialization and the unselected workstation/platform cells remain untested. Native
+fixture lock observations differed across processes; testing stopped, inspected state and used
+narrow revised fixture checks, with no claim that the underlying cause was established.
+
+One Important source discrepancy remains: the authoritative capability contract requires a shrinking
+deadline across the complete source turn. Preparation currently precedes the full worker allowance.
+After the reporting window, round 3 of the authorized three accepts the narrow fix: establish one
+client deadline, charge request conversion/serialization, refuse an exhausted handoff, and pass only
+its remainder. Preserve the standard helper, native launch limitation and successful-result
+behavior; do not restore worker clocks or a post-success elapsed-time rejection. The shared
+capability contract remains unchanged. The optional preview/fallback teaching is clarified without
+changing resolution or preview semantics.
+
+The fixed batch is the current integration report, its prior superseded closeout, the no-material
+round-two complexity re-review, the already-recorded optional 1Password maintenance item and the
+quota notice supplying no source review. The PR returned to Draft before edits; later findings
+require separate disposition. This is the last standing fix round. AWS and GCP remain unchanged for
+their complete current reports. Implementation results, private project/Muntz/generic review,
+exact-head gates and renewed independent disposition remain pending; working confirmation is open.
