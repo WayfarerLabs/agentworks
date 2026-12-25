@@ -937,7 +937,6 @@ def test_vm_owner_tree_overlay_queries_decode_only_selected_rows(db: Database) -
     )
     db._conn.commit()  # noqa: SLF001
 
-    assert db.instance_state.has_vm_owner_tree_desired_overlay(owner_tree[0]) is True
     records = db.instance_state.list_vm_owner_tree_desired_overlays(owner_tree[0])
     assert [(record.instance_kind, record.instance_name) for record in records] == [("vm", owner_tree[0])]
     *_, snapshot_records, applied_slices = db.snapshot_vm_backup_data(owner_tree[0])

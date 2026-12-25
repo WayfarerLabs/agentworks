@@ -147,7 +147,7 @@ def _refuse_unusable_paths(
             entity_kind="workspace",
             entity_name=ws_name,
         )
-    # Anything at the target, a dangling link included, refuses it, as create and copy refuse theirs.
+    # Anything at the target, a dangling link included, refuses it, as create refuses its own.
     if probe_presence(probe, path_occupied(new_path), absent_status=TEST_FALSE_STATUS) is not None:
         raise StateError(
             f"target path {new_path} is occupied on VM",

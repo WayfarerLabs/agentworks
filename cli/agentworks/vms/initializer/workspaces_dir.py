@@ -67,10 +67,10 @@ def _setup_workspaces_directory(files: Files, config: Config, log: InitLog) -> N
             Command(("mkdir", "-p", "--", workspaces_dir), elevated=True, deadline=files.deadline), check=True
         )
         # The canonical workspace ACL on the workspaces parent, the same spec
-        # (and shared helper) workspace create, repair, copy, and rehome apply
-        # per workspace, so all of them never drift. Every workspace ACL path
-        # denies `other` (access and default), so copied and rehomed workspaces
-        # are hardened identically to created ones.
+        # (and shared helper) workspace create, repair, and rehome apply per
+        # workspace, so all of them never drift. Every workspace ACL path denies
+        # `other` (access and default), so rehomed workspaces are hardened
+        # identically to created ones.
         apply_workspace_acls(files, workspaces_dir)
         # Re-grant agent traversal on workspaces_dir and its ancestors, AFTER
         # the ACL apply (see the ordering rationale above).
