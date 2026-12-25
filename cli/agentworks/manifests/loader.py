@@ -19,6 +19,7 @@ from agentworks.manifests.decode import decode_document
 from agentworks.manifests.envelope import validate_envelope
 from agentworks.schema import located, location_text
 from agentworks.source_location import SourceLocation
+from agentworks.terminal import escape_terminal_unsafe
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -189,7 +190,11 @@ def _iter_documents(path: Path) -> Iterator[tuple[object, SourceLocation]]:
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         at = whole_file if mark is None else SourceLocation(file=path, line=mark.line + 1)
-        raise ConfigError(located(at, f"invalid YAML: {exc}")) from exc
+        # PyYAML's text spans lines on purpose (it quotes the source above a
+        # caret), so its line breaks stay and each line is escaped alone.
+        first, *rest = str(exc).split("\n")
+        lines = [located(at, f"invalid YAML: {first}"), *(escape_terminal_unsafe(line) for line in rest)]
+        raise ConfigError("\n".join(lines)) from exc
 
 
 @dataclass(frozen=True)

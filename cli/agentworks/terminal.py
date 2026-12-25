@@ -63,6 +63,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import re
 import sys
 import unicodedata
@@ -98,6 +99,21 @@ def sanitize_fact_line(value: str) -> str:
     sanitized = sanitize_terminal_output(value)
     return "".join(
         character for character in sanitized if unicodedata.category(character) not in TERMINAL_UNSAFE_CATEGORIES
+    )
+
+
+def escape_terminal_unsafe(text: str) -> str:
+    """Spell each terminal-unsafe character as its JSON escape, keeping the rest readable.
+
+    For text whose content must survive being shown, where removing a
+    character would misreport it. Line breaks are escaped too, so the result
+    is always one line. The escapes are JSON's, so an encoded JSON document
+    still parses to the same value; asking JSON for the spelling handles
+    astral characters and lone surrogates, which UTF-8 cannot encode.
+    """
+    return "".join(
+        json.dumps(character)[1:-1] if unicodedata.category(character) in TERMINAL_UNSAFE_CATEGORIES else character
+        for character in text
     )
 
 

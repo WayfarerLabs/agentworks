@@ -14,6 +14,7 @@ import subprocess
 from contextlib import suppress
 from dataclasses import dataclass
 from enum import Enum
+from importlib import resources
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal, NoReturn, Protocol
 
@@ -193,16 +194,35 @@ def owner_client_command(command: str, *, owner_word: str, pty: bool = False) ->
     directory. ``owner_word`` is one shell word that expands to the account:
     a quoted name (``as_socket_owner_line``), or a quoted variable in a guest
     program.
-    ``pty`` gives an interactive client a terminal of its own (``runuser
-    --pty``, which relays window-size changes): an owner-uid client left on
-    the admin's terminal would be reachable by the owner's other processes,
-    and through it the admin's terminal. The result is one subshell, so it
+    ``pty`` gives an interactive client a terminal of its own, relayed by
+    root (``terminal_relay``): an owner-uid client left on the admin's
+    terminal would be reachable by the owner's other processes, and through
+    it the admin's terminal. The result is one subshell, so it
     composes with ``!`` and redirections and leaves the caller's working
     directory alone. Inside a command substitution it needs a leading space,
     ``$( (cd / ...))``: written ``$((`` it parses as arithmetic.
     """
-    switch = f"{RUNUSER_PATH} --pty" if pty else RUNUSER_PATH
-    return f"(cd / && {switch} -u {owner_word} -- {command})"
+    switch = f"{RUNUSER_PATH} -u {owner_word} -- {command}"
+    return f"(cd / && {terminal_relay(switch) if pty else switch})"
+
+
+def terminal_relay(command: str) -> str:
+    """The shell line that runs ``command`` on a pseudo-terminal of its own, relayed to the caller's.
+
+    ``terminal_relay.py`` runs on the guest's python3 as the caller. It copies
+    bytes both ways and window-size changes inward, and exits with
+    ``command``'s status (128+N for a signal). When the caller's terminal goes
+    away it exits without typing anything, and the kernel hangs up
+    ``command``'s terminal. ``runuser --pty`` and ``script`` type Ctrl-D
+    there instead, which a ``tmux attach`` client passes on to the session,
+    where a shell at an empty prompt exits and ends its server.
+
+    The caller's terminal must be on descriptors 0 and 1; ``command`` inherits
+    neither those nor any other. The new terminal's device stays the relay's
+    account's, so under root the server's owner cannot open it by name.
+    """
+    source = resources.files("agentworks.sessions").joinpath("terminal_relay.py").read_text(encoding="utf-8")
+    return f"/usr/bin/python3 -I -S -c {shlex.quote(source)} {command}"
 
 
 SOCKET_GUARD_REFUSED = 126
@@ -255,8 +275,8 @@ def as_socket_owner_line(
 
     ``terminal`` is for an interactive client on the caller's terminal, such
     as ``tmux attach``: ``owner_client_command``'s ``pty`` gives ``command``
-    a terminal of its own and relays to the caller's, window size changes
-    included, so no process of ``owner``'s ever holds the caller's terminal.
+    a terminal of its own, relayed to the caller's, so no process of
+    ``owner``'s ever holds the caller's terminal.
     """
     if terminal and not switch_user:
         raise ValueError("a relay terminal is only for a switch to the socket's owner")
