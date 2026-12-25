@@ -23,7 +23,7 @@ from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.linux_users import managed_home
-from agentworks.recheck import require_unchanged, vm_fields
+from agentworks.recheck import applied_env_payload, require_unchanged, vm_fields
 from agentworks.vms import contract
 
 from ._helpers import _require_vm
@@ -32,7 +32,7 @@ from .boundary import _warn_legacy_release
 if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
-    from agentworks.db.instance_state import DesiredOverlayRecord
+    from agentworks.db.instance_state import DesiredOverlayRecord, VersionedPayload
     from agentworks.debian import DebianRelease
     from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -116,10 +116,11 @@ def reinit_vm(
     # Resolve the VM's templates and layers so init uses the right values.
     candidate_admin_template = vm.admin_template if admin_template is None else admin_template
     original_overlay = db.instance_state.get_desired_overlay("vm", vm.name)
+    applied_env = applied_env_payload(db, "vm", vm.name)
     # What every declaration below is resolved from and what the body runs on,
     # kept for the re-check under the lock: the gate refreshes its node's row,
     # so a change made before the gate would not show against that row.
-    prepared_inputs = _reinit_inputs(vm, original_overlay)
+    prepared_inputs = _reinit_inputs(vm, original_overlay, applied_env)
     supplied_admin = None if admin_spec is None else parse_admin_instance_spec(admin_spec or "{}")
     legacy_conversion = None
     if admin_spec is not None:
@@ -366,7 +367,11 @@ def reinit_vm(
                 "vm",
                 name,
                 prepared_inputs,
-                _reinit_inputs(db.get_vm(name), db.instance_state.get_desired_overlay("vm", name)),
+                _reinit_inputs(
+                    db.get_vm(name),
+                    db.instance_state.get_desired_overlay("vm", name),
+                    applied_env_payload(db, "vm", name),
+                ),
             )
 
             # No command-root runup at reinit: reinit reaches the VM over
@@ -482,9 +487,15 @@ def reinit_vm(
         output.result(f"VM '{name}' reinitialized{suffix}.")
 
 
-def _reinit_inputs(row: VMRow | None, overlay: DesiredOverlayRecord | None) -> tuple[object, ...] | None:
-    """What reinit's declarations are resolved from: the VM row's compared fields and its stored overlay."""
-    return None if row is None else (vm_fields(row), overlay)
+def _reinit_inputs(
+    row: VMRow | None, overlay: DesiredOverlayRecord | None, applied_env: VersionedPayload | None
+) -> tuple[object, ...] | None:
+    """What a reinit relies on staying as it read it: the VM row's compared fields, its overlay and its ``env`` record.
+
+    The record moves only when another reinit applies the VM, whose newer
+    ``env`` this one would replace with what it resolved earlier.
+    """
+    return None if row is None else (vm_fields(row), overlay, applied_env)
 
 
 def _warn_newly_observed_legacy(vm: VMRow, observed: DebianRelease) -> None:

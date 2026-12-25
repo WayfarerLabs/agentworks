@@ -147,6 +147,12 @@ class LayerInputs(NamedTuple):
     agent: OwnerLayers | None
 
 
+def applied_env_payload(db: Database, kind: InstanceKind, name: str) -> VersionedPayload | None:
+    """The owner's stored ``env`` record as it stands, undecoded, or ``None`` when it has none."""
+    slices = db.instance_state.get_applied_slices(kind, name)
+    return next((item.payload for item in slices if item.key is AppliedStateKey.ENV), None)
+
+
 def layer_inputs(
     db: Database, vm: VMRow | None, workspace: WorkspaceRow | None = None, agent: AgentRow | None = None
 ) -> LayerInputs:
@@ -165,9 +171,9 @@ def layer_inputs(
     """
 
     def layers(kind: InstanceKind, name: str, template: str | None) -> OwnerLayers:
-        slices = db.instance_state.get_applied_slices(kind, name)
-        env = next((item.payload for item in slices if item.key is AppliedStateKey.ENV), None)
-        return OwnerLayers(template, db.instance_state.get_desired_overlay(kind, name), env)
+        return OwnerLayers(
+            template, db.instance_state.get_desired_overlay(kind, name), applied_env_payload(db, kind, name)
+        )
 
     return LayerInputs(
         vm=None if vm is None else layers("vm", vm.name, vm.template),

@@ -12,8 +12,9 @@ import pytest
 
 from agentworks.capabilities.vm_platform.lima import LimaPlatform
 from agentworks.env.record import EnvRecord, read_env, write_env
-from agentworks.errors import AgentworksError, ExternalError
+from agentworks.errors import AgentworksError, ExternalError, StateConflictError
 from agentworks.execution.results import Completed, Result
+from agentworks.secrets.resolver import Resolver
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc
 from tests.env_support import recorded
@@ -114,3 +115,28 @@ def test_a_reinit_its_base_check_refuses_records_nothing(
 
     assert initialized == []
     assert read_env(db, "vm", "box") == EARLIER
+
+
+def test_a_reinit_refuses_when_another_applied_the_vm_while_it_resolved(
+    make_config: Callable[..., Config],
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    vm_access_recorder: AccessRecorder,
+) -> None:
+    config = make_config(*TEMPLATES)
+    _seed_reinit(db, monkeypatch, vm_access_recorder)
+    write_env(db, "vm", "box", EARLIER, operation="vm-create")
+    initialized = _initialized(monkeypatch)
+    newer = EnvRecord({"vm": {"NEWER": recorded("vm-template", "default", "1")}, "admin": {}})
+    resolve = Resolver.resolve
+
+    def resolve_then_another_reinit_finishes(self: Resolver) -> None:
+        resolve(self)
+        write_env(db, "vm", "box", newer, operation="vm-reinit")
+
+    monkeypatch.setattr(Resolver, "resolve", resolve_then_another_reinit_finishes)
+    with pytest.raises(StateConflictError):
+        _reinit(db, config)
+
+    assert initialized == []
+    assert read_env(db, "vm", "box") == newer
