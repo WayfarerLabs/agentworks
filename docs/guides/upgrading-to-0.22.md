@@ -1,5 +1,57 @@
 # Upgrading to 0.22
 
+## `env` changes wait until you apply them
+
+Editing `env` in a template or instance spec no longer changes the next shell or session by itself.
+Each VM, workspace and agent now records its `env` when you apply it, and shells and sessions use
+what was recorded.
+
+**What applies each scope's `env`:**
+
+| Where the `env` is declared              | Command that applies it                                       |
+| ---------------------------------------- | ------------------------------------------------------------- |
+| VM or admin template, or a VM's specs    | `agw vm reinit NAME`                                          |
+| Agent template or an agent's `--spec`    | `agw agent reinit NAME`                                       |
+| Workspace template or its `--spec`       | `agw workspace repair NAME`                                   |
+| Session template or a session's `--spec` | the session's next launch, such as `agw session restart NAME` |
+
+Creating any of them applies its `env` too. A session picks up a change its VM, workspace or agent
+applied when it is next started or restarted.
+
+**Rotating a secret still needs nothing.** The next shell or session gets the new value. Pointing a
+variable at a different secret is an `env` change, and waits like any other.
+
+**To see what is waiting:**
+
+- `agw env show` shows what a shell or session would get now, marks each variable with a change
+  waiting, and lists the command that applies it. `agw env show --declared` shows the values as
+  declared.
+- `agw vm describe`, `agw agent describe`, `agw workspace describe` and `agw session describe`
+  compare each `env` with what was applied. `launch-env` on a running session says whether its VM,
+  workspace or agent has applied a change since it started.
+- A command that opens a shell or launches a session warns when a change is waiting.
+
+### Apply every scope once before 0.23.0
+
+Nothing changes for a VM, workspace or agent you have not applied since upgrading: its shells and
+sessions use its current declarations, as before. That ends in 0.23.0, which refuses to open a shell
+or launch a session over one that was never applied.
+
+1. Run `agw doctor`. Its Database group lists every VM, workspace and agent whose `env` was never
+   applied, with the command to run.
+2. For each workspace it lists, check that its template is declared before you repair it.
+   `agw workspace describe NAME` shows the template's name, and an unresolved current spec when that
+   template is not in your config, as can happen to a workspace made as a copy or whose template you
+   have removed. Declare a workspace template with that name first. Put in it the files the
+   workspace should keep, or leave it empty if there are none.
+3. Run each command. `agw workspace repair` also applies the template's files: it rewrites the
+   declared ones, and removes a file it wrote earlier that is unchanged and no longer declared. While
+   a workspace's template is not declared, repair applies no `env` or files, and says so.
+
+A workspace on the template named `default` always resolves, because Agentworks supplies an empty
+`default` when you declare none. If you once declared a `default` with files and have since removed
+it, declare it again before repairing.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects

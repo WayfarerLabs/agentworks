@@ -76,6 +76,7 @@ links as before. The same holds for agent reinit.
 | Step                          | Notes                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Apt sources                   | Key downloaded if missing; source list rewritten, and apt refreshed, only on a change                                                                                                                                                                                                                                                          |
+| Env                           | The VM's and the admin's, recorded once the base checks pass and before initialization; see [Env](#env)                                                                                                                                                                                                                                        |
 | Declared files                | VM files, then admin files, before the rest of setup; see [Declared files](#declared-files)                                                                                                                                                                                                                                                    |
 | Declared files after packages | VM files checked again once apt has installed packages, rewriting a declared file a package replaced; a `.dpkg-old` copy beside a declared secret file draws a warning and is left in place                                                                                                                                                    |
 | SSH host key preserve         | cloud-init drop-in written so host keys survive stop/start                                                                                                                                                                                                                                                                                     |
@@ -179,6 +180,7 @@ access was restored.
 | User creation              | Detection-based: created if absent, shell corrected if diverged, else no-op                                                                                                        |
 | Workspace group            | Skipped if exists                                                                                                                                                                  |
 | Workspace grant membership | Reconciled from the agent's recorded grants: idempotent group add per granted workspace, no-op if already a member. Repairs a recreated user whose memberships were lost           |
+| Env                        | The agent's, recorded before its account's setup; see [Env](#env)                                                                                                                  |
 | Declared files             | The agent's files, once its home exists and before the rest of its own setup; see [Declared files](#declared-files)                                                                |
 | Shell rc (prompt)          | Overwritten from template                                                                                                                                                          |
 | Git credentials            | Complete desired list rebuilt; empty removes Agentworks-owned credential/routing state                                                                                             |
@@ -201,6 +203,27 @@ access was restored.
 | Step                    | Notes                                                                                                                                                                                                                                                                                            |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Dotfiles (local source) | Replaced whole through a temporary sibling, not merged; the previous tree comes back if the upload fails. Side effects from previous installs may linger. A destination at a tool's own directory, such as `~/.claude` or `~/.codex`, is replaced whole on every reinit, runtime state included. |
+
+## Env
+
+A scope's `env` is applied with the rest of the scope: the VM's and the admin's by `vm create` and
+`vm reinit`, an agent's by `agent create` and `agent reinit`, a workspace's by `workspace create`
+and `workspace repair`, and a session's by each launch. Applying it records what the scope declares:
+each plaintext value as written, and each secret by name. Nothing is written to the VM.
+
+- Shells, sessions and harness setup use the recorded `env`. An edited declaration changes nothing
+  until its scope is applied again.
+- A secret's value is resolved at each launch, so a rotated value needs no re-application.
+- Re-applying unchanged declarations changes nothing.
+- A reinit or repair writes the record before the scope's other setup runs, so it stands even if
+  that setup then fails. A create that is rolled back leaves none.
+- A record that cannot be read stops every shell and session that needs it. Applying its scope
+  replaces it.
+- `workspace repair` applies no `env` when the workspace's template is not declared. It keeps what
+  was applied before and warns, naming the template to declare.
+
+`agw env show` lists what is applied and what is waiting. `vm describe`, `agent describe`,
+`workspace describe` and `session describe` compare the two.
 
 ## Declared files
 
@@ -233,10 +256,11 @@ declarations:
 A refusal names the path and what blocks it, and writes none of that scope's files. It stops create
 and reinit, since later setup may rely on the files. `workspace repair` reports a files failure,
 including a refusal, a failed request or a failure preparing the template's files, still runs its
-remaining steps, and exits non-zero. When a workspace's bound template no longer exists, repair
-changes none of its files and keeps their record, warning and naming the template if the workspace
-has recorded files. After writing a workspace's files, the step warns, naming each written path the
-workspace's clone does not ignore.
+remaining steps, and exits non-zero. When a workspace's bound template is not declared, repair
+changes none of its files, keeps their record and warns, naming the template to declare. The
+template named `default` is always declared, since Agentworks supplies an empty one: repairing a
+workspace on it removes the unchanged files an earlier `default` declared. After writing a
+workspace's files, the step warns, naming each written path the workspace's clone does not ignore.
 
 Each confirmed change is recorded as it happens, so an interrupted run leaves at most one file the
 record does not show; the next run adopts it while it still holds its declared content. Re-applying
@@ -304,8 +328,8 @@ recursively delete the final workspace path based on the naming pattern or a fai
 ## Workspace repair
 
 `workspace repair` reconciles the on-VM workspace's access mechanics with its database grants, and
-its repo-local git identity and [declared files](#declared-files) with the current template. Beyond
-those it is not template convergence: it runs no harness setup (see
+its repo-local git identity, its [env](#env) and its [declared files](#declared-files) with the
+current template. Beyond those it is not template convergence: it runs no harness setup (see
 [Harness setup reconciliation](#harness-setup-reconciliation)). It does not establish complete
 lifecycle evidence and never re-clones the repo. The only workspace contents it deletes are files
 whose `files` entries were removed, and only those Agentworks recorded that still hold their
@@ -320,6 +344,7 @@ outcome cannot be verified, the final summary counts that step as unverified.
 | Step                         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Workspace group + membership | Group created if missing; admin and granted agents reconciled against the grants. Reports `Fixed:` per change, `OK:` when already correct.                                                                                                                                                                                                                                                                                                                                                            |
+| Env                          | The workspace's, recorded before the files; see [Env](#env)                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Declared files               | The workspace's files, once the admin is in the workspace group and before the ownership step; see [Declared files](#declared-files)                                                                                                                                                                                                                                                                                                                                                                  |
 | Ownership, permissions, SGID | Canonical chown/chmod re-run every time (no-ops on already-correct state), but carry `-c` so the step observes whether anything changed and reports `Fixed:` vs `OK:` accordingly.                                                                                                                                                                                                                                                                                                                    |
 | ACLs                         | Canonical setfacl (the same recursive spec `workspace create`, `copy`, `rehome`, and VM init apply, via one shared helper) re-run every time; the step snapshots the tree's ACLs with `getfacl` before and after and compares, reporting `Fixed:` only on a real change and `OK:` otherwise. Because all workspace ACL paths share the spec, a first repair of a freshly created, copied, or rehomed workspace is a no-op. A snapshot that fails or passes 64 MiB leaves the comparison not verified. |

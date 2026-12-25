@@ -36,6 +36,11 @@ fail-fast mode, so app authentication may request approval and wait for the sour
 `env-var` or provider authentication known to be unattended, such as supported 1Password service
 account or Connect credentials, for unattended work.
 
+An `env` entry `{secret: NAME}` takes effect when its VM, workspace, agent or session is applied,
+which records the secret's name and never its value. Each shell and session launch then resolves the
+current value, so rotating a value needs no further step. Naming a different secret is an `env`
+change, which waits until that resource is applied. `agw env show` lists the secret names in use.
+
 A `files` entry `{secret: NAME}` on a VM, admin or agent template writes the secret's value to a
 file and keeps it there at rest for the life of that scope, while an `env` secret's value is never
 persisted to disk. A workspace takes no secret file, since its group shares its files. The `files`

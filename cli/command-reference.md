@@ -329,8 +329,9 @@ reference or a retired harness activation list. `current` is the resolved shape 
 `{key, status}` with status `not-recorded` or `unavailable`, or status `recorded` plus
 `recorded_at`, `operation`, and a typed `value` object. Each entry is a successful lifecycle
 operation's configuration-snapshot slice and may include evidence that its corresponding work
-succeeded. Comparisons are `{key, state, differences?}`; differences are
-`{field, recorded, current}`. Unconsumed records carry only safe type, key, version, and timestamp
+succeeded. Comparisons are `{key, state, differences?, remedy?}`; differences are
+`{field, recorded, current}`, and `remedy` is the command that brings the comparison to `match`,
+where one command does. Unconsumed records carry only safe type, key, version, and timestamp
 metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`; malformed
 future record types use `record-malformed` rather than an applied-state issue code. These explicit
 inspection commands can show authored plaintext declaration values, but never resolved secret
@@ -396,6 +397,30 @@ been applied. Its `value` maps each component (`vm`, `admin`, `agent` or `worksp
 provider item the last application read a secret from, such as the secret an Azure Key Vault tag
 lookup chose; it is never a value. It is absent when the secret's backend named none. It records the
 past and is not a current lookup.
+
+VM, agent, workspace and session instance state has an `env` fact once the scope's `env` has been
+applied. Its `value` maps each component (`vm`, `admin`, `agent`, `workspace` or `session`) to an
+array of `{key, declared_by, kind, secret?}` entries sorted by key. `declared_by` is the declaring
+resource as `KIND/NAME`, `kind` is `plaintext` or `secret`, and `secret` is a secret's name. A
+session's `value` also has `ancestors`: the variables its last launch took from its VM, admin,
+workspace or agent, each entry with a `scope`. The fact never holds a plaintext's text or a secret's
+value.
+
+The `env` comparisons are keyed `vm-env` and `admin-env` on a VM, and `env` on an agent, a workspace
+or a session. They compare what is declared now with what was last applied:
+
+- `match`: nothing is pending.
+- `drift`: changes are pending. Each difference's `field` is a variable, and its `recorded` and
+  `current` are `{sha256}` for plaintext, `{secret}` for a secret's name, or null for a variable
+  that side lacks. `remedy` is the command that applies them.
+- `not-recorded`: this `env` was never applied, by a release that records it. `remedy` is the
+  command that applies it.
+- `unverifiable`: the declaration does not resolve, or the record cannot be read.
+
+A running session also has a `launch-env` comparison: `drift` when its VM, admin, workspace or agent
+has applied a changed variable since the session launched, and `not-recorded` when the session was
+launched by an earlier release. Its `remedy` restarts the session. The session's own pending changes
+are under `env` alone, and a session that is not running has no `launch-env`.
 
 ```bash
 agw vm list --output json

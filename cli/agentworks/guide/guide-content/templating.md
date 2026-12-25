@@ -35,11 +35,17 @@ shell variables.
 
 ## Inspect before use
 
-`agw env show --session NAME` previews winning plaintext env values from managed state without a VM
-connection. It keeps secrets redacted and does not inspect a running process's environment. Use the
+`agw env show --session NAME` previews the env that session's next launch gets, without a VM
+connection. The values are the ones each scope last applied, with the session's own current
+declaration. It keeps secrets redacted and does not inspect a running process's environment. Use the
 command's `--help` for other resource selections.
 
-Changing a reusable template affects future invocations and applicable setup operations. Inspect its
+An `env` or `files` edit reaches a VM, workspace or agent only when it is applied, by
+`agw vm reinit`, `agw workspace repair` or `agw agent reinit`. A session applies its own `env` each
+time it launches. `agw env show` and the describe commands list what is waiting and the command that
+applies it, and applying a scope also runs the rest of its setup.
+
+Changing a reusable template affects every resource that uses it once each is applied. Inspect its
 inherited values and affected resources before editing it; retaining the current configuration is a
 valid choice. Rendering this guide performs none of those operations.
 

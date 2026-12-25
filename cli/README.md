@@ -411,12 +411,44 @@ work classified by that backend as requiring operator action. Preflight fails on
 proves that the planned secret cannot currently be supplied under those restrictions. Preview does
 not return values.
 
+#### When an `env` change takes effect
+
+An `env` edit waits until the resource that declares it is applied:
+
+| Declared for | Applied by                                                          |
+| ------------ | ------------------------------------------------------------------- |
+| VM or admin  | `agw vm create`, `agw vm reinit`                                    |
+| Agent        | `agw agent create`, `agw agent reinit`                              |
+| Workspace    | `agw workspace create`, `agw workspace repair`                      |
+| Session      | every launch: `agw session create`, `start`, `restart`, `reconcile` |
+
+Shells and sessions use what each scope last applied. A secret's value is the exception: it resolves
+at every launch, so a rotated value needs no apply.
+
+- A **pending** change is declared but not applied. The describe commands show it as `env: drift`
+  (`vm-env` and `admin-env` on a VM) with the command that applies it, and a command that opens a
+  shell or launches a session warns about it.
+- A **stale** session is running with an `env` that its VM, workspace or agent has since changed.
+  `agw session describe` shows it as `launch-env: drift`. `agw session restart` brings it up to
+  date.
+
+A VM, workspace or agent that has never been applied by a release with these records uses its
+current declarations until 0.23.0. Describe shows it as `not-recorded`, and `agw doctor` lists each
+one with the command to run.
+
 Inspect the merged result for any context with `agw env show`:
 
 ```bash
-agw env show --session my-session              # secrets redacted as <from secret: name>
-agw env show --vm my-vm --resolve              # resolves through the active source chain
+agw env show --session my-session              # what the session's next launch gets
+agw env show --vm my-vm                        # what a VM shell gets
+agw env show --vm my-vm --declared             # as declared now, applied or not
+agw env show --vm my-vm --resolve              # resolves secrets through the active source chain
 ```
+
+Each row names the scope that supplies the variable and the template or instance that declares it,
+and marks a pending change. The list below the table gives every scope's status, with its added,
+changed and removed variables and the command that applies them. Without `--resolve`, a secret shows
+as `<from secret: name>`.
 
 (The flag was formerly spelled `--reveal-secrets`; it was renamed to `--resolve` as a breaking
 change, the old spelling no longer works.)

@@ -164,8 +164,10 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # can use context references such as `${agw:user_home_dir}/.config/tool`.
 # Secret names and contents remain literal. Any env value can also be
 # `{ secret: <name> }`, referencing a
-# declared secret. The chain's configured sources produce the value at command
-# time; agentworks never persists an env secret's value to disk. A VM, admin
+# declared secret. An env edit takes effect when its VM, workspace, agent or
+# session is next applied; `agw env show` lists what is waiting and the command
+# that applies it. The chain's configured sources produce a secret's value at
+# command time; agentworks never persists an env secret's value to disk. A VM, admin
 # or agent `files` entry can hold a secret too, which is the declared choice to
 # keep that value at rest on the VM for the life of its scope (see
 # `agw guide show concept-secrets`). A secret manifest can
