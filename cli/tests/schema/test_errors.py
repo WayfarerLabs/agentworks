@@ -15,8 +15,9 @@ so the multi-error case is asserted explicitly.
 
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Annotated, Literal, cast
 
 import pytest
 from pydantic import Field, model_validator
@@ -29,12 +30,15 @@ from agentworks.schema import (
     AgwModel,
     AgwRootModel,
     RefOwner,
+    StructuralUnion,
     config_error_from,
     filled_defaults,
+    structural_union_error,
 )
 from agentworks.schema import errors as schema_errors
 from agentworks.schema.errors import _problems
 from agentworks.source_location import SourceLocation, synthesized
+from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 from ._fixture_models import (
     CatalogLike,
@@ -51,7 +55,7 @@ from ._fixture_models import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from pydantic import BaseModel
 
@@ -139,6 +143,218 @@ def test_structural_collapse_uses_unknown_field_state_not_rendered_wording(
     assert [(problem.path, problem.message) for problem in problems] == [
         ("secrit", "unknown field; expected one of: secret, value")
     ]
+
+
+class LookupByName(AgwModel):
+    """One arm, with an optional field of its own and one every arm has."""
+
+    name: str
+    version: str | None = None
+    note: str | None = None
+
+
+class LookupByTags(AgwModel):
+    """The other arm, whose own field is a table."""
+
+    tags: dict[str, str]
+    note: str | None = None
+
+
+class LookupHolder(AgwModel):
+    """Structural union values under operator-written keys."""
+
+    lookups: dict[str, Annotated[LookupByName | LookupByTags, StructuralUnion()]]
+
+
+@pytest.mark.parametrize(
+    ("lookup", "paths"),
+    [
+        ({"name": "n", "tags": {"agent": "SENTINEL"}}, ["lookups.kv"]),
+        ({"name": "SENTINEL", "version": "SENTINEL", "tags": {"agent": "SENTINEL"}}, ["lookups.kv"]),
+        ({"version": "SENTINEL", "tags": {"agent": "SENTINEL"}, "note": "SENTINEL"}, ["lookups.kv"]),
+        ({"name": {"nested": "SENTINEL"}, "tags": {"agent": "SENTINEL"}}, ["lookups.kv"]),
+        ({"name": "n", "tags": {"agent": "a"}, "other": {"deep": "SENTINEL"}}, ["lookups.kv.other", "lookups.kv"]),
+        ({"name": "n", "other": {"deep": "SENTINEL"}}, ["lookups.kv.other"]),
+        ({"a.b": "SENTINEL"}, ["lookups.kv.a.b"]),
+        ({"name": {"nested": "SENTINEL"}}, ["lookups.kv.name"]),
+    ],
+    ids=[
+        "both-arms",
+        "both-arms-with-optional",
+        "optional-of-one-arm",
+        "both-arms-one-malformed",
+        "both-arms-and-unknown",
+        "unknown-holding-a-table",
+        "unknown-with-a-dot",
+        "one-arm-malformed",
+    ],
+)
+def test_a_structural_table_is_blamed_at_its_own_keys_never_at_keys_inside_a_value(
+    lookup: dict[str, object], paths: list[str]
+) -> None:
+    """A field that is itself a table is not the union's table, and a set
+    of keys no arm accepts together is the table's problem, not one key's."""
+    problems = _problems(_fails(LookupHolder, {"lookups": {"kv": lookup}}), LookupHolder, OWNER)
+
+    assert [problem.path for problem in problems] == paths
+    assert not any("SENTINEL" in problem.render() for problem in problems)
+
+
+def test_a_structural_conflict_names_a_declarer_only_when_its_keys_share_one() -> None:
+    exc = _fails(LookupHolder, {"lookups": {"kv": {"name": "n", "tags": {"agent": "a"}}}})
+    name, tags = ("lookups", "kv", "name"), ("lookups", "kv", "tags")
+
+    def origins(provenance: dict[tuple[str | int, ...], RefOwner]) -> list[str | None]:
+        return [problem.inherited_from for problem in _problems(exc, LookupHolder, OWNER, provenance)]
+
+    assert origins({name: BASE_OWNER, tags: BASE_OWNER}) == [BASE_OWNER.display]
+    assert origins({name: BASE_OWNER, tags: OTHER_BASE_OWNER}) == [None]
+    assert origins({name: BASE_OWNER}) == [None]
+    assert origins({tags: BASE_OWNER}) == [None]
+
+
+def test_an_unknown_structural_key_names_its_own_declarer() -> None:
+    problems = _problems(
+        _fails(LookupHolder, {"lookups": {"kv": {"zz": 1}}}),
+        LookupHolder,
+        OWNER,
+        {("lookups", "kv", "zz"): BASE_OWNER},
+    )
+
+    assert [(problem.path, problem.inherited_from) for problem in problems] == [("lookups.kv.zz", BASE_OWNER.display)]
+
+
+class Host(AgwModel):
+    """An arm whose one required key the other arm requires too."""
+
+    host: str
+
+
+class HostPort(AgwModel):
+    """The arm that a second required key tells apart."""
+
+    host: str
+    port: int
+
+
+class EndpointHolder(AgwModel):
+    """A structural union whose arms share a required key."""
+
+    t: Annotated[HostPort | Host, StructuralUnion()]
+
+
+class CheckedHostPort(HostPort):
+    """An arm pydantic labels by its validator rather than by its name."""
+
+    @model_validator(mode="after")
+    def _check(self) -> CheckedHostPort:
+        return self
+
+
+class CheckedHolder(AgwModel):
+    """A structural union with an arm whose reports name no arm."""
+
+    t: Annotated[CheckedHostPort | Host, StructuralUnion()]
+
+
+class Inner(AgwModel):
+    """A block with its own missing and unknown fields to report."""
+
+    first: str
+    second: str
+
+
+class NestedArm(AgwModel):
+    """An arm holding a block."""
+
+    inner: Inner
+
+
+class NestedHolder(AgwModel):
+    """A structural union with a block inside one arm."""
+
+    t: Annotated[NestedArm | Host, StructuralUnion()]
+
+
+@pytest.mark.parametrize(
+    ("model", "value", "paths"),
+    [
+        (EndpointHolder, {"host": "h", "port": "x"}, ["t.port"]),
+        (EndpointHolder, {"host": 8, "port": 1}, ["t.host"]),
+        (EndpointHolder, {"host": 8}, ["t.host"]),
+        (NestedHolder, {"inner": {"first": "a", "other": 1}}, ["t.inner.second", "t.inner.other"]),
+    ],
+)
+def test_the_addressed_structural_arm_keeps_its_own_reports(
+    model: type[AgwModel], value: object, paths: list[str]
+) -> None:
+    """Neither a required key both arms share nor a nested block's own
+    missing and unknown fields hide which arm the table addresses."""
+    assert structural_union_error(model) is None
+    assert [problem.path for problem in _problems(_fails(model, {"t": value}), model, OWNER)] == paths
+
+
+@pytest.mark.parametrize(
+    ("value", "path"),
+    [
+        ({"host": "h", "port": "x"}, "t.port"),
+        ({"host": "h", "port": 1, "zz": 1}, "t.zz"),
+        ({"host": 8}, "t.host"),
+        ({"port": 1}, "t.host"),
+    ],
+    ids=["wrong-type", "refuses-a-key", "misses-a-field", "both-miss-a-field"],
+)
+def test_an_arm_the_walk_cannot_name_still_reports_its_problems(value: object, path: str) -> None:
+    assert structural_union_error(CheckedHolder) is None
+    assert path in [problem.path for problem in _problems(_fails(CheckedHolder, {"t": value}), CheckedHolder, OWNER)]
+
+
+@pytest.mark.parametrize(
+    ("model", "blob_with", "problems"),
+    [
+        (LookupHolder, lambda key: {"lookups": {"kv": {"name": "n", "tags": {}, key: 1}}}, 2),
+        (LookupHolder, lambda key: {"lookups": {key: {"name": 8}}}, 1),
+        (PrincipalLike, lambda key: {"client_id": "c", "tenant_id": "t", key: 1}, 1),
+        (CatalogLike, lambda key: {"vm_sizes": [{"cpus": 1, "memory": 1.0, "size": "s", key: 1}]}, 1),
+    ],
+    ids=["structural-union", "mapping-key", "plain-model", "inside-a-list"],
+)
+def test_an_operator_written_key_never_reaches_the_terminal_raw(
+    model: type[AgwModel], blob_with: Callable[[str], object], problems: int
+) -> None:
+    key = "caf\u00e9\nkey"
+    exc = _fails(model, blob_with(key))
+
+    lines = str(config_error_from(exc, model_cls=model, owner=OWNER)).split("\n")
+
+    # One line per problem, under a header when there are several.
+    assert len(lines) == (1 if problems == 1 else problems + 1)
+    assert not [c for line in lines for c in line if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
+    assert any("caf\u00e9" in line for line in lines)
+    assert any(key in problem.path for problem in _problems(exc, model, OWNER))
+
+
+@pytest.mark.parametrize("blob", [{"tenant_id": "t"}, {}], ids=["one-problem", "several-problems"])
+def test_a_hostile_file_path_never_reaches_the_terminal_raw(blob: object) -> None:
+    where = SourceLocation(file=Path("si\n\u202etes.yaml"), line=12)
+
+    text = str(_raised(PrincipalLike, blob, location=where))
+
+    assert len(text.split("\n")) == (3 if blob == {} else 1)
+    assert not [c for c in text.replace("\n", "") if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
+
+
+def test_an_inherited_key_is_matched_unescaped_and_its_declarer_shown_escaped() -> None:
+    blob = {"client_id": "c", "tenant_id": "t", "bad\nkey": 1}
+    declarer = RefOwner(kind="vm-site", name="ba\u2028se")
+    provenance: dict[tuple[str | int, ...], RefOwner] = {("bad\nkey",): declarer}
+    exc = _fails(PrincipalLike, blob)
+
+    problems = _problems(exc, PrincipalLike, OWNER, provenance)
+    text = str(config_error_from(exc, model_cls=PrincipalLike, owner=OWNER, provenance=provenance))
+
+    assert [problem.inherited_from for problem in problems] == [declarer.display]
+    assert not [c for c in text if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]
 
 
 def test_a_wrong_type_says_what_the_field_must_be() -> None:

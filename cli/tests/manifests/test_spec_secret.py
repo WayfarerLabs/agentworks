@@ -9,6 +9,8 @@ the freeform bound.
 
 from __future__ import annotations
 
+import unicodedata
+
 import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
@@ -16,6 +18,7 @@ from pydantic import ValidationError
 from agentworks.manifests.emit import document_schema
 from agentworks.naming import MAX_SECRET_NAME_LENGTH
 from agentworks.secrets.base import SecretDecl
+from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 from ._specs import WHERE, decode, rejection
 
@@ -155,3 +158,9 @@ def test_encoding_validation_matches_emitted_schema(encoding: object) -> None:
 def test_encoding_is_opt_in_for_declared_and_synthesized_secrets() -> None:
     assert decode("secret", "token", {}, description="test token").encoding is None
     assert SecretDecl(name="token", description="").encoding is None
+
+
+def test_a_refused_name_never_reaches_the_terminal_raw() -> None:
+    message = rejection("secret", "a\n\u202eb", {}, description="d")
+
+    assert not [c for c in message if unicodedata.category(c) in TERMINAL_UNSAFE_CATEGORIES]

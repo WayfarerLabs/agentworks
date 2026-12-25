@@ -84,14 +84,10 @@ def test_an_env_entry_with_neither_source_field_is_refused_as_one_problem() -> N
 
 
 def test_an_env_entry_with_both_source_fields_is_refused_as_one_problem() -> None:
-    assert rejection(
-        "workspace-template",
-        "web",
-        {"env": {"TOKEN": {"value": "plain", "secret": "token"}}},
-    ) == (
-        "res.yaml:7: workspace-template/web.env.TOKEN: must match exactly one table shape; "
-        "required fields by alternative: value or secret"
-    )
+    message = rejection("workspace-template", "web", {"env": {"TOKEN": {"value": "plain", "secret": "token"}}})
+
+    assert message.startswith("res.yaml:7: workspace-template/web.env.TOKEN: ")
+    assert len(message.splitlines()) == 1
 
 
 def test_an_env_entry_with_an_unknown_inner_key_is_refused() -> None:

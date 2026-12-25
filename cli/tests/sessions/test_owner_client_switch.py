@@ -12,6 +12,7 @@ never starts in the caller's directory.
 
 from __future__ import annotations
 
+import os
 import shlex
 import subprocess
 from typing import TYPE_CHECKING
@@ -81,10 +82,7 @@ CASES: dict[str, tuple[Callable[[], str | tuple[str, str]], list[list[str]]]] = 
     ),
     "interactive attach": (
         _attach_program,
-        [
-            ADMIN_ELEVATES,
-            ["runuser", "--pty", "-u", OWNER, "--", "/bin/sh", "-c", f"tmux -S {SOCKET} attach -t '=s1'"],
-        ],
+        [ADMIN_ELEVATES, [*SWITCH, "/bin/sh", "-c", f"tmux -S {SOCKET} attach -t '=s1'"]],
     ),
     "access run command (elevated request)": (
         _run_command_program,
@@ -101,15 +99,15 @@ CASES: dict[str, tuple[Callable[[], str | tuple[str, str]], list[list[str]]]] = 
 
 
 def _recorder(path: Path, name: str, *, then: str) -> None:
-    """A stand-in that records one line, then runs ``then``.
+    """A stand-in that records one call, then runs ``then``.
 
-    The line is its name, its starting directory and each argument, unit-separated.
+    The record is its name, its starting directory and each argument, unit-separated.
     """
     path.write_text(
         "#!/bin/sh\n"
         f'printf "%s\\037%s" {name} "$(pwd -P)" >> "$AGW_SWITCH_AUDIT"\n'
         'for arg in "$@"; do printf \'\\037%s\' "$arg" >> "$AGW_SWITCH_AUDIT"; done\n'
-        "printf '\\n' >> \"$AGW_SWITCH_AUDIT\"\n"
+        "printf '\\036' >> \"$AGW_SWITCH_AUDIT\"\n"
         f"{then}\n"
     )
     path.chmod(0o755)
@@ -134,18 +132,24 @@ def test_switched_clients_run_as_the_owner_from_the_root_directory(
     caller = tmp_path / "caller"
     caller.mkdir()
 
-    subprocess.run(
-        ["/bin/bash", "--noprofile", "--norc", "-c", program],
-        input=stdin,
-        text=True,
-        capture_output=True,
-        check=False,
-        cwd=caller,
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "AGW_SWITCH_AUDIT": str(audit)},
-        timeout=10,
-    )
+    # The attach relays the caller's terminal, so every caller but the batch has one.
+    controller, terminal = os.openpty()
+    try:
+        subprocess.run(
+            ["/bin/bash", "--noprofile", "--norc", "-c", program],
+            **({"input": stdin} if stdin else {"stdin": terminal}),
+            text=True,
+            capture_output=True,
+            check=False,
+            cwd=caller,
+            env={"PATH": f"{bin_dir}:/usr/bin:/bin", "AGW_SWITCH_AUDIT": str(audit)},
+            timeout=10,
+        )
+    finally:
+        os.close(controller)
+        os.close(terminal)
 
-    records = [line.split("\x1f") for line in audit.read_text().splitlines()]
+    records = [line.split("\x1f") for line in audit.read_text().split("\x1e")[:-1]]
     # The elevation's own argument, the whole guarded line, is left out.
     calls = [[name, *(args[:3] if name == "sudo" else args)] for name, _directory, *args in records]
     assert calls == expected

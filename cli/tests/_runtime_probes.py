@@ -30,9 +30,10 @@ def socket_guard(command: str) -> tuple[str, str] | None:
 
 
 # ``tmux.owner_client_command`` around ``/bin/sh -c``, as ``as_socket_owner_line`` switches to the
-# owner: plain, or onto a relay terminal of its own.
+# owner: plain, or on a relay terminal of its own (``tmux.terminal_relay``).
 _OWNER_SWITCH = re.compile(
-    r"\(cd / && \S*runuser(?P<relay> --pty)? -u (?P<owner>\S+) -- /bin/sh -c (?P<line>.*)\)",
+    r"\(cd / && (?P<relay>/usr/bin/python3 -I -S -c '[^']*' )?"
+    r"\S*runuser -u (?P<owner>\S+) -- /bin/sh -c (?P<line>.*)\)",
     re.DOTALL,
 )
 
