@@ -58,8 +58,6 @@ class AgentBatchResult:
     reason: str = ""
     log_path: str | None = None
     cleanup_errors: tuple[str, ...] = ()
-    warned: bool = False
-    """Whether the target's own run emitted a warning."""
 
 
 @dataclass(frozen=True)
@@ -127,7 +125,8 @@ def failed(
 def render(results: tuple[AgentBatchResult, ...]) -> None:
     """One summary line per target, in the role its outcome calls for."""
     for result in results:
-        warned = result.warned or bool(result.cleanup_errors)
+        target = output.selected_target(f"agent:{result.name}")
+        warned = bool(result.cleanup_errors) or (target is not None and target.warned.is_set())
         if result.status in ("failed", "blocked"):
             emit = output.error
         elif result.status != "success" or warned:

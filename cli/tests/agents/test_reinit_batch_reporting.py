@@ -314,9 +314,7 @@ def test_agent_preflight_result_and_deferred_overlay_use_the_selected_target(
     ("result", "role"),
     [
         (AgentBatchResult("a", "success"), output.Role.RESULT),
-        (AgentBatchResult("a", "success", warned=True), output.Role.WARNING),
         (AgentBatchResult("a", "failed", "why"), output.Role.ERROR),
-        (AgentBatchResult("a", "failed", "why", warned=True), output.Role.ERROR),
         (AgentBatchResult("a", "blocked", "why"), output.Role.ERROR),
         (AgentBatchResult("a", "skipped", "why"), output.Role.WARNING),
         (AgentBatchResult("a", "canceled", "why"), output.Role.WARNING),
@@ -328,12 +326,26 @@ def test_a_summary_line_has_the_role_of_its_outcome(result, role, captured_outpu
     assert [line.role for line in captured_output.emissions] == [role]
 
 
-def test_only_the_target_that_warned_is_summarized_as_warned(db, config, fleet, outcomes, monkeypatch):
-    def apply(*args, **kwargs):
-        if kwargs["agent_name"] == "first":
-            output.warn("startup file failed")
+@pytest.mark.parametrize("stage", ["preflight", "worker"])
+def test_only_the_target_that_warned_is_summarized_as_a_warning(db, config, fleet, monkeypatch, captured_output, stage):
+    preflight = readiness.preflight_all
+    checked = []
 
+    def check(*args, **kwargs):
+        checked.append(args)
+        if stage == "preflight" and len(checked) == 1:
+            output.warn("credential not verified")
+        return preflight(*args, **kwargs)
+
+    def apply(*args, **kwargs):
+        if stage == "worker" and kwargs["agent_name"] == "first":
+            output.warn("startup file failed")
+        with output.target(None):
+            output.warn("about the whole request")
+
+    monkeypatch.setattr(readiness, "preflight_all", check)
     monkeypatch.setattr(initializer, "create_agent_on_vm", applying_no_files(apply))
     manager.reinit_agents(db, config, names=["first", "second"], jobs=2, yes=True, interaction=REFUSE)
 
-    assert [(item.status, item.warned) for item in outcomes] == [("success", True), ("success", False)]
+    last = {line.target.label: line.role for line in captured_output.emissions if line.target is not None}
+    assert last == {"agent:first": output.Role.WARNING, "agent:second": output.Role.RESULT}
