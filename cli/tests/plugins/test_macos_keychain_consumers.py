@@ -128,16 +128,22 @@ def test_only_confirmed_item_absence_falls_through_the_source_chain(
 
 
 @pytest.mark.parametrize(
-    "reply,status",
+    "reply,status,reason",
     [
-        (b"malformed-private-reply", 0),
-        (b'{"token":{"kind":"failed","reason":"backend-protocol"}}', 0),
-        (b'{"token":{"kind":"failed","reason":"unexpected"}}', 0),
-        (b"private-child-diagnostic", 1),
+        (b"malformed-private-reply", 0, "external"),
+        (b'{"token":', 0, "external"),
+        (b"\xff", 0, "external"),
+        (b'{"token":{"kind":"resolved","value":"synthetic-private\\ud800"}}', 0, "external"),
+        (b'{"token":{"kind":"available"}}', 0, "backend-protocol"),
+        (b'{"other":{"kind":"missing"}}', 0, "backend-protocol"),
+        (b"{}", 0, "backend-protocol"),
+        (b'{"token":{"kind":"failed","reason":"backend-protocol"}}', 0, "backend-protocol"),
+        (b'{"token":{"kind":"failed","reason":"unexpected"}}', 0, "backend-protocol"),
+        (b"private-child-diagnostic", 1, "external"),
     ],
 )
 def test_worker_errors_remain_legal_failures_at_shared_resolver_boundary(
-    monkeypatch: pytest.MonkeyPatch, reply: bytes, status: int
+    monkeypatch: pytest.MonkeyPatch, reply: bytes, status: int, reason: str, capsys
 ) -> None:
     from agentworks.capabilities.secret_backend import FailureReason, TtyInteractionAccess
     from agentworks.plugins.macos_keychain.backend import MacOSKeychainBackend
@@ -163,4 +169,8 @@ def test_worker_errors_remain_legal_failures_at_shared_resolver_boundary(
         backend_mappings={"native": {"service": "test-service", "account": "test-user"}},
     )
     batch = resolve_batch([declaration], [source], tty_access=TtyInteractionAccess.DISABLED, interaction_broker=None)
-    assert batch.outcomes[0].result == ResolutionFailed(FailureReason.EXTERNAL)
+    assert batch.outcomes[0].result == ResolutionFailed(FailureReason(reason))
+    with pytest.raises(ExternalError) as error:
+        batch.complete_or_raise()
+    assert "synthetic-private" not in repr(batch) + str(error.value)
+    assert "synthetic-private" not in capsys.readouterr().out

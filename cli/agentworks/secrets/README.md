@@ -151,8 +151,9 @@ item. Allowed preview and resolution may show native unlock or access dialogs, e
 `--non-interactive`, which controls TTY input only. Approval can unlock the shared keychain or
 persist an access grant for the executing Python interpreter, potentially allowing other scripts
 using it. Cleanup does not undo grants or lock the keychain again. Authentication cancellation
-aborts the command. The source's positive `timeout` bounds one child-process batch, including
-dialogs; process creation can delay cancellation on some platforms.
+aborts the command. The source's positive `timeout` bounds communication with one child-process
+batch, including dialogs. Process creation is outside that timeout and can delay cancellation on
+some platforms.
 
 Values are strict UTF-8 text, preserving empty values, whitespace and line endings. Invalid UTF-8 or
 NUL fails as `malformed-value`. Environment variables and declared secret files receive the same

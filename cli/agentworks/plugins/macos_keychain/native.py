@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-from contextlib import suppress
 
 # OSStatus and SecKeychainStatus values from Apple's Security headers.
 SUCCESS = 0
@@ -58,18 +57,11 @@ class NativeKeychain:
 
     def open(self, path: str | None) -> tuple[int, int | None]:
         reference = ctypes.c_void_p()
-        try:
-            if path is None:
-                status = self._security.SecKeychainCopyDefault(ctypes.byref(reference))
-            else:
-                status = self._security.SecKeychainOpen(path.encode("utf-8"), ctypes.byref(reference))
-            return int(status), reference.value
-        except BaseException:
-            # A native call can populate an output before Python receives cancellation.
-            if reference.value is not None:
-                with suppress(Exception):
-                    self.close(reference.value)
-            raise
+        if path is None:
+            status = self._security.SecKeychainCopyDefault(ctypes.byref(reference))
+        else:
+            status = self._security.SecKeychainOpen(path.encode("utf-8"), ctypes.byref(reference))
+        return int(status), reference.value
 
     def status(self, reference: int) -> tuple[int, int]:
         flags = ctypes.c_uint32()
@@ -87,7 +79,6 @@ class NativeKeychain:
         data = ctypes.c_void_p()
         status = -1
         value = b""
-        primary_failed = False
         try:
             status = int(
                 self._security.SecKeychainFindGenericPassword(
@@ -105,20 +96,12 @@ class NativeKeychain:
                 if length.value and data.value is None:
                     return -1, b""
                 value = ctypes.string_at(data, length.value) if length.value else b""
-        except BaseException:
-            primary_failed = True
-            raise
         finally:
             if data.value is not None:
-                try:
-                    freed = int(self._security.SecKeychainItemFreeContent(None, data))
-                except Exception:
-                    if not primary_failed:
-                        raise
-                else:
-                    if status == SUCCESS and freed != SUCCESS:
-                        status = freed
-        return status, value
+                freed = int(self._security.SecKeychainItemFreeContent(None, data))
+                if status == SUCCESS and freed != SUCCESS:
+                    status = freed
+        return status, value if status == SUCCESS else b""
 
     def close(self, reference: int) -> None:
         self._core.CFRelease(reference)

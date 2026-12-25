@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-import time
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -49,7 +48,6 @@ if TYPE_CHECKING:
     from agentworks.schema import AgwModel, AgwRootModel
 
 
-_MONOTONIC = time.monotonic
 _execute_worker = processes.run_private_process
 
 
@@ -57,47 +55,28 @@ def _native_available() -> bool:
     return sys.platform == "darwin"
 
 
-def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate worker field")
-        result[key] = value
-    return result
-
-
-def _decode_reply(
-    raw: bytes, names: set[str], *, preview: bool, allow: bool
-) -> dict[str, BackendPreview | BackendResolution]:
-    """Validate the external-process reply without retaining native diagnostics."""
-    document: object = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
-    if not isinstance(document, dict) or set(document) != names:
-        raise ValueError("incomplete worker result")
+def _decode_reply(raw: bytes, *, preview: bool) -> dict[str, BackendPreview | BackendResolution]:
+    """Convert the private reply to closed types; core validates the result map."""
+    document = json.loads(raw.decode("utf-8"))
     results: dict[str, BackendPreview | BackendResolution] = {}
     for name, reply in document.items():
-        if type(reply) is not dict:
-            raise ValueError("invalid worker result")
-        match reply:
-            case {"kind": "available"} if set(reply) == {"kind"} and preview:
+        match reply["kind"]:
+            case "available":
                 results[name] = PreviewAvailable()
-            case {"kind": "missing"} if set(reply) == {"kind"}:
+            case "missing":
                 results[name] = PreviewMissing() if preview else BackendMissing()
-            case {"kind": "failed", "reason": reason} if set(reply) == {"kind", "reason"} and type(reason) is str:
-                failure = FailureReason(reason)
-                if failure in (FailureReason.BACKEND_PROTOCOL, FailureReason.UNEXPECTED):
-                    raise ValueError("core-owned worker failure")
-                results[name] = PreviewFailed(failure) if preview else BackendFailed(failure)
-            case {"kind": "indeterminate", "reason": "operator-impact-limited"} if (
-                set(reply) == {"kind", "reason"} and preview and not allow
-            ):
-                results[name] = PreviewIndeterminate(IndeterminateReason.OPERATOR_IMPACT_LIMITED)
-            case {"kind": "resolved", "value": value} if (
-                set(reply) == {"kind", "value"} and not preview and type(value) is str
-            ):
+            case "failed":
+                reason = FailureReason(reply["reason"])
+                results[name] = PreviewFailed(reason) if preview else BackendFailed(reason)
+            case "indeterminate":
+                results[name] = PreviewIndeterminate(IndeterminateReason(reply["reason"]))
+            case "resolved":
+                value = reply["value"]
+                # File consumers require encodable text; the core also rejects NUL.
                 value.encode("utf-8")
                 results[name] = BackendResolved(value)
             case _:
-                raise ValueError("invalid worker result")
+                raise ValueError("unknown worker result")
     return results
 
 
@@ -122,21 +101,16 @@ class _KeychainClient:
         if not _native_available():
             results.update({name: failed(FailureReason.EXTERNAL) for name in lookups})
             return results
-        started = _MONOTONIC()
         payload = json.dumps(
             {"config": self._config.model_dump(mode="json"), "lookups": lookups, "preview": preview, "allow": allow},
             ensure_ascii=True,
             allow_nan=False,
         ).encode("utf-8")
-        remaining = self._config.timeout - (_MONOTONIC() - started)
-        if remaining <= 0:
-            results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
-            return results
         try:
             completed = _execute_worker(
                 [sys.executable, "-I", "-m", "agentworks.plugins.macos_keychain.worker"],
                 input=payload,
-                timeout=remaining,
+                timeout=self._config.timeout,
             )
         except subprocess.TimeoutExpired:
             results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
@@ -146,15 +120,12 @@ class _KeychainClient:
             return results
         if completed.returncode == 2:
             raise UserAbort("macOS Keychain authentication cancelled")
-        if _MONOTONIC() - started >= self._config.timeout:
-            results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
-            return results
         if completed.returncode != 0:
             results.update({name: failed(FailureReason.EXTERNAL) for name in lookups})
             return results
         try:
-            decoded = _decode_reply(completed.stdout, set(lookups), preview=preview, allow=allow)
-        except (ValueError, TypeError, UnicodeError, RecursionError):
+            decoded = _decode_reply(completed.stdout, preview=preview)
+        except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
             results.update({name: failed(FailureReason.EXTERNAL) for name in lookups})
             return results
         results.update(decoded)
@@ -163,7 +134,6 @@ class _KeychainClient:
     def preview(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendPreview]:
         if not isinstance(self._intent, PreviewIntent):
             raise StateError("resolution client cannot perform preview")
-        # The IPC decoder admits only preview results under this intent.
         from typing import cast
 
         return cast("Mapping[str, BackendPreview]", self._perform(requests))
@@ -212,8 +182,8 @@ class MacOSKeychainBackend(SecretBackend):
         terminal input is disabled. Approval can unlock the keychain or persist
         an access grant, potentially for other scripts run by the same Python
         interpreter. Cleanup does not undo grants or relock shared state.
-        A timeout bounds the child batch; native process creation may delay
-        cancellation. Items are read only and values retain exact UTF-8 text.
+        A timeout bounds communication with the child; process creation may
+        delay cancellation. Items are read only and values retain exact UTF-8 text.
         Only proven item absence in a usable source permits source fallback.
         """,
     )

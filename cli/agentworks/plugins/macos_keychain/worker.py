@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.capabilities.secret_backend import (
@@ -34,9 +33,6 @@ from agentworks.plugins.macos_keychain.native import (
 
 if TYPE_CHECKING:
     from agentworks.capabilities.secret_backend import BackendPreview, BackendResolution
-
-
-_MONOTONIC = time.monotonic
 
 
 class KeychainAPI(Protocol):
@@ -73,12 +69,10 @@ def run_batch(
     allow: bool,
 ) -> dict[str, BackendPreview | BackendResolution]:
     """Execute one typed batch while native UI policy remains inside this process."""
-    deadline = _MONOTONIC() + config.timeout
     interaction = api.interaction(allow)
     if interaction != SUCCESS:
         return {name: _failure(interaction, preview=preview, allow=allow) for name in lookups}
     reference: int | None = None
-    primary_failed = False
     try:
         path = os.path.expanduser(config.keychain) if config.keychain is not None else None
         opened, reference = api.open(path)
@@ -95,13 +89,6 @@ def run_batch(
                 return {name: _failure(unlocked, preview=preview, allow=allow) for name in lookups}
         results: dict[str, BackendPreview | BackendResolution] = {}
         for name, lookup in lookups.items():
-            if _MONOTONIC() >= deadline:
-                results[name] = (
-                    PreviewFailed(FailureReason.DEADLINE_EXCEEDED)
-                    if preview
-                    else BackendFailed(FailureReason.DEADLINE_EXCEEDED)
-                )
-                continue
             status, data = api.read(reference, lookup.service, lookup.account)
             if status == ITEM_NOT_FOUND:
                 # A reference can outlive its file or unlock state. Recheck before
@@ -134,16 +121,9 @@ def run_batch(
                 else:
                     results[name] = PreviewAvailable() if preview else BackendResolved(value)
         return results
-    except BaseException:
-        primary_failed = True
-        raise
     finally:
         if reference is not None:
-            try:
-                api.close(reference)
-            except Exception:
-                if not primary_failed:
-                    raise
+            api.close(reference)
 
 
 def _encode(result: BackendPreview | BackendResolution) -> dict[str, str]:

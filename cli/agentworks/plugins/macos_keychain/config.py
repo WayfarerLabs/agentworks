@@ -30,7 +30,7 @@ class MacOSKeychainSourceConfig(AgwModel):
     keychain: KeychainText | None = None
     """Path to an existing file keychain; omitted selects the native default, not the search list."""
     timeout: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 300.0
-    """Seconds budgeted for one native batch. Process creation may not be interruptible."""
+    """Seconds allowed for the native child batch, excluding process creation."""
 
 
 class MacOSKeychainLookup(AgwModel):
