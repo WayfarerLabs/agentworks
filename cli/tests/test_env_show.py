@@ -199,13 +199,12 @@ def test_workspace_flag_auto_resolves_vm(db: Database, tmp_path: Path) -> None:
     assert "AGENTWORKS_SESSION" not in keys
 
 
-def test_copied_workspace_template_shows_no_workspace_env_and_does_not_crash(
+def test_workspace_template_not_in_config_shows_no_workspace_env_and_does_not_crash(
     db: Database,
     tmp_path: Path,
 ) -> None:
-    """A copied workspace records the synthetic ``template="copied"`` marker,
-    which is not a real template. ``env show --workspace <copied>`` (and
-    ``--session`` whose workspace is copied) must NOT crash with
+    """A workspace's stored template may not be in config. ``env show
+    --workspace`` on it (and ``--session`` in it) must NOT crash with
     ``unknown_template_error`` (issue #285): the workspace contributes no
     template env, while the vm/identity scopes stay intact. A real workspace
     template still contributes its env, proving the tolerance is scoped to
@@ -216,33 +215,33 @@ def test_copied_workspace_template_shows_no_workspace_env_and_does_not_crash(
     )
     config = load_config(cfg, warn_issues=False)
     _seed_db(db, with_workspace=False)
-    # A copied workspace (synthetic marker) and, on it, a session; plus a
+    # A workspace whose template is not in config and, on it, a session; plus a
     # separate workspace on a real template as the positive control.
     db._conn.execute(
         "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group, template) "
-        "VALUES ('ws-copied', 'vm-1', '/home/agentworks/ws-copied', 'ws-ws-copied', 'copied')"
+        "VALUES ('ws-missing', 'vm-1', '/home/agentworks/ws-missing', 'ws-ws-missing', 'missing')"
     )
     db._conn.execute(
         "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group, template) "
         "VALUES ('ws-proj', 'vm-1', '/home/agentworks/ws-proj', 'ws-ws-proj', 'proj')"
     )
     db.insert_session(
-        "s-copied",
-        "ws-copied",
+        "s-missing",
+        "ws-missing",
         "default",
         SessionMode.ADMIN,
-        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s-copied.sock",
+        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s-missing.sock",
     )
     db._conn.commit()
 
-    # --workspace on the copied marker: renders, with no workspace-scope env.
-    copied_rows = show_env(db, config, workspace_name="ws-copied", interaction=TtyInteractionPolicy.REFUSE)
-    assert {r.key for r in copied_rows}  # rendered something (identity vars)
-    assert not any(r.scope == "workspace" for r in copied_rows)
+    # --workspace on the missing template: renders, with no workspace-scope env.
+    missing_rows = show_env(db, config, workspace_name="ws-missing", interaction=TtyInteractionPolicy.REFUSE)
+    assert {r.key for r in missing_rows}  # rendered something (identity vars)
+    assert not any(r.scope == "workspace" for r in missing_rows)
 
-    # --session whose workspace is the copied marker: same tolerance via the
+    # --session whose workspace has the missing template: same tolerance via the
     # session-inferred workspace.
-    session_rows = show_env(db, config, session_name="s-copied", interaction=TtyInteractionPolicy.REFUSE)
+    session_rows = show_env(db, config, session_name="s-missing", interaction=TtyInteractionPolicy.REFUSE)
     assert not any(r.scope == "workspace" for r in session_rows)
 
     # Positive control: a real workspace template still shows its env, at

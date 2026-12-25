@@ -121,8 +121,11 @@ legacy row without a socket path needs no switch: its session lives on the conne
 default tmux server, into which an agent cannot plant a server.
 
 Interactive clients, `session attach` and the attach in a named console window, run as the agent on
-a pseudo-terminal of their own (`runuser --pty`) rather than on the admin's terminal, where the
-agent's other processes could reach them.
+a pseudo-terminal of their own rather than on the admin's terminal, where the agent's other
+processes could reach them. A small relay that runs as root on the VM's `python3` copies between the
+two. When the admin's terminal goes away, because a console stopped or a connection dropped, the
+relay closes the agent's side and types nothing into it, so the client detaches and the session
+keeps running.
 
 If no process identity can be recovered and the same VM boot is still running, preserve the row and
 inspect the guest. `--force` cannot turn missing identity into evidence of absence. A mutating

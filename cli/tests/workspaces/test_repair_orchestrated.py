@@ -54,12 +54,12 @@ def test_graph_is_the_live_vm_alone_no_workspace_node(
     db: Database,
     make_config,  # noqa: ANN001
 ) -> None:
-    """repair / rehome / delete / copy share one graph per VM: the live
+    """repair / rehome / delete share one graph per VM: the live
     VM from its row (vm-site + vm), union = the site's config secret
     only. Deliberately NO live workspace node: the workspace here has
     no capability instances, no secret refs, no readiness, and nothing
     realization-shaped (delete unwinds nothing, repair converges,
-    rehome / copy mutate through the admin's access), so introducing one
+    rehome mutates through the admin's access), so introducing one
     would be over-orchestration."""
     from agentworks.bootstrap import build_registry
     from agentworks.orchestration.secrets import secret_union

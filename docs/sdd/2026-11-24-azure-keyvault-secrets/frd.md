@@ -72,3 +72,13 @@ each backend. For Azure live validation, the operator directed:
 
 > The integration tester will be able to test this. Just mark it ready when you are ready and await
 > the results per our agentic-dev-process
+
+## Operator confirmation, 2026-11-27
+
+In authenticated Agention thread #183, message 2, the operator answered the merge-approval request:
+
+> This is merged
+
+They selected "Confirm Azure done and working" and added:
+
+> This is working successfully on my machine. We're good. Thanks

@@ -188,9 +188,9 @@ def resolve_ws_template_env_or_empty(
 ) -> dict[str, EnvEntry]:
     """Return config-only workspace template env, or empty when unavailable.
 
-    Copied workspaces carry a synthetic template marker, and a stored template
-    can later disappear from config. Keep this compatibility helper for callers
-    that have no live workspace identity with which to load a desired overlay.
+    A workspace's stored template may not be in config. This helper is for
+    callers that cannot load the workspace's desired overlay and so use its
+    base template alone.
     """
     try:
         return resolve_template(registry, template_name).env
