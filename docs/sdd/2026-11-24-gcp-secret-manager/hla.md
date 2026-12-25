@@ -212,9 +212,11 @@ permission; direct lookups must continue to work without it.
 
 GCP-specific shape: use the truthful `labels` spelling, with a nonempty map of up to 64 exact pairs.
 Keys contain 1 to 63 characters; values 0 to 63. Enforce the native character/UTF-8-byte limits
-without silently reducing the permitted Unicode grammar to ASCII. Empty values are valid. These are
-Secret Manager labels; no Resource Manager tag-binding API is involved. The SDK's input-only
-`Secret.tags` is not readable selector metadata.
+without silently reducing the permitted Unicode grammar to ASCII. Keys start with Unicode category
+`Ll` or `Lo`; suffixes and values allow those letters, all `N` numeric categories, underscore and
+hyphen. Modifier letters are not included. Empty values are valid. These are Secret Manager labels;
+no Resource Manager tag-binding API is involved. The SDK's input-only `Secret.tags` is not readable
+selector metadata.
 
 Use the existing authenticated direct gRPC transport's `list_secrets` callable. Global parent is
 `projects/{project}`; regional parent is `projects/{project}/locations/{location}`, paired with its

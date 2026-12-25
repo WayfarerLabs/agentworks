@@ -245,3 +245,36 @@ Whole-CLI style/format/typing, Rulesync and locked-SDD checks passed, while file
 environment-variable spelling in this new evidence paragraph; its wording is corrected. All three
 lanes and required exact-head gates must clear the repaired state. This is a private correction
 within round 2, not an additional published fix round or a live-provider claim.
+
+## Current integration and final feedback round, 2026-12-25
+
+Round 2 ended Ready at `ec6910cdc9c6cb5a126fa2a8593bb5fb1a6646b8`, with all 14 required checks green
+and all three private lanes clear. The completed independent report verified the installed wheel on
+macOS 27.2 and passed ten CLI checks. One real native GetSecret preflight then returned
+`SERVICE_DISABLED` before fixture creation intent or mutation. The API limitation does not establish
+name availability, service-account fixture permissions or product value behavior. Global/regional
+values, CRC, empty/fallback/version/rotation/file/label live checks remain open. The tester records
+testbed needs in its Agention thread 737; this effort does not enable a service, change IAM or
+select a different identity. Cleanup is independently reported complete, original profile and SSH
+metadata unchanged, zero cloud creation attempts and no platform matrix cell selected.
+
+Two source-only discrepancies are accepted. The locked attached credential's native request path
+uses the owned adapter for account-info and token refresh, then can construct another adapter in the
+universe-domain getter. A lead-run no-network native probe reproduces the ownership difference. Keep
+operation-owned bounded synchronous HTTP across that supported path without replacing native refresh
+or weakening the transport contract. The selected narrow implementation seam is pending bounded
+investigation and the lead's ruling. Label predicates also differ from the published Secret Manager
+schema: initials require `Ll`/`Lo`, and suffixes/values include all `N` categories rather than only
+decimal digits; modifier letters are excluded. A local model probe confirms current admission of
+modifier letters and rejection of a permitted numeric category. No real provider rejection or
+incorrect fallback was measured.
+
+After the full reporting window, round 3 of the authorized three takes this complete report and
+prior superseded closeout, the no-material complexity re-review including native Timestamp
+validation, and the quota notice supplying no source review. The PR returned to Draft before edits.
+Smaller conditional discovery-setting, response representation, repeated failure-only initialization
+and alias-assignment observations do not establish additional runtime failures or justify new
+product mechanisms; the lead's published critical reading records their scope. This is the final
+standing round; later material feedback needs separate authenticated disposition. Accepted FRD and
+completed plan history remain unchanged. Implementation, all three private lanes, exact-state gates,
+renewed independent disposition and operator working confirmation remain pending.
