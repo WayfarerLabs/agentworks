@@ -304,6 +304,7 @@ def execute_setup(
     from agentworks.owner_setup.lifecycle import (
         apply_agent_setup,
         require_prepared_setup,
+        require_setup_secrets_resolved,
         withdraw_outdated_emissions,
     )
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
@@ -327,6 +328,7 @@ def execute_setup(
     credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
     plans = () if setup.plan is None else (setup.plan,)
     require_prepared_setup(db, "agent", name, ("agent",), plans)
+    require_setup_secrets_resolved(db, vm, setup.plan, values)
     withdraw_outdated_emissions(db, registry, plans, operation="agent-reinit")
     failures: list[SetupFailure] = []
     applied = None

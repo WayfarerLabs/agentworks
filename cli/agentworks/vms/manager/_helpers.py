@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from agentworks import output
 from agentworks.db import SYSTEM_SLUG_KEY
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import NotFoundError, ValidationError
 from agentworks.path_rendering import format_host_path
 
@@ -36,12 +37,14 @@ class _VmAdminEnvScopes(NamedTuple):
     The ``workspace`` field is ``None`` for vm-level commands without a
     workspace pin (``vm shell`` / ``vm exec`` without ``--workspace``).
     When set, workspace-template env enters the scope precedence ladder
-    between vm and admin.
+    between vm and admin. ``emitted`` is what features emitted at these
+    scopes, read once for both consumers.
     """
 
     vm: dict[str, EnvEntry]
     workspace: dict[str, EnvEntry] | None
     admin: dict[str, EnvEntry]
+    emitted: EmittedEnv = EmittedEnv()
 
 
 def _resolve_vm_admin_env_scopes(
@@ -93,10 +96,16 @@ def _resolve_vm_admin_env_scopes(
         except (ValueError, ConfigError, NotFoundError):
             ws_env = {}
 
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
 
     admin_template = resolve_admin_template(db, registry, vm.name, vm.admin_template)
-    scopes = _VmAdminEnvScopes(vm=vm_template.env, workspace=ws_env, admin=admin_template.env)
+    scopes = _VmAdminEnvScopes(
+        vm=vm_template.env,
+        workspace=ws_env,
+        admin=admin_template.env,
+        emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=None),
+    )
     from agentworks.interpolation import context_values
 
     _vm_secret_target(scopes, label=f"vm={vm.name}").validate_context(
@@ -133,6 +142,7 @@ def _vm_secret_target(
         vm=scopes.vm,
         workspace=scopes.workspace,
         admin=scopes.admin,
+        emitted=scopes.emitted,
         label=label,
     )
 

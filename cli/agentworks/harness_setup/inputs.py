@@ -90,8 +90,8 @@ class SetupInputs:
         """Render setup's winners and supply its complete managed identity.
 
         ``emitted`` is what features emitted at these scopes. It joins the
-        rendered values only: ``target`` and every hash built from it stay
-        what the operator authored.
+        rendered values only: every hash is built from what the operator
+        authored.
         """
         return setup_environment(self.target, values, context, emitted)
 

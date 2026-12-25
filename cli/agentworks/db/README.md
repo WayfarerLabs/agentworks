@@ -101,6 +101,15 @@ operator to a compatible or newer Agentworks release; malformed known payloads r
 repair or known-good-backup guidance. Backup uses the same codecs and distinction when it
 canonicalizes selected applied state.
 
+## Feature setup applied state
+
+The `feature-setup` slice records one entry per component and feature, version 4, through the
+`feature_setup.state` codec: whether setup completed, a pending retirement, the reasons the last
+attempt reported, the config that last completed without its private `env`, and the env and hints
+the feature emitted. An emitted env entry is a literal string or `{"secret": "NAME"}`. No secret's
+value is stored. Version 2 added emitted env, version 3 emitted hints and version 4 the entry that
+names a secret. Earlier versions stay readable, and the next write stores the current one.
+
 ## Declared files applied state
 
 The `files` slice records the files a scope's `files` declarations wrote, version 2, through the

@@ -224,14 +224,35 @@ activation [keeps files](#files-kept-at-the-owners-scope) and its config changed
 clears it before the retire operation runs. `invocation.environment` therefore already holds what
 earlier features of the same owner emitted.
 
-Emitted env is literal and public within its scope. The contract:
+An env entry is a literal string, or a `SecretEnvEntry` (`agentworks.env.entry`) that names a
+secret:
 
-- Never emit a secret or anything derived from one. Core refuses a name or a value equal to a secret
-  the operation resolved, which catches only a secret handed straight back. It cannot see a token a
-  tool minted. Review enforces the rest.
+```python
+return FeatureEmission(env={"EXAMPLE_REGION": config.region, "EXAMPLE_TOKEN": SecretEnvEntry(secret=config.token)})
+```
+
+Emit a secret by name when the owner's workloads need the credential the operator gave this
+activation, not only the facet's run. The record holds the name. Every later command that composes
+the owner's env resolves the secret's current value, so a rotated value needs no reinit, and may
+prompt for it. A session facet's named secret is used for its one launch.
+
+Emitted env is visible to everything in its scope. The contract:
+
+- Never emit a secret's value or anything derived from one. Core refuses a name or a literal equal
+  to a secret the operation resolved, which catches only a secret handed straight back. It cannot
+  see a token a tool minted. Review enforces the rest.
+- Name only a secret this activation's own config references, a private `env` entry included. A
+  workspace facet may name none: nothing runs it again, so once that secret was retired every
+  session in the workspace would be stuck.
+- Emitting a secret by name puts its value in the environment of everything that runs in the scope.
+  The documentation of the config field it comes from says so, since the operator otherwise expects
+  the value to stay private to the facet.
+- An init that fails keeps a name it emitted before only while its activation still references that
+  secret.
 - Names are shell variable names outside `AGENTWORKS_*` and the launch's own `_AGW_` names, and an
   entry fits a request (`execution.envelope.checked_env`).
-- Values are used as they are: no `${agw:...}` interpolation happens on them.
+- Values are used as they are, a named secret's included: no `${agw:...}` interpolation happens on
+  them.
 
 A violation fails the entry as any recoverable facet failure does, and nothing of that emission is
 stored.

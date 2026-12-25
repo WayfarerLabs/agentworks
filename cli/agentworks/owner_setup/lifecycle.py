@@ -40,8 +40,9 @@ from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.linux_users import managed_home
 from agentworks.owner_setup.outcomes import AppliedSetup, Redactor
+from agentworks.owner_setup.scope_env import setup_environment_target
 from agentworks.package_sources import PackageCapture
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets.orchestration import SecretTarget, require_targets_resolved
 from agentworks.vms.sites import site_platform_name
 
 if TYPE_CHECKING:
@@ -187,6 +188,32 @@ def require_prepared_setup(
         )
 
 
+def require_setup_secrets_resolved(
+    db: Database, vm: VMRow, plan: OwnerSetupPlan | None, values: Mapping[str, str]
+) -> None:
+    """Under the held lock set and before the first change, refuse a plan whose env now needs an unresolved secret.
+
+    For an agent's or a workspace's plan. The VM's record may have been
+    rewritten since the plan was prepared, and setup composes with what it
+    holds now. The owner's own record does not count: its features replace
+    it, and can name only secrets the plan registered.
+    """
+    if plan is None:
+        return
+    emitted = _vm_emitted(db, vm)
+    require_targets_resolved(
+        [
+            replace(setup_environment_target(part.target), emitted=emitted)
+            for part in (plan.features, plan.harness)
+            if part is not None
+        ],
+        values,
+        entity_kind=plan.kind,
+        entity_name=plan.name,
+        message=f"setup of {plan.kind} '{plan.name}' now needs a secret this command did not resolve",
+    )
+
+
 def withdraw_outdated_emissions(
     db: Database, registry: Registry, plans: tuple[OwnerSetupPlan, ...], *, operation: str
 ) -> None:
@@ -264,6 +291,8 @@ def prepare_vm_setup(
                 "admin",
                 features=admin.active_features,
                 harness_integrations=admin.active_harness_integrations,
+                # The VM's recorded emission is not collected: this operation replaces it before the
+                # admin's setup reads it, and what it holds then names secrets the VM's plan registers.
                 target=lambda: SecretTarget(vm=template.env, admin=admin.env),
                 artifacts=admin.artifacts,
                 operation=operation,
@@ -282,12 +311,18 @@ def prepare_vm_setup(
 def prepare_agent_setup(
     db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedAgentTemplate
 ) -> OwnerSetupPlan | None:
-    """Prepare this agent's VM + user chain, without admin or workspace env."""
+    """Prepare this agent's VM + user chain, without admin or workspace env.
+
+    Its secrets include those the VM's features emitted by name. The agent's
+    own record does not count: the operation is about to replace it, so a
+    secret it still names must not stop the operation. A VM record this
+    release cannot read is refused here, before the operation changes anything.
+    """
     from agentworks.vms.templates import resolve_live_template
 
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-        return SecretTarget(vm=ancestor.env, agent=template.env)
+        return SecretTarget(vm=ancestor.env, agent=template.env, emitted=_vm_emitted(db, vm))
 
     plan = _plan(
         db,
@@ -302,8 +337,6 @@ def prepare_agent_setup(
     )
     if plan is None:
         return None
-    # Refuse a VM record this release cannot read here, before the operation changes anything.
-    _vm_emitted(db, vm)
     from agentworks.agents.manager import derive_linux_user
     from agentworks.interpolation import context_values
 
@@ -322,12 +355,16 @@ def prepare_agent_setup(
 def prepare_workspace_setup(
     db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedTemplate, root: str | None = None
 ) -> OwnerSetupPlan | None:
-    """Prepare this project's VM + workspace chain, without either user env."""
+    """Prepare this project's VM + workspace chain, without either user env.
+
+    Its secrets include those the VM's features emitted by name. A VM record
+    this release cannot read is refused here, before anything is created.
+    """
     from agentworks.vms.templates import resolve_live_template
 
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-        return SecretTarget(vm=ancestor.env, workspace=template.env)
+        return SecretTarget(vm=ancestor.env, workspace=template.env, emitted=_vm_emitted(db, vm))
 
     plan = _plan(
         db,
@@ -342,8 +379,6 @@ def prepare_workspace_setup(
     )
     if plan is None:
         return None
-    # Refuse a VM record this release cannot read here, before the operation changes anything.
-    _vm_emitted(db, vm)
     from agentworks.interpolation import context_values
 
     plan.validate_context(

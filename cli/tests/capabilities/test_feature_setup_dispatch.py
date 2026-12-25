@@ -17,7 +17,7 @@ from agentworks.capabilities.feature.setup import (
     WorkspaceFeatureInvocation,
 )
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
-from agentworks.env.entry import EnvEntry
+from agentworks.env.entry import EnvEntry, SecretEnvEntry
 from agentworks.env.identity import ResourceContext
 from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, ExternalError, StateError
@@ -451,12 +451,47 @@ def test_emitted_hints_are_stored_as_captured_text_and_replaced_by_each_success(
     assert case.records()[0].emitted_hints == {"note": "new"}
 
 
+@pytest.mark.parametrize("component", _COMPONENTS)
+def test_an_activation_may_name_its_own_secrets_and_a_workspaces_none(case: Case, component: str) -> None:
+    naming = {
+        "token": "token-secret",
+        "env": {"PRIVATE": {"secret": "env-secret"}},
+        "emit_secrets": {"TOKEN": "token-secret", "PRIVATE": "env-secret"},
+    }
+    case.run(_activations(double=naming, second={}))
+    first, second = case.records()
+    environment = cast("Any", DoubleFeature.observed[-1].invocation).environment
+    if component == "workspace":
+        # Nothing runs a workspace facet again, so a name it stored could never be replaced.
+        assert not first.complete and first.emitted_env == {} and "TOKEN" not in environment
+        return
+    assert first.complete and second.complete
+    assert first.emitted_env == {
+        "TOKEN": SecretEnvEntry(secret="token-secret"),
+        "PRIVATE": SecretEnvEntry(secret="env-secret"),
+    }
+    # The next feature sees the values, and is handed neither secret as its own.
+    assert (environment["TOKEN"], environment["PRIVATE"]) == ("token-private", "env-private")
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize("named", ["scope-secret", "undeclared", "token-private"])
+def test_a_secret_the_activation_was_not_given_is_refused_without_quoting_what_was_named(
+    case: Case, named: str
+) -> None:
+    case.run(_activations(double={"token": "token-secret", "emit_secrets": {"NAME": named}}))
+    (record,) = case.records()
+    assert not record.complete and record.emitted_env == {}
+    (failure,) = case.failures
+    assert named not in str(failure)
+
+
 @pytest.mark.parametrize("env", [{"NAME": 1}, {1: "value"}, ["NAME"]])
 def test_an_emission_that_is_not_text_by_name_is_refused(env: Any) -> None:
     with pytest.raises(StateError):
-        accepted_emission(FeatureEmission(env=env), Redactor())
+        accepted_emission(FeatureEmission(env=env), Redactor(), nameable=())
     with pytest.raises(StateError):
-        accepted_emission(FeatureEmission(hints=env), Redactor())
+        accepted_emission(FeatureEmission(hints=env), Redactor(), nameable=())
 
 
 @pytest.mark.parametrize("component", ["agent"])

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Literal, get_args
 from pydantic import BaseModel, Field
 
 from agentworks.capabilities.base import Capability
-from agentworks.env.entry import EnvTable
+from agentworks.env.entry import EnvTable, SecretEnvEntry
 from agentworks.errors import StateError
 from agentworks.schema import AgwModel
 
@@ -63,7 +63,10 @@ class FeatureFacetConfig(AgwModel):
 class FeatureEmission:
     """What a facet hands back to its own scope: env entries and hints, by name.
 
-    Values are literal and never secret. For a vm, user or workspace
+    An env entry is a literal, which is never a secret's value, or a
+    ``SecretEnvEntry`` naming a secret this activation's config references;
+    a workspace facet may name none. The name is what is stored, and each
+    later use resolves the secret's current value. For a vm, user or workspace
     facet, core stores both parts in the owner's record: ``env`` is
     composed below the authored env of the same scope, for later features,
     harness integrations, sessions and shells, and ``hints`` join the
@@ -71,7 +74,7 @@ class FeatureEmission:
     one launch it ran before and is not stored.
     """
 
-    env: Mapping[str, str] = field(default_factory=dict)
+    env: Mapping[str, str | SecretEnvEntry] = field(default_factory=dict)
     hints: Mapping[str, str] = field(default_factory=dict)
 
 

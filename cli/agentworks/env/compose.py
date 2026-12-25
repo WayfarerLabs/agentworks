@@ -9,10 +9,13 @@ envelope on the connection's standard input, never on a command line; a
 console pane's is in the request its terminal handover parks.
 
 ``values`` is the dict returned by the command's single
-``resolve_for_command`` call. A secret referenced here but absent from it
-means the eager-resolve target and this compose site drifted apart, a
+``resolve_for_command`` call. When it lacks a secret that an authored entry
+references, the eager-resolve target and this compose site drifted apart, a
 bug in the calling command surfaced loudly rather than resolved on the
-fly (there is no resolver to fall back to, by design).
+fly (there is no resolver to fall back to, by design). When it lacks one
+that an emitted entry names, a feature setup record changed after the
+command collected its secrets: a conflict, which running the command again
+settles.
 
 Identity vars take precedence over user-defined env on key collision: an
 operator who sets AGENTWORKS_SESSION_KIND in their own env gets a load-time
@@ -26,6 +29,7 @@ from typing import TYPE_CHECKING
 from agentworks.env.identity import per_context_identity_env
 from agentworks.env.merge import EmittedEnv, effective_env, emitted_winners
 from agentworks.env.render import render_plaintext
+from agentworks.errors import StateConflictError
 from agentworks.interpolation import runtime_values
 
 if TYPE_CHECKING:
@@ -33,6 +37,7 @@ if TYPE_CHECKING:
 
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
+    from agentworks.env.merge import EmittedScope
 
 
 def compose_env(
@@ -56,40 +61,62 @@ def compose_env(
 
     ``emitted`` is what features emitted at the same scopes
     (``agentworks.env.scopes``), required so that no site composes
-    without deciding it. An emitted value that wins is used as it
-    is: it is never interpolated and never a secret reference, and the
-    authored entry it replaces is neither rendered nor resolved.
+    without deciding it. An emitted literal that wins is used as it is,
+    never interpolated, and an emitted secret name that wins takes the
+    secret's value from ``values``. The authored entry either replaces is
+    neither rendered nor read.
     """
     identity = per_context_identity_env(ctx)
-    literal = {
-        name: value
-        for name, (_, value) in emitted_winners(
-            emitted,
-            vm=vm,
-            workspace=workspace,
-            user=admin if agent is None else agent,
-            session=session,
-        ).items()
-    }
+    overlay: dict[str, str] = {}
+    winners = emitted_winners(
+        emitted,
+        vm=vm,
+        workspace=workspace,
+        user=admin if agent is None else agent,
+        session=session,
+    )
+    for name, (scope, entry) in winners.items():
+        if isinstance(entry, str):
+            overlay[name] = entry
+        elif entry.secret in values:
+            overlay[name] = values[entry.secret]
+        else:
+            owner_kind, owner_name = _emitting_owner(scope, ctx)
+            raise StateConflictError(
+                f"env var {name!r}, which a feature of {owner_kind} '{owner_name}' emitted, "
+                f"names secret {entry.secret!r}, which this command did not resolve",
+                entity_kind=owner_kind,
+                entity_name=owner_name,
+                hint="The owner's setup changed while this command was preparing. Run the command again.",
+            )
     merged = effective_env(
         vm=vm,
         workspace=workspace,
         admin=admin,
         agent=agent,
         session=session,
-        identity_keys=identity.keys() | literal.keys(),
+        identity_keys=identity.keys() | overlay.keys(),
     )
     user_env = render_plaintext(merged, runtime_values(ctx), legacy_keys=session or {})
-    for key, entry in merged.items():
-        if entry.secret is not None:
-            if entry.secret not in values:
+    for key, authored in merged.items():
+        if authored.secret is not None:
+            if authored.secret not in values:
                 raise RuntimeError(
-                    f"env var {key!r} references secret {entry.secret!r}, "
+                    f"env var {key!r} references secret {authored.secret!r}, "
                     "which the command's eager-resolve pass did not cover. "
                     "The SecretTarget and this compose_env site must be "
                     "built from the same scope dicts (drift bug)."
                 )
-            user_env[key] = values[entry.secret]
+            user_env[key] = values[authored.secret]
     # Applicable identity collisions were discarded before rendering and
     # secret use. Their managed values are added only at this final step.
-    return {**user_env, **literal, **identity}
+    return {**user_env, **overlay, **identity}
+
+
+def _emitting_owner(scope: EmittedScope, ctx: ResourceContext) -> tuple[str, str]:
+    """The owner whose record holds one emitted layer of the shell ``ctx`` describes."""
+    if scope == "workspace" and ctx.workspace_name is not None:
+        return "workspace", ctx.workspace_name
+    if scope == "user" and ctx.agent_name is not None:
+        return "agent", ctx.agent_name
+    return "vm", ctx.vm_name

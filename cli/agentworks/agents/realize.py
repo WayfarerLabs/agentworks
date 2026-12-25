@@ -123,11 +123,12 @@ def realize_agent(
             )
 
     from agentworks.native_locks import LockRequest, account_entity
-    from agentworks.owner_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup, require_setup_secrets_resolved
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_plan is None else (setup_plan,))
     values = setup_values or {}
+    require_setup_secrets_resolved(db, vm, setup_plan, values)
     log = OperationLogFile(
         vm.name,
         "agent-create",

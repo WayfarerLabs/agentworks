@@ -180,7 +180,7 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
     assert _CLIENT in hint and _TENANT in hint and _SECRET not in hint
     assert subscription is None or subscription in hint
     # Core accepts it as it is: a valid name, and text within what a hint may hold.
-    assert accepted_emission(emission, Redactor()).hints == {HINT_NAME: hint}
+    assert accepted_emission(emission, Redactor(), nameable=()).hints == {HINT_NAME: hint}
 
     login, *rest = guest.az.commands
     assert login[:2] == ["login", "--service-principal"]
@@ -224,7 +224,7 @@ def test_a_certificate_is_kept_as_a_file_and_signs_in_by_its_path_alone(db, gues
         "AZURE_CLIENT_ID": _CLIENT,
         "AZURE_CLIENT_CERTIFICATE_PATH": path,
     }
-    assert accepted_emission(emission, Redactor((_SECRET,))).env == emission.env
+    assert accepted_emission(emission, Redactor((_SECRET,)), nameable=()).env == emission.env
 
 
 def test_the_client_secret_method_keeps_no_file() -> None:

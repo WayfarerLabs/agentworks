@@ -1,9 +1,9 @@
 """The env that features emitted for live owners, read from their feature setup records.
 
-Emitted env is composed only where values are composed and in
-``agw env show``. A ``SecretTarget`` never carries it: targets feed
-declaration hashes, secret collection and placeholder validation, each of
-which describes what the operator authored.
+A site that composes env reads it once and gives the same layers to the
+``SecretTarget`` it collects secrets with and to ``compose_env``. The
+target keeps them apart from its authored tables, which alone feed
+declaration hashes and placeholder validation.
 """
 
 from __future__ import annotations
@@ -17,11 +17,13 @@ if TYPE_CHECKING:
 
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind
-    from agentworks.env.merge import EmittedScope
+    from agentworks.env.merge import EmittedScope, EmittedValue
     from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
 
 
-def emitted_scope_env(db: Database, kind: InstanceKind, name: str, component: FeatureComponent) -> dict[str, str]:
+def emitted_scope_env(
+    db: Database, kind: InstanceKind, name: str, component: FeatureComponent
+) -> dict[str, EmittedValue]:
     """What one owner component's features emitted, later in declaration order winning."""
     from agentworks.feature_setup.state import read_feature_setup
 

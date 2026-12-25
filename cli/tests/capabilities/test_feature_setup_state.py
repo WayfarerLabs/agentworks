@@ -6,6 +6,7 @@ import pytest
 from pydantic import JsonValue, ValidationError
 
 from agentworks.db import AppliedStateKey, VersionedPayload
+from agentworks.env.entry import SecretEnvEntry
 from agentworks.errors import StateError
 from agentworks.feature_setup.model import MAX_HINT_BYTES, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import (
@@ -50,11 +51,13 @@ def test_a_session_owns_no_feature_setup_slice(db) -> None:
         write_feature_setup(db, "session", "s", FeatureSetupState(), operation="fixture")
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_a_record_written_before_emission_reads_as_one_that_emitted_nothing(db, version) -> None:
     record: dict[str, JsonValue] = {"component": "agent", "feature": "double", "complete": True, "config": {}}
-    if version == 2:
+    if version >= 2:
         record["emitted_env"] = {}
+    if version >= 3:
+        record["emitted_hints"] = {}
     older = VersionedPayload(version, {"records": [record]})
     db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: older})
     state = read_feature_setup(db, "agent", "owner")
@@ -90,6 +93,21 @@ def test_emitted_env_round_trips_and_a_later_record_wins_a_shared_name(db) -> No
     }
 
 
+def test_an_entry_that_names_a_secret_round_trips_beside_a_literal_and_every_earlier_version_reads(db) -> None:
+    env = {"LITERAL": "x", "TOKEN": SecretEnvEntry(secret="handed-on")}
+    record = FeatureRecord(component="agent", feature="double", config={}, complete=True, emitted_env=env)
+    write_feature_setup(db, "agent", "owner", FeatureSetupState(records=(record,)), operation="fixture")
+    assert read_feature_setup(db, "agent", "owner").emitted_env("agent") == env
+    (stored,) = db.instance_state.get_applied_slices("agent", "owner")
+
+    literal: dict[str, JsonValue] = {"component": "agent", "feature": "double", "config": {}}
+    literal["emitted_env"] = {"LITERAL": "x"}
+    for version in range(1, stored.payload.payload_version):
+        older = VersionedPayload(version, {"records": [literal]})
+        db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: older})
+        assert read_feature_setup(db, "agent", "owner").emitted_env("agent") == {"LITERAL": "x"}
+
+
 def test_a_newer_payload_is_retained_and_refused(db) -> None:
     newer = VersionedPayload(99, {"records": []})
     db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: newer})
@@ -111,6 +129,8 @@ def test_a_newer_payload_is_retained_and_refused(db) -> None:
         {"emitted_hints": {"note": " \n"}},
         {"emitted_hints": {"note": "x" * (MAX_HINT_BYTES + 1)}},
         {"emitted_env": {"NOT A NAME": "x"}},
+        {"emitted_env": {"NAME": {"secret": ""}}},
+        {"pending_retirement": True, "emitted_env": {"A": {"secret": "handed-on"}}},
     ],
 )
 def test_contradictory_or_private_evidence_cannot_be_recorded(fields) -> None:

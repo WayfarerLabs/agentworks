@@ -14,18 +14,19 @@ Pins:
 from __future__ import annotations
 
 from textwrap import dedent
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from agentworks.bootstrap import build_registry
 from agentworks.config import load_config
-from agentworks.env import EnvEntry
+from agentworks.env import EnvEntry, SecretEnvEntry
 from agentworks.env.merge import EmittedEnv
-from agentworks.errors import StateError, ValidationError
+from agentworks.errors import StateConflictError, StateError, ValidationError
 from agentworks.secrets import (
     SecretTarget,
     compute_needed_secrets,
+    require_targets_resolved,
     resolve_for_command,
 )
 from agentworks.secrets.policy import TtyInteractionPolicy
@@ -595,3 +596,36 @@ def test_empty_session_scope_does_not_enable_legacy_lower_scope_validation(warni
     target.validate_context(context_values(vm_name="box", user="operator", session_name="work"))
 
     assert warnings == []
+
+
+def test_an_emitted_secret_name_joins_what_a_target_needs_and_nothing_it_declares(tmp_path: Path) -> None:
+    registry = build_registry(load_config(_write_config(tmp_path)))
+    authored: dict[str, Any] = {
+        "vm": {"HIDDEN": EnvEntry({"secret": "outer-authored"})},
+        "agent": {"MINE": EnvEntry("literal")},
+    }
+    target = SecretTarget(
+        **authored,
+        emitted=EmittedEnv(
+            vm={"FROM_VM": SecretEnvEntry(secret="retired"), "MINE": SecretEnvEntry(secret="loses-to-agent")},
+            user={"HIDDEN": "emitted literal", "FROM_VM": SecretEnvEntry(secret="inner")},
+        ),
+    )
+
+    # No name here is declared. The emitted one is accepted all the same, since its record may outlive a
+    # declaration; an authored one still needs the caller to allow it.
+    with pytest.raises(StateError):
+        compute_needed_secrets([target], registry)
+    needed = compute_needed_secrets([target], registry, allow_transient_auto_declare=True)
+    # An authored winner stays needed under the emission that shadows it.
+    assert [decl.name for decl in needed] == ["outer-authored", "inner"]
+    emitted_alone = SecretTarget(vm={}, emitted=target.emitted)
+    assert [decl.name for decl in compute_needed_secrets([emitted_alone], registry)] == ["inner", "loses-to-agent"]
+
+    # What the operator declared reads the same with and without emission.
+    assert target.effective_env() == SecretTarget(**authored).effective_env()
+
+    refusal: dict[str, str] = {"entity_kind": "session", "entity_name": "s1", "message": "changed"}
+    require_targets_resolved([target], {"outer-authored": "x", "inner": "y"}, **refusal)
+    with pytest.raises(StateConflictError):
+        require_targets_resolved([target], {"outer-authored": "x"}, **refusal)

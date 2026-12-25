@@ -104,7 +104,9 @@ def run_session_features(
             private_environment=render_private_environment(feature, values, context, field=_private_env_field(feature)),
         )
         try:
-            emitted = accepted_emission(feature.session_init(call), invocation.redactor)
+            emitted = accepted_emission(
+                feature.session_init(call), invocation.redactor, nameable=feature.secret_names()
+            )
         except UserAbort:
             # The operator stopped it; no feature refused anything.
             raise
@@ -124,7 +126,13 @@ def run_session_features(
                     f"{feature.name} is declared later, so its value is used"
                 )
             emitter[name] = feature.name
-        environment.update({name: value for name, value in emitted.env.items() if name not in authored})
+        environment.update(
+            {
+                name: value if isinstance(value, str) else values[value.secret]
+                for name, value in emitted.env.items()
+                if name not in authored
+            }
+        )
         if emitted.hints:
             hints.append((feature.name, emitted.hints))
     return SessionEmission(environment, tuple(hints))

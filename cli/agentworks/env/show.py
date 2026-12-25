@@ -28,6 +28,8 @@ from agentworks.secrets.policy import require_exact_tty_interaction_policy
 from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config  # noqa: F401 - used in signatures
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
@@ -165,7 +167,10 @@ def show_env(
     values, errors = _reveal_values(
         config,
         registry,
-        user_env_merged,
+        [
+            *(entry.secret for entry in user_env_merged.values()),
+            *(entry.secret for _, entry in emitted.values() if not isinstance(entry, str)),
+        ],
         reveal=reveal_secrets,
         interaction=interaction,
     )
@@ -189,9 +194,11 @@ def show_env(
             rows.append(
                 ResolvedEnvRow(
                     key=key,
-                    rendered_value=value,
+                    rendered_value=value
+                    if isinstance(value, str)
+                    else _render_secret(value.secret, values, errors, reveal_secrets),
                     scope=user_scope if layer == "user" else layer,
-                    is_secret=False,
+                    is_secret=not isinstance(value, str),
                     feature=sources[layer][key].feature,
                 )
             )
@@ -460,12 +467,12 @@ def _per_key_provenance(
 def _reveal_values(
     config: Config,
     registry: Registry,
-    merged: dict[str, EnvEntry],
+    names: Iterable[str | None],
     *,
     reveal: bool,
     interaction: TtyInteractionPolicy,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Resolve every secret referenced by ``merged`` when revealing.
+    """Resolve every secret in ``names`` when revealing; ``None`` stands for an entry that is a literal.
 
     Returns ``(values, errors)`` keyed by secret name: ONE batched
     resolve for every referenced secret (deduped by name; several env
@@ -487,8 +494,7 @@ def _reveal_values(
     sources = active_sources(config, registry)
     needed: list[SecretDecl] = []
     seen: set[str] = set()
-    for entry in merged.values():
-        name = entry.secret
+    for name in names:
         if name is None or name in seen:
             continue
         seen.add(name)

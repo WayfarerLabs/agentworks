@@ -162,9 +162,9 @@ issue. Nothing is removed.
 ## Emitted environment
 
 A facet can hand env back to its own scope: a `vm` facet to the VM, a `user` facet to that admin or
-agent, a `workspace` facet to the workspace. Emitted values are literal text, never secrets.
-Agentworks stores them with the owner's feature setup record and adds them wherever that scope's env
-is used:
+agent, a `workspace` facet to the workspace. An emitted value is literal text, or the name of one of
+the secrets you gave that activation (see [Emitted secrets](#emitted-secrets)). Agentworks stores
+them with the owner's feature setup record and adds them wherever that scope's env is used:
 
 - features declared later on the same owner, and the owner's harness integrations, in the same
   create or reinit;
@@ -195,15 +195,36 @@ How long an emitted value lasts:
 Agentworks refuses an emitted name it manages itself (`AGENTWORKS_*`) and an emitted value that
 equals a secret the operation resolved. It cannot recognize a credential a tool generated, so a
 feature's author is responsible for emitting none: treat emitted env as visible to everything that
-runs in the scope. Emitted env does not change which secrets an operation resolves: a secret you
-authored is still resolved, and may still prompt, when an emitted value of the same name at an inner
-scope is the one used.
+runs in the scope. A secret you authored is still resolved, and may still prompt, when an emitted
+value of the same name at an inner scope is the one used.
 
 If an owner's feature setup record cannot be read (it is damaged, or a newer release wrote it),
 sessions, exec, shells and panes that would receive that owner's env refuse with an error naming the
 owner, because the env its setup relies on is unknown. For a VM's record that is everything on the
 VM, including creating an agent or a workspace there. `agw env show` still shows authored env, with
 a warning. Run `agw doctor` to inspect the record.
+
+### Emitted secrets
+
+A feature can hand one of its activation's own secrets on to the owner's workloads, when they need
+the same credential the feature does. You declare the secret once, on the feature. Agentworks stores
+the secret's name, never its value, and treats it as an entry you authored with `{ secret: NAME }`:
+
+- Every command that uses the owner's env resolves the current value, and may prompt for it. A
+  rotated value reaches the next session, exec, shell or pane with no reinit. A running session
+  keeps the value it launched with.
+- The value is in the environment of everything that runs in that scope, unlike a feature's private
+  `env`. The feature's documentation says which secrets it hands on.
+- `agw env show` shows the feature and the secret's name. The value is shown only with `--resolve`.
+- A name whose secret you no longer declare is still looked up in your secret sources. When none
+  supplies it, commands that need the owner's env refuse until the owner is reinitialized. The
+  owner's own reinit does not ask for it: `agw vm reinit` or `agw agent reinit` replaces the entry.
+- A failed run keeps an emitted secret only while the activation still references it.
+- A workspace feature cannot emit a secret, because nothing runs it again to replace one.
+
+If an owner's setup changes while another command is resolving secrets, that command can find that
+it now needs a secret it did not ask for. It refuses and asks to be run again. Creating an agent or
+a workspace and reinitializing an agent refuse this way before they change the VM.
 
 ## Emitted hints
 

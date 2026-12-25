@@ -38,7 +38,8 @@ The orchestrator is generic: it doesn't know about VMs, workspaces, or
 agents. It just walks env dicts.
 
 Plaintext interpolation leaves secret-reference names unchanged, so the secret
-union depends only on the winning entries' secret arms.
+union depends only on the winning entries' secret arms: those of the authored
+winners, and of the entries features emitted that win over them.
 
 **Non-interactive errors:** ``resolve_for_command`` raises
 ``SecretUnavailableError`` if the active sources cannot satisfy a
@@ -54,7 +55,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from agentworks.env.merge import effective_env
+from agentworks.env.merge import EmittedEnv, effective_env, emitted_winners
 from agentworks.errors import StateConflictError, StateError
 from agentworks.secrets.policy import TtyInteractionPolicy, require_exact_tty_interaction_policy
 
@@ -81,6 +82,11 @@ class SecretTarget:
     orchestrator decoupled from DB / template-resolution code and makes
     unit tests trivially construct fake targets.
 
+    ``emitted`` holds what features emitted at the same scopes, beside the
+    authored tables and never in them. It counts only toward the secrets
+    the target needs. Declaration hashes and placeholder validation read
+    the authored tables, so a target built for those leaves it empty.
+
     Equality: ``label`` is excluded. Two targets with the same env
     dicts but different labels compare equal. Hashing is not supported:
     the dataclass is frozen but the env fields are mutable dicts, so
@@ -93,6 +99,7 @@ class SecretTarget:
     admin: dict[str, EnvEntry] | None = None
     agent: dict[str, EnvEntry] | None = None
     session: dict[str, EnvEntry] | None = None
+    emitted: EmittedEnv = field(default_factory=EmittedEnv)
     label: str | None = field(default=None, compare=False)
     """Optional human-readable label for diagnostics. Not part of
     equality, hashing, or identity."""
@@ -120,6 +127,25 @@ class SecretTarget:
             identity_keys=identity_keys,
         )
 
+    def authored_secrets(self) -> dict[str, str]:
+        """The secret each authored winner references, by env var name.
+
+        An emitted entry that shadows an authored winner does not remove its
+        secret: that emission may be gone by the time env is composed.
+        """
+        return {key: entry.secret for key, entry in self.effective_env().items() if entry.secret is not None}
+
+    def emitted_secrets(self) -> dict[str, str]:
+        """The secret each emitted entry that wins names, by env var name: the winners ``compose_env`` uses."""
+        winners = emitted_winners(
+            self.emitted,
+            vm=self.vm,
+            workspace=self.workspace,
+            user=self.admin if self.agent is None else self.agent,
+            session=self.session,
+        )
+        return {key: entry.secret for key, (_, entry) in winners.items() if not isinstance(entry, str)}
+
     def validate_context(self, values: Mapping[str, str]) -> None:
         """Check authored winning plaintext before the operation resolves secrets."""
         from agentworks.env.render import render_plaintext
@@ -146,17 +172,18 @@ def require_targets_resolved(
     composes its environments under it builds its targets again under the
     set, from the rows the composition reads, and calls this before its
     first change.
-    A template or overlay rebound in between may reference a secret no prompt
-    asked for, which composing would otherwise meet only after the change
+    A template or overlay rebound in between, or a feature setup record
+    rewritten, may reference a secret no prompt asked for, which composing would otherwise meet only after the change
     began. A rebinding that needs no new secret passes. It reads only
     ``values`` and never prompts.
     """
     for target in targets:
-        for entry in target.effective_env().values():
-            if entry.secret is not None and entry.secret not in values:
-                raise StateConflictError(
-                    message, entity_kind=entity_kind, entity_name=entity_name, hint="Run the command again."
-                )
+        if any(
+            name not in values for name in (*target.authored_secrets().values(), *target.emitted_secrets().values())
+        ):
+            raise StateConflictError(
+                message, entity_kind=entity_kind, entity_name=entity_name, hint="Run the command again."
+            )
 
 
 def compute_needed_secrets(
@@ -171,7 +198,8 @@ def compute_needed_secrets(
     (preserving the scope precedence ladder
     ``session > (agent | admin) > workspace > vm``), collects the declared
     secrets those merged env dicts reference, and unions the results
-    across all targets.
+    across all targets. The secrets named by the emitted entries that win
+    follow each target's authored ones.
 
     The result preserves first-encounter order across targets, for
     deterministic prompting order. Referenced names are
@@ -182,6 +210,9 @@ def compute_needed_secrets(
     publisher/finalize bug, or a hand-built registry that skipped it)
     and raises loudly: silently dropping the name would surface later
     as a mysterious "secret didn't resolve" far from the cause.
+    ``allow_transient_auto_declare`` accepts such a name instead. An emitted
+    name is always accepted: it comes from a stored record, and the
+    configuration that declared the secret may since have dropped it.
     """
     from agentworks.resources.access import secret_decls
 
@@ -189,14 +220,16 @@ def compute_needed_secrets(
     seen: set[str] = set()
     out: list[SecretDecl] = []
     for target in targets:
-        merged = target.effective_env()
-        for key, entry in merged.items():
-            name = entry.secret
-            if name is None or name in seen:
+        references = (
+            *((key, name, allow_transient_auto_declare) for key, name in target.authored_secrets().items()),
+            *((key, name, True) for key, name in target.emitted_secrets().items()),
+        )
+        for key, name, allow_undeclared in references:
+            if name in seen:
                 continue
             decl = decls.get(name)
             if decl is None:
-                if allow_transient_auto_declare:
+                if allow_undeclared:
                     decl = _transient_auto_declared_secret(name)
                 else:
                     # StateError, not ConfigError: the message is right that

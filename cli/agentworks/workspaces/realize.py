@@ -135,11 +135,12 @@ def realize_workspace(
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.owner_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup, require_setup_secrets_resolved
     from agentworks.workspaces.locks import workspace_create_request
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)
     require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_plan is None else (setup_plan,))
+    require_setup_secrets_resolved(db, vm, setup_plan, setup_values or {})
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the
     # rollback section, making the log misleading.

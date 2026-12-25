@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from agentworks.artifacts.capture import normalize_text
 from agentworks.artifacts.names import is_artifact_name
 from agentworks.capabilities.feature import FeatureEmission
+from agentworks.env.entry import SecretEnvEntry
 from agentworks.env.identity import LAUNCH_IDENTITY_ENV
 from agentworks.errors import StateError, ValidationError
 from agentworks.execution.envelope import checked_env
@@ -16,6 +17,9 @@ from agentworks.feature_setup.model import MAX_EMITTED_HINTS, MAX_HINT_BYTES
 from agentworks.sources import SourceRefError
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
+    from agentworks.env.merge import EmittedValue
     from agentworks.owner_setup.outcomes import Redactor
 
 
@@ -23,11 +27,11 @@ if TYPE_CHECKING:
 class AcceptedEmission:
     """A facet's emission after validation: what core stores in the feature's record."""
 
-    env: dict[str, str]
+    env: dict[str, EmittedValue]
     hints: dict[str, str]
 
 
-def accepted_emission(emission: object, redactor: Redactor) -> AcceptedEmission:
+def accepted_emission(emission: object, redactor: Redactor, *, nameable: Collection[str]) -> AcceptedEmission:
     """What a facet returned, once every entry is one core can store and deliver.
 
     Boundary: a value returned by a feature, which may be a plugin's. An
@@ -36,7 +40,9 @@ def accepted_emission(emission: object, redactor: Redactor) -> AcceptedEmission:
     be a secret the operation resolved or its log redacts. That last check
     is exact equality: it catches a secret handed straight back and cannot
     see a credential the feature's tool minted, which stays the author's
-    contract. A hint has an artifact name and bounded, non-blank text, and
+    contract. An env entry may instead name a secret, one of ``nameable``:
+    those the operator gave this activation, or none for a facet whose
+    emission nothing could later replace. A hint has an artifact name and bounded, non-blank text, and
     one emission holds a bounded number of them. A hint whose name or whole
     text equals such a secret is refused the same way. Hint text is not
     otherwise scanned: matching inside prose would refuse legitimate text,
@@ -44,7 +50,7 @@ def accepted_emission(emission: object, redactor: Redactor) -> AcceptedEmission:
     """
     if not isinstance(emission, FeatureEmission):
         raise StateError(f"feature returned invalid result type '{type(emission).__name__}' from its facet operation")
-    return AcceptedEmission(_accepted_env(emission.env, redactor), _accepted_hints(emission.hints, redactor))
+    return AcceptedEmission(_accepted_env(emission.env, redactor, nameable), _accepted_hints(emission.hints, redactor))
 
 
 def _accepted_hints(hints: object, redactor: Redactor) -> dict[str, str]:
@@ -83,11 +89,11 @@ def _accepted_hints(hints: object, redactor: Redactor) -> dict[str, str]:
     return accepted
 
 
-def _accepted_env(env: object, redactor: Redactor) -> dict[str, str]:
+def _accepted_env(env: object, redactor: Redactor, nameable: Collection[str]) -> dict[str, EmittedValue]:
     if not isinstance(env, Mapping) or not all(
-        isinstance(name, str) and isinstance(value, str) for name, value in env.items()
+        isinstance(name, str) and isinstance(value, (str, SecretEnvEntry)) for name, value in env.items()
     ):
-        raise StateError("feature emitted env that is not a map of names to text values")
+        raise StateError("feature emitted env that is not a map of names to text values or secret entries")
     for name, value in env.items():
         if name.startswith("AGENTWORKS_") or name in LAUNCH_IDENTITY_ENV:
             raise StateError(f"feature emitted env '{name}', a name Agentworks manages")
@@ -96,12 +102,24 @@ def _accepted_env(env: object, redactor: Redactor) -> dict[str, str]:
                 "feature emitted env under a name that is a secret this operation resolved",
                 hint="Emitted env is stored and displayed. A feature never hands a secret back.",
             )
-        if redactor.holds(value):
+        if isinstance(value, SecretEnvEntry):
+            # The refused name is not quoted: a feature may have put the secret's value there.
+            if value.secret not in nameable:
+                raise StateError(
+                    f"feature emitted env '{name}' naming a secret it cannot hand on",
+                    hint=(
+                        "A vm, user or session facet may name a secret its own activation references. "
+                        "A workspace facet may name none, since nothing runs it again."
+                    ),
+                )
+        elif redactor.holds(value):
             raise StateError(
                 f"feature emitted env '{name}' with the value of a secret this operation resolved",
-                hint="Emitted env is stored and displayed. A feature never hands a secret back.",
+                hint="Emitted env is stored and displayed. Emit the secret's name (SecretEnvEntry), not its value.",
             )
     try:
-        return checked_env(env)
+        # A secret entry's value is not known here, so only its variable's name is checked.
+        checked_env({name: value if isinstance(value, str) else "" for name, value in env.items()})
+        return dict(env)
     except ValidationError as error:
         raise StateError(f"feature emitted env that cannot be delivered: {error}") from None
