@@ -1,8 +1,8 @@
 """Kind-neutral applied sets: what a scope declares, compared with what it recorded applying.
 
 Each kind projects its declared and recorded entries to comparable references
-by key, so this module knows nothing of any one kind; ``declared_files`` is the
-first to supply such a projection, and ``env`` can supply its own.
+by key, so this module knows nothing of any one kind; ``declared_files`` and
+``env`` each supply such a projection.
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ from agentworks import output
 
 if TYPE_CHECKING:
     from collections.abc import Hashable, Mapping
+
+    from agentworks.db.instance_state import InstanceKind
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,19 @@ def compare(wanted: Mapping[str, Hashable], recorded: Mapping[str, Hashable]) ->
         changed=tuple(sorted(key for key in wanted if key in recorded and wanted[key] != recorded[key])),
         removed=tuple(sorted(key for key in recorded if key not in wanted)),
     )
+
+
+def apply_remedy(owner_kind: InstanceKind, owner_name: str) -> str:
+    """The command that applies an owner's declarations, of every kind at once."""
+    match owner_kind:
+        case "vm":
+            return f"agw vm reinit {owner_name}"
+        case "agent":
+            return f"agw agent reinit {owner_name}"
+        case "workspace":
+            return f"agw workspace repair {owner_name}"
+        case "session":
+            return f"agw session restart {owner_name}"
 
 
 def warn_pending(

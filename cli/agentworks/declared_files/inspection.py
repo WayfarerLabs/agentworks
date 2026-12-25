@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from agentworks.applied_set import compare, warn_pending
+from agentworks.applied_set import apply_remedy, compare, warn_pending
 from agentworks.db import AppliedStateKey
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
 from agentworks.declared_files.record import (
@@ -81,17 +81,6 @@ def recorded_references(entries: ComponentFiles) -> dict[str, FileReference]:
     return {key: _recorded_reference(entry) for key, entry in entries.items()}
 
 
-def files_remedy(owner_kind: FilesOwnerKind, owner_name: str) -> str:
-    """The command that applies an owner's declared files."""
-    match owner_kind:
-        case "vm":
-            return f"agw vm reinit {owner_name}"
-        case "agent":
-            return f"agw agent reinit {owner_name}"
-        case "workspace":
-            return f"agw workspace repair {owner_name}"
-
-
 def include_declared_files(
     state: InstanceStateDescription,
     inspection: InstanceStateInspection,
@@ -111,7 +100,7 @@ def include_declared_files(
     """
     record, state = _inspected_record(state, inspection)
     comparisons: list[InstanceComparison] = []
-    remedy = files_remedy(owner_kind, owner_name)
+    remedy = apply_remedy(owner_kind, owner_name)
     for component, files in declared.items():
         key = _COMPARISON_KEYS[component]
         if files is None or record is None:
@@ -160,7 +149,7 @@ def warn_if_pending(
             owner_name,
             component,
             compare(declared_references(component, files), recorded_references(record.get(component, {}))),
-            remedy=files_remedy(owner_kind, owner_name),
+            remedy=apply_remedy(owner_kind, owner_name),
         )
 
 

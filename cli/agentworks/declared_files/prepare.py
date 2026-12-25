@@ -19,7 +19,7 @@ from agentworks.errors import ConfigError
 from agentworks.package_sources import PackageCapture
 from agentworks.path_predicates import conflicts
 from agentworks.sources import SourceRefError
-from agentworks.value_provenance import longest_prefix_value
+from agentworks.value_provenance import declaring_layer
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -167,7 +167,9 @@ def files_plan(component: FilesComponent, resolution: LayeredResolution[Declares
     prompted for, captured or requested.
     """
     files = {
-        key: PlannedFile(declared_mode(component, entry), _declarer(resolution, key), entry.root)
+        key: PlannedFile(
+            declared_mode(component, entry), declaring_layer(resolution.provenance, ("files", key)), entry.root
+        )
         for key, entry in resolution.value.files.items()
     }
     keys = sorted(files)
@@ -236,13 +238,6 @@ def _declaring(plans: tuple[FilesPlan, ...], source: str) -> str:
         if isinstance(planned.content, SourceFileEntry) and planned.content.source == source
     )
     return f"{FILE_LABELS[plans[0].component]} {', '.join(repr(key) for key in keys)}"
-
-
-def _declarer(resolution: LayeredResolution[DeclaresFiles], key: str) -> tuple[str, str]:
-    sources = longest_prefix_value(resolution.provenance, ("files", key))
-    if not sources:
-        raise AssertionError("a resolved template records the provenance of each of its fields")
-    return sources[-1].resource_kind, sources[-1].name
 
 
 def _layer(planned: PlannedFile) -> str:

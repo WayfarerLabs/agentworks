@@ -133,13 +133,23 @@ def resolve_live_template(
     template_name: str | None,
 ) -> AdminConfig:
     """Resolve a VM's admin template plus its stored final admin layer."""
+    return resolve_live_template_with_provenance(db, registry, instance_name, template_name).value
+
+
+def resolve_live_template_with_provenance(
+    db: Database,
+    registry: Registry,
+    instance_name: str,
+    template_name: str | None,
+) -> LayeredResolution[AdminConfig]:
+    """Resolve a VM's admin declaration and retain its layer provenance."""
     overlays = get_live_overlays(db, registry, instance_name, template_name)
     return resolve_template_with_provenance(
         registry,
         template_name,
         overlay=None if overlays is None else overlays.admin,
         instance_name=instance_name,
-    ).value
+    )
 
 
 def get_live_overlays(

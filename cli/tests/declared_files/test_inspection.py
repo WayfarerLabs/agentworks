@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks.applied_set import apply_remedy
 from agentworks.db import AppliedStateKey, VersionedPayload
-from agentworks.declared_files.inspection import files_remedy
 from agentworks.declared_files.record import (
     PlaintextContent,
     RecordedFile,
@@ -105,7 +105,7 @@ def test_describe_shows_each_added_changed_and_removed_path_with_the_remedy_and_
 
     comparison = _comparison(state, "files")
     assert comparison.state == "drift"
-    assert comparison.remedy == files_remedy("agent", "dev")
+    assert comparison.remedy == apply_remedy("agent", "dev")
     assert [(item.field, item.recorded is None, item.current is None) for item in comparison.differences] == [
         (".config/added", True, False),
         (".config/edited", False, False),
@@ -275,7 +275,7 @@ def test_vm_and_admin_files_compare_as_separate_components(
     assert _comparison(state, "vm-files").state == "match"
     admin = _comparison(state, "admin-files")
     assert (admin.state, [item.field for item in admin.differences]) == ("drift", [".config/admin"])
-    assert admin.remedy == files_remedy("vm", "box")
+    assert admin.remedy == apply_remedy("vm", "box")
 
 
 def test_describe_never_prints_a_text_value(
