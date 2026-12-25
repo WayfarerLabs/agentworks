@@ -54,7 +54,7 @@ presence and value, then decode SDK bytes once with strict UTF-8 and reject NUL.
 payload remains an empty string; an absent checksum is distinct from a present checksum of zero.
 Preview validates and discards the data before returning only availability.
 
-Map structured Google exception classes and status evidence into the current closed results.
+Map native credential exceptions and raw gRPC status evidence into the current closed results.
 Confirmed not-found permits fallback; permission failures, disabled/destroyed state, invalid
 requests, authentication errors, transport failures and unknown errors remain hard failures. Never
 reinterpret `latest` as a search over enabled versions.
@@ -62,7 +62,10 @@ reinterpret `latest` as a search over enabled versions.
 Contain provider logging throughout credentials, access, and cleanup, including existing child
 handlers and debug response logging. Never forward or chain native exception text. Use finite
 authentication and service HTTP timeouts and bounded retries. Multiple phases may consume several
-intervals, so these bounds are not a source-wide wall deadline.
+intervals, so these bounds are not a source-wide wall deadline. Use the identical small shared
+logging context already consumed by Azure/AWS, with one reentrant lock and provider-specific roots.
+All converted backends must serialize replacement and restore original handlers and propagation; an
+independent GCP lock cannot coordinate their overlapping logger roots.
 
 ## Collateral and validation
 
@@ -144,6 +147,14 @@ SDK transport callable. This preserves SDK serialization and native authorizatio
 without C-owned callback threads performing credential refresh, file reads or HTTP. A late callback
 cannot observe another call's changed headers. Own and close the channel and auth HTTP resources
 within the selected method.
+
+The two callers supply their snake_case transport method directly, retaining the corresponding
+native RPC name for authentication context. Do not derive transport names by runtime mangling. Retry
+only `UNAVAILABLE`, with three bounded attempts and short finite backoff between attempts; prepare
+credentials afresh for every attempt. The SDK supplies typed protobuf responses and metadata items,
+so do not add a second type/exception system for that interior. Retain payload and checksum
+presence, strict text validation, creation-time presence/full precision, selected identity
+validation, and repeated pagination-token detection at their meaningful boundaries.
 
 This foreground preparation replaces the earlier public `secure_authorized_channel` alternative:
 that helper safely forwards the supplied request but native refresh would still run in callback

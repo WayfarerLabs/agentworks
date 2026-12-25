@@ -61,7 +61,7 @@ implementing a narrower backend.
 
 - [x] Complete the revised proposal's private project/complexity reviews and documentation gates,
       and record the operator acceptance authorizing implementation.
-- [ ] Publish one coherent implementation handoff after the accepted scope, full gates and private
+- [x] Publish one coherent implementation handoff after the accepted scope, full gates and private
       code reviews converge.
 
 Independent project and complexity lanes cleared the revised proposal at `cc7b19971` against main
@@ -185,3 +185,34 @@ on unchanged main `54ba3adcd` in 18.16 seconds. That isolated rerun does not mak
 fully green current-head suite. Website validation passed 160 Python and 103 Node tests, with
 deterministic builds at both supported bases. Live GCP evidence and authenticated operator
 confirmation remain open.
+
+## Implementation handoff and feedback round 2, 2026-12-25
+
+Round 1 ended with the complete Ready handoff at `07b1ece709de04ccea292b4bdfaefa3035d9c1dc` after
+all 14 required checks passed, including the repaired installed guide. The earlier failed matrix and
+its red-to-green reproduction remain recorded above. Independent live GCP evidence and operator
+working confirmation remain open.
+
+After the full reporting window, round 2 of the authorized three began from that head. Its fixed
+batch is the published implementation complexity review, the lead's critical reading, and the
+Copilot quota notice, which supplied no source review. The PR returned to Draft before changes;
+feedback arriving after the batch belongs to the next round.
+
+Adopt the identical neutral logging helper used by Azure/AWS, remove the independent GCP lock, and
+retain one process-wide restoration policy. Original shared commits `dde7d8404`, `739093ec3` and
+`862ba6ea0` are integrated as `28d79a5de`, `808e7f975` and `bf037476c`: logging extraction/Azure
+conversion, redundant final alias-check removal, and meaningful overlapping-context regression. The
+existing component/symlink and regular-file protections remain intact. GCP's consumer conversion is
+still pending in this private working state.
+
+The provider response removes unreachable API-core and repeated SDK-interior checks, passes native
+transport method names directly, and adds bounded retry delay. Preserve foreground credential
+preparation on each page/RPC/retry and immutable callback headers; the whole-listing frozen-metadata
+alternative is not taken. Optional behavior tests cover supported credential-format, normalization
+and Windows path rules rather than prohibit an implementation symbol. The accepted credential
+envelope, CRC32C, regional support, exact text, selector and file-consumer behavior remain
+unchanged.
+
+Implementation results, all three private lanes and exact green re-handoff remain pending. Merge
+tracking is in Agention thread `726`; its ask does not waive those gates. Current main remains
+`54ba3adcd`; PR 1080 remains unmerged at `4e7271d6d`, so no local taxonomy substitute is introduced.
