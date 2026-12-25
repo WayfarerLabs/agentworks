@@ -218,6 +218,8 @@ class _GcpSecretClient:
             if not protobuf.HasField("create_time"):
                 return BackendFailed(FailureReason.EXTERNAL)
             timestamp = protobuf.create_time
+            # Native conversion validates semantics; order by the untruncated fields.
+            timestamp.ToDatetime()
             created = (timestamp.seconds, timestamp.nanos)
             if item.name in matched and matched[item.name] != created:
                 return BackendFailed(FailureReason.EXTERNAL)
