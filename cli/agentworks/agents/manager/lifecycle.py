@@ -173,13 +173,17 @@ def create_agent(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup
+    from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup
     from agentworks.recheck import layer_inputs
 
     # The VM's layers the setup is prepared from, compared again under the set.
     with db.snapshot():
         layers = layer_inputs(db, vm)
-        scopes = applied_scopes(db, registry, vm, applying={"agent": agent_env})
+        scopes = (
+            applied_scopes(db, registry, vm, applying={"agent": agent_env})
+            if needs_setup(db, "agent", name, agent_tmpl)
+            else None
+        )
     setup_inputs = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl, scopes=scopes)
     if setup_inputs is not None:
         setup_inputs.register(resolver, registry)

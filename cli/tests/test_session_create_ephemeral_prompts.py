@@ -62,9 +62,6 @@ def test_admin_non_interactive_on_vm_with_agents_does_not_prompt(
     # Stub template resolution so the SimpleNamespace doesn't need
     # session_templates; the call we want to land at is ensure_active.
     stub_session_template(monkeypatch, _StubSessionTemplate())
-    # The pre-create SecretTarget joins the resolver's boundary
-    # registration and reads template env; the stub above keeps the
-    # SimpleNamespace config out of template resolution.
 
     called: list[str] = []
 

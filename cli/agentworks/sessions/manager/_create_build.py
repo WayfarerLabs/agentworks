@@ -324,7 +324,7 @@ def _build_session_graph(
     )
     resolver.register_targets([env_scopes.target(label=f"session={name}")], allow_transient_auto_declare=True)
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
+    from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup, prepare_workspace_setup
 
     if pending_workspace is not None:
         assert workspace_tmpl is not None
@@ -334,7 +334,9 @@ def _build_session_graph(
             vm=vm,
             name=workspace_name,
             template=workspace_tmpl,
-            scopes=EnvScopes(vm=env_scopes.vm, workspace=env_scopes.workspace),
+            scopes=EnvScopes(vm=env_scopes.vm, workspace=env_scopes.workspace)
+            if needs_setup(db, "workspace", workspace_name, workspace_tmpl)
+            else None,
             root=pending_workspace.workspace_path,
         )
         if pending_workspace.setup_inputs is not None:
@@ -347,7 +349,9 @@ def _build_session_graph(
             vm=vm,
             name=agent_name,
             template=agent_tmpl,
-            scopes=EnvScopes(vm=env_scopes.vm, agent=env_scopes.agent),
+            scopes=EnvScopes(vm=env_scopes.vm, agent=env_scopes.agent)
+            if needs_setup(db, "agent", agent_name, agent_tmpl)
+            else None,
         )
         if pending_agent.setup_inputs is not None:
             pending_agent.setup_inputs.register(resolver, registry)

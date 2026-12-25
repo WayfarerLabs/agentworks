@@ -280,13 +280,17 @@ def create_workspace(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_workspace_setup
+    from agentworks.harness_setup.lifecycle import needs_setup, prepare_workspace_setup
     from agentworks.recheck import layer_inputs
 
     # The VM's layers the setup is prepared from, compared again under the set.
     with db.snapshot():
         layers = layer_inputs(db, vm)
-        scopes = applied_scopes(db, registry, vm, applying={"workspace": workspace_env})
+        scopes = (
+            applied_scopes(db, registry, vm, applying={"workspace": workspace_env})
+            if needs_setup(db, "workspace", ws_name, template)
+            else None
+        )
     setup_inputs = prepare_workspace_setup(
         db, registry, vm=vm, name=ws_name, template=template, scopes=scopes, root=pending_workspace.workspace_path
     )

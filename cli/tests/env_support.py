@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from agentworks.db import SessionMode, VersionedPayload
 from agentworks.env import EnvEntry
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
 from agentworks.env.record import RecordedVar
-from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
+from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup, prepare_workspace_setup
 from agentworks.instance_specs import parse_instance_spec, parse_vm_instance_specs
 from tests.conftest import ManifestDoc
 
@@ -122,11 +122,14 @@ def _setup_scopes(
     db: Database,
     registry: Registry,
     vm: VMRow,
-    scope: EnvScope,
-    env: Mapping[str, EnvEntry],
+    kind: Literal["agent", "workspace"],
+    name: str,
+    template: ResolvedAgentTemplate | ResolvedTemplate,
     vm_env: Mapping[str, EnvEntry] | None,
-) -> EnvScopes:
-    applying = {scope: table(env)}
+) -> EnvScopes | None:
+    if not needs_setup(db, kind, name, template):
+        return None
+    applying: dict[EnvScope, ScopeTable] = {kind: table(template.env)}
     if vm_env is not None:
         applying["vm"] = table(vm_env)
     return applied_scopes(db, registry, vm, applying=applying)
@@ -142,7 +145,7 @@ def prepare_agent(
     vm_env: Mapping[str, EnvEntry] | None = None,
 ) -> SetupInputs | None:
     """An agent's setup as its verbs prepare it, applying ``template``'s env over the VM's, or over ``vm_env``."""
-    scopes = _setup_scopes(db, registry, vm, "agent", template.env, vm_env)
+    scopes = _setup_scopes(db, registry, vm, "agent", name, template, vm_env)
     return prepare_agent_setup(db, registry, vm=vm, name=name, template=template, scopes=scopes)
 
 
@@ -157,5 +160,5 @@ def prepare_workspace(
     vm_env: Mapping[str, EnvEntry] | None = None,
 ) -> SetupInputs | None:
     """:func:`prepare_agent`'s counterpart for a workspace."""
-    scopes = _setup_scopes(db, registry, vm, "workspace", template.env, vm_env)
+    scopes = _setup_scopes(db, registry, vm, "workspace", name, template, vm_env)
     return prepare_workspace_setup(db, registry, vm=vm, name=name, template=template, scopes=scopes, root=root)

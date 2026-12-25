@@ -15,7 +15,7 @@ import pytest
 
 from agentworks.agents import initializer
 from agentworks.bootstrap import build_registry
-from agentworks.db import PID_STOPPED, AppliedStateKey, InitStatus, ProvisioningStatus
+from agentworks.db import PID_STOPPED, AppliedStateKey, InitStatus, ProvisioningStatus, SessionMode
 from agentworks.declared_files.apply import AppliedComponent
 from agentworks.env.record import EnvRecord, write_env
 from agentworks.sessions import tmux
@@ -91,6 +91,14 @@ class World:
     def applied_ancestors(self) -> list[AppliedStateSlice | None]:
         """The fleet VM's, workspace's and agent's stored ``env`` records."""
         return [self.applied("vm", "box"), self.applied("workspace", "work"), self.applied("agent", "builder")]
+
+    def add_session(self, name: str) -> None:
+        """Another stopped session of the fleet's agent, on its session template with no instance spec."""
+        socket_path = tmux.agent_socket_path("agt-builder", name)
+        self.db.insert_session(name, "work", "task", SessionMode.AGENT, agent_name="builder", socket_path=socket_path)
+        self.db.update_session_runtime(
+            name, socket_path=socket_path, pid=PID_STOPPED, boot_id=None, tmux_server_start_ticks=None
+        )
 
     def setups(self, *, fails: BaseException | None = None) -> None:
         """Fake the account and directory work of creates and reinits, which ``fails`` ends."""

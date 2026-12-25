@@ -114,10 +114,7 @@ def _reload_vm(db: Database, target_vm_name: str) -> VMRow:
     reload the address check could spuriously raise. Inside the activation
     gate create runs on the row the gate admitted instead
     (:func:`_require_addressed`), which its lock set compares with the
-    database. (The pre-create SecretTarget read only ``vm.template``, which
-    a refresh cannot change, so the pre-refresh row was safe to target; the
-    nodes keep their construction row, whose identity fields a refresh
-    cannot change either.)
+    database.
     """
     refreshed_vm = db.get_vm(target_vm_name)
     if refreshed_vm is None:

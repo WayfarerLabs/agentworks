@@ -131,6 +131,51 @@ def test_a_vm_applied_after_a_session_start_prepared_refuses_it_with_nothing_rec
     assert world.launched == []
 
 
+@pytest.mark.parametrize("launch", [sessions.start_sessions, sessions.restart_sessions])
+def test_a_vm_applied_while_a_batch_resolves_refuses_every_session_with_nothing_recorded(
+    world: World, launch: Callable[..., None]
+) -> None:
+    world.add_session("second")
+    write_env(world.db, "vm", "box", VM_RECORD, operation="vm-create")
+    resolve = Resolver.resolve
+
+    def resolve_then_the_vm_is_applied(self: Resolver) -> None:
+        resolve(self)
+        _write_elsewhere(world, "vm", "box", EnvRecord({"vm": BETWEEN, "admin": {}}))
+
+    world.monkeypatch.setattr(Resolver, "resolve", resolve_then_the_vm_is_applied)
+    with pytest.raises(AgentworksError):
+        launch(world.db, world.config, names=["run", "second"], jobs=2, yes=True, interaction=REFUSE)
+
+    assert world.launched == []
+    assert (world.applied("session", "run"), world.applied("session", "second")) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "record"),
+    [
+        ("workspace", "work", EnvRecord({"workspace": BETWEEN})),
+        ("agent", "builder", EnvRecord({"agent": BETWEEN})),
+    ],
+    ids=["workspace", "agent"],
+)
+def test_an_existing_owner_applied_while_a_session_create_resolves_refuses_it(
+    world: World, kind: InstanceKind, name: str, record: EnvRecord
+) -> None:
+    resolve = Resolver.resolve
+
+    def resolve_then_the_owner_is_applied(self: Resolver) -> None:
+        resolve(self)
+        _write_elsewhere(world, kind, name, record)
+
+    world.monkeypatch.setattr(Resolver, "resolve", resolve_then_the_owner_is_applied)
+    with pytest.raises(StateConflictError):
+        _create_session(world)
+
+    assert (world.db.get_session("second"), world.applied("session", "second")) == (None, None)
+    assert world.launched == []
+
+
 @pytest.mark.parametrize("command", OWNER)
 def test_nothing_is_recorded_before_the_command_resolves(world: World, command: Callable[[World], None]) -> None:
     world.setups()

@@ -205,9 +205,9 @@ def repair_workspace(
 
         if isinstance(binding, UnresolvedBinding):
             output.warn(
-                f"The env and files of workspace '{name}' were left as they are: its template "
-                f"'{binding.template}' is not declared. Declare a workspace template named '{binding.template}' "
-                "that holds the files to keep, then repair the workspace again."
+                f"No env or files were applied to workspace '{name}': its template '{binding.template}' is not "
+                f"declared. Declare a workspace template named '{binding.template}' that holds the files to keep, "
+                "or an empty one if there are none, then repair the workspace again."
             )
         elif not isinstance(binding, HeldPreparation):
             record = EnvRecord({"workspace": planned_table(binding).entries})

@@ -247,9 +247,6 @@ def test_explicit_vm_agreeing_with_workspace_passes_anchor_check(
     # of ensure_active; stub it so the SimpleNamespace config doesn't
     # need session_templates.
     stub_session_template(monkeypatch, _StubSessionTemplate())
-    # The pre-create SecretTarget joins the resolver's boundary
-    # registration and reads template env; the stub above keeps the
-    # SimpleNamespace config out of template resolution.
 
     called: list[str] = []
 
@@ -335,9 +332,6 @@ def test_no_vm_anchor_with_single_vm_auto_selects(tmp_path: Path, monkeypatch: p
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
 
     stub_session_template(monkeypatch, _StubSessionTemplate())
-    # The pre-create SecretTarget joins the resolver's boundary
-    # registration and reads template env; the stub above keeps the
-    # SimpleNamespace config out of template resolution.
 
     called: list[str] = []
 

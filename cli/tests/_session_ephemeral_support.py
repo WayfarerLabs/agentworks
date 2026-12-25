@@ -115,9 +115,6 @@ def _stub_for_post_prompt_flow(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     called: list[str] = []
     stub_session_template(monkeypatch, _StubSessionTemplate())
-    # The pre-create SecretTarget joins the resolver's boundary
-    # registration and reads template env; the stub above keeps the
-    # SimpleNamespace config out of template resolution.
 
     def _spy(*a: object, **k: object) -> None:
         called.append("build_graph")

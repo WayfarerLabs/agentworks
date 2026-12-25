@@ -955,19 +955,6 @@ class _StubSessionTemplate:
     env: dict[str, str] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
 
 
-def empty_secret_target(label: str = "test"):  # noqa: ANN201 - test helper
-    """A real, empty ``SecretTarget``: the stub for the env-chain seam.
-
-    The orchestrated session commands register their env target on the
-    operation's REAL resolver (``register_targets``), so a bare ``None``
-    or sentinel object no longer survives the seam; an empty target
-    walks the same code with zero referenced secrets.
-    """
-    from agentworks.secrets import SecretTarget
-
-    return SecretTarget(vm={}, label=label)
-
-
 def stub_session_template(monkeypatch: pytest.MonkeyPatch, template: object) -> None:
     """Have the session commands resolve ``template`` as the only declaring layer, whatever they select."""
     from agentworks.resources.inheritance import LayeredResolution, LayerSource, LayerSourceKind

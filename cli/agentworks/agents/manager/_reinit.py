@@ -222,7 +222,7 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
     """Build this flow's local graph and source-free required-name footprint."""
     from agentworks.agents.nodes import agent_template_node, live_agent_node
     from agentworks.env.applied import applied_scopes
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup
+    from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup
     from agentworks.orchestration.walk import walk
     from agentworks.vms.nodes import live_vm_node
 
@@ -232,7 +232,11 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
     nodes = walk(live_agent_node(agent, node), template)
     with db.snapshot():
         layers = layer_inputs(db, vm, agent=agent)
-        scopes = applied_scopes(db, registry, vm, applying={"agent": candidate.env})
+        scopes = (
+            applied_scopes(db, registry, vm, applying={"agent": candidate.env})
+            if needs_setup(db, "agent", agent.name, candidate.template)
+            else None
+        )
     inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template, scopes=scopes)
     names = tuple(
         dict.fromkeys(

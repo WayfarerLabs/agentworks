@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from agentworks.agents import manager as agents
-from agentworks.db import SessionStatus
+from agentworks.db import AppliedStateKey, SessionStatus, VersionedPayload
 from agentworks.env.record import EnvRecord, RecordedVar, read_env, write_env
 from agentworks.errors import AgentworksError, ExternalError
 from agentworks.execution import oplog
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.config import Config
+    from agentworks.db.instance_state import InstanceKind
     from agentworks.env.record import EnvScope
     from tests.conftest import CapturedOutput
 
@@ -127,6 +129,69 @@ def test_a_repair_records_its_workspace_s_declared_table(world: World) -> None:
     assert read_env(world.db, "workspace", "work") == EnvRecord({"workspace": SCOPES["workspace"]})
 
 
+def _no_setup(world: World, make_config: Callable[..., Config], *, without: str = "") -> None:
+    """Drop every template's setup, and the template named ``without``."""
+    world.config = make_config(
+        manifests=[
+            replace(doc, spec={key: value for key, value in doc.spec.items() if key != "harness_integrations"})
+            for doc in manifests()
+            if doc.name != without
+        ]
+    )
+
+
+UNREADABLE = VersionedPayload(1, {"components": {}})
+
+
+def _damage(world: World, kind: InstanceKind, name: str) -> None:
+    world.db.instance_state.replace_applied_slices(kind, name, "fixture", {AppliedStateKey.ENV: UNREADABLE})
+
+
+def test_an_owner_without_setup_is_applied_over_a_vm_whose_env_cannot_be_read(
+    world: World, make_config: Callable[..., Config]
+) -> None:
+    """It composes nothing of the VM's, so nothing of the VM's can stop it."""
+    world.setups()
+    _no_setup(world, make_config)
+    _damage(world, "vm", "box")
+
+    workspaces.create_workspace(
+        world.db, world.config, name="fresh", vm_name="box", template_name="team", interaction=REFUSE
+    )
+    agents.create_agent(world.db, world.config, name="new", vm_name="box", template="coder", interaction=REFUSE)
+    agents.reinit_agent(world.db, world.config, name="builder", interaction=REFUSE)
+
+    assert read_env(world.db, "workspace", "fresh") == EnvRecord({"workspace": NEW_WORKSPACE})
+    assert read_env(world.db, "agent", "new") == EnvRecord({"agent": NEW_AGENT})
+    assert read_env(world.db, "agent", "builder") == EnvRecord({"agent": SCOPES["agent"]})
+
+
+def test_a_workspace_without_setup_is_created_on_a_vm_whose_template_is_gone(
+    world: World, make_config: Callable[..., Config]
+) -> None:
+    world.setups()
+    _no_setup(world, make_config, without="dev")
+    workspaces.create_workspace(
+        world.db, world.config, name="fresh", vm_name="box", template_name="team", interaction=REFUSE
+    )
+    assert read_env(world.db, "workspace", "fresh") == EnvRecord({"workspace": NEW_WORKSPACE})
+
+
+def test_applying_a_scope_replaces_its_unreadable_record(world: World) -> None:
+    world.setups()
+    _damage(world, "workspace", "work")
+    _damage(world, "agent", "builder")
+    _damage(world, "session", "run")
+
+    workspaces.repair_workspace(world.db, world.config, "work", interaction=REFUSE)
+    agents.reinit_agent(world.db, world.config, name="builder", interaction=REFUSE)
+    _start(world)
+
+    assert read_env(world.db, "workspace", "work") == EnvRecord({"workspace": SCOPES["workspace"]})
+    assert read_env(world.db, "agent", "builder") == EnvRecord({"agent": SCOPES["agent"]})
+    assert read_env(world.db, "session", "run") == RUN
+
+
 @pytest.mark.parametrize("applied_before", [False, True])
 def test_a_repair_records_nothing_and_warns_until_its_workspace_s_template_is_declared(
     world: World, make_config: Callable[..., Config], captured_output: CapturedOutput, applied_before: bool
@@ -200,6 +265,19 @@ def test_a_launch_records_the_session_s_table_and_what_its_ancestors_won(
     assert len(world.launched) == 1
     assert read_env(world.db, "session", "run") == RUN
     assert world.applied_ancestors() == [None, None, None]
+
+
+@pytest.mark.parametrize("launch", [sessions.start_sessions, sessions.restart_sessions])
+def test_a_batch_records_each_session_it_launches(world: World, launch: Callable[..., None]) -> None:
+    world.add_session("second")
+    launch(world.db, world.config, names=["run", "second"], jobs=2, yes=True, interaction=REFUSE)
+
+    assert len(world.launched) == 2
+    assert read_env(world.db, "session", "run") == RUN
+    second = {key: SCOPES["session"][key] for key in ("SHARED", "NAME")}
+    assert read_env(world.db, "session", "second") == EnvRecord(
+        {"session": second}, {**(RUN.ancestors or {}), **_won("vm", "EDITOR")}
+    )
 
 
 def test_a_session_create_records_its_new_owners_before_it_composes_and_then_its_launch(world: World) -> None:
