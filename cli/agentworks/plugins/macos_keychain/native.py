@@ -99,8 +99,9 @@ class NativeKeychain:
         finally:
             if data.value is not None:
                 freed = int(self._security.SecKeychainItemFreeContent(None, data))
-                if status == SUCCESS and freed != SUCCESS:
-                    status = freed
+                if freed != SUCCESS and status != USER_CANCELLED:
+                    # Cleanup cannot establish item absence or authentication state.
+                    status = -1
         return status, value if status == SUCCESS else b""
 
     def close(self, reference: int) -> None:
