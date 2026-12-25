@@ -348,12 +348,13 @@ def test_a_site_reads_what_was_recorded_whatever_is_declared_since(
     assert site.run(apply_then_edit(world, make_config, site.applies)) == site.expected
 
 
-def test_a_console_s_panes_park_the_recorded_env_in_their_requests(
+def test_a_console_s_panes_park_the_recorded_env_and_record_nothing(
     world: World, make_config: Callable[..., Config], console_guest_factory: Callable[..., Any]
 ) -> None:
     apply_then_edit(world, make_config, ())
     create_console_record(world.db, name="con", vm_name="box", session_specs=["run+1"], add_admin_shell=True)
     guest = console_guest_factory(TmuxModel())
+    before = [*world.applied_ancestors(), world.applied("session", "run")]
 
     consoles.start_console(world.db, world.config, name="con", interaction=REFUSE)
 
@@ -361,6 +362,7 @@ def test_a_console_s_panes_park_the_recorded_env_in_their_requests(
         SITES["console-admin-shell"].expected,
         SITES["console-agent-pane"].expected,
     ]
+    assert [*world.applied_ancestors(), world.applied("session", "run")] == before
 
 
 # A workspace whose binding does not resolve

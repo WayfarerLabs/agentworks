@@ -263,6 +263,13 @@ def test_an_ignored_identity_key_a_session_declares_is_not_a_difference(
     assert _env(_session(world)) == {"env": "match", "launch-env": "match"}
 
 
+def test_a_reference_that_now_renders_differently_is_not_a_difference(world: World) -> None:
+    _applied_vm(world, HERE=recorded("vm-template", "dev", "${agw:workspace_dir}"))
+    _start(world)
+    world.db.update_workspace_path("work", "/srv/moved")
+    assert _env(_session(world)) == {"env": "match", "launch-env": "match"}
+
+
 def test_an_unrecorded_ancestor_compares_by_the_declaration_a_restart_would_take(
     world: World, make_config: Callable[..., Config]
 ) -> None:
