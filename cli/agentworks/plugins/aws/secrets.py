@@ -77,6 +77,11 @@ def _provider_failure(exc: Exception, *, reading_value: bool) -> BackendFailed |
             return BackendFailed(FailureReason.LOOKUP_REJECTED)
         if code in {"UnrecognizedClientException", "InvalidClientTokenId", "ExpiredTokenException", "ExpiredToken"}:
             return BackendFailed(FailureReason.AUTHENTICATION)
+        if code in {"AccessDeniedException", "NotAuthorized"} and exc.operation_name in {
+            "GetSecretValue",
+            "ListSecrets",
+        }:
+            return BackendFailed(FailureReason.PERMISSION_DENIED)
         if code in {
             "AccessDeniedException",
             "AccessDenied",
