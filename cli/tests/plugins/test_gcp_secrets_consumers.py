@@ -18,6 +18,7 @@ from agentworks.capabilities.secret_backend import (
 from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.declared_files.record import encode_files
 from agentworks.env import EnvEntry, ResourceContext, compose_env
+from agentworks.errors import AuthorizationError, SecretMappingError
 from agentworks.plugins.gcp.secrets import GcpSecretManagerBackend
 from agentworks.plugins.gcp.secrets_config import GcpSecretSourceConfig
 from agentworks.resources.graph import Readiness
@@ -28,7 +29,7 @@ from agentworks.secrets.outcomes import ResolutionStatus
 from agentworks.secrets.resolve import ActiveSource, resolve_batch
 from tests.declared_files._apply_support import ModeledGuest, plan
 from tests.declared_files.test_apply import VM_PLACE, Checkpoints
-from tests.plugins._gcp_secret_support import Service, payload, secret
+from tests.plugins._gcp_secret_support import Service, denial, payload, secret
 
 
 @pytest.fixture
@@ -90,6 +91,26 @@ def test_genuine_absence_falls_through_but_provider_and_partial_list_failures_st
         grpc.StatusCode.NOT_FOUND,
     ]
     assert resolve({"labels": {"app": "bot"}}).outcomes[0].status is ResolutionStatus.FAILED
+
+
+@pytest.mark.parametrize("mapping", ["token", {"labels": {"app": "bot"}}])
+@pytest.mark.parametrize("structured", [False, True])
+def test_permission_denial_reaches_core_without_fallback_or_diagnostics(
+    service: Service, monkeypatch, mapping, structured
+):
+    monkeypatch.setenv("AGW_GCP_FALLBACK", "fallback-value")
+    queue = service.pages if isinstance(mapping, dict) else service.access
+    queue[:] = [denial() if structured else grpc.StatusCode.PERMISSION_DENIED]
+    batch = resolve(mapping)
+    outcome = batch.outcomes[0]
+    assert outcome.status is ResolutionStatus.FAILED
+    assert outcome.source == "gcp"
+    assert outcome.reason is (FailureReason.PERMISSION_DENIED if structured else FailureReason.LOOKUP_REJECTED)
+    with pytest.raises(AuthorizationError if structured else SecretMappingError) as caught:
+        batch.complete_or_raise()
+    assert "sensitive-provider-diagnostic" not in str(caught.value)
+    assert "sensitive-provider-diagnostic" not in (caught.value.hint or "")
+    assert len(service.calls) == 1
 
 
 @pytest.mark.parametrize("encoding", [None, "base64"])

@@ -22,7 +22,7 @@ from agentworks.capabilities.secret_backend import (
 )
 from agentworks.errors import UserAbort
 from agentworks.plugins.gcp.secrets_config import GcpSecretSourceConfig
-from tests.plugins._gcp_secret_support import RESOURCE, Service, context, payload, request, secret
+from tests.plugins._gcp_secret_support import RESOURCE, Service, context, denial, payload, request, secret
 
 
 @pytest.fixture
@@ -79,6 +79,41 @@ def test_structured_status_without_diagnostics(service: Service, status: grpc.St
     with context() as client:
         assert client.resolve((request(),))["token"] == result
     assert len(service.calls) == (3 if status == grpc.StatusCode.UNAVAILABLE else 1)
+
+
+@pytest.mark.parametrize("mapping", ["token", {"labels": {"app": "bot"}}])
+@pytest.mark.parametrize(
+    ("reason", "domain", "expected"),
+    [
+        ("IAM_PERMISSION_DENIED", "iam.googleapis.com", FailureReason.PERMISSION_DENIED),
+        ("IAM_PERMISSION_DENIED", "googleapis.com", FailureReason.PERMISSION_DENIED),
+        ("SERVICE_DISABLED", "googleapis.com", FailureReason.LOOKUP_REJECTED),
+        ("UNKNOWN", "iam.googleapis.com", FailureReason.LOOKUP_REJECTED),
+        ("IAM_PERMISSION_DENIED", "untrusted.example", FailureReason.LOOKUP_REJECTED),
+        ("IAM_PERMISSION_DENIED", "", FailureReason.LOOKUP_REJECTED),
+    ],
+)
+def test_only_structured_iam_denial_has_permission_reason(service: Service, mapping, reason, domain, expected) -> None:
+    queue = service.pages if isinstance(mapping, dict) else service.access
+    queue[:] = [denial(reason, domain)]
+    with context() as client:
+        assert client.resolve((request(mapping),))["token"] == BackendFailed(expected)
+    with context(PreviewIntent(OperatorImpact.NONE)) as client:
+        assert client.preview((request(mapping),))["token"] == PreviewFailed(expected)
+    assert len(service.calls) == 2
+
+
+@pytest.mark.parametrize("trailer", [b"\xff", b"\x08\x10"])
+def test_malformed_grpc_status_details_remain_ambiguous(service: Service, trailer: bytes) -> None:
+    def reject(request, rpc_context):
+        rpc_context.set_trailing_metadata((("grpc-status-details-bin", trailer),))
+        rpc_context.abort(grpc.StatusCode.PERMISSION_DENIED, "sensitive-provider-diagnostic")
+
+    service.access[:] = [reject]
+    with context() as client:
+        assert client.resolve((request(),))["token"] == BackendFailed(FailureReason.LOOKUP_REJECTED)
+    with context(PreviewIntent(OperatorImpact.NONE)) as client:
+        assert client.preview((request(),))["token"] == PreviewFailed(FailureReason.LOOKUP_REJECTED)
 
 
 def test_regional_routing_foreground_refresh_and_immutable_retry_headers(service: Service) -> None:
