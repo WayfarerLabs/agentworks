@@ -958,7 +958,8 @@ resolves up front, with the site's secrets. In one run it:
    repaired even where the channel goes through it, as Lima's persistent connection can; installs
    `python3` when it is missing or lacks its standard library; starts `tailscaled` if it is not
    running and waits up to about 30 seconds for its state to settle; and rejoins Tailscale only when
-   the node needs a login. A missing Tailscale is reported, not installed.
+   the node needs a login, keeping the route setting and name the node still holds. A missing
+   Tailscale is reported, not installed.
 3. Reads the VM's tailnet address and records it, then rebuilds the SSH config, whose aliases name
    that address and your configured key. After a rejoin, an address that cannot be read logs the
    node out again, as create does.
