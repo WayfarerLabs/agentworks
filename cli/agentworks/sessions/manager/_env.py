@@ -126,15 +126,16 @@ def _check_session_env(
 ) -> None:
     """Check the env a session will launch with, before any of its secrets resolve.
 
-    Validates its plaintext against the launch's ``context`` and warns once
-    per request for each composed scope with declared changes it has not
-    applied. A ``workspace`` or ``agent`` the command creates has no row yet,
+    Warns once per request for each composed scope with declared changes it
+    has not applied, then validates the plaintext against the launch's
+    ``context``. The warning comes first since applying those changes may be
+    what corrects an invalid value. A ``workspace`` or ``agent`` the command creates has no row yet,
     so it is ``None`` and nothing of it can be pending.
     """
     from agentworks.pending_changes import warn_if_pending
 
-    scopes.target(label=f"session={session_name}").validate_context(context)
     warn_if_pending(db, registry, vm, workspace=workspace, agent=agent, admin=scopes.admin is not None)
+    scopes.target(label=f"session={session_name}").validate_context(context)
 
 
 def _session_context_values(

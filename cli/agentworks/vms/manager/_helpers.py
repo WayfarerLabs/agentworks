@@ -38,16 +38,18 @@ def _resolve_vm_admin_env_scopes(
 ) -> EnvScopes:
     """The applied env scopes a vm-level command (shell / exec) composes: the VM, the admin and ``ws`` if given.
 
-    As a composition root it also validates their plaintext against the
-    command's context, before any secret resolves, and warns once per
-    request for each composed scope with declared changes it has not
-    applied.
+    As a composition root it also warns once per request for each composed
+    scope with declared changes it has not applied, then validates the
+    scopes' plaintext against the command's context, before any secret
+    resolves. The warning comes first since applying those changes may be what
+    corrects an invalid value.
     """
     from agentworks.env.applied import applied_scopes
     from agentworks.interpolation import context_values
     from agentworks.pending_changes import warn_if_pending
 
     scopes = applied_scopes(db, registry, vm, workspace=ws, admin=True, tolerant_workspace=True)
+    warn_if_pending(db, registry, vm, workspace=ws, admin=True)
     scopes.target(label=f"vm={vm.name}").validate_context(
         context_values(
             vm_name=vm.name,
@@ -57,7 +59,6 @@ def _resolve_vm_admin_env_scopes(
             workspace_dir=ws.workspace_path if ws else None,
         ),
     )
-    warn_if_pending(db, registry, vm, workspace=ws, admin=True)
     return scopes
 
 

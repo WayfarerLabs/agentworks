@@ -9,6 +9,7 @@ import pytest
 from agentworks.agents import manager as agents
 from agentworks.agents.manager._common import _resolve_agent_direct_env_scopes
 from agentworks.env.record import EnvRecord, write_env
+from agentworks.errors import AgentworksError
 from agentworks.pending_changes import warn_if_pending
 from agentworks.secrets import resolve
 from agentworks.sessions import manager as sessions
@@ -17,6 +18,7 @@ from agentworks.vms import manager as vms
 from agentworks.workspaces import manager as workspaces
 from tests._tmux_model import TmuxModel
 from tests.console_helpers import create_console_record
+from tests.env_support import recorded
 from tests.env_world import SCOPES, World, apply_then_edit
 from tests.env_world import runtime as runtime
 from tests.env_world import world as world
@@ -154,3 +156,17 @@ def test_a_batch_reinit_warns_once_of_the_vm(pending: World, captured_output: Ca
     agents.reinit_agents(pending.db, pending.config, names=["builder", "other"], jobs=2, yes=True, interaction=REFUSE)
     # Each agent applies its own changes, so only the VM's are left waiting.
     assert _count(captured_output, VM, AGENT) == [1, 0]
+
+
+def test_a_corrected_reference_is_reported_as_pending_before_the_recorded_one_refuses(
+    world: World, captured_output: CapturedOutput
+) -> None:
+    """The record still holds the bad reference, so only the warning says that applying the VM fixes it."""
+    bad = {**SCOPES["vm"], "EDITOR": recorded("vm-template", "base", "${agw:session_name}")}
+    write_env(world.db, "vm", "box", EnvRecord({"vm": bad, "admin": SCOPES["admin"]}), operation="fixture")
+
+    with pytest.raises(AgentworksError):
+        vms.exec_vm(world.db, world.config, "box", ["true"], interaction=REFUSE)
+
+    assert [line for line in captured_output.warnings if "agw vm reinit box" in line]
+    assert world.recorder.requests("stream") == []
