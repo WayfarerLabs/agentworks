@@ -252,10 +252,10 @@ operator working confirmation remains separate.
 ## Merged file-secret contract alignment, 2026-12-25
 
 Main `fa867ce3f` now includes merged PR 1080's shared permission reason, schema error framing and
-Azure structured-refusal handling, alongside PRs 1046, 1081, 1082 and 1084. The branch inherits those
-shared changes directly. The HLA now records the actual merged contract and distinguishes a result
-constructor rejection from a forged backend-protocol result. Keychain's native implementation is
-unchanged: its handled authentication and interaction statuses do not prove an authenticated
+Azure structured-refusal handling, alongside PRs 1046, 1081, 1082 and 1084. The branch inherits
+those shared changes directly. The HLA now records the actual merged contract and distinguishes a
+result constructor rejection from a forged backend-protocol result. Keychain's native implementation
+is unchanged: its handled authentication and interaction statuses do not prove an authenticated
 identity lacks permission, so the new reason does not justify a guessed grant-access hint.
 
 The FRD, completed plan history and Azure closeout locks remain unchanged. This continues the

@@ -118,22 +118,22 @@ selection evidence; this design needs no contract-version bump or new file API.
 
 [PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080) is merged in the current
 integration baseline, main `fa867ce3f74c7cc81399061ced8ab68cbbabc2f3`, alongside
-[1Password resolution provenance #1084](https://github.com/WayfarerLabs/agentworks/pull/1084).
-Use the shared closed `PERMISSION_DENIED` reason only when the provider's structured response
+[1Password resolution provenance #1084](https://github.com/WayfarerLabs/agentworks/pull/1084). Use
+the shared closed `PERMISSION_DENIED` reason only when the provider's structured response
 establishes that the authenticated identity lacks permission. Ambiguous refusals remain
 `LOOKUP_REJECTED`; bare HTTP 403 or gRPC permission-denied status does not establish that cause.
-Authentication, access denial and invalid version state remain failures, never ordinary absence.
-No provider-local enum, string fallback or copy of generic schema error logic is introduced.
-The shared core owns mixed-structural-union errors and selected-identifier validation: an unsafe
-identifier rejected by result construction becomes `UNEXPECTED`; a forged result that bypasses
-construction becomes `BACKEND_PROTOCOL`. This design uses the real shared contract without a
-contract-version bump.
+Authentication, access denial and invalid version state remain failures, never ordinary absence. No
+provider-local enum, string fallback or copy of generic schema error logic is introduced. The shared
+core owns mixed-structural-union errors and selected-identifier validation: an unsafe identifier
+rejected by result construction becomes `UNEXPECTED`; a forged result that bypasses construction
+becomes `BACKEND_PROTOCOL`. This design uses the real shared contract without a contract-version
+bump.
 
 ## Native refusal classification after PR 1080
 
 The shared permission reason is available, but Keychain's handled authentication and interaction
 statuses do not establish an authenticated identity's missing permission. Preserve their existing
-closed authentication, interaction and lookup-refusal results. Do not infer a grant-access hint
-from a locked keychain, suppressed UI, `errSecAuthFailed` or an unknown native status. Native
+closed authentication, interaction and lookup-refusal results. Do not infer a grant-access hint from
+a locked keychain, suppressed UI, `errSecAuthFailed` or an unknown native status. Native
 cancellation and genuine item absence retain their existing handling. No new native API or status
 probe is required by this contract update.
