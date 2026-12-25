@@ -95,6 +95,19 @@ class _CheckedCache(JSONFileCache):  # type: ignore[misc]
             raise KeyError(key) from None
 
 
+class _CheckedSSOTokenProvider(SSOTokenProvider):  # type: ignore[misc]
+    """Let the native SSO constructor configure serialization for checked reads."""
+
+    DEFAULT_CACHE_CLS = _CheckedCache
+
+    def __init__(self, session: _CheckedSession, *, profile_name: str) -> None:
+        if not hasattr(SSOTokenProvider, "DEFAULT_CACHE_CLS"):
+            raise CredentialRetrievalError(provider="aws", error_msg="unsupported native credential interface")
+        super().__init__(session, profile_name=profile_name)
+        if not isinstance(getattr(self, "_cache", None), _CheckedCache):
+            raise CredentialRetrievalError(provider="aws", error_msg="unsupported native credential interface")
+
+
 class _TokenLoader:
     def __init__(self, path: str) -> None:
         self._path = path
@@ -191,7 +204,7 @@ class _CheckedSession(Session):  # type: ignore[misc]
                 _replace_hook(
                     provider,
                     "_token_provider",
-                    SSOTokenProvider(self, cache=cache, profile_name=provider._profile_name),
+                    _CheckedSSOTokenProvider(self, profile_name=provider._profile_name),
                 )
             elif provider.METHOD == "login":
                 _replace_hook(provider, "_token_cache", _CheckedCache(provider._token_cache._working_dir))
