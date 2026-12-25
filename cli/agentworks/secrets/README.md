@@ -86,7 +86,9 @@ absent; set `vault` where falling through to the next source would be wrong. The
 read share the source's one `timeout`. The static mapping shows the selector; a definitive preview
 (`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the selected item by its
 ID, because successive items of one credential often share a title. Run `op item get` with that ID
-to see the item.
+to see the item. For a declared secret file, `agw vm describe` and `agw agent describe` show the ID
+of the item the last application read as `last_selected_identifier` (see the
+[command reference](../../command-reference.md#vm-json-schemas)).
 
 How `op` is signed in limits tag lookups. 1Password's
 [supported commands for Connect](https://www.1password.dev/connect/cli) do not include

@@ -560,7 +560,7 @@ def test_durable_stranded_selectors_are_omitted_without_default_substitution(
     db = Database(path)
     db.insert_vm("stranded", "removed-site", "stranded", template="removed-vm-template")
     db.insert_workspace(
-        "copied",
+        "stranded-work",
         "/work",
         "stranded",
         "work",
@@ -568,18 +568,18 @@ def test_durable_stranded_selectors_are_omitted_without_default_substitution(
     )
     db.instance_state.put_desired_overlay(
         "workspace",
-        "copied",
+        "stranded-work",
         VersionedPayload(1, {"env": {"TOKEN": {"secret": "unresolved-token"}}}),
     )
 
     registry = build_registry(config, live_database=db)
 
     assert registry.graph.is_live("vm", "stranded")
-    assert registry.graph.is_live("workspace", "copied")
+    assert registry.graph.is_live("workspace", "stranded-work")
     assert {(ref.kind, ref.name) for ref in registry.graph.edges_of("vm", "stranded")} == {
         ("admin-template", "default"),
     }
-    assert {(ref.kind, ref.name) for ref in registry.graph.edges_of("workspace", "copied")} == {
+    assert {(ref.kind, ref.name) for ref in registry.graph.edges_of("workspace", "stranded-work")} == {
         ("vm", "stranded"),
     }
     with pytest.raises(KeyError):
