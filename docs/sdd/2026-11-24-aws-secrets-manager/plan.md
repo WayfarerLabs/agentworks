@@ -272,3 +272,25 @@ instruction, not another published feedback/fix round; the completed three-round
 closed. Exact-state private review, required checks and renewed independent disposition are required
 before re-handoff. Earlier native/installed evidence remains attributed to its actual head, and
 operator working confirmation remains separate.
+
+## Merged file-secret contract alignment, 2026-12-25
+
+Main `fa867ce3f` now includes merged PR 1080's shared permission reason, schema error framing and
+Azure structured-refusal handling, alongside PRs 1046, 1081, 1082 and 1084. This branch inherits
+those shared changes directly. The HLA records the merged contract and the narrow Secrets Manager
+error-code/operation evidence required to use the shared permission reason. Native ambiguous and
+credential-provider refusals retain their earlier classifications; no local contract shim or new
+dependency is introduced. Core remains responsible for operator guidance and exception classes.
+
+Implementation `c9f93bd94` adds five runtime lines and 34 functional cases for read/list/preview,
+structured-code rather than HTTP-status classification, ambiguous and credential-provider errors,
+core normalization, authorization errors, diagnostic containment and stopping fallback. Its delegate
+reports 200 focused tests plus full CLI Ruff, format and strict typing passing. Delegate file lint
+was canceled after traversing scratch caches; clean lead file gates remain required. No provider
+access or new live evidence was obtained.
+
+The FRD, completed plan history and Azure closeout locks remain unchanged. This continues the
+operator's requested upstream alignment without reopening the exhausted three-round feedback
+allowance. Private review, exact-state required checks and renewed independent disposition precede
+the next handoff; prior live results remain attributed to their tested heads. The existing live
+coverage disposition and operator working confirmation remain separate and open.

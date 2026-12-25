@@ -112,21 +112,25 @@ its lifecycle, redaction or bookkeeping inside each backend.
 
 ## Current integration baseline
 
-Design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
+Original design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
 [declared files #1046](https://github.com/WayfarerLabs/agentworks/pull/1046),
 [1Password tags/exact text #1081](https://github.com/WayfarerLabs/agentworks/pull/1081), and
 [selection evidence #1082](https://github.com/WayfarerLabs/agentworks/pull/1082). Azure and
 1Password are available sibling examples. The version-3 backend contract already admits optional
 selection evidence; this design needs no contract-version bump or new file API.
 
-[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080), inspected at `92a463c4e`, is still
-a draft. It proposes the closed `PERMISSION_DENIED` reason and clearer mixed-structural-union
-errors. Before implementation handoff, recheck its disposition and the actual shared enum/schema.
-Use the new reason only after that shared contract lands or with an explicit dependency on its
-owner's branch; otherwise retain the supported closed taxonomy. Do not add a provider-local enum, a
-string fallback or a copy of generic schema error logic. Authentication, access denial, invalid
-version state and ambiguous refusal remain failures, never ordinary absence. A generic HTTP 403 is
-not by itself sufficient evidence of the particular refusal cause.
+[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080) is merged in the current
+integration baseline, main `fa867ce3f74c7cc81399061ced8ab68cbbabc2f3`, alongside
+[1Password resolution provenance #1084](https://github.com/WayfarerLabs/agentworks/pull/1084). Use
+the shared closed `PERMISSION_DENIED` reason only when the provider's structured response
+establishes that the authenticated identity lacks permission. Ambiguous refusals remain
+`LOOKUP_REJECTED`; bare HTTP 403 or gRPC permission-denied status does not establish that cause.
+Authentication, access denial and invalid version state remain failures, never ordinary absence. No
+provider-local enum, string fallback or copy of generic schema error logic is introduced. The shared
+core owns mixed-structural-union errors and selected-identifier validation: an unsafe identifier
+rejected by result construction becomes `UNEXPECTED`; a forged result that bypasses construction
+becomes `BACKEND_PROTOCOL`. This design uses the real shared contract without a contract-version
+bump.
 
 ## Accepted tags selector
 
@@ -215,3 +219,15 @@ reuse identical code. Integration and review must preserve Azure's valid regular
 cancellation behavior while consistently refusing unsafe aliases. This extraction is justified by
 actual provider consumers; no speculative shared-runner or credential framework precedes the
 features.
+
+## Structured permission refusals after PR 1080
+
+For native Secrets Manager `GetSecretValue` or `ListSecrets` responses, the structured error codes
+`AccessDeniedException` and `NotAuthorized` establish a missing permission and map to the shared
+`PERMISSION_DENIED` reason. AWS documents these codes in its
+[common API errors](https://docs.aws.amazon.com/secretsmanager/latest/apireference/CommonErrors.html).
+Use the error code and operation, not the HTTP status or diagnostic message. The same codes from
+credential-provider operations do not establish a Secrets Manager access failure. Ambiguous
+`AccessDenied`, decryption failures and invalid state retain their supported closed failures. Core
+owns normalization, authorization errors and grant-access guidance; denial stops fallback in both
+preview and resolution without retaining provider diagnostics.
