@@ -427,8 +427,9 @@ workspace and agent at launch with what those have applied now:
 - `not-recorded`: the session was launched by a release that does not record its `env`. `remedy`
   restarts it.
 - `unverifiable`: the session's own record or one of theirs cannot be read, or one of them has no
-  record and its declaration does not resolve. Each of their records that cannot be read adds an
-  issue whose `slot` is `vm`, `workspace` or `agent` and whose `record_key` is `env`.
+  record and its declaration does not resolve. When the session's own record is readable, each of
+  theirs that is not adds an issue whose `slot` is `vm`, `workspace` or `agent` and whose
+  `record_key` is `env`.
 
 The session's own pending changes are under `env` alone, and a session that is not running has no
 `launch-env`.

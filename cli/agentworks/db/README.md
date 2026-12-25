@@ -64,7 +64,9 @@ owners, and `files` for VM, agent and workspace owners. VM slices contain distin
 components; other owners contain their matching component. `replace_applied_slices` replaces only
 the supplied slice keys, with one operation and one timestamp, and preserves all unrelated evidence.
 Empty replacement is a no-op. Existing instances have no synthesized records: absence means not
-recorded until a lifecycle operation establishes evidence.
+recorded until a lifecycle operation establishes evidence. `get_applied_slice` reads one key, so an
+owner's other rows cannot fail it. `get_stored_payload` returns one key's version and text
+undecoded, a malformed row included, for a re-check that asks only whether the row changed.
 
 Operator-facing inspection groups these records under `lifecycle_evidence`. The `applied-state`
 record type and `hardware-provenance` key are private storage vocabulary and do not become public

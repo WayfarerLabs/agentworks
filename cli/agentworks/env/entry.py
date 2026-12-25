@@ -53,7 +53,7 @@ class PlaintextEnvEntry(AgwModel):
     @field_validator("value")
     @classmethod
     def _encodable(cls, value: str) -> str:
-        """YAML can spell a lone surrogate, which no environment can carry."""
+        """YAML can spell a lone surrogate, which the applied ``env`` record cannot store."""
         try:
             value.encode()
         except UnicodeEncodeError:

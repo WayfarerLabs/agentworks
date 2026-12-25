@@ -21,6 +21,9 @@ applied when it is next started or restarted.
 **Rotating a secret still needs nothing.** The next shell or session gets the new value. Pointing a
 variable at a different secret is an `env` change, and waits like any other.
 
+**A plaintext value must be valid Unicode text.** Config that spells a lone surrogate in an `env`
+value, such as `"\udce9"`, no longer loads.
+
 **To see what is waiting:**
 
 - `agw env show` shows what a shell or session would get now, marks each variable with a change
