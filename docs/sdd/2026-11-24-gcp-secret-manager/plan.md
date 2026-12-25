@@ -225,8 +225,23 @@ tests; scoped strict typing, Ruff and permanent-document checks pass. Token-form
 newline and ambiguous AWS supplier cases are covered. No whole-listing authentication snapshot or
 accepted feature cut is introduced.
 
-Test-only follow-up `3626386e7` adds native Windows APPDATA and SYSTEMDRIVE ADC selection cases with
-isolated environment and mocked inspection/read/loading. On Linux, the focused auth/token scope
-reports 45 passes and two Windows-only skips; native Windows execution is not claimed. Required
-Windows CI will exercise those cases. All three exact-head private lanes and full required gates
-remain pending, along with real provider evidence and operator working confirmation.
+Test-only follow-up `3626386e7` adds native Windows application-data and system-drive selection
+cases with isolated environment and mocked inspection/read/loading. On Linux, the focused auth/token
+scope reports 45 passes and two Windows-only skips; native Windows execution is not claimed.
+Required Windows CI will exercise those cases. All three exact-head private lanes and full required
+gates remain pending, along with real provider evidence and operator working confirmation.
+
+The generic private lane found a semantic Timestamp regression at `5822807f3`: actual SDK/TLS
+deserialization accepts out-of-range seconds or nanoseconds, so removing the range check could
+select an invalid item and read its version. Protobuf typing is insufficient for this semantic
+boundary. Repair `5e72768e1` uses the public native `ToDatetime()` validation before retaining the
+raw seconds/nanoseconds tuple for ordering. Wire-boundary cases prove invalid timestamps cause no
+access call, older-item substitution or source fallback, while valid nanosecond ordering and ties
+remain covered. All 44 targeted backend/consumer tests and scoped typing/style checks pass.
+
+At the earlier head, project and complexity reported 322 and 155 passes respectively with two
+Windows-only skips; generic reported 155 passes and independently confirmed the timestamp defect.
+Whole-CLI style/format/typing, Rulesync and locked-SDD checks passed, while file lint caught one
+environment-variable spelling in this new evidence paragraph; its wording is corrected. All three
+lanes and required exact-head gates must clear the repaired state. This is a private correction
+within round 2, not an additional published fix round or a live-provider claim.

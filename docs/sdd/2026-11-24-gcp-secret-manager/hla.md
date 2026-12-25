@@ -156,6 +156,11 @@ so do not add a second type/exception system for that interior. Retain payload a
 presence, strict text validation, creation-time presence/full precision, selected identity
 validation, and repeated pagination-token detection at their meaningful boundaries.
 
+Protobuf wire parsing does not establish valid well-known Timestamp semantics. Validate matching
+creation timestamps through the native public `ToDatetime()` routine, then order by the original
+seconds/nanoseconds tuple. This preserves full precision without hand-maintained range constants;
+invalid relevant metadata must fail before a selected version is read.
+
 This foreground preparation replaces the earlier public `secure_authorized_channel` alternative:
 that helper safely forwards the supplied request but native refresh would still run in callback
 threads. The simpler per-call snapshot removes that lifetime uncertainty without a callback-task
