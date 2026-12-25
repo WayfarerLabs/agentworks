@@ -36,6 +36,12 @@ _CHALLENGE = {
 }
 
 
+def _forbidden(inner_code: str) -> _Answer:
+    """A Key Vault 403 with its cause in ``innererror``."""
+    error = {"code": "Forbidden", "message": "sensitive-provider-text", "innererror": {"code": inner_code}}
+    return (403, {}, {"error": error})
+
+
 class _Adapter(_ScriptedAdapter):
     def __init__(self, answers: list[_Answer]) -> None:
         super().__init__(answers)
