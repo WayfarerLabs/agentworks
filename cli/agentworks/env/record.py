@@ -89,8 +89,14 @@ def env_reference(entry: EnvEntry) -> EnvReference:
     return EnvReference("sha256", hashlib.sha256((entry.value or "").encode()).hexdigest())
 
 
-def encode_env(record: EnvRecord) -> VersionedPayload:
-    """Encode canonically, with every entry sorted by key and an empty component kept."""
+def encode_env(kind: InstanceKind, record: EnvRecord) -> VersionedPayload:
+    """Encode canonically, with every entry sorted by key and an empty component kept.
+
+    Refuses a record without its owner kind's shape: stored, it would not
+    decode, and its scopes could no longer compose.
+    """
+    if set(record.components) != _COMPONENTS[kind] or (record.ancestors is not None) != (kind == "session"):
+        raise StateError("env record does not match its owner")
     payload: JsonObject = {
         "components": {
             scope: {"entries": [_encode_var(key, var) for key, var in sorted(entries.items())]}
@@ -141,14 +147,14 @@ def write_env(db: Database, kind: InstanceKind, name: str, record: EnvRecord, *,
     The stored record is never read, so applying the scope replaces one that
     no longer decodes.
     """
-    db.instance_state.replace_applied_slices(kind, name, operation, {AppliedStateKey.ENV: encode_env(record)})
+    db.instance_state.replace_applied_slices(kind, name, operation, {AppliedStateKey.ENV: encode_env(kind, record)})
 
 
 def canonicalize_env(record: AppliedStateSlice) -> VersionedPayload:
     """Validate a known record into its canonical form, and keep a future version's payload as it is."""
     if record.payload.payload_version != _VERSION:
         return record.payload
-    return encode_env(decode_env(record))
+    return encode_env(record.instance_kind, decode_env(record))
 
 
 def _encode_var(key: str, var: RecordedVar) -> JsonObject:

@@ -241,3 +241,22 @@ def test_a_managed_identity_key_wins_nowhere_and_its_secret_is_never_needed() ->
     assert {key: var.entry for key, (_, var) in scopes.winners().items()} == effective
     assert not effective.keys() & set(managed)
     assert (composed["AGENTWORKS_SESSION"], composed["AGENTWORKS_WORKSPACE"]) == ("run", "work")
+
+
+def test_a_launch_records_its_session_s_table_and_what_its_ancestors_won() -> None:
+    scopes = EnvScopes(vm=_table("vm"), workspace=_table("workspace"), agent=_table("agent"), session=_table("session"))
+    assert scopes.launch_record() == EnvRecord(
+        {"session": DECLARED["session"]},
+        {
+            "VM_HOME": ("vm", DECLARED["vm"]["VM_HOME"]),
+            "VM_TOKEN": ("vm", DECLARED["vm"]["VM_TOKEN"]),
+            "TEAM": ("workspace", DECLARED["workspace"]["TEAM"]),
+            "HOME_TOOL": ("agent", DECLARED["agent"]["HOME_TOOL"]),
+            "AGENT_TOKEN": ("agent", DECLARED["agent"]["AGENT_TOKEN"]),
+        },
+    )
+
+
+def test_a_launch_runs_as_the_admin_or_an_agent_and_never_both() -> None:
+    with pytest.raises(ValueError):
+        EnvScopes(vm=_table("vm"), admin=_table("admin"), agent=_table("agent"))

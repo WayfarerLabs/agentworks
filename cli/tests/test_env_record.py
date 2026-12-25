@@ -58,18 +58,18 @@ def _slice(kind: InstanceKind, value: Any, *, version: int = 1) -> AppliedStateS
     )
 
 
-def _payload(record: EnvRecord) -> dict[str, Any]:
+def _payload(kind: InstanceKind, record: EnvRecord) -> dict[str, Any]:
     """A fresh, freely editable copy of ``record``'s encoded payload."""
-    return cast("dict[str, Any]", copy.deepcopy(encode_env(record).value))
+    return cast("dict[str, Any]", copy.deepcopy(encode_env(kind, record).value))
 
 
 @pytest.mark.parametrize(("kind", "record"), [("vm", VM_RECORD), ("session", SESSION_RECORD)])
 def test_a_record_round_trips_with_its_empty_component(kind: InstanceKind, record: EnvRecord) -> None:
-    assert decode_env(_slice(kind, _payload(record))) == record
+    assert decode_env(_slice(kind, _payload(kind, record))) == record
 
 
 def test_the_payload_holds_authored_text_and_a_secret_s_name_alone() -> None:
-    assert encode_env(SESSION_RECORD) == VersionedPayload(
+    assert encode_env("session", SESSION_RECORD) == VersionedPayload(
         1,
         {
             "components": {
@@ -102,9 +102,9 @@ def test_the_payload_holds_authored_text_and_a_secret_s_name_alone() -> None:
 
 
 def test_canonicalizing_sorts_entries_and_keeps_a_future_version_as_it_is() -> None:
-    shuffled = _payload(VM_RECORD)
+    shuffled = _payload("vm", VM_RECORD)
     shuffled["components"]["vm"]["entries"].reverse()
-    assert canonicalize_env(_slice("vm", shuffled)) == encode_env(VM_RECORD)
+    assert canonicalize_env(_slice("vm", shuffled)) == encode_env("vm", VM_RECORD)
 
     future = _slice("vm", {"anything": True}, version=2)
     assert canonicalize_env(future) == future.payload
@@ -112,7 +112,7 @@ def test_canonicalizing_sorts_entries_and_keeps_a_future_version_as_it_is() -> N
 
 def test_a_future_version_is_version_skew_not_malformation() -> None:
     with pytest.raises(UnsupportedEnvVersionError):
-        decode_env(_slice("vm", _payload(VM_RECORD), version=2))
+        decode_env(_slice("vm", _payload("vm", VM_RECORD), version=2))
 
 
 def _vm_entry(payload: dict[str, Any]) -> dict[str, Any]:
@@ -171,7 +171,7 @@ SESSION_DAMAGE: dict[str, Any] = {
 def test_decode_refuses_a_malformed_record_without_echoing_it(
     kind: InstanceKind, record: EnvRecord, damage: Any
 ) -> None:
-    payload = _payload(record)
+    payload = _payload(kind, record)
     damage(payload)
     with pytest.raises(StateError) as raised:
         decode_env(_slice(kind, payload))
@@ -184,6 +184,25 @@ def test_a_malformed_record_names_the_command_that_replaces_it(kind: InstanceKin
     with pytest.raises(StateError) as raised:
         decode_env(_slice(kind, {}))
     assert apply_remedy(kind, "box") in (raised.value.hint or "")
+
+
+@pytest.mark.parametrize(
+    ("kind", "record"),
+    [
+        ("vm", EnvRecord({"vm": {}})),
+        ("agent", EnvRecord({"agent": {}, "vm": {}})),
+        ("workspace", EnvRecord({"agent": {}})),
+        ("agent", EnvRecord({"agent": {}}, {})),
+        ("session", EnvRecord({"session": {}})),
+    ],
+    ids=["missing-component", "extra-component", "foreign-component", "ancestors-off-a-session", "no-ancestors"],
+)
+def test_a_record_without_its_owner_s_shape_is_never_stored(
+    db: Database, kind: InstanceKind, record: EnvRecord
+) -> None:
+    with pytest.raises(StateError):
+        write_env(db, kind, "box", record, operation="fixture")
+    assert read_env(db, kind, "box") is None
 
 
 def test_an_absent_record_is_told_apart_from_an_empty_one(db: Database) -> None:

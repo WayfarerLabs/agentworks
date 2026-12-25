@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.env.compose import compose_env
-from agentworks.env.record import RecordedVar, read_env
+from agentworks.env.record import EnvRecord, RecordedVar, read_env
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.value_provenance import declaring_layer
 
@@ -70,6 +70,10 @@ class EnvScopes:
     agent: ScopeTable | None = None
     session: ScopeTable | None = None
 
+    def __post_init__(self) -> None:
+        if self.admin is not None and self.agent is not None:
+            raise ValueError("a launch runs as the admin or as an agent, never both")
+
     def target(self, *, label: str | None = None) -> SecretTarget:
         """The target whose secrets the command collects and resolves before it composes."""
         return SecretTarget(
@@ -110,6 +114,12 @@ class EnvScopes:
             key: (scope, var) for scope, table in ladder if table is not None for key, var in table.entries.items()
         }
         return {key: highest[key] for key in self.target().effective_env()}
+
+    def launch_record(self) -> EnvRecord:
+        """What a session's launch from these scopes records: its whole table, and what each ancestor won."""
+        assert self.session is not None  # only a session launch records its scopes
+        ancestors = {key: winner for key, winner in self.winners().items() if winner[0] != "session"}
+        return EnvRecord({"session": self.session.entries}, ancestors)
 
 
 def applied_scopes(
