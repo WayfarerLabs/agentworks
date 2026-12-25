@@ -193,3 +193,10 @@ exhausted mocks. Both parser hooks have behavioral tests of native reads after `
 deleted items remain excluded. The worker reports 278 AWS/KeyVault/shared tests passing, scoped
 strict typing, Ruff and documentation checks. All three independent private lanes and required
 exact-head green re-handoff remain pending.
+
+Test-only follow-up `862ba6ea0`, integrated as `920a7d2d5`, strengthens the shared logging
+regression: the second context must remain outside while the first is held, then enter after release
+and restore the original handlers. An isolated temporary copy with the lock omitted fails at that
+assertion; committed runtime is unchanged and the scratch is removed. All 169 selected logging and
+KeyVault tests pass, with scoped typing and Ruff checks. This supplies behavioral evidence for the
+lock rather than merely exercising a favorable thread order.
