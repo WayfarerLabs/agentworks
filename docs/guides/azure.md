@@ -194,20 +194,23 @@ Signing in again on every reinit is deliberate, so a rotated secret is picked up
 a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without
 `subscription` configured a new sign-in resets a default subscription someone changed by hand.
 
-A reinit that fails keeps the hint and the environment from the last successful run, which can then
-describe a sign-in the failure changed. Setup reports that, and the record keeps the note until a
-reinit succeeds.
+What a failed reinit leaves depends on what changed:
 
-The two methods differ when a change of config fails. With `client-secret` before and after, the
-earlier identity stays signed in and its hint is kept. With `client-certificate` on either side of
-the change, the certificate file is already replaced or removed when the new sign-in runs. An
-earlier identity that used a replaced or removed file can then get no new tokens, so the earlier
-hint and environment are withdrawn, until a reinit succeeds.
+- **The config did not change.** The hint and environment from the last successful run are kept.
+  Setup reports that they may be out of date.
+- **The config changed, and the old or the new method is `client-certificate`.** The hint and
+  environment are withdrawn as the reinit starts, before the certificate file is replaced or
+  removed, and return when a reinit succeeds. An earlier identity whose certificate file was
+  replaced or removed can get no new tokens until then, which setup also reports.
+- **The config changed between two client secrets.** The earlier identity stays signed in, and its
+  hint is kept.
 
 Removing the activation signs the recorded service principal out at the user's next reinit and
 removes the hint, the environment and the certificate file. If `az` is missing then, the removal
 stays pending and what `az` stored, a client secret included, stays on the VM until `az` is back or
-the user is deleted. The certificate file is removed either way.
+the user is deleted. The certificate file does not wait for `az`. It is removed unless it was edited
+or replaced on the VM since Agentworks wrote it. In that case it is left in place with one warning
+and is no longer tracked, so remove it yourself.
 
 ### What this protects, and what it does not
 

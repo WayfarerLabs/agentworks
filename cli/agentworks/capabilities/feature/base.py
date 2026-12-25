@@ -165,8 +165,9 @@ class Feature(Capability):
         own ``files`` block, and core joins them to it: each file is in place
         before the facet's init runs, and is removed before its retire runs.
         Only the vm and user facets may keep files. The same config always
-        returns the same files, and a ``secret`` entry names one of this
-        activation's own secrets.
+        returns the same files, and a ``secret`` entry names a secret that
+        config references. Core calls this on the config without its private
+        ``env``, whose values are never kept at rest.
         """
         return {}
 

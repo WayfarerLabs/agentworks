@@ -126,35 +126,41 @@ class AzureFeature(Feature):
         """
         config = self._config_as(AzureUserConfig)
         auth = config.auth
-        if check_required_commands(("az",), invocation.access, deadline=_DEADLINE):
-            raise StateError(
-                f"the Azure CLI ('az') is not installed or not on PATH for user '{invocation.username}'",
-                hint=_INSTALL_HINT,
-            )
-        prior = invocation.prior_config
-        prior_client = prior.auth.client_id if isinstance(prior, AzureUserConfig) else None
+        prior = invocation.prior_config.auth if isinstance(invocation.prior_config, AzureUserConfig) else None
+        attempted = signed_in = False
         try:
+            if check_required_commands(("az",), invocation.access, deadline=_DEADLINE):
+                raise StateError(
+                    f"the Azure CLI ('az') is not installed or not on PATH for user '{invocation.username}'",
+                    hint=_INSTALL_HINT,
+                )
+            attempted = True
             _sign_in(invocation, auth)
+            signed_in = True
             if config.subscription is not None:
                 _az(invocation, ("account", "set", f"--subscription={config.subscription}"))
             # After ``account set``, which can activate another signed-in account that holds the subscription.
             _verify(invocation, auth)
             # Only now, so a failed change never leaves the user with neither identity. ``az logout``
             # is keyed by client, so a tenant change for the same client has nothing separate to sign out.
-            if prior_client is not None and not _same(prior_client, auth.client_id):
-                _sign_out(invocation, prior_client)
+            if prior is not None and not _same(prior.client_id, auth.client_id):
+                _sign_out(invocation, prior.client_id)
         except AgentworksError:
-            # The record keeps the earlier config, so whatever this attempt signed in must not
-            # outlive it; a sign-in whose outcome is unknown is probed like any other.
-            if not _same(prior_client, auth.client_id):
+            same_client = prior is not None and _same(prior.client_id, auth.client_id)
+            if attempted and not same_client:
+                # The record keeps the earlier config, so whatever this attempt signed in must not
+                # outlive it; a sign-in whose outcome is unknown is probed like any other.
                 _undo_sign_in(invocation, auth.client_id)
-            elif prior_client is not None:
+            elif attempted:
                 # The same client stays signed in, perhaps with another default subscription
                 # than its config names, or than a hint the record keeps describes.
                 invocation.report_incomplete(
                     f"Until setup succeeds, the Azure CLI's sign-in for user '{invocation.username}' may differ "
                     f"from its configuration and from any '{HINT_NAME}' hint its sessions still receive"
                 )
+            # A sign-in that succeeded took the place of an earlier one for the same client and tenant.
+            if prior is not None and not (signed_in and same_client and _same(prior.tenant, auth.tenant)):
+                _report_lost_certificate(invocation, prior, auth)
             raise
         return FeatureEmission(env=_emitted_env(invocation, auth), hints={HINT_NAME: _hint(config)})
 
@@ -175,6 +181,24 @@ class AzureFeature(Feature):
 
 def _certificate_path(invocation: UserFeatureInvocation) -> str:
     return f"{invocation.home.rstrip('/')}/{CERTIFICATE_FILE}"
+
+
+def _report_lost_certificate(invocation: UserFeatureInvocation, prior: AzureCliAuth, auth: AzureCliAuth) -> None:
+    """Say that the ``prior`` sign-in gets no new token when the certificate file it reads was replaced or removed.
+
+    The files step ran before this init. Under another secret, or without the
+    method, the file has certainly changed. Under the same secret only its
+    value can have, which this feature cannot see.
+    """
+    if not isinstance(prior, ClientCertificateAuth):
+        return
+    unless = ""
+    if isinstance(auth, ClientCertificateAuth) and auth.certificate == prior.certificate:
+        unless = ", unless the certificate is still the one it used"
+    invocation.report_incomplete(
+        f"Until setup succeeds, any earlier Azure CLI sign-in of user '{invocation.username}' as "
+        f"'{prior.client_id}' can get no new tokens, because its certificate file was replaced or removed{unless}"
+    )
 
 
 def _sign_in(invocation: UserFeatureInvocation, auth: AzureCliAuth) -> None:

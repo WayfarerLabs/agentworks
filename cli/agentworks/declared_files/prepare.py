@@ -175,7 +175,7 @@ def files_plan(
             raise ConfigError(
                 f"{label} {key!r}, declared by {_layer(files[key])}, and {label} {beneath!r}, declared by "
                 f"{_layer(files[beneath])}, nest: one path cannot be both a file and a directory",
-                hint="Remove or rename one of the two keys.",
+                hint=_nesting_hint(files[key], files[beneath]),
             )
     return FilesPlan(component, files)
 
@@ -243,6 +243,18 @@ def _declarer(resolution: LayeredResolution[DeclaresFiles], key: str) -> tuple[s
     if not sources:
         raise AssertionError("a resolved template records the provenance of each of its fields")
     return sources[-1].resource_kind, sources[-1].name
+
+
+def _nesting_hint(*nesting: PlannedFile) -> str:
+    """The remedy for two files that nest, whose key the operator can change only where they authored it."""
+    features = [name for kind, name in (planned.declared_by for planned in nesting) if kind == "feature"]
+    match features:
+        case []:
+            return "Remove or rename one of the two keys."
+        case [feature]:
+            return f"Remove or rename the key you declared, or remove the activation of feature '{feature}'."
+        case _:
+            return f"Remove the activation of {' or '.join(repr(name) for name in dict.fromkeys(features))}."
 
 
 def _layer(planned: PlannedFile) -> str:

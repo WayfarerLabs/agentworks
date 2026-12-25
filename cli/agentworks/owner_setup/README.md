@@ -52,11 +52,13 @@ holds the feature engine's inputs, the harness engine's inputs, or both; a part 
 engine has no activation, no declared artifact and no prior record for the component. The command
 registers the plan's secrets with its resolver, so they join that resolution.
 
-After its core mutation, and under the lock set it already holds, the command calls
-`require_prepared_setup` and the matching `apply_*` function with the plan and the resolved values.
-`apply_*` runs the component's features, then its harness integrations, as one identity and on one
-access. That order is a property of this one function. A failed feature is collected and does not
-stop the harness integrations.
+Under the lock set it already holds and before its first change, the command calls
+`require_prepared_setup`. A reinit then calls `withdraw_outdated_emissions`, which ends what a
+dropped feature, or one whose kept files a changed config replaces, last emitted, since the declared
+files change before any feature runs. After its core mutation the command calls the matching
+`apply_*` function with the plan and the resolved values. `apply_*` runs the component's features,
+then its harness integrations, as one identity and on one access. That order is a property of this
+one function. A failed feature is collected and does not stop the harness integrations.
 
 `apply_*` returns an `AppliedSetup`: the records each engine produced. An operation creating a fresh
 owner passes `buffered`, so nothing is written until `persist_buffered_setup` commits those records

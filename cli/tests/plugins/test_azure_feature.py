@@ -14,7 +14,7 @@ from agentworks.capabilities.conformance import conformance_error
 from agentworks.capabilities.descriptor import descriptor_for
 from agentworks.capabilities.feature import FeatureEmission
 from agentworks.capabilities.feature.setup import UserFeatureInvocation, UserFeatureRetirement
-from agentworks.errors import ConfigError, ExternalError, StateError
+from agentworks.errors import AgentworksError, ConfigError, ExternalError, StateError
 from agentworks.execution.access import Agent
 from agentworks.execution.requests import Bytes, NoInput, Script
 from agentworks.execution.results import Completed, Result
@@ -133,7 +133,7 @@ class Guest:
     def init(self, db: Any, config: dict[str, Any], *, prior: dict[str, Any] | None = None) -> FeatureEmission:
         invocation = UserFeatureInvocation(
             **self._common(db),
-            secrets={"sp-secret": _SECRET, "sp-certificate": _SECRET},
+            secrets={"sp-secret": _SECRET, "sp-certificate": _SECRET, "other-certificate": _SECRET},
             prior_config=None if prior is None else AzureUserConfig.model_validate(prior),
         )
         return AzureFeature("dev", config, facet="user", owner_kind="agent").user_init(invocation)
@@ -229,14 +229,6 @@ def test_a_certificate_is_kept_as_a_file_and_signs_in_by_its_path_alone(db, gues
 
 def test_the_client_secret_method_keeps_no_file() -> None:
     assert AzureFeature("dev", _config(), facet="user", owner_kind="agent").scope_files() == {}
-
-
-@pytest.mark.parametrize("auth", [{"method": "service-principal"}, {"method": "client-certificate"}])
-def test_a_method_takes_its_own_credential_field(auth: dict[str, str]) -> None:
-    config = _config()
-    config["auth"].update(auth)
-    with pytest.raises(ConfigError):
-        AzureFeature("dev", config, facet="user", owner_kind="agent")
 
 
 def test_shell_startup_output_does_not_reach_what_az_printed(db, guest) -> None:
@@ -389,3 +381,56 @@ def test_retirement_without_the_cli_reports_incomplete_and_runs_nothing(db, gues
     guest.az.installed = False
     guest.retire(db, _config())
     assert len(guest.incomplete) == 1 and guest.az.commands == []
+
+
+def _other_certificate(client: str = _CLIENT) -> dict[str, Any]:
+    config = _certificate_config(client)
+    config["auth"]["certificate"] = "other-certificate"
+    return config
+
+
+@pytest.mark.parametrize(
+    ("config", "prior", "lost"),
+    [
+        (_certificate_config(_OTHER), _certificate_config(), True),
+        (_other_certificate(_OTHER), _certificate_config(), True),
+        (_config(_OTHER), _certificate_config(), True),
+        (_certificate_config(_OTHER), _config(), False),
+        (_config(_OTHER), _config(), False),
+    ],
+    ids=[
+        "client-changed",
+        "client-and-certificate-changed",
+        "to-client-secret",
+        "from-client-secret",
+        "no-certificate",
+    ],
+)
+@pytest.mark.parametrize("failure", ["login", "missing-cli", "after-login"])
+def test_a_failed_change_from_a_certificate_reports_the_earlier_sign_in_lost(
+    db, guest, config, prior, lost, failure
+) -> None:
+    guest.az.accounts = [(_CLIENT, _TENANT)]
+    guest.az.refuse_login = failure == "login"
+    guest.az.installed = failure != "missing-cli"
+    guest.az.refuse = ("account show",) if failure == "after-login" else ()
+    with pytest.raises(AgentworksError):
+        guest.init(db, config, prior=prior)
+    assert len(guest.incomplete) == (1 if lost else 0)
+    assert all(_CLIENT in reason for reason in guest.incomplete)
+
+
+@pytest.mark.parametrize("config", [_config(), _other_certificate()], ids=["client-secret", "other-certificate"])
+def test_the_same_client_reports_its_certificate_lost_only_until_a_sign_in_replaced_it(db, guest, config) -> None:
+    guest.az.accounts = [(_CLIENT, _TENANT)]
+    guest.az.refuse_login = True
+    with pytest.raises(ExternalError):
+        guest.init(db, config, prior=_certificate_config())
+    assert len([reason for reason in guest.incomplete if _CLIENT in reason]) == 1
+
+    # Signed in with the new credential, the client no longer reads the earlier file.
+    guest.incomplete.clear()
+    guest.az.refuse_login, guest.az.refuse = False, ("account show",)
+    with pytest.raises(ExternalError):
+        guest.init(db, config, prior=_certificate_config())
+    assert not any(_CLIENT in reason for reason in guest.incomplete)

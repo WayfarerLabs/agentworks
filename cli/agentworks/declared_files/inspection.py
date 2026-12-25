@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 from agentworks.applied_set import compare, warn_pending
 from agentworks.db import AppliedStateKey
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
-from agentworks.declared_files.features import scope_files_table
+from agentworks.declared_files.features import scope_files_table, unavailable_features
 from agentworks.declared_files.record import (
     PlaintextContent,
     SecretContent,
@@ -106,18 +106,26 @@ def include_declared_files(
 
     ``declared`` maps each of the owner's components to its current
     declaration, or ``None`` when that does not resolve. A component is
-    ``match`` or ``drift`` against its record, and ``unverifiable`` when either
-    side is unavailable, as the declared side is when a feature it activates
-    cannot be bound. An unavailable declaration adds no issue of its own:
-    its slot already reports why, as an unavailable spec, an unavailable
-    registry or an unresolved declaration.
+    ``match`` or ``drift`` against its record, and ``unverifiable`` when
+    either side is unavailable. An unavailable declaration adds no issue of
+    its own: its slot already reports why, as an unavailable spec, an
+    unavailable registry or an unresolved declaration. A declaration that
+    resolves but activates a feature that cannot say which files it keeps is
+    unavailable too, and each such feature adds a ``feature-unavailable``
+    issue, since nothing else reports it.
     """
     record, state = _inspected_record(state, inspection)
+    issues = list(state.issues)
     comparisons: list[InstanceComparison] = []
     remedy = files_remedy(owner_kind, owner_name)
     for component, declaration in declared.items():
         key = _COMPARISON_KEYS[component]
         files = _effective_files(registry, component, owner_name, declaration)
+        if files is None and registry is not None and declaration is not None:
+            issues.extend(
+                InstanceStateIssue(InstanceStateIssueCode.FEATURE_UNAVAILABLE, slot=component, feature=name)
+                for name in unavailable_features(registry, component, owner_name, declaration)
+            )
         if files is None or record is None:
             comparisons.append(InstanceComparison(key, "unverifiable"))
             continue
@@ -137,7 +145,7 @@ def include_declared_files(
             if changes.current
             else InstanceComparison(key, "drift", differences, remedy=remedy)
         )
-    return replace(state, comparisons=(*state.comparisons, *comparisons))
+    return replace(state, comparisons=(*state.comparisons, *comparisons), issues=tuple(issues))
 
 
 def warn_if_pending(

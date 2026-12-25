@@ -290,6 +290,56 @@ def test_vm_initialization_runs_each_components_features_before_its_harness_setu
     ]
 
 
+def test_a_vm_initialization_that_stops_at_its_files_leaves_no_outdated_emission(
+    db, registry, vm, native, monkeypatch, vm_access_recorder
+):
+    from agentworks.debian import DebianRelease
+    from agentworks.vms.initializer.driver import VMInitializationOperation, run_initialization
+
+    # The VM's feature kept a file it no longer does; the admin's was dropped.
+    config = {"keep": {"/etc/kept.conf": {"text": "x"}}}
+    recorded = (
+        FeatureRecord(component="vm", feature="double", config=config, complete=True, emitted_env={"A": "vm"}),
+        FeatureRecord(component="admin", feature="double", config={}, complete=True, emitted_env={"B": "admin"}),
+    )
+    write_feature_setup(db, "vm", vm.name, FeatureSetupState(records=recorded), operation="vm-create")
+    template = resolve_vm({})
+    template.features = _features(double={})
+    admin = AdminConfig()
+    plans = prepare_vm_setup(db, registry, name=vm.name, template=template, admin=admin)
+    refused = Mock(side_effect=StateError("the files step refused"))
+    monkeypatch.setattr("agentworks.vms.initializer.driver._phase_b_setup", refused)
+    with holding_vm(db, vm.name) as held, pytest.raises(StateError):
+        run_initialization(
+            db,
+            MagicMock(),
+            registry,
+            template,
+            admin,
+            vm.name,
+            vm_access_recorder.access(vm_name=vm.name),
+            (),
+            "/home/admin",
+            "admin",
+            Mock(sanitize=str),
+            debian_release=DebianRelease.TRIXIE,
+            operation=VMInitializationOperation.VM_REINIT,
+            setup_plans=plans,
+            declared_vm_files=no_files("vm"),
+            declared_admin_files=no_files("admin"),
+            setup_values={},
+            setup_failures=[],
+            held=held,
+        )
+
+    refused.assert_called_once()
+    records = read_feature_setup(db, "vm", vm.name).records
+    assert [(record.component, record.complete, record.emitted_env) for record in records] == [
+        ("vm", False, {}),
+        ("admin", False, {}),
+    ]
+
+
 def test_agent_reinit_converges_then_retires_a_dropped_activation(db, registry, vm, native, parent):
     db.insert_agent("agent", vm.name, "agt-agent")
 

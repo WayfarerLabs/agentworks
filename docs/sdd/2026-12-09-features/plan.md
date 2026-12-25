@@ -150,7 +150,7 @@ Designs: [`files-lld.md`](files-lld.md), [`azure-lld.md`](azure-lld.md).
 - [x] Tests per the designs
 - [x] Describe lists each declared file's declaring layer
 - [x] Guide, feature README, ADR 0029, amendments to ADR 0028 and 0013, and sample config
-- [ ] Draft PR opened, review dispositions recorded in its description
+- [x] Draft PR opened (#1093), review dispositions recorded in its description
 
 Done when an agent template activating `azure` with a certificate has the file in place before
 sign-in, sessions receive the three variables, nothing reads as pending afterwards, and dropping the
@@ -158,10 +158,10 @@ activation removes the file and signs the client out.
 
 ## PR 9: Private files
 
-- [ ] `files` on `FeatureFacetConfig`; excluded from the record as `env` is
-- [ ] Placement and removal around each facet's operation, session facets included, and on agent
+- [x] `files` on `FeatureFacetConfig`; excluded from the record as `env` is
+- [x] Placement and removal around each facet's operation, session facets included, and on agent
       delete; `invocation.private_files`
-- [ ] Tests per the design; guide, README and the ADR 0028 amendment
+- [x] Tests per the design; guide, README and the ADR 0028 amendment
 - [ ] Draft PR opened, review dispositions recorded in its description
 
 Done when a private file is readable by its facet at every facet level and gone afterwards on

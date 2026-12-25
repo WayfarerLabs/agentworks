@@ -8,6 +8,7 @@ feature engine. The guest is two doubles: ``ModeledGuest`` holds its files and
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -19,6 +20,8 @@ from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.execution.requests import Script
 from agentworks.feature_setup.state import read_feature_setup
+from agentworks.instance_description import instance_state_data
+from agentworks.plugins.azure.feature import AzureFeature
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
@@ -200,6 +203,9 @@ def test_a_feature_whose_plugin_is_off_leaves_its_files_unverifiable_and_never_r
     config = make_config(_azure(), plugins='"proxmox"')
 
     assert _files_comparison(db, config).state == "unverifiable"
+    state = agent_manager.agent_description(db, config, name="dev").instance_state
+    issue = {"code": "feature-unavailable", "slot": "agent", "feature": "azure"}
+    assert instance_state_data(state)["issues"] == [issue]
     assert _composing_warnings(db, config, captured_output) == []
     with pytest.raises(StateError):
         agent_manager.reinit_agent(db, config, name="dev", interaction=REFUSE)
@@ -231,10 +237,53 @@ def test_a_failed_change_of_client_withholds_the_emission_until_a_reinit_succeed
     assert guest.az.accounts == [(OTHER, TENANT)]
 
 
-def test_an_authored_file_at_the_certificate_s_path_wins(
+@pytest.mark.parametrize("features", [{}, _azure(OTHER)], ids=["dropped", "client-changed"])
+def test_a_reinit_that_stops_after_its_files_step_leaves_no_earlier_emission(
+    db: Database,
+    make_config: Callable[..., Config],
+    guest: Guest,
+    monkeypatch: pytest.MonkeyPatch,
+    features: dict[str, Any],
+) -> None:
+    agent_manager.create_agent(db, make_config(_azure()), name="dev", vm_name="box", interaction=REFUSE)
+
+    def stop_after_files(*args: Any, **kwargs: Any) -> AppliedComponent:
+        guest.apply_files(*args, **kwargs)
+        raise StateError("a later step of the agent's setup failed")
+
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", stop_after_files)
+    with pytest.raises(StateError):
+        agent_manager.reinit_agent(db, make_config(features), name="dev", interaction=REFUSE)
+
+    assert _own_env(db) == {}
+    (record,) = read_feature_setup(db, "agent", "dev").records
+    assert not record.complete and record.emitted_hints == {}
+
+
+def test_a_refused_certificate_file_names_the_feature_and_what_the_operator_can_do(
     db: Database, make_config: Callable[..., Config], guest: Guest
 ) -> None:
-    config = make_config(_azure(), files={KEY: {"text": "authored\n"}})
+    guest.files.file(PATH, b"mine\n", mode=0o600, uid=1001, gid=1001)
+    with pytest.raises(StateError) as refused:
+        agent_manager.create_agent(db, make_config(_azure()), name="dev", vm_name="box", interaction=REFUSE)
+    assert "azure" in str(refused.value) and "azure" in (refused.value.hint or "")
+    assert guest.az_saw == []
+
+
+def test_a_feature_that_cannot_say_what_it_keeps_stops_no_command_that_only_reads(
+    db: Database,
+    make_config: Callable[..., Config],
+    guest: Guest,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+) -> None:
+    config = make_config(_azure())
     agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=REFUSE)
-    assert guest.certificate == b"authored\n"
-    assert read_files(db, "agent", "dev")["agent"][KEY].declared_by == ("agent-template", "default")
+    monkeypatch.setattr(AzureFeature, "scope_files", Mock(side_effect=KeyError(CLIENT)))
+
+    assert _files_comparison(db, config).state == "unverifiable"
+    assert _composing_warnings(db, config, captured_output) == []
+    with pytest.raises(StateError) as refused:
+        agent_manager.reinit_agent(db, config, name="dev", interaction=REFUSE)
+    assert "azure" in str(refused.value) and CLIENT not in str(refused.value)
+    assert _own_env(db) == EMITTED and guest.certificate == PEM.encode()

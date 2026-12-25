@@ -11,8 +11,8 @@ from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict_with_provenance
 from agentworks.capabilities.feature.kinds import FeatureEntry
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
-from agentworks.declared_files.entry import declared_mode
-from agentworks.declared_files.features import scope_files_table
+from agentworks.declared_files.entry import FileEntry, TextFileEntry, declared_mode
+from agentworks.declared_files.features import scope_files_table, unavailable_features
 from agentworks.declared_files.prepare import FilesPlan, files_plan
 from agentworks.errors import ConfigError, StateError
 from agentworks.feature_setup.inputs import bind_activations
@@ -22,7 +22,7 @@ from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.conftest import ManifestDoc
-from tests.feature_fixtures import DoubleFeature, doubles
+from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles
 from tests.orchestrated_fixtures import proxmox_site, write_operator_config
 
 if TYPE_CHECKING:
@@ -109,6 +109,46 @@ def test_binding_refuses_files_the_owner_could_not_declare(
     assert refused.value.entity_name == "owner"
 
 
+@pytest.mark.parametrize("field", ["env", "files"])
+def test_a_kept_secret_may_not_come_from_a_private_input(field: str) -> None:
+    config = {field: {"KEY": {"secret": "private-only"}}, "keep": {".config/key": {"secret": "private-only"}}}
+    with pytest.raises(StateError):
+        _bind("user", config)
+    # A config field that names the same secret is the declaration to keep it.
+    _bind("user", {**config, "token": "private-only"})
+
+
+def test_scope_files_cannot_read_the_private_inputs(monkeypatch) -> None:
+    def from_private(self: DoubleFeature) -> dict[str, FileEntry]:
+        config = self._config_as(DoubleConfig)
+        return {name: FileEntry(TextFileEntry(text="x")) for name in (*config.env, *config.files)}
+
+    monkeypatch.setattr(DoubleFeature, "scope_files", from_private)
+    assert _plan({}, {"double": {"env": {"NOTES": "x"}, "files": {"key": {"text": "x"}}}}).files == {}
+
+
+@pytest.mark.parametrize("error", [KeyError("config-value"), None], ids=["key-error", "invalid-entry"])
+def test_an_exception_from_scope_files_is_a_refusal_that_quotes_no_config_value(monkeypatch, error) -> None:
+    def failing(self: DoubleFeature) -> dict[str, FileEntry]:
+        if error is not None:
+            raise error
+        return {"notes": FileEntry.model_validate({"text": "x", "mode": "config-value"})}
+
+    monkeypatch.setattr(DoubleFeature, "scope_files", failing)
+    with pytest.raises(StateError) as refused:
+        _bind("user", {})
+    assert "double" in str(refused.value) and "config-value" not in str(refused.value)
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("agent", "owner")
+
+
+def test_an_entry_the_table_refuses_quotes_no_value(monkeypatch) -> None:
+    entry = {"source": "config-value::nowhere"}
+    monkeypatch.setattr(DoubleFeature, "scope_files", lambda self: {"notes": entry})
+    with pytest.raises(StateError) as refused:
+        _bind("user", {})
+    assert "notes" in str(refused.value) and "config-value" not in str(refused.value)
+
+
 @pytest.mark.parametrize("returned", [["notes"], {"notes": "text"}, {"notes": {"text": 1}}])
 def test_binding_refuses_a_return_value_that_is_no_files_table(monkeypatch, returned: object) -> None:
     monkeypatch.setattr(DoubleFeature, "scope_files", lambda self: returned)
@@ -152,6 +192,23 @@ def test_paths_that_collide_or_nest_are_refused_naming_both_sides(
     with pytest.raises(ConfigError) as refused:
         _plan(files, {"double": _keeping(**first), "second": _keeping(**second)})
     assert all(name in str(refused.value) for name in named)
+    # Naming the authoring template is no remedy; naming each feature to deactivate is, where one was at fault.
+    if files:
+        assert "double" in (refused.value.hint or "")
+
+
+def test_only_the_features_at_fault_are_unavailable() -> None:
+    template = resolve_from_dict_with_provenance(
+        {
+            "team": AgentTemplate.model_validate(
+                {"name": "team", "features": {"double": _keeping(notes={"text": "x"}), "second": {}}}
+            )
+        },
+        "team",
+        instance_name="dev",
+    ).value
+    assert unavailable_features(_registry(), "agent", "dev", template) == ()
+    assert unavailable_features(_registry(disabled=True), "agent", "dev", template) == ("double",)
 
 
 def test_a_feature_that_cannot_be_bound_refuses_the_plan_rather_than_leaving_its_files_out() -> None:

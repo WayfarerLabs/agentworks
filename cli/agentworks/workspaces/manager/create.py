@@ -447,7 +447,6 @@ def _workspace_instance_state(
             )
         ),
         registry=registry,
-        files=lambda resolved: resolved,
     )
 
 

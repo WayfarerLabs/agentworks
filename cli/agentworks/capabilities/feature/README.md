@@ -221,12 +221,13 @@ names the feature as what declared them. The contract:
 - **Only the `vm` and `user` facets may keep files.** Binding refuses a `workspace` or `session`
   activation whose feature returns any. No operation runs a workspace's features again, so a file
   could change or go while what the feature set up from it stayed.
-- **Derive them from the bound config alone.** Core asks before any lock, secret or connection, and
+- **Derive them from the config without its private `env` and `files`.** Core asks a feature bound
+  to that config, so both read as empty here. It asks before any lock, secret or connection, and
   again when it describes the owner or composes its env, so the same config always returns the same
-  files.
-- **A `secret` entry names one of this activation's own secrets.** Naming that secret in a config
-  field is what lets the operator choose to keep it at rest, so the field's documentation says that
-  the value stays on the VM, and where.
+  files. An exception raised here refuses the activation as a bad return value does.
+- **A `secret` entry names a secret that a config field outside `env` and `files` references.** A
+  private secret is never kept at rest. Naming one in a config field is what lets the operator
+  choose to keep it, so the field's documentation says that the value stays on the VM, and where.
 - **The owner's rules apply.** A path its `files` block could not declare is refused where the
   activation is bound, before any change. So are two features that keep a file at one path, and
   paths that nest. An entry the operator authored at the same path wins.
@@ -236,11 +237,11 @@ names the feature as what declared them. The contract:
   owner's declared files, so an invocation's `reserved` paths include them, as expected. An init
   that fails does not undo them, and they stay for the next attempt.
 
-A changed config has already replaced its files when the init runs, so what the feature last emitted
-may name an identity or a path that is gone. For an activation that keeps files, before or after the
-change, core therefore withholds the previous emission as soon as an attempt with a changed config
-starts, and only success restores it. With an unchanged config, a rotated secret included, a failure
-keeps the emission as it does for any feature.
+A changed config replaces its files before the init runs, so what the feature last emitted may name
+an identity or a path that is gone. For an activation that keeps files, before or after the change,
+a reinit therefore withdraws the previous emission before its first change, and only success
+restores it. A dropped activation's emission ends at the same point. With an unchanged config, a
+rotated secret included, a failure keeps the emission as it does for any feature.
 
 ## Output That Can Carry a Credential
 
