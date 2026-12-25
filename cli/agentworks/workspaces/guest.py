@@ -98,7 +98,7 @@ def addressable_workspace_path(path: str) -> str:
         ) from None
 
 
-def script(source: str, *args: str, elevated: bool = False, deadline: float | None = None) -> Script:
+def script(source: str, *args: str, elevated: bool = False, deadline: float) -> Script:
     """``source`` run by ``/bin/sh`` with ``args`` as its positional parameters."""
     prefix = f"set -- {shlex.join(args)}\n" if args else ""
     return Script(prefix + source, Shell.SH, elevated=elevated, deadline=deadline)
@@ -168,29 +168,15 @@ def _run_workspace_parent_request(access: VMAccess, path: str, request: Command)
 RESOLVES_TO_ROOT_STATUS = 3
 """The status a guarded workspace tree request reserves for a directory that resolves to ``/``."""
 
+# Lock planning names trees lexically, so a stored path that reaches ``/``
+# through a symbolic link passes it; this refuses such a path on the guest,
+# from inside the directory the request then works on. It compares device and
+# inode (``test -ef``), not a spelling: bash as ``/bin/sh`` prints ``//`` from
+# ``pwd -P`` for some spellings of ``/``.
 _REFUSE_ROOT = (
     'if [ . -ef / ]; then echo "refusing a workspace path that resolves to /" >&2; '
     f"exit {RESOLVES_TO_ROOT_STATUS}; fi\n"
 )
-
-
-def archive_tree(path: str) -> Script:
-    """Writes a gzip tar of the directory at ``path`` to stdout, unelevated, refusing one that resolves to ``/``.
-
-    The lock planning names trees lexically, so a stored path that reaches
-    ``/`` through a symbolic link passes it; this program refuses such a
-    path on the guest, exiting :data:`RESOLVES_TO_ROOT_STATUS` before it
-    reads anything. It enters the directory physically first and archives
-    ``.`` from there, so the directory checked is the one archived. The
-    check compares the directory's device and inode with ``/``'s
-    (``test -ef``), not a spelling: bash as ``/bin/sh`` prints ``//`` from
-    ``pwd -P`` for some spellings of ``/``. No deadline: a tree takes as
-    long as the link needs.
-    """
-    return script(
-        'cd -P -- "$1" || exit 1\n' + _REFUSE_ROOT + "exec tar czf - .",
-        path,
-    )
 
 
 def repair_tree_command(path: str, command: Command) -> Command:
@@ -224,7 +210,7 @@ def repair_tree_command(path: str, command: Command) -> Command:
 
 
 def path_occupied(path: str) -> Script:
-    """Exits 0 when anything, a dangling link included, is at ``path``: what create and copy refuse to reuse."""
+    """Exits 0 when anything, a dangling link included, is at ``path``: what create and rehome refuse to reuse."""
     return script('test -e "$1" || test -L "$1"', path, deadline=PROBE_DEADLINE)
 
 
