@@ -179,3 +179,17 @@ Agention thread `153`, message 25, outside these feature scopes.
 The response preserves accepted authentication, strict text, selection and file-consumer behavior.
 Implementation evidence, all three private lanes and exact green re-handoff remain pending. Merge
 tracking is in Agention thread `725`; the ask does not waive any validation gate.
+
+Worker head `3010a9677` completes the scoped response. Shared logging commit `dde7d8404`, integrated
+as `f3f443d54`, provides the neutral locked context, Azure conversion and behavior tests. Shared
+reader reduction `739093ec3` is integrated as `f653c602a`; process reduction `bfe9a8fd0` is picked
+through `5aa41bf40` as `10636b18f`. The shared blobs remain available for the separately authorized
+GCP and Keychain consumers without adding a dependency PR.
+
+AWS repair `3010a9677`, integrated as `c1c5c8402`, checks missing hook attributes, uses native
+pagination and removes contradictory-copy bookkeeping. Real SDK cycle tests queue a valid sentinel
+response and assert bounded calls for consecutive and longer cycles, avoiding false success from
+exhausted mocks. Both parser hooks have behavioral tests of native reads after `full_config`, and
+deleted items remain excluded. The worker reports 278 AWS/KeyVault/shared tests passing, scoped
+strict typing, Ruff and documentation checks. All three independent private lanes and required
+exact-head green re-handoff remain pending.
