@@ -137,3 +137,9 @@ def test_structural_walks_preserve_canonical_env_entries(entry: dict[str, str], 
 def test_unknown_or_ambiguous_shapes_remain_rejected(malformed: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         EnvEntry.model_validate(malformed)
+
+
+@pytest.mark.parametrize("declared", ["\ud800", {"value": "a\udfffb"}])
+def test_text_utf_8_cannot_encode_is_refused(declared: object) -> None:
+    with pytest.raises(ValidationError):
+        EnvEntry.model_validate(declared)

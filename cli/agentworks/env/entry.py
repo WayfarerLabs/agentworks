@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final
 
-from pydantic import AfterValidator, ConfigDict
+from pydantic import AfterValidator, ConfigDict, field_validator
 
 from agentworks.schema import (
     AgwModel,
@@ -49,6 +49,16 @@ class PlaintextEnvEntry(AgwModel):
     Use $${agw:NAME} to preserve a literal reference. Session-scope values
     also accept the deprecated {{session_name}} and {{workspace_name}}
     aliases until removal in 0.22.0."""
+
+    @field_validator("value")
+    @classmethod
+    def _encodable(cls, value: str) -> str:
+        """YAML can spell a lone surrogate, which no environment can carry."""
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise ValueError("an env value must be text that UTF-8 can encode") from None
+        return value
 
 
 class SecretEnvEntry(AgwModel):
