@@ -29,8 +29,6 @@ from agentworks.secrets.outcomes import ResolutionFailed
 from agentworks.secrets.preview import preview_batch
 from agentworks.secrets.resolve import ActiveSource, resolve_batch
 
-pytestmark = pytest.mark.windows
-
 
 class Clock:
     now = 0.0
