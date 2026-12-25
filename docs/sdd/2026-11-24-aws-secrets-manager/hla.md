@@ -203,10 +203,12 @@ nested-option parsing. Where no public file-reader seam exists, isolate the smal
 per-provider hook and anchor it with tests of the actual locked SDK chain. This includes nested
 source-profile providers; do not remove providers to enforce interaction policy or patch module
 globals. Preserve native parsing, identity order, refresh behavior and genuine absence handling.
-Before replacing a hook, require its expected attribute to exist; an unsupported SDK shape fails
-authentication without running the unguarded native behavior. Ordinary package installations are not
-constrained by the repository lock. Retain checked parser hooks at native provider loads that reopen
-configuration or credential files after `full_config` was populated.
+Checked token caches also retain the native provider-specific write serializer, including SSO expiry
+representation, so a refresh cannot silently change the shared cache format. Before replacing a
+hook, require its expected attribute to exist; an unsupported SDK shape fails authentication without
+running the unguarded native behavior. Ordinary package installations are not constrained by the
+repository lock. Retain checked parser hooks at native provider loads that reopen configuration or
+credential files after `full_config` was populated.
 
 The shared reader/Azure extraction is a separable implementation commit so the other backend can
 reuse identical code. Integration and review must preserve Azure's valid regular-file, absence and

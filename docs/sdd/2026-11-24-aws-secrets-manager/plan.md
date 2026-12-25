@@ -210,3 +210,35 @@ separately coordinated conversion is pending. The optional tag-text reduction is
 patch `92c0e2155`: validate nonempty text directly, retaining empty values and the same error
 translation. All 47 existing AWS module tests and scoped type/style checks pass. Final-head private
 confirmation and required CI remain pending.
+
+## Current integration and final feedback round, 2026-12-25
+
+Round 2 ended Ready at `14258d8676719d959c2aa13cdbc262c32cec1fb8`, all three private lanes clear and
+all 14 required checks green. The completed independent report verified the exact installed wheel on
+macOS 27.2 and passed ten CLI calls covering version, registrations, empty inventories, help and
+backend explanation. These are installed CLI checks, not AWS secret-value coverage.
+
+The real fixture preflight completed identity discovery, then the first Secrets Manager metadata
+read returned access denied. It stopped before resource creation or mutation, without retrying a
+different identity or changing permissions. Plain/binary values, fallback, version pinning,
+rotation, declared-file delivery and tag selection remain untested live. The tester records
+scoped-access needs in its Agention thread 736. Cleanup is independently reported complete, with
+original profile and SSH metadata unchanged; no cloud creation was attempted. No
+workstation/platform matrix cell was selected.
+
+The source-only finding is a native cache compatibility defect: the checked SSO cache inherits the
+generic JSON writer while the locked native token provider selects its SSO serializer. A lead-run
+no-file/no-network comparison with a public synthetic UTC datetime confirms generic `UTC` versus
+native `Z` expiry suffixes. This is not an observed real refresh, downstream reader failure or
+credential loss. Preserve the native serializer alongside checked reads and provider-owned refresh.
+A discriminating multi-pair tag regression is also accepted; existing selection already matches all
+pairs by inspection. The denied live preflight remains an environment gap rather than a product
+failure, and this work does not change IAM or select another identity.
+
+After the full reporting window, round 3 of the authorized three takes the complete fixed batch: the
+current report and prior superseded closeout; the no-material complexity re-review, completed GCP
+logging coordination, and repeated quota notice providing no source review; plus the optional tag
+regression. The earlier cancellation concern was withdrawn. The PR returned to Draft before edits.
+This is the final standing round; feedback arriving later requires separate disposition.
+Implementation evidence, all three private lanes, exact-state gates and renewed independent
+disposition remain pending. Operator working confirmation remains unchecked.
