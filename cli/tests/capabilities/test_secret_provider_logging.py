@@ -35,7 +35,7 @@ def test_nested_exception_restores_existing_child_handlers() -> None:
 def test_overlapping_threads_do_not_restore_each_others_handlers() -> None:
     logger = logging.getLogger("synthetic_concurrent.child")
     original, propagate = logger.handlers, logger.propagate
-    entered, attempted, release = Event(), Event(), Event()
+    entered, attempted, release, second_entered = Event(), Event(), Event(), Event()
 
     def first() -> None:
         with quiet_provider_logging("synthetic_concurrent"):
@@ -46,6 +46,7 @@ def test_overlapping_threads_do_not_restore_each_others_handlers() -> None:
         assert entered.wait(5)
         attempted.set()
         with quiet_provider_logging("synthetic_concurrent"):
+            second_entered.set()
             assert not logger.propagate
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -53,9 +54,11 @@ def test_overlapping_threads_do_not_restore_each_others_handlers() -> None:
         b = pool.submit(second)
         try:
             assert attempted.wait(5)
+            assert not second_entered.wait(0.1)
         finally:
             release.set()
         a.result(timeout=5)
         b.result(timeout=5)
+    assert second_entered.is_set()
     assert logger.handlers is original
     assert logger.propagate is propagate
