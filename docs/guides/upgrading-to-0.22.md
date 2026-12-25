@@ -1,5 +1,12 @@
 # Upgrading to 0.22
 
+## `agw vm backup` on Windows includes instance specs
+
+Backing up a VM from native Windows no longer fails when the VM, or any of its workspaces, agents or
+sessions, has an instance spec. The backup holds any plaintext values in those specs, so keep
+`paths.backups` on trusted storage. The [command reference](../../cli/command-reference.md) says who
+can open a backup.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects
