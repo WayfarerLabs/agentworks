@@ -55,10 +55,9 @@ def test_a_row_is_the_applied_value_with_its_declarer_and_pending_mark(
     view = _show(applied, agent_name="builder")
     rows = _rows(view)
 
-    assert (rows["SHARED"].rendered_value, rows["SHARED"].pending) == ("agent", "changed")
-    assert (rows["HOME_TOOL"].rendered_value, rows["HOME_TOOL"].pending) == ("/home/agt-builder/.tool", "removed")
-    assert (rows["AGENT_TOKEN"].declared_by, rows["AGENT_TOKEN"].pending) == (("agent", "builder"), None)
-    assert not any(row.never_applied for row in rows.values())
+    assert (rows["SHARED"].rendered_value, rows["SHARED"].mark) == ("agent", "changed")
+    assert (rows["HOME_TOOL"].rendered_value, rows["HOME_TOOL"].mark) == ("/home/agt-builder/.tool", "removed")
+    assert (rows["AGENT_TOKEN"].declared_by, rows["AGENT_TOKEN"].mark) == (("agent", "builder"), None)
     # An added variable reaches no launch yet, so only its scope's status has it.
     assert "ADDED" not in rows
     [agent] = [status for status in view.scopes if status.scope == "agent"]
@@ -72,7 +71,7 @@ def test_a_change_another_scope_overrides_shows_only_in_its_scope_s_status(
 ) -> None:
     applied.edit(make_config, vm_template={"EDITOR": "vim", "SHARED": "edited", "VM_HOME": "/dev"})
     view = _show(applied, vm_name="box")
-    assert (_rows(view)["SHARED"].scope, _rows(view)["SHARED"].pending) == ("admin", None)
+    assert (_rows(view)["SHARED"].scope, _rows(view)["SHARED"].mark) == ("admin", None)
     vm = view.scopes[0]
     assert vm.changes.changed == ("SHARED",)
     assert vm.remedy == "agw vm reinit box"
@@ -84,7 +83,7 @@ def test_declared_shows_the_edit_with_no_marks(applied: World, make_config: Call
     rows = _rows(view)
     assert (rows["SHARED"].rendered_value, rows["ADDED"].rendered_value) == ("edited", "new")
     assert "HOME_TOOL" not in rows
-    assert not any(row.pending or row.never_applied for row in rows.values())
+    assert not any(row.mark for row in rows.values())
     assert _states(view)["agent"] == "pending"
 
 
@@ -97,7 +96,7 @@ def test_a_scope_that_never_applied_is_labelled_even_when_it_declares_nothing(
     view = _show(world, agent_name="builder", workspace_name="work")
     assert _states(view) == {"vm": "never-applied", "workspace": "never-applied", "agent": "current"}
     rows = _rows(view)
-    assert rows["VM_HOME"].never_applied and not rows["HOME_TOOL"].never_applied
+    assert (rows["VM_HOME"].mark, rows["HOME_TOOL"].mark) == ("never-applied", None)
 
 
 def test_a_workspace_that_does_not_resolve_is_reported_rather_than_shown_empty(
@@ -128,8 +127,8 @@ def test_the_session_preview_is_its_current_declaration_over_what_its_ancestors_
     view = _show(applied, session_name="run")
     rows = _rows(view)
 
-    assert (rows["SHARED"].rendered_value, rows["SHARED"].scope, rows["SHARED"].pending) == ("next", "session", None)
-    assert (rows["HOME_TOOL"].rendered_value, rows["HOME_TOOL"].pending) == ("/home/agt-builder/.tool", "changed")
+    assert (rows["SHARED"].rendered_value, rows["SHARED"].scope, rows["SHARED"].mark) == ("next", "session", None)
+    assert (rows["HOME_TOOL"].rendered_value, rows["HOME_TOOL"].mark) == ("/home/agt-builder/.tool", "changed")
     session = view.scopes[-1]
     assert (session.state, session.remedy) == ("pending", "agw session restart run")
     assert session.changes == SetComparison(added=(), changed=("SHARED",), removed=("NAME",))

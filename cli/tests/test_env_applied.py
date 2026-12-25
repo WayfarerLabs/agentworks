@@ -35,8 +35,8 @@ def registry(make_config: Any) -> Registry:
     return build_registry(make_config(manifests=list(MANIFESTS)))
 
 
-def _table(scope: EnvScope, *, unrecorded: bool = False) -> ScopeTable:
-    return ScopeTable(DECLARED[scope], unrecorded=unrecorded)
+def _table(scope: EnvScope) -> ScopeTable:
+    return ScopeTable(DECLARED[scope])
 
 
 # The upgrade fallback
@@ -51,12 +51,12 @@ def test_an_unrecorded_scope_reads_its_live_declaration_with_its_layers(
     admin_mode = applied_scopes(db, registry, fleet.vm, admin=True)
 
     assert agent_mode == EnvScopes(
-        vm=_table("vm", unrecorded=True),
-        workspace=_table("workspace", unrecorded=True),
-        agent=_table("agent", unrecorded=True),
-        session=_table("session", unrecorded=True),
+        vm=_table("vm"),
+        workspace=_table("workspace"),
+        agent=_table("agent"),
+        session=_table("session"),
     )
-    assert admin_mode == EnvScopes(vm=_table("vm", unrecorded=True), admin=_table("admin", unrecorded=True))
+    assert admin_mode == EnvScopes(vm=_table("vm"), admin=_table("admin"))
     assert captured_output.warnings == []
 
 
@@ -73,7 +73,7 @@ def test_a_workspace_whose_template_is_gone_raises_unless_the_reader_is_tolerant
     with pytest.raises(NotFoundError):
         applied_scopes(db, registry_without_team, fleet.vm, workspace=fleet.workspace)
     tolerant = applied_scopes(db, registry_without_team, fleet.vm, workspace=fleet.workspace, tolerant_workspace=True)
-    assert tolerant.workspace == ScopeTable({}, unrecorded=True)
+    assert tolerant.workspace == ScopeTable({})
 
 
 @pytest.mark.parametrize("tolerant", [False, True])
@@ -81,7 +81,7 @@ def test_a_stored_spec_still_contributes_when_its_workspace_s_template_is_gone(
     db: Database, registry_without_team: Registry, fleet: Fleet, tolerant: bool
 ) -> None:
     scopes = applied_scopes(db, registry_without_team, fleet.vm, workspace=fleet.workspace, tolerant_workspace=tolerant)
-    assert scopes.workspace == ScopeTable({"TEAM": recorded("workspace", "work", "green")}, unrecorded=True)
+    assert scopes.workspace == ScopeTable({"TEAM": recorded("workspace", "work", "green")})
 
 
 @pytest.mark.parametrize("stored", [REFUSED_SPEC, FUTURE_SPEC], ids=["needs-replacement", "future-version"])
@@ -100,7 +100,6 @@ def test_an_unusable_workspace_spec_raises_unless_the_reader_is_tolerant(
             "SHARED": recorded("workspace-template", "team", "workspace"),
             "TEAM": recorded("workspace-template", "team", "blue"),
         },
-        unrecorded=True,
     )
     assert len(captured_output.warnings) == 1
 
@@ -110,7 +109,7 @@ def test_an_unusable_workspace_spec_over_a_missing_template_reads_empty_when_tol
 ) -> None:
     put_workspace_spec(db, REFUSED_SPEC)
     scopes = applied_scopes(db, registry_without_team, fleet.vm, workspace=fleet.workspace, tolerant_workspace=True)
-    assert scopes.workspace == ScopeTable({}, unrecorded=True)
+    assert scopes.workspace == ScopeTable({})
 
 
 # Recorded and applying scopes
@@ -155,7 +154,7 @@ def test_an_applying_scope_takes_its_planned_table_and_reads_no_record_or_row(
         db, registry, fleet.vm, session=fleet.session, applying={"session": planned, "agent": new_agent}
     )
 
-    assert scopes == EnvScopes(vm=_table("vm", unrecorded=True), agent=new_agent, session=planned)
+    assert scopes == EnvScopes(vm=_table("vm"), agent=new_agent, session=planned)
 
 
 # One value for the secret target, the composition and the winners

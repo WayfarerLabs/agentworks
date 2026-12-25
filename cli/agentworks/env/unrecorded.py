@@ -8,7 +8,6 @@ scope must be applied before anything composes from it
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agentworks import output
@@ -45,8 +44,7 @@ def unrecorded_table(
         if tolerant_workspace and isinstance(owner, WorkspaceRow)
         else _live_resolution(db, registry, scope, owner)
     )
-    table = ScopeTable({}) if resolution is None else planned_table(resolution)
-    return replace(table, unrecorded=True)
+    return ScopeTable({}) if resolution is None else planned_table(resolution)
 
 
 def _live_resolution(

@@ -20,7 +20,7 @@ from agentworks.env.identity import ResourceContext, per_context_identity_env
 from agentworks.env.inspection import compare_env
 from agentworks.env.record import EnvScope, UnsupportedEnvVersionError, read_env
 from agentworks.env.render import render_plaintext
-from agentworks.env.view import LADDER, EnvView, ResolvedEnvRow, ScopeStatus, print_scopes, print_table
+from agentworks.env.view import LADDER, EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation import runtime_values
 from agentworks.secrets.outcomes import format_outcome
@@ -87,7 +87,7 @@ def show_env(
     declarations = _declared_tables(db, registry, ctx)
     scopes = _declared_scopes(declarations) if declared else _launch_scopes(db, registry, ctx, declarations)
     statuses = _scope_statuses(db, ctx, declarations)
-    pending = {} if declared else _pending_marks(statuses)
+    status_of = {status.scope: status for status in statuses}
 
     # Build the resource context for identity vars.
     resource_ctx = _build_resource_context(ctx, registry)
@@ -130,7 +130,6 @@ def show_env(
             rendered, is_secret = plaintext[key], False
         else:
             rendered, is_secret = _render_secret(var.entry.secret, values, errors, reveal_secrets), True
-        table: ScopeTable = getattr(scopes, scope)
         rows.append(
             ResolvedEnvRow(
                 key=key,
@@ -138,12 +137,11 @@ def show_env(
                 scope=scope,
                 is_secret=is_secret,
                 declared_by=var.declared_by,
-                pending=pending.get((scope, key)),
-                never_applied=table.unrecorded,
+                mark=None if declared else _row_mark(status_of[scope], key),
             )
         )
 
-    print_table(rows, context=_context_line(ctx, declared), declared=declared, reveal_secrets=reveal_secrets)
+    print_table(rows, context=_context_line(ctx, declared), reveal_secrets=reveal_secrets)
     print_scopes(statuses)
     return EnvView(rows, statuses)
 
@@ -322,17 +320,18 @@ def _scope_statuses(
     return tuple(status(scope) for scope in LADDER if scope in declarations)
 
 
-def _pending_marks(statuses: tuple[ScopeStatus, ...]) -> dict[tuple[EnvScope, str], Literal["changed", "removed"]]:
-    """The mark for each applied variable its scope no longer declares as applied.
+def _row_mark(status: ScopeStatus, key: str) -> RowMark | None:
+    """How ``key``, which its scope supplies as applied, stands against what that scope declares.
 
-    A session has none: its rows are already what its next launch applies.
+    A session's has no mark: its rows are already what its next launch applies.
     """
-    marks: dict[tuple[EnvScope, str], Literal["changed", "removed"]] = {}
-    for status in statuses:
-        if status.scope != "session":
-            marks.update(((status.scope, key), "changed") for key in status.changes.changed)
-            marks.update(((status.scope, key), "removed") for key in status.changes.removed)
-    return marks
+    if status.scope == "session":
+        return None
+    if status.state == "never-applied":
+        return "never-applied"
+    if key in status.changes.changed:
+        return "changed"
+    return "removed" if key in status.changes.removed else None
 
 
 def _build_resource_context(ctx: _ResolvedContext, registry: Registry) -> ResourceContext:

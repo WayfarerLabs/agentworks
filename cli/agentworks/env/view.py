@@ -23,15 +23,16 @@ Scope = Literal["vm", "workspace", "admin", "agent", "session", "identity"]
 LADDER: tuple[EnvScope, ...] = ("vm", "workspace", "admin", "agent", "session")
 _SCOPE_ORDER: tuple[Scope, ...] = (*LADDER, "identity")
 
+type RowMark = Literal["changed", "removed", "never-applied"]
+
 
 @dataclass(frozen=True)
 class ResolvedEnvRow:
     """One variable a launch would get, its winning scope and the layer that declared it.
 
-    ``pending`` marks a variable whose scope now declares it differently or
-    not at all, and ``never_applied`` one from a scope with no record, which
-    reads its current declaration. A managed identity variable has no
-    declaring layer.
+    ``mark`` says a variable's scope now declares it differently or not at
+    all, or never applied it and so reads its current declaration. A managed
+    identity variable has no declaring layer.
     """
 
     key: str
@@ -39,8 +40,7 @@ class ResolvedEnvRow:
     scope: Scope
     is_secret: bool
     declared_by: tuple[str, str] | None = None
-    pending: Literal["changed", "removed"] | None = None
-    never_applied: bool = False
+    mark: RowMark | None = None
 
 
 type ScopeState = Literal["current", "pending", "never-applied", "unresolved", "unreadable", "newer"]
@@ -99,7 +99,6 @@ def print_table(
     rows: list[ResolvedEnvRow],
     *,
     context: str,
-    declared: bool,
     reveal_secrets: bool,
 ) -> None:
     """Render ``context``, a line saying what the rows are for, then the rows as a header and table."""
@@ -123,9 +122,8 @@ def print_table(
         "SCOPE": [str(r.scope) for r in sorted_rows],
         "DECLARED BY": ["-" if r.declared_by is None else _table_value("/".join(r.declared_by)) for r in sorted_rows],
     }
-    marks = ["never-applied" if r.never_applied else r.pending or "" for r in sorted_rows]
-    if any(marks) and not declared:
-        columns["PENDING"] = marks
+    if any(r.mark for r in sorted_rows):
+        columns["PENDING"] = [r.mark or "" for r in sorted_rows]
     widths = {name: max(len(name), *map(len, cells)) for name, cells in columns.items()}
     output.info("  ".join((*(f"{name:<{widths[name]}}" for name in columns), "VALUE")))
     output.info("  ".join((*("-" * width for width in widths.values()), "-" * 5)))

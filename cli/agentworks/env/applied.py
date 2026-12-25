@@ -36,14 +36,9 @@ class DeclaresEnv(Protocol):
 
 @dataclass(frozen=True)
 class ScopeTable:
-    """One scope's ``env``, each variable with the layer that declared it.
-
-    ``unrecorded`` marks a table composed from the scope's live declarations
-    because its owner has no ``env`` record.
-    """
+    """One scope's ``env``, each variable with the layer that declared it."""
 
     entries: Mapping[str, RecordedVar]
-    unrecorded: bool = False
 
     def env(self) -> dict[str, EnvEntry]:
         """The table as composition takes it."""
