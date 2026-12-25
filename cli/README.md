@@ -397,13 +397,13 @@ precedence order. Agentworks synthesizes these defaults when the setting is abse
 
 Actual resolution makes one bounded, source-first pass. Each source receives every unresolved
 candidate in the batch. Ordinary missing values and sources blocked by TTY access fall through;
-invalid mappings, authentication errors, provider rejection, transport errors, and timeouts are hard
-failures for that secret and do not fall through. Values remain inside the resolution path and are
-never part of inspection results. Commands resolve their statically planned secrets before mutation.
-A complete batch that is already terminal stops before opening another provider source; other
-skipped names report the core-only `batch-doomed-before-interaction` reason. Static viability never
-predicts from TTY access; the backend receives that exact fact and decides whether it is limiting.
-Explicit partial reveal continues independent names.
+invalid mappings, authentication errors, denied permissions, provider rejection, transport errors,
+and timeouts are hard failures for that secret and do not fall through. Values remain inside the
+resolution path and are never part of inspection results. Commands resolve their statically planned
+secrets before mutation. A complete batch that is already terminal stops before opening another
+provider source; other skipped names report the core-only `batch-doomed-before-interaction` reason.
+Static viability never predicts from TTY access; the backend receives that exact fact and decides
+whether it is limiting. Explicit partial reveal continues independent names.
 
 Preflight uses the same provider-aware preview contract as the inspection commands, fixed at no
 operator impact. It may read a provider and safely discard a value, but it cannot prompt or perform
@@ -627,8 +627,8 @@ spec:
   `agw guide show concept-secrets`. A workspace-template takes no `secret` entry, since the
   workspace's group shares its files.
 - `text` and `source` content is not secret: a VM file is world-readable, Agentworks records the
-  content's digest in its database, and a workspace file travels in `workspace copy` archives.
-  Declare anything private as a `secret`.
+  content's digest in its database, and a workspace file travels in `vm backup` archives. Declare
+  anything private as a `secret`.
 - A key may not be a path Agentworks setup writes, and a VM secret file may not lie under the
   skeleton directories new accounts are copied from. `agw resource explain <kind>` gives each
   scope's path rules.
