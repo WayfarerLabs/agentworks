@@ -216,3 +216,17 @@ unchanged.
 Implementation results, all three private lanes and exact green re-handoff remain pending. Merge
 tracking is in Agention thread `726`; its ask does not waive those gates. Current main remains
 `54ba3adcd`; PR 1080 remains unmerged at `4e7271d6d`, so no local taxonomy substitute is introduced.
+
+Worker repair `b17ea91cf`, integrated as `f5238c0dd`, converts GCP to the identical common logging
+context, removes redundant SDK-interior checks, and passes transport/RPC names explicitly while
+preserving authentication context. Native service observations verify the 0.1/0.2-second bounded
+retry spacing. The combined GCP, Azure, reader, logging, client and conformance scope passes 415
+tests; scoped strict typing, Ruff and permanent-document checks pass. Token-format, JSON-field,
+newline and ambiguous AWS supplier cases are covered. No whole-listing authentication snapshot or
+accepted feature cut is introduced.
+
+Test-only follow-up `3626386e7` adds native Windows APPDATA and SYSTEMDRIVE ADC selection cases with
+isolated environment and mocked inspection/read/loading. On Linux, the focused auth/token scope
+reports 45 passes and two Windows-only skips; native Windows execution is not claimed. Required
+Windows CI will exercise those cases. All three exact-head private lanes and full required gates
+remain pending, along with real provider evidence and operator working confirmation.
