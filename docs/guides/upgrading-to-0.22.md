@@ -108,6 +108,24 @@ the old name, pass your system slug as `--hostname-prefix`; any other `PREFIX` g
 It is not saved either. If another device already holds the name, Tailscale assigns a different one
 and the command warns.
 
+## Reinitialize VMs that use `mise_packages` before creating or reinitializing agents
+
+Agentworks now writes mise's `minimum_release_age` setting instead of `install_before`, which mise
+has deprecated and warns about in every shell. Templates do not change: the field is still
+`mise_install_before`.
+
+**A mise older than 2026.4.22 ignores the new setting.** It then installs the newest matching
+release of a tool whose version is not pinned exactly, however recent that release is.
+
+**Who is affected:** admins and agents whose template sets `mise_packages`.
+
+**What to do:** run `agw vm reinit` for each of their VMs, which also upgrades mise. Do it before
+you create or reinitialize an agent there. Then run `agw agent reinit` for the existing agents,
+which stops the warning in their shells.
+
+Agentworks does not rewrite a mise configuration that comes from your dotfiles, or one left behind
+by a template that no longer sets `mise_packages`. Rename the setting there yourself.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects
