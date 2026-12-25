@@ -206,14 +206,12 @@ access was restored.
 
 ## Env
 
-A scope's `env` is applied with the rest of the scope: the VM's and the admin's by `vm create` and
-`vm reinit`, an agent's by `agent create` and `agent reinit`, a workspace's by `workspace create`
-and `workspace repair`, and a session's by each launch. Applying it records what the scope declares:
-each plaintext value as written, and each secret by name. Nothing is written to the VM.
+A scope's `env` is applied with the rest of the scope. Applying it records what the scope declares,
+each plaintext value as written and each secret by name, and writes nothing to the VM. Shells,
+sessions and harness setup use that record.
+[When an `env` change takes effect](../../cli/README.md#when-an-env-change-takes-effect) lists the
+commands that apply each scope and how to see what is waiting.
 
-- Shells, sessions and harness setup use the recorded `env`. An edited declaration changes nothing
-  until its scope is applied again.
-- A secret's value is resolved at each launch, so a rotated value needs no re-application.
 - Re-applying unchanged declarations changes nothing.
 - A reinit or repair writes the record before the scope's other setup runs, so it stands even if
   that setup then fails. A create that is rolled back leaves none.
@@ -221,9 +219,6 @@ each plaintext value as written, and each secret by name. Nothing is written to 
   replaces it.
 - `workspace repair` applies no `env` when the workspace's template is not declared. It keeps what
   was applied before and warns, naming the template to declare.
-
-`agw env show` lists what is applied and what is waiting. `vm describe`, `agent describe`,
-`workspace describe` and `session describe` compare the two.
 
 ## Declared files
 
