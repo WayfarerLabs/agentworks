@@ -1,5 +1,18 @@
 # Upgrading to 0.22
 
+## Remove `tmuxinator` from workspace templates and specs
+
+The workspace `tmuxinator` field, which has had no effect since 0.20, is gone. Any value is now
+refused as an unknown field, `null` included.
+
+**What to do:** delete the field from your `workspace-template` manifests, and from any inline JSON
+you pass to `--spec` or `--workspace-spec`. Settings already stored for existing workspaces are
+cleaned automatically when the state database migrates.
+
+`agw vm reinit` also stops cleaning up the project files that releases before 0.20 generated. If any
+`.tmuxinator.yml` files or their links in the admin's home remain, remove them yourself.
+[Named consoles](../../cli/command-reference.md#named-consoles) replace them.
+
 ## `agw vm backup` on Windows includes instance specs
 
 Backing up a VM from native Windows no longer fails when the VM, or any of its workspaces, agents or
@@ -74,6 +87,26 @@ running session has to be set again.
 An agent `agw session attach` opened by an earlier release has the same problem if its connection
 drops or its terminal is closed. Leave it by detaching, which is safe, and attach again with 0.22.
 
+## VMs accept Tailscale subnet routes and use their bare name
+
+**Subnet routes.** `agw vm create`, `agw vm reinit` and `agw vm rekey` now make the VM accept the
+subnet routes approved on your tailnet, including ones approved later. Earlier releases left that
+setting alone. The commands do not check whether a route overlaps a network the VM already uses, so
+an overlapping route can redirect the VM's traffic. They warn, and list the routes currently
+reported to the VM.
+
+**What to do:** if a VM should not use those routes, pass `--no-accept-routes`. It is not saved, so
+pass it on every later reinit and rekey of that VM too.
+
+**Node names.** `agw vm create` and `agw vm rekey` now ask Tailscale for the bare VM name. Earlier
+releases put your system slug in front of it, if you set one. An existing VM keeps its name until
+its next rekey; a reinit does not change it.
+
+**What to do:** after a rekey, update anything that reaches the VM by its old MagicDNS name. To
+choose a name instead, pass `--hostname-prefix PREFIX`, which gives `PREFIX-NAME`. It is not saved
+either. If another device already holds the name, Tailscale assigns a different one and the command
+warns.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects
@@ -146,3 +179,17 @@ To duplicate an existing working tree:
   broken links and special files such as sockets.
 
 Workspaces already made by copying are unchanged and need no action.
+
+## Bash completions need Bash 4 and bash-completion
+
+The generated Bash completions now need Bash 4.0 or newer with the standard bash-completion library
+loaded. In any other Bash, including the 3.2 that macOS ships, loading them prints guidance, returns
+a failure status and defines nothing. `agw` itself still works there, and Zsh and PowerShell
+completions have no new requirement.
+
+**What to do:** install bash-completion with your package manager and load it in `.bashrc` before
+the Agentworks completions, or use Zsh. Then run `agw completion install --shell bash` to replace
+the script that an earlier release installed.
+
+If a startup file that uses `set -e` loads the completions, load them conditionally so that a
+refusal does not end the shell. [Shell Completion](../../cli/README.md#shell-completion) shows how.
