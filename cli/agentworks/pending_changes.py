@@ -18,10 +18,11 @@ from agentworks.scope_declarations import scope_declarations
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
     from agentworks.declared_files.inspection import FilesOwnerKind
     from agentworks.resources.registry import Registry
-    from agentworks.scope_declarations import DeclaresScope, OwnedScope
+    from agentworks.scope_declarations import DeclaresScope
 
 
 def warn_if_pending(
@@ -50,7 +51,7 @@ def warn_if_pending(
         if resolution is not None
     }
 
-    def warn(owner_kind: FilesOwnerKind, owner_name: str, *scopes: OwnedScope) -> None:
+    def warn(owner_kind: FilesOwnerKind, owner_name: str, *scopes: ProvisionedScope) -> None:
         _warn_owner(db, owner_kind, owner_name, {scope: declared[scope] for scope in scopes if scope in declared})
 
     warn("vm", vm.name, "vm", "admin")
@@ -61,7 +62,7 @@ def warn_if_pending(
 
 
 def _warn_owner(
-    db: Database, owner_kind: FilesOwnerKind, owner_name: str, declared: Mapping[OwnedScope, DeclaresScope]
+    db: Database, owner_kind: FilesOwnerKind, owner_name: str, declared: Mapping[ProvisionedScope, DeclaresScope]
 ) -> None:
     kinds = {
         "env": pending_env(db, owner_kind, owner_name, {scope: value.env for scope, value in declared.items()}),

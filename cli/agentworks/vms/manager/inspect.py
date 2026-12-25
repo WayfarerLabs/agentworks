@@ -29,10 +29,10 @@ from ._status import observe_vm_statuses, project_vm_status
 from .boundary import _platform_ops_ctx, _warn_legacy_release
 
 if TYPE_CHECKING:
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.config import Config
     from agentworks.db import Database, DesiredOverlayRecord, InstanceStateInspection, VMRow
     from agentworks.declared_files.inspection import DeclaredFiles
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.env.inspection import DeclaredEnv
     from agentworks.env.record import EnvScope
     from agentworks.instance_description import InstanceSpecUnavailableReason, InstanceStateDescription
@@ -812,7 +812,7 @@ def _vm_instance_state(
 
     current_vm: SpecResolution
     current_admin: SpecResolution
-    declared_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": None, "admin": None}
+    declared_files: dict[ProvisionedScope, DeclaredFiles | None] = {"vm": None, "admin": None}
     declared_env: dict[EnvScope, DeclaredEnv | None] = {"vm": None, "admin": None}
     if desired_unavailable is not None:
         vm_spec = admin_spec = InstanceSpec("unavailable", reason=desired_unavailable)

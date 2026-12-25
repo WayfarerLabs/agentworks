@@ -31,11 +31,12 @@ from agentworks.path_predicates import conflicts, within
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind
     from agentworks.declared_files.places import FilesPlace
     from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
-    from agentworks.declared_files.record import ComponentFiles, FilesComponent, RecordedContent
+    from agentworks.declared_files.record import ComponentFiles, RecordedContent
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import FileIdentity, Files, FilesObservation, ObservedPath
 
@@ -234,7 +235,7 @@ def apply_files(
 
 
 def direct_checkpoint(
-    db: Database, kind: InstanceKind, name: str, component: FilesComponent, *, operation: str
+    db: Database, kind: InstanceKind, name: str, component: ProvisionedScope, *, operation: str
 ) -> Checkpoint:
     """A checkpoint for an existing owner: each one replaces the component's entries in the owner's record."""
 

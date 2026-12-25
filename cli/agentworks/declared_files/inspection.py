@@ -29,17 +29,17 @@ from agentworks.instance_description import InstanceComparison, InstanceStateDes
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.applied_set import SetComparison
+    from agentworks.applied_set import ProvisionedScope, SetComparison
     from agentworks.db import Database, InstanceStateInspection
     from agentworks.declared_files.entry import FileEntry
-    from agentworks.declared_files.record import ComponentFiles, FilesComponent, FilesRecord, RecordedFile
+    from agentworks.declared_files.record import ComponentFiles, FilesRecord, RecordedFile
     from agentworks.machine_output import JsonObject, JsonValue
 
 type FilesOwnerKind = Literal["vm", "agent", "workspace"]
 type DeclaredFiles = Mapping[str, FileEntry]
 
 _KEY = AppliedStateKey.FILES.value
-_COMPARISON_KEYS: dict[FilesComponent, str] = {
+_COMPARISON_KEYS: dict[ProvisionedScope, str] = {
     "vm": "vm-files",
     "admin": "admin-files",
     "agent": _KEY,
@@ -64,7 +64,7 @@ class FileReference(NamedTuple):
         return {"mode": f"{self.mode:04o}", "kind": self.kind, field: self.reference}
 
 
-def declared_references(component: FilesComponent, files: DeclaredFiles) -> dict[str, FileReference]:
+def declared_references(component: ProvisionedScope, files: DeclaredFiles) -> dict[str, FileReference]:
     """Each declared key's reference, with the mode it declares or its scope gives it."""
     return {key: _declared_reference(component, entry) for key, entry in files.items()}
 
@@ -80,7 +80,7 @@ def include_declared_files(
     *,
     owner_kind: FilesOwnerKind,
     owner_name: str,
-    declared: Mapping[FilesComponent, DeclaredFiles | None],
+    declared: Mapping[ProvisionedScope, DeclaredFiles | None],
 ) -> InstanceStateDescription:
     """Add the ``files`` record as lifecycle evidence and one comparison per component.
 
@@ -104,7 +104,7 @@ def include_declared_files(
     record: FilesRecord | NoRecord = {} if found is NoRecord.ABSENT else found
     remedy = apply_remedy(owner_kind, owner_name)
 
-    def comparison(component: FilesComponent, files: DeclaredFiles | None) -> InstanceComparison:
+    def comparison(component: ProvisionedScope, files: DeclaredFiles | None) -> InstanceComparison:
         key = _COMPARISON_KEYS[component]
         if files is None or isinstance(record, NoRecord):
             return InstanceComparison(key, "unverifiable")
@@ -119,8 +119,8 @@ def pending_files(
     db: Database,
     owner_kind: FilesOwnerKind,
     owner_name: str,
-    declared: Mapping[FilesComponent, DeclaredFiles],
-) -> dict[FilesComponent, SetComparison]:
+    declared: Mapping[ProvisionedScope, DeclaredFiles],
+) -> dict[ProvisionedScope, SetComparison]:
     """Each declared component's comparison with the ``files`` record, or none when that does not decode."""
     try:
         record = read_files(db, owner_kind, owner_name)
@@ -153,7 +153,7 @@ def _listed(path: str, entry: RecordedFile) -> JsonValue:
     return listed
 
 
-def _declared_reference(component: FilesComponent, entry: FileEntry) -> FileReference:
+def _declared_reference(component: ProvisionedScope, entry: FileEntry) -> FileReference:
     mode = declared_mode(component, entry)
     match entry.root:
         case TextFileEntry() as text:

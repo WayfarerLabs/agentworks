@@ -8,7 +8,7 @@ by key, so this module knows nothing of any one kind; ``declared_files`` and
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 
@@ -16,6 +16,9 @@ if TYPE_CHECKING:
     from collections.abc import Hashable, Mapping
 
     from agentworks.db.instance_state import InstanceKind
+
+type ProvisionedScope = Literal["vm", "admin", "workspace", "agent"]
+"""A scope whose owner's create, reinit or repair applies what it declares; a session's launch applies its own."""
 
 
 @dataclass(frozen=True)

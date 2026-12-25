@@ -24,8 +24,8 @@ from agentworks.value_provenance import declaring_layer
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.declared_files.entry import FileEntry
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.secrets.resolver import Resolver
 
@@ -43,7 +43,7 @@ class CapturedSource:
 type CapturedSources = Mapping[str, CapturedSource]
 """Each captured source, by its source reference."""
 
-FILE_LABELS: dict[FilesComponent, str] = {
+FILE_LABELS: dict[ProvisionedScope, str] = {
     "vm": "VM file",
     "admin": "admin file",
     "agent": "agent file",
@@ -78,7 +78,7 @@ class PlannedFile:
 class FilesPlan:
     """A component's declared files, by key, as the files step will apply them."""
 
-    component: FilesComponent
+    component: ProvisionedScope
     files: Mapping[str, PlannedFile]
 
     @property
@@ -154,7 +154,7 @@ class PreparedFiles:
         return tuple(dict.fromkeys(values[name] for name in self.plan.secret_names))
 
 
-def files_plan(component: FilesComponent, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:
+def files_plan(component: ProvisionedScope, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:
     """Plan ``component``'s declared files from its resolved template and that resolution's provenance.
 
     Each key's declaring layer is the last layer that contributed it. Refuses
