@@ -69,6 +69,15 @@ class SDK:
 
         monkeypatch.setattr(secrets_auth, "secrets_client", factory)
 
+    def get_paginator(self, name: str):
+        from botocore.paginate import Paginator
+
+        return Paginator(
+            self.list_secrets,
+            {"input_token": "NextToken", "output_token": "NextToken", "result_key": "SecretList"},
+            None,
+        )
+
     def close(self):
         self.closed += 1
         logging.getLogger("botocore.credentials").error("synthetic-sensitive-cleanup")
@@ -202,10 +211,27 @@ def test_repeated_pagination_token_fails(monkeypatch: pytest.MonkeyPatch):
         assert client.resolve((request({"tags": {"app": ""}}),)) == {"token": BackendFailed(FailureReason.EXTERNAL)}
 
 
-def test_contradictory_duplicate_item_metadata_fails(monkeypatch: pytest.MonkeyPatch):
+def test_nonatomic_duplicate_metadata_does_not_reject_matching_item(monkeypatch: pytest.MonkeyPatch):
     SDK(monkeypatch, [{"SecretList": [item(), item(Tags=[{"Key": "app", "Value": "changed"}])]}])
     with context() as client:
-        assert client.resolve((request({"tags": {"app": ""}}),)) == {"token": BackendFailed(FailureReason.EXTERNAL)}
+        assert client.resolve((request({"tags": {"app": ""}}),)) == {"token": BackendResolved("whole\r\nvalue", ARN)}
+
+
+def test_planned_deletion_and_unrelated_incomplete_tags_do_not_rank(monkeypatch: pytest.MonkeyPatch):
+    SDK(
+        monkeypatch,
+        [
+            {
+                "SecretList": [
+                    item(OTHER, NOW + timedelta(seconds=1), DeletedDate=NOW),
+                    {"Tags": [{"Key": "unrelated"}]},
+                    item(),
+                ]
+            }
+        ],
+    )
+    with context() as client:
+        assert client.resolve((request({"tags": {"app": ""}}),)) == {"token": BackendResolved("whole\r\nvalue", ARN)}
 
 
 @pytest.mark.parametrize("tagged,listing", [(False, False), (True, False), (True, True)])

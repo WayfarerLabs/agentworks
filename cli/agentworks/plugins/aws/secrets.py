@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import concurrent.futures
-import logging
 import subprocess
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from agentworks.capabilities.secret_backend import (
@@ -32,13 +32,14 @@ from agentworks.capabilities.secret_backend import (
     SecretSourceClient,
     TtyInteractionAccess,
 )
+from agentworks.capabilities.secret_backend.logging import quiet_provider_logging
 from agentworks.errors import ConfigError, StateError, UserAbort
 from agentworks.plugins.aws.secrets_config import AwsSecretsMapping, AwsSecretsSourceConfig, AwsSecretTagLookup
 from agentworks.plugins.aws.secrets_tags import select_tagged
 from agentworks.topics import TopicProse
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Mapping
     from types import TracebackType
 
     from pydantic import BaseModel
@@ -47,26 +48,7 @@ if TYPE_CHECKING:
     from agentworks.schema import AgwModel, AgwRootModel
 
 
-@contextmanager
-def _quiet_provider_logging() -> Iterator[None]:
-    """Contain native SDK, transport and credential diagnostics, including children."""
-    roots = ("botocore", "boto3", "urllib3", "s3transfer", "awscrt")
-    names = set(roots)
-    names.update(
-        name for name in logging.Logger.manager.loggerDict if name.startswith(tuple(root + "." for root in roots))
-    )
-    saved: list[tuple[logging.Logger, list[logging.Handler], bool]] = []
-    for name in names:
-        logger = logging.getLogger(name)
-        saved.append((logger, logger.handlers, logger.propagate))
-        logger.handlers = [logging.NullHandler()]
-        logger.propagate = False
-    try:
-        yield
-    finally:
-        for logger, handlers, propagate in saved:
-            logger.handlers = handlers
-            logger.propagate = propagate
+_quiet_provider_logging = partial(quiet_provider_logging, "botocore", "boto3", "urllib3", "s3transfer", "awscrt")
 
 
 def _provider_failure(exc: Exception, *, reading_value: bool) -> BackendFailed | BackendMissing:
@@ -172,21 +154,14 @@ class _AwsSecretsClient:
         if self._listed is None:
             entries: list[object] = []
             seen: set[str] = set()
-            token: str | None = None
-            while True:
-                arguments: dict[str, object] = {"IncludePlannedDeletion": False}
-                if token is not None:
-                    arguments["NextToken"] = token
-                page = self._client().list_secrets(**arguments)
-                if type(page) is not dict or type(page.get("SecretList")) is not list:
-                    raise ValueError("malformed AWS listing")
-                entries.extend(page["SecretList"])
+            paginator = self._client().get_paginator("list_secrets")
+            for page in paginator.paginate(IncludePlannedDeletion=False):
+                entries.extend(page.get("SecretList", []))
                 token = page.get("NextToken")
-                if token is None:
-                    break
-                if type(token) is not str or not token or token in seen:
-                    raise ValueError("malformed AWS pagination")
-                seen.add(token)
+                if token is not None:
+                    if token in seen:
+                        raise ValueError("cyclic AWS pagination")
+                    seen.add(token)
             self._listed = entries
         return self._listed
 

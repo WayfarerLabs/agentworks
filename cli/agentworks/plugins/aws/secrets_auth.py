@@ -46,6 +46,13 @@ class OperatorImpactRequired(Exception):
     """A reached native credential process needs operator impact permission."""
 
 
+def _replace_hook(target: Any, name: str, value: Any) -> None:
+    """Reject SDK drift instead of adding a guard the native provider never uses."""
+    if not hasattr(target, name):
+        raise CredentialRetrievalError(provider="aws", error_msg="unsupported native credential interface")
+    setattr(target, name, value)
+
+
 def _text_file(path: str) -> str:
     # Match native open(path): locale encoding and universal newlines.
     with io.TextIOWrapper(io.BytesIO(read_regular_file(path))) as stream:
@@ -135,18 +142,19 @@ class _CheckedSession(Session):  # type: ignore[misc]
 
     @property
     def full_config(self) -> dict[str, Any]:
-        if self._config is None:
+        if getattr(self, "_config", None) is None:
             try:
-                self._config = _config(self.get_config_variable("config_file"))
+                config = _config(self.get_config_variable("config_file"))
             except ConfigNotFound:
-                self._config = {"profiles": {}}
+                config = {"profiles": {}}
+            _replace_hook(self, "_config", config)
             try:
                 profiles = _raw_config(self.get_config_variable("credentials_file"))
                 for name, values in profiles.items():
-                    self._config["profiles"].setdefault(name, {}).update(values)
+                    config["profiles"].setdefault(name, {}).update(values)
             except ConfigNotFound:
                 pass
-        return self._config
+        return cast("dict[str, Any]", self._config)
 
     def create_client(self, *args: Any, **kwargs: Any) -> Any:
         client = super().create_client(*args, **kwargs)
@@ -161,37 +169,41 @@ class _CheckedSession(Session):  # type: ignore[misc]
     def _guard(self, providers: list[Any]) -> list[Any]:
         for provider in providers:
             if isinstance(provider, SharedCredentialProvider):
-                provider._ini_parser = _raw_config
+                _replace_hook(provider, "_ini_parser", _raw_config)
             elif isinstance(provider, ConfigProvider):
-                provider._config_parser = _config
+                _replace_hook(provider, "_config_parser", _config)
             elif isinstance(provider, BotoProvider):
-                provider._ini_parser = _raw_config
+                _replace_hook(provider, "_ini_parser", _raw_config)
             elif isinstance(provider, OriginalEC2Provider):
-                provider._parser = lambda path: parse_key_val_file_contents(_text_file(path))
+                _replace_hook(provider, "_parser", lambda path: parse_key_val_file_contents(_text_file(path)))
             elif isinstance(provider, ProcessProvider):
-                provider._popen = self._process
+                _replace_hook(provider, "_popen", self._process)
             elif isinstance(provider, AssumeRoleWithWebIdentityProvider):
-                provider._token_loader_cls = _TokenLoader
+                _replace_hook(provider, "_token_loader_cls", _TokenLoader)
             elif isinstance(provider, InstanceMetadataProvider):
                 self._resources.callback(provider._role_fetcher._session.close)
             elif isinstance(provider, ContainerProvider):
                 self._resources.callback(provider._fetcher._session.close)
-                provider._build_headers = lambda provider=provider: _container_headers(provider)
+                _replace_hook(provider, "_build_headers", lambda provider=provider: _container_headers(provider))
             elif isinstance(provider, SSOProvider):
                 cache = _CheckedCache(provider._SSO_TOKEN_CACHE_DIR)
-                provider._token_cache = cache
-                provider._token_provider = SSOTokenProvider(self, cache=cache, profile_name=provider._profile_name)
+                _replace_hook(provider, "_token_cache", cache)
+                _replace_hook(
+                    provider,
+                    "_token_provider",
+                    SSOTokenProvider(self, cache=cache, profile_name=provider._profile_name),
+                )
             elif provider.METHOD == "login":
-                provider._token_cache = _CheckedCache(provider._token_cache._working_dir)
+                _replace_hook(provider, "_token_cache", _CheckedCache(provider._token_cache._working_dir))
             elif isinstance(provider, AssumeRoleProvider):
-                provider._prompter = _mfa_refused
+                _replace_hook(provider, "_prompter", _mfa_refused)
                 builder = provider._profile_provider_builder
-                native = builder.providers
+                native = getattr(builder, "providers", None)
 
                 def guarded_profiles(*args: Any, _native: Any = native, **kwargs: Any) -> list[Any]:
                     return self._guard(_native(*args, **kwargs))
 
-                builder.providers = guarded_profiles
+                _replace_hook(builder, "providers", guarded_profiles)
         return providers
 
     def guard_credentials(self, region: str) -> None:

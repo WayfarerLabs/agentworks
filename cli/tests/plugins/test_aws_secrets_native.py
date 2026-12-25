@@ -77,6 +77,101 @@ def test_native_environment_precedes_profiles_but_explicit_profile_wins(tmp_path
     assert native(tmp_path, credentials=credentials, extra=env, profile="work")["key"] == "profile-key"
 
 
+def test_missing_native_process_hook_fails_authentication_before_process(tmp_path: Path):
+    script = """
+import json
+from contextlib import ExitStack
+from botocore.credentials import ProcessProvider
+from agentworks.plugins.aws.secrets_auth import _CheckedSession
+from agentworks.plugins.aws.secrets import _provider_failure
+with ExitStack() as resources:
+    session = _CheckedSession(resources, False, "work")
+    provider = ProcessProvider("work", lambda: session.full_config)
+    del provider._popen
+    try:
+        session._guard([provider])
+        provider.load()
+    except Exception as exc:
+        print(json.dumps({"error":type(exc).__name__, "reason":_provider_failure(exc, reading_value=False).reason}))
+"""
+    result = native(tmp_path, config="[profile work]\ncredential_process=unreachable\n", script=script)
+    assert result == {"error": "CredentialRetrievalError", "reason": "authentication"}
+
+
+@pytest.mark.parametrize("provider_name", ["shared-credentials-file", "config-file"])
+def test_native_providers_recheck_selected_file_after_full_config(tmp_path: Path, provider_name: str):
+    script = """
+import json, os
+from contextlib import ExitStack
+from pathlib import Path
+from agentworks.plugins.aws.secrets_auth import _CheckedSession
+with ExitStack() as resources:
+    session = _CheckedSession(resources, False, "work")
+    session.guard_credentials("us-east-1")
+    provider = session.get_component("credential_provider").get_provider(PROVIDER)
+    path = Path(os.environ[VARIABLE])
+    path.unlink()
+    path.symlink_to("/dev/stdin")
+    try:
+        provider.load()
+    except Exception as exc:
+        print(json.dumps({"error":type(exc).__name__}))
+""".replace("PROVIDER", repr(provider_name)).replace(
+        "VARIABLE",
+        repr("AWS_SHARED_CREDENTIALS_FILE" if provider_name == "shared-credentials-file" else "AWS_CONFIG_FILE"),
+    )
+    result = native(tmp_path, config="[profile work]\n", script=script)
+    assert result == {"error": "OSError"}
+
+
+@pytest.mark.parametrize(
+    "tokens,expected_calls,expected_type",
+    [
+        (["A", "A"], 2, "BackendFailed"),
+        (["A", "B", "A"], 3, "BackendFailed"),
+        (["A", "B"], 3, "BackendMissing"),
+    ],
+)
+def test_real_sdk_pagination_bounds_cycles_without_exhaustion(
+    tmp_path: Path, tokens: list[str], expected_calls: int, expected_type: str
+):
+    script = """
+import json
+from contextlib import ExitStack
+from botocore.stub import Stubber
+from agentworks.plugins.aws.secrets_auth import _CheckedSession
+from agentworks.plugins.aws.secrets import _AwsSecretsClient
+from agentworks.plugins.aws.secrets_config import AwsSecretsSourceConfig, AwsSecretsMapping
+from agentworks.capabilities.secret_backend import ResolutionIntent, SecretLookupRequest
+with ExitStack() as resources:
+    session = _CheckedSession(resources, False, None)
+    session.guard_credentials("us-east-1")
+    sdk = session.create_client("secretsmanager", region_name="us-east-1")
+    calls = []
+    sdk.meta.events.register("before-parameter-build.secrets-manager.ListSecrets", lambda **kw: calls.append(1))
+    with Stubber(sdk) as stub:
+        previous = None
+        for token in TOKENS + [None]:
+            expected = {"IncludePlannedDeletion":False}
+            if previous is not None:
+                expected["NextToken"] = previous
+            response = {}
+            if token is not None:
+                response["NextToken"] = token
+            stub.add_response("list_secrets", response, expected)
+            previous = token
+        config = AwsSecretsSourceConfig(name="aws-secrets-manager",region="us-east-1")
+        client = _AwsSecretsClient(config,ResolutionIntent())
+        client._sdk_client = sdk
+        result = client.resolve((SecretLookupRequest("token",AwsSecretsMapping.model_validate({"tags":{"app":""}})),))
+        print(json.dumps({"type":type(result["token"]).__name__,"calls":len(calls)}))
+""".replace("TOKENS", repr(tokens))
+    result = native(
+        tmp_path, script=script, extra={"AWS_ACCESS_KEY_ID": "synthetic", "AWS_SECRET_ACCESS_KEY": "synthetic"}
+    )
+    assert result == {"type": expected_type, "calls": expected_calls}
+
+
 def test_native_config_nested_sections_and_shared_credential_precedence(tmp_path: Path):
     result = native(
         tmp_path,
