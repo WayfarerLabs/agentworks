@@ -120,7 +120,7 @@ def decode_env(record: AppliedStateSlice) -> EnvRecord:
         )
     try:
         return _decode_payload(record.instance_kind, record.payload.value)
-    except (KeyError, TypeError, ValueError, RecursionError):
+    except (KeyError, TypeError, ValueError):
         raise StateError(
             "stored env record is malformed",
             hint=f"Run '{apply_remedy(record.instance_kind, record.instance_name)}' to record it again.",
@@ -208,7 +208,7 @@ def _decode_var(item: JsonObject) -> tuple[str, RecordedVar]:
     declarer = item["declared_by"]
     if not isinstance(declarer, dict) or set(declarer) != {"kind", "name"}:
         raise ValueError
-    key = _ENV_VAR_NAME.validate_python(item["key"], strict=True)
+    key = _ENV_VAR_NAME.validate_python(item["key"])
     return key, RecordedVar((_text(declarer["kind"]), _text(declarer["name"])), _decode_content(item["content"]))
 
 

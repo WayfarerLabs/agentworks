@@ -138,26 +138,26 @@ def applied_scopes(
 
     tables: dict[EnvScope, ScopeTable] = dict(applying or {})
 
-    def read(kind: InstanceKind, name: str, templates: Mapping[EnvScope, str | None]) -> None:
-        """Add an owner's scopes, by the template each selects, from one read of its record."""
-        needed = {scope: template for scope, template in templates.items() if scope not in tables}
+    def read(kind: InstanceKind, owner: VMRow | WorkspaceRow | AgentRow | SessionRow, *scopes: EnvScope) -> None:
+        """Add ``owner``'s ``scopes`` from one read of its record."""
+        needed = [scope for scope in scopes if scope not in tables]
         if not needed:
             return
-        record = read_env(db, kind, name)
-        for scope, template in needed.items():
+        record = read_env(db, kind, owner.name)
+        for scope in needed:
             tables[scope] = (
                 ScopeTable(record.components[scope])
                 if record is not None
-                else unrecorded_table(db, registry, scope, name, template, tolerant_workspace=tolerant_workspace)
+                else unrecorded_table(db, registry, scope, owner, tolerant_workspace=tolerant_workspace)
             )
 
-    read("vm", vm.name, {"vm": vm.template, "admin": vm.admin_template} if admin else {"vm": vm.template})
+    read("vm", vm, *(("vm", "admin") if admin else ("vm",)))
     if workspace is not None:
-        read("workspace", workspace.name, {"workspace": workspace.template})
+        read("workspace", workspace, "workspace")
     if agent is not None:
-        read("agent", agent.name, {"agent": agent.template})
+        read("agent", agent, "agent")
     if session is not None:
-        read("session", session.name, {"session": session.template})
+        read("session", session, "session")
     return EnvScopes(
         vm=tables["vm"],
         workspace=tables.get("workspace"),

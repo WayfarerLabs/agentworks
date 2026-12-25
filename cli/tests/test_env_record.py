@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from agentworks.applied_set import SetComparison, compare
+from agentworks.applied_set import SetComparison, apply_remedy, compare
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
 from agentworks.env import EnvEntry
 from agentworks.env.record import (
@@ -133,6 +133,7 @@ VM_DAMAGE: dict[str, Any] = {
     "duplicate-key": lambda p: p["components"]["vm"]["entries"].append(copy.deepcopy(_vm_entry(p))),
     "missing-declarer": lambda p: _vm_entry(p).pop("declared_by"),
     "partial-declarer": lambda p: _vm_entry(p).update(declared_by={"kind": SENTINEL}),
+    "extra-declarer-field": lambda p: _vm_entry(p)["declared_by"].update(extra=SENTINEL),
     "blank-declarer": lambda p: _vm_entry(p).update(declared_by={"kind": SENTINEL, "name": ""}),
     "non-table-entry": lambda p: p["components"]["vm"]["entries"].append(SENTINEL),
     "non-list-entries": lambda p: p["components"]["vm"].update(entries={SENTINEL: 1}),
@@ -153,6 +154,7 @@ SESSION_DAMAGE: dict[str, Any] = {
     "non-string-scope": lambda p: p["ancestors"][0].update(scope=[SENTINEL]),
     "missing-scope": lambda p: p["ancestors"][0].pop("scope"),
     "scope-in-a-component": lambda p: p["components"]["session"]["entries"][0].update(scope="session"),
+    "extra-ancestor-field": lambda p: p["ancestors"][0].update(extra=SENTINEL),
     "duplicate-ancestor": lambda p: p["ancestors"].append(copy.deepcopy(p["ancestors"][0])),
     "both-user-scopes": lambda p: p["ancestors"][1].update(scope="admin"),
     "key-in-both-parts": lambda p: p["ancestors"][0].update(key="NPM_TOKEN"),
@@ -177,19 +179,11 @@ def test_decode_refuses_a_malformed_record_without_echoing_it(
     assert SENTINEL not in f"{raised.value} {raised.value.hint}"
 
 
-@pytest.mark.parametrize(
-    ("kind", "command"),
-    [
-        ("vm", "agw vm reinit box"),
-        ("agent", "agw agent reinit box"),
-        ("workspace", "agw workspace repair box"),
-        ("session", "agw session restart box"),
-    ],
-)
-def test_a_malformed_record_names_the_command_that_replaces_it(kind: InstanceKind, command: str) -> None:
+@pytest.mark.parametrize("kind", ["vm", "agent", "workspace", "session"])
+def test_a_malformed_record_names_the_command_that_replaces_it(kind: InstanceKind) -> None:
     with pytest.raises(StateError) as raised:
         decode_env(_slice(kind, {}))
-    assert command in (raised.value.hint or "")
+    assert apply_remedy(kind, "box") in (raised.value.hint or "")
 
 
 def test_an_absent_record_is_told_apart_from_an_empty_one(db: Database) -> None:

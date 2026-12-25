@@ -11,6 +11,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from agentworks import output
+from agentworks.db import AgentRow, SessionRow, VMRow, WorkspaceRow
 from agentworks.env.applied import ScopeTable, planned_table
 from agentworks.errors import ConfigError, NotFoundError
 
@@ -26,23 +27,26 @@ def unrecorded_table(
     db: Database,
     registry: Registry,
     scope: EnvScope,
-    owner_name: str,
-    template: str | None,
+    owner: VMRow | WorkspaceRow | AgentRow | SessionRow,
     *,
     tolerant_workspace: bool = False,
 ) -> ScopeTable:
-    """``scope``'s live declaration: the template its owner selects, with the owner's stored overlay.
+    """``scope``'s live declaration: the template ``owner`` selects for it, with the owner's stored overlay.
 
     A declaration that does not resolve raises, except a workspace's under
     ``tolerant_workspace``.
     """
-    if scope == "workspace" and tolerant_workspace:
-        return _tolerant_workspace_table(db, registry, owner_name, template)
-    return replace(planned_table(_live_resolution(db, registry, scope, owner_name, template)), unrecorded=True)
+    resolution = (
+        _tolerant_workspace_resolution(db, registry, owner)
+        if tolerant_workspace and isinstance(owner, WorkspaceRow)
+        else _live_resolution(db, registry, scope, owner)
+    )
+    table = ScopeTable({}) if resolution is None else planned_table(resolution)
+    return replace(table, unrecorded=True)
 
 
 def _live_resolution(
-    db: Database, registry: Registry, scope: EnvScope, owner_name: str, template: str | None
+    db: Database, registry: Registry, scope: EnvScope, owner: VMRow | WorkspaceRow | AgentRow | SessionRow
 ) -> LayeredResolution[DeclaresEnv]:
     from agentworks.agents import templates as agents
     from agentworks.sessions import templates as sessions
@@ -50,42 +54,37 @@ def _live_resolution(
     from agentworks.vms import templates as vms
     from agentworks.workspaces import templates as workspaces
 
-    match scope:
-        case "vm":
-            return vms.resolve_live_template_with_provenance(db, registry, owner_name, template)
-        case "admin":
-            return admins.resolve_live_template_with_provenance(db, registry, owner_name, template)
-        case "workspace":
-            return workspaces.resolve_live_template_with_provenance(db, registry, owner_name, template)
-        case "agent":
-            return agents.resolve_live_template_with_provenance(db, registry, owner_name, template)
-        case "session":
-            return sessions.resolve_live_template_with_provenance(db, registry, owner_name, template)
+    match owner:
+        case VMRow():
+            if scope == "admin":
+                return admins.resolve_live_template_with_provenance(db, registry, owner.name, owner.admin_template)
+            return vms.resolve_live_template_with_provenance(db, registry, owner.name, owner.template)
+        case WorkspaceRow():
+            return workspaces.resolve_live_template_with_provenance(db, registry, owner.name, owner.template)
+        case AgentRow():
+            return agents.resolve_live_template_with_provenance(db, registry, owner.name, owner.template)
+        case SessionRow():
+            return sessions.resolve_live_template_with_provenance(db, registry, owner.name, owner.template)
 
 
-def _tolerant_workspace_table(db: Database, registry: Registry, name: str, template: str | None) -> ScopeTable:
-    """A workspace's table when its binding may not resolve: its base template's alone, or else an empty one.
+def _tolerant_workspace_resolution(
+    db: Database, registry: Registry, workspace: WorkspaceRow
+) -> LayeredResolution[DeclaresEnv] | None:
+    """A workspace's declaration as far as it resolves, or ``None`` when nothing does.
 
     A stored instance spec this release cannot use warns and leaves the base
-    template's table.
+    template.
     """
-    from agentworks.instance_specs import ExplicitReplacementRequired, UnsupportedStoredOverlayError
+    from agentworks.instance_specs import UnsupportedStoredOverlayError
     from agentworks.workspaces.templates import resolve_template_with_provenance
 
     try:
-        return replace(planned_table(_live_resolution(db, registry, "workspace", name, template)), unrecorded=True)
-    except ExplicitReplacementRequired as error:
-        output.warn(
-            f"{error}; using its base template for this environment." + (f"\n{error.hint}" if error.hint else "")
-        )
-    except UnsupportedStoredOverlayError:
-        output.warn(
-            f"Stored workspace instance spec for {name!r} requires a compatible or newer Agentworks release; "
-            "using its base template for this environment."
-        )
+        try:
+            return _live_resolution(db, registry, "workspace", workspace)
+        except UnsupportedStoredOverlayError as error:
+            output.warn(
+                f"{error}; using its base template for this environment." + (f"\n{error.hint}" if error.hint else "")
+            )
+            return resolve_template_with_provenance(registry, workspace.template)
     except (ValueError, ConfigError, NotFoundError):
-        return ScopeTable({}, unrecorded=True)
-    try:
-        return replace(planned_table(resolve_template_with_provenance(registry, template)), unrecorded=True)
-    except (ValueError, ConfigError, NotFoundError):
-        return ScopeTable({}, unrecorded=True)
+        return None
