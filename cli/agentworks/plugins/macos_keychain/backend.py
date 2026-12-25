@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from contextlib import AbstractContextManager
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
     from agentworks.schema import AgwModel, AgwRootModel
 
 
+_MONOTONIC = time.monotonic
 _execute_worker = processes.run_private_process
 
 
@@ -84,6 +86,7 @@ class _KeychainClient:
     def __init__(self, config: MacOSKeychainSourceConfig, intent: SecretClientIntent) -> None:
         self._config = config
         self._intent = intent
+        self._deadline = _MONOTONIC() + config.timeout
 
     def _perform(self, requests: tuple[SecretLookupRequest, ...]) -> dict[str, BackendPreview | BackendResolution]:
         preview = isinstance(self._intent, PreviewIntent)
@@ -106,11 +109,15 @@ class _KeychainClient:
             ensure_ascii=True,
             allow_nan=False,
         ).encode("utf-8")
+        remaining = self._deadline - _MONOTONIC()
+        if remaining <= 0:
+            results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
+            return results
         try:
             completed = _execute_worker(
                 [sys.executable, "-I", "-m", "agentworks.plugins.macos_keychain.worker"],
                 input=payload,
-                timeout=self._config.timeout,
+                timeout=remaining,
             )
         except subprocess.TimeoutExpired:
             results.update({name: failed(FailureReason.DEADLINE_EXCEEDED) for name in lookups})
@@ -182,9 +189,11 @@ class MacOSKeychainBackend(SecretBackend):
         terminal input is disabled. Approval can unlock the keychain or persist
         an access grant, potentially for other scripts run by the same Python
         interpreter. Cleanup does not undo grants or relock shared state.
-        A timeout bounds communication with the child; process creation may
-        delay cancellation. Items are read only and values retain exact UTF-8 text.
-        Only proven item absence in a usable source permits source fallback.
+        One source-turn deadline covers preparation and the remaining child
+        communication allowance; process creation may delay cancellation.
+        Items are read only and values retain exact UTF-8 text. During resolution,
+        only proven item absence in a usable source permits fallback. An
+        indeterminate preview may use availability evidence from a later source.
         """,
     )
 
