@@ -43,7 +43,7 @@ class ResolvedEnvRow:
     never_applied: bool = False
 
 
-type ScopeState = Literal["current", "pending", "never-applied", "unresolved", "unreadable"]
+type ScopeState = Literal["current", "pending", "never-applied", "unresolved", "unreadable", "newer"]
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,8 @@ class ScopeStatus:
     """Whether one composed scope has applied what it declares.
 
     ``unresolved`` is a recorded scope whose declaration does not resolve,
-    and ``unreadable`` one whose record does not decode. ``resolves`` says
+    ``unreadable`` one whose record is malformed, and ``newer`` one whose
+    record needs another release. ``resolves`` says
     whether a ``never-applied`` scope has a declaration to apply. A session's
     ``pending`` changes are what its next launch changes from its last.
     """
@@ -171,3 +172,5 @@ def _status_text(status: ScopeStatus) -> str:
             return "cannot be compared: its declaration does not resolve"
         case "unreadable":
             return f"its applied record cannot be read; run '{status.remedy}' to replace it"
+        case "newer":
+            return "its applied record is kept, but needs a release that understands it"

@@ -144,13 +144,20 @@ def test_only_resolve_resolves_and_it_reaches_a_recorded_secret_config_no_longer
     assert _rows(_show(world, agent_name="builder", reveal_secrets=True))["VM_TOKEN"].rendered_value == "vm-token-value"
 
 
-def test_an_unreadable_record_refuses_the_table_and_is_reported_beside_the_declared_one(applied: World) -> None:
+@pytest.mark.parametrize(("version", "state"), [(1, "unreadable"), (99, "newer")])
+def test_a_record_that_does_not_decode_refuses_the_table_and_is_reported_beside_the_declared_one(
+    applied: World, captured_output: CapturedOutput, version: int, state: str
+) -> None:
     applied.db.instance_state.replace_applied_slices(
-        "agent", "builder", "fixture", {AppliedStateKey.ENV: VersionedPayload(1, {"components": {}})}
+        "agent", "builder", "fixture", {AppliedStateKey.ENV: VersionedPayload(version, {"components": {}})}
     )
-    with pytest.raises(StateError):
+    with pytest.raises(StateError) as refused:
         _show(applied, agent_name="builder")
-    assert _states(_show(applied, agent_name="builder", declared=True))["agent"] == "unreadable"
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("agent", "builder")
+    assert _states(_show(applied, agent_name="builder", declared=True))["agent"] == state
+    # A newer release's record is kept, so no command is offered to replace it.
+    offers = [line.message for line in captured_output.emissions if "agw agent reinit builder" in line.message]
+    assert bool(offers) is (state == "unreadable")
 
 
 def test_a_recorded_declarer_cannot_forge_a_line_or_reach_the_terminal(

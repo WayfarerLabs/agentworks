@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Literal
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes, planned_table
 from agentworks.env.identity import ResourceContext, per_context_identity_env
 from agentworks.env.inspection import compare_env
-from agentworks.env.record import EnvScope, read_env
+from agentworks.env.record import EnvScope, UnsupportedEnvVersionError, read_env
 from agentworks.env.render import render_plaintext
 from agentworks.env.view import LADDER, EnvView, ResolvedEnvRow, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError
@@ -307,6 +307,8 @@ def _scope_statuses(
         kind, name = owners[scope]
         try:
             record = read_env(db, kind, name)
+        except UnsupportedEnvVersionError:
+            return ScopeStatus(scope, kind, name, "newer")
         except StateError:
             return ScopeStatus(scope, kind, name, "unreadable")
         if record is None:
