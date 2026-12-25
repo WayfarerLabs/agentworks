@@ -103,21 +103,25 @@ its lifecycle, redaction or bookkeeping inside each backend.
 
 ## Current integration baseline
 
-Design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
+Original design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, including merged
 [declared files #1046](https://github.com/WayfarerLabs/agentworks/pull/1046),
 [1Password tags/exact text #1081](https://github.com/WayfarerLabs/agentworks/pull/1081), and
 [selection evidence #1082](https://github.com/WayfarerLabs/agentworks/pull/1082). Azure and
 1Password are available sibling examples. The version-3 backend contract already admits optional
 selection evidence; this design needs no contract-version bump or new file API.
 
-[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080), inspected at `92a463c4e`, is still
-a draft. It proposes the closed `PERMISSION_DENIED` reason and clearer mixed-structural-union
-errors. Before implementation handoff, recheck its disposition and the actual shared enum/schema.
-Use the new reason only after that shared contract lands or with an explicit dependency on its
-owner's branch; otherwise retain the supported closed taxonomy. Do not add a provider-local enum, a
-string fallback or a copy of generic schema error logic. Authentication, access denial, invalid
-version state and ambiguous refusal remain failures, never ordinary absence. A generic HTTP 403 is
-not by itself sufficient evidence of the particular refusal cause.
+[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080) is merged in the current
+integration baseline, main `fa867ce3f74c7cc81399061ced8ab68cbbabc2f3`, alongside
+[1Password resolution provenance #1084](https://github.com/WayfarerLabs/agentworks/pull/1084). Use
+the shared closed `PERMISSION_DENIED` reason only when the provider's structured response
+establishes that the authenticated identity lacks permission. Ambiguous refusals remain
+`LOOKUP_REJECTED`; bare HTTP 403 or gRPC permission-denied status does not establish that cause.
+Authentication, access denial and invalid version state remain failures, never ordinary absence. No
+provider-local enum, string fallback or copy of generic schema error logic is introduced. The shared
+core owns mixed-structural-union errors and selected-identifier validation: an unsafe identifier
+rejected by result construction becomes `UNEXPECTED`; a forged result that bypasses construction
+becomes `BACKEND_PROTOCOL`. This design uses the real shared contract without a contract-version
+bump.
 
 ## Locked authentication transport boundary
 
@@ -247,3 +251,18 @@ Verify this chosen construction with a local synthetic TLS gRPC fixture: native 
 quota headers, main-thread refresh, callback-only immutable metadata, service timeout and retries,
 and no credential/file/HTTP activity after the operation's resource/logging scope ends. Source
 inspection of public seams alone is design evidence, not that behavioral proof.
+
+## Structured permission refusals after PR 1080
+
+A bare gRPC `PERMISSION_DENIED` can describe service disablement or another ambiguous refusal. Use
+the public `google.api_core.exceptions.from_grpc_error` conversion to inspect native ErrorInfo
+without copying protobuf/status parsing. Only `IAM_PERMISSION_DENIED` with documented
+`googleapis.com` or `iam.googleapis.com` domains proves an IAM permission refusal and returns the
+shared `PERMISSION_DENIED` reason. Google documents those pairs in its
+[ErrorReason reference](https://docs.cloud.google.com/php/docs/reference/common-protos/latest/Api.ErrorReason)
+and an
+[authenticated IAM denial example](https://docs.cloud.google.com/eventarc/advanced/docs/control-publishing-access).
+Missing, malformed, unrelated or unknown details retain `LOOKUP_REJECTED`. Do not inspect provider
+diagnostic wording, infer IAM from a transport status or retain native diagnostics in results. Core
+owns authorization errors, guidance and stopping fallback; the native converter introduces no new
+dependency or transport/authentication lifecycle.

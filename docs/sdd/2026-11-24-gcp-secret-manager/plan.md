@@ -324,3 +324,27 @@ instruction, not another published feedback/fix round; the completed three-round
 closed. Exact-state private review, required checks and renewed independent disposition are required
 before re-handoff. Earlier native/installed evidence remains attributed to its actual head, and
 operator working confirmation remains separate.
+
+## Merged file-secret contract alignment, 2026-12-25
+
+Main `fa867ce3f` now includes merged PR 1080's shared permission reason, schema error framing and
+Azure structured-refusal handling, alongside PRs 1046, 1081, 1082 and 1084. This branch inherits
+those shared changes directly. The HLA records the merged contract and the narrow native ErrorInfo
+reason/domain evidence required to use its permission reason. Generic gRPC denials and malformed
+details remain ambiguous refusals. The public SDK error converter handles parsing without a local
+contract shim, copied protobuf parser, new dependency or change to foreground authentication.
+
+Implementation `235f3290b` adds ten production lines. Synthetic native TLS trailers exercise both
+documented IAM domains, unrelated reasons/domains, bare and malformed denials, preview/resolution,
+authorization errors, fallback refusal and diagnostic containment. The delegate reports 289 focused
+passes and two Windows-only skips, whole CLI Ruff/format/strict typing and locked-SDD/Rulesync
+checks passing. An initial test command named a nonexistent directory and collected nothing; the
+corrected invocation produced the reported result. Initial file lint scanned pre-existing dependency
+caches; a clean rerun passed and the temporary cache move was fully restored. Clean lead file gates
+remain required. No live provider or attached-identity evidence was obtained.
+
+The FRD, completed plan history and Azure closeout locks remain unchanged. This continues the
+operator's requested upstream alignment without reopening the exhausted three-round feedback
+allowance. Private review, exact-state required checks and renewed independent disposition precede
+the next handoff; prior live results remain attributed to their tested heads. The existing live
+coverage disposition and operator working confirmation remain separate and open.
