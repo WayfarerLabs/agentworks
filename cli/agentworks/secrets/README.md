@@ -277,9 +277,11 @@ Credential JSON is read once per source operation from a checked regular-file de
 subject tokens are rechecked at each actual refresh, supporting ordinary projected-volume symlinks;
 devices, FIFOs and descriptor aliases such as `/dev/stdin` are refused without consuming stdin.
 Native authentication runs synchronously before each service attempt using an operation-owned HTTP
-adapter; gRPC callbacks only apply that attempt's immutable prepared headers. Authentication HTTP
-and service attempts have finite phase limits and retry counts, rather than one source wall
-deadline.
+adapter; gRPC callbacks only apply that attempt's immutable prepared headers. Attached-identity
+universe discovery uses the same adapter. Native regional access boundary lookups run in the
+foreground for all supported credential forms; regional endpoints retain the native discovery skips.
+Authentication HTTP and service attempts have finite phase limits and retry counts, rather than one
+source wall deadline.
 
 Values must pass the service's CRC32C check, including presence of the checksum for an empty
 payload, and strict UTF-8/NUL validation. Text preserves whitespace and CR/LF exactly. The SDK

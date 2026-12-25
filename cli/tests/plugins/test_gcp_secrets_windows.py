@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from agentworks.plugins.gcp import secrets_auth
+from tests.plugins._gcp_secret_support import NoHTTPRequest
 
 pytestmark = [pytest.mark.windows, pytest.mark.skipif(os.name != "nt", reason="native Windows ADC paths")]
 
@@ -50,7 +51,7 @@ def test_native_windows_adc_directory_selection(
         scoped.setattr(Path, "lstat", lstat)
         scoped.setattr(secrets_auth, "_credential_file", read_credential)
         scoped.setattr(secrets_auth, "_from_info", load)
-        result = secrets_auth.ambient_credentials()
+        result = secrets_auth.ambient_credentials(request=NoHTTPRequest())
     assert result is credential
     assert inspected == [Path(expected)]
     assert read == [expected]

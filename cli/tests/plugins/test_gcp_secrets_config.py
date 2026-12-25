@@ -103,3 +103,39 @@ def test_emitted_schema_has_exclusive_closed_arms_and_label_bounds() -> None:
     assert name_arm[0]["type"] == "string"
     assert name_arm[1]["additionalProperties"] is False
     assert set(name_arm[1]["properties"]) == {"name", "version"}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("a²", "²"),
+        ("界Ⅷ", "Ⅷ"),
+        ("é١", "١"),
+        ("界", ""),
+        ("a" * 63, "x" * 63),
+        ("界" * 42 + "a", "界" * 42 + "aa"),
+    ],
+)
+def test_native_unicode_label_categories_and_length_boundaries(key: str, value: str) -> None:
+    mapping = GcpSecretMapping.model_validate({"labels": {key: value}})
+    assert mapping.model_dump() == {"labels": {key: value}}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("ʰapp", ""),
+        ("aʰ", ""),
+        ("app", "ʰ"),
+        ("²app", ""),
+        ("Ⅷapp", ""),
+        ("App", ""),
+        ("á", ""),
+        ("a" * 64, ""),
+        ("a", "x" * 64),
+        ("a", "界" * 43),
+    ],
+)
+def test_non_native_unicode_labels_and_excess_lengths_are_rejected(key: str, value: str) -> None:
+    with pytest.raises(ValidationError):
+        GcpSecretMapping.model_validate({"labels": {key: value}})

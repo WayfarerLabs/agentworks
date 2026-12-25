@@ -14,6 +14,7 @@ from agentworks.errors import UserAbort
 
 if TYPE_CHECKING:
     from google.auth.credentials import Credentials, CredentialsWithQuotaProject
+    from google.auth.transport import Request
 
 _SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
 
@@ -125,10 +126,31 @@ def _from_info(info: dict[str, Any]) -> Credentials:
     quota = os.environ.get("GOOGLE_CLOUD_QUOTA_PROJECT")
     if quota:
         result = cast("CredentialsWithQuotaProject", result).with_quota_project(quota)  # type: ignore[no-untyped-call]
-    return result
+    return _foreground_credential(result)
 
 
-def ambient_credentials() -> Credentials:
+def _foreground_credential(credential: Credentials) -> Credentials:
+    """Select native blocking RAB lookup without owning a background worker.
+
+    This narrow SDK compatibility seam preserves native eligibility, headers,
+    cooldown and failure handling. An SDK without the control is unsupported.
+    """
+    from google.auth.exceptions import DefaultCredentialsError
+
+    blocking = getattr(credential, "_set_blocking_regional_access_boundary_lookup", None)
+    if callable(blocking):
+        try:
+            blocking()
+        except (UserAbort, concurrent.futures.CancelledError):
+            raise
+        except Exception:
+            pass
+        else:
+            return credential
+    raise DefaultCredentialsError("selected credential has no foreground boundary lookup control") from None  # type: ignore[no-untyped-call]
+
+
+def ambient_credentials(*, request: Request, regional: bool = False) -> Credentials:
     """Preserve ADC file/metadata precedence without invoking project discovery."""
     from google.auth.compute_engine import Credentials
     from google.auth.exceptions import DefaultCredentialsError
@@ -158,7 +180,20 @@ def ambient_credentials() -> Credentials:
         if unreadable:
             raise DefaultCredentialsError("local Application Default Credentials could not be inspected") from None  # type: ignore[no-untyped-call]
         if missing:
-            return Credentials(scopes=_SCOPES, quota_project_id=os.environ.get("GOOGLE_CLOUD_QUOTA_PROJECT"))  # type: ignore[no-untyped-call]
+            # google-auth's lazy universe property otherwise creates its own HTTP
+            # transport. Regional requests natively skip that discovery and RAB.
+            universe = None
+            if not regional:
+                from google.auth.compute_engine import _metadata
+
+                universe = _metadata.get_universe_domain(request)  # type: ignore[no-untyped-call]
+            return _foreground_credential(
+                Credentials(  # type: ignore[no-untyped-call]
+                    scopes=_SCOPES,
+                    quota_project_id=os.environ.get("GOOGLE_CLOUD_QUOTA_PROJECT"),
+                    universe_domain=universe,
+                )
+            )
         selected = str(local)
     invalid = False
     result = None
