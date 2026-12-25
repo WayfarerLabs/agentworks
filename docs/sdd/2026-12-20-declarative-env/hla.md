@@ -228,8 +228,8 @@ over its ancestors' records; describe reports what the running session has. A fl
 declared values instead. Secret values stay redacted unless `--resolve`, which resolves through the
 source chain as today. `env show` takes its winners from the same applied result a session's launch
 record is built from, replacing its own merge (`env/show.py:390-416`), so the two cannot disagree.
-From 0.23.0, when any scope in the context has no record, a launch would refuse, so `env show` gives
-each scope's status and remedy and no table, and `--resolve` reveals nothing.
+From 0.23.0, when a scope the launch would read from a record has none, the launch would refuse, so
+`env show` gives each scope's status and remedy and no table, and `--resolve` reveals nothing.
 
 ## Upgrade
 
