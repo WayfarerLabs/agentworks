@@ -15,7 +15,7 @@ import pytest
 
 from agentworks.agents import initializer
 from agentworks.bootstrap import build_registry
-from agentworks.db import PID_STOPPED, AppliedStateKey, InitStatus, ProvisioningStatus, SessionMode
+from agentworks.db import PID_STOPPED, AppliedStateKey, InitStatus, ProvisioningStatus, SessionMode, VersionedPayload
 from agentworks.declared_files.apply import AppliedComponent
 from agentworks.env.record import EnvRecord, write_env
 from agentworks.sessions import tmux
@@ -109,8 +109,17 @@ class World:
 
     def applied(self, kind: InstanceKind, name: str) -> AppliedStateSlice | None:
         """The owner's stored ``env`` record, with the operation and the time that wrote it."""
-        slices = self.db.instance_state.get_applied_slices(kind, name)
-        return next((item for item in slices if item.key is AppliedStateKey.ENV), None)
+        return self.db.instance_state.get_applied_slice(kind, name, AppliedStateKey.ENV)
+
+    def truncate(self, kind: InstanceKind, name: str, key: AppliedStateKey) -> None:
+        """Damage the owner's ``key`` row, storing one first if it has none."""
+        self.db.instance_state.replace_applied_slices(kind, name, "fixture", {key: VersionedPayload(1, {})})
+        with self.db.transaction():
+            self.db._conn.execute(
+                "UPDATE instance_records SET value_json = '{\"trunc' "
+                "WHERE instance_kind = ? AND instance_name = ? AND record_key = ?",
+                (kind, name, key),
+            )
 
     def applied_ancestors(self) -> list[AppliedStateSlice | None]:
         """The fleet VM's, workspace's and agent's stored ``env`` records."""

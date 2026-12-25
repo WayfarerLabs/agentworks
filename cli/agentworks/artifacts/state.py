@@ -165,10 +165,8 @@ def decode_captures(record: AppliedStateSlice) -> dict[ArtifactComponent, Captur
 
 
 def read_captures(db: Database, kind: InstanceKind, name: str) -> dict[ArtifactComponent, CapturedArtifacts]:
-    for record in db.instance_state.get_applied_slices(kind, name):
-        if record.key is AppliedStateKey.ARTIFACT_INPUTS:
-            return decode_captures(record)
-    return {}
+    record = db.instance_state.get_applied_slice(kind, name, AppliedStateKey.ARTIFACT_INPUTS)
+    return {} if record is None else decode_captures(record)
 
 
 def write_capture(

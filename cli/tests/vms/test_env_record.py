@@ -140,3 +140,21 @@ def test_a_reinit_refuses_when_another_applied_the_vm_while_it_resolved(
 
     assert initialized == []
     assert read_env(db, "vm", "box") == newer
+
+
+def test_a_reinit_replaces_a_damaged_record(
+    make_config: Callable[..., Config],
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    vm_access_recorder: AccessRecorder,
+) -> None:
+    config = make_config(*TEMPLATES)
+    _seed_reinit(db, monkeypatch, vm_access_recorder)
+    write_env(db, "vm", "box", EARLIER, operation="vm-create")
+    with db.transaction():
+        db._conn.execute("UPDATE instance_records SET value_json = '{\"trunc' WHERE record_key = 'env'")
+    _initialized(monkeypatch)
+
+    _reinit(db, config)
+
+    assert read_env(db, "vm", "box") == APPLIED

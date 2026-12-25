@@ -33,7 +33,7 @@ from agentworks.errors import StateConflictError
 
 if TYPE_CHECKING:
     from agentworks.db import AgentRow, ConsoleRow, ConsoleSessionRow, Database, SessionRow, VMRow, WorkspaceRow
-    from agentworks.db.instance_state import DesiredOverlayRecord, InstanceKind, VersionedPayload
+    from agentworks.db.instance_state import DesiredOverlayRecord, InstanceKind, StoredPayload
     from agentworks.native_locks import LockRequest
 
 type Fields = tuple[object, ...] | None
@@ -131,11 +131,11 @@ def console_fields(db: Database, name: str) -> Fields:
 
 
 class OwnerLayers(NamedTuple):
-    """One owner's template binding, its desired overlay and its applied ``env`` record's payload."""
+    """One owner's template binding, its desired overlay and its applied ``env`` record as stored."""
 
     template: str | None
     overlay: DesiredOverlayRecord | None
-    env: VersionedPayload | None
+    env: StoredPayload | None
 
 
 class LayerInputs(NamedTuple):
@@ -147,10 +147,13 @@ class LayerInputs(NamedTuple):
     agent: OwnerLayers | None
 
 
-def applied_env_payload(db: Database, kind: InstanceKind, name: str) -> VersionedPayload | None:
-    """The owner's stored ``env`` record as it stands, undecoded, or ``None`` when it has none."""
-    slices = db.instance_state.get_applied_slices(kind, name)
-    return next((item.payload for item in slices if item.key is AppliedStateKey.ENV), None)
+def stored_env(db: Database, kind: InstanceKind, name: str) -> StoredPayload | None:
+    """The owner's ``env`` record as stored, or ``None`` when it has none.
+
+    Undecoded, since a re-check asks only whether it changed: a damaged one
+    must not stop the command that replaces it.
+    """
+    return db.instance_state.get_stored_payload(kind, name, AppliedStateKey.ENV)
 
 
 def layer_inputs(
@@ -161,7 +164,7 @@ def layer_inputs(
     For the VM, and the workspace and agent where given: the template
     binding (the VM's admin binding too), the desired overlay record, which
     for the VM carries its vm and admin layers, and the applied ``env``
-    record's payload. Every environment composed for those entities reads
+    record as stored. Every environment composed for those entities reads
     them, so a command that prepared its setup inputs, graph or launch from
     them before its final set records them then and refuses under the set if
     any differs (:func:`require_layers_unchanged`). A command that composes
@@ -171,9 +174,7 @@ def layer_inputs(
     """
 
     def layers(kind: InstanceKind, name: str, template: str | None) -> OwnerLayers:
-        return OwnerLayers(
-            template, db.instance_state.get_desired_overlay(kind, name), applied_env_payload(db, kind, name)
-        )
+        return OwnerLayers(template, db.instance_state.get_desired_overlay(kind, name), stored_env(db, kind, name))
 
     return LayerInputs(
         vm=None if vm is None else layers("vm", vm.name, vm.template),

@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal, TypeGuard, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, TypeGuard, cast
 
 from agentworks.errors import StateError
 
@@ -136,6 +136,13 @@ class AppliedStateSlice:
     payload: VersionedPayload
     operation: str
     recorded_at: str
+
+
+class StoredPayload(NamedTuple):
+    """An applied slice's payload columns exactly as stored, neither decoded nor validated."""
+
+    payload_version: object
+    value_json: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -554,14 +561,47 @@ class InstanceStateRepository:
         ).fetchall()
         return tuple(record for row in rows if (record := self._to_applied(row)) is not None)
 
+    def get_applied_slice(
+        self,
+        instance_kind: InstanceKind,
+        instance_name: str,
+        key: AppliedStateKey,
+    ) -> AppliedStateSlice | None:
+        """One applied slice, whatever state the owner's other rows are in."""
+        row = self._applied_row(instance_kind, instance_name, key)
+        return None if row is None else self._to_applied(row)
+
+    def get_stored_payload(
+        self,
+        instance_kind: InstanceKind,
+        instance_name: str,
+        key: AppliedStateKey,
+    ) -> StoredPayload | None:
+        """One applied slice's payload as stored, for telling whether it changed; a damaged one reads too."""
+        row = self._applied_row(instance_kind, instance_name, key)
+        return None if row is None else StoredPayload(row["payload_version"], row["value_json"])
+
+    def _applied_row(self, instance_kind: InstanceKind, instance_name: str, key: AppliedStateKey) -> sqlite3.Row | None:
+        validated_kind = _validate_identity(instance_kind, instance_name)
+        _validate_applied_key(validated_kind, key)
+        row: sqlite3.Row | None = self._connection.execute(
+            "SELECT * FROM instance_records "
+            "WHERE instance_kind = ? AND instance_name = ? AND record_type = ? AND record_key = ?",
+            (instance_kind, instance_name, _APPLIED_STATE, key),
+        ).fetchone()
+        return row
+
     def replace_applied_slices(
         self,
         instance_kind: InstanceKind,
         instance_name: str,
         operation: str,
         slices: Mapping[AppliedStateKey, VersionedPayload],
-    ) -> tuple[AppliedStateSlice, ...]:
-        """Upsert supplied slices atomically while preserving every unlisted slice."""
+    ) -> None:
+        """Upsert supplied slices atomically while preserving every unlisted slice.
+
+        Reads no row, so a damaged one is replaced or kept rather than refused.
+        """
         validated_kind = _validate_identity(instance_kind, instance_name)
         if not _is_well_formed_operation(operation):
             raise ValueError("operation must be 1 to 64 lower-kebab ASCII characters")
@@ -570,7 +610,7 @@ class InstanceStateRepository:
             _validate_applied_key(validated_kind, key)
             encoded.append((key, payload, _encode_payload(payload)))
         if not encoded:
-            return self.get_applied_slices(instance_kind, instance_name)
+            return
 
         recorded_at = _utc_now()
         values_sql = ", ".join("(?, ?, ?, ?, ?, ?, ?, ?)" for _ in encoded)
@@ -598,7 +638,6 @@ class InstanceStateRepository:
                 "recorded_at = excluded.recorded_at, operation = excluded.operation",
                 parameters,
             )
-        return self.get_applied_slices(instance_kind, instance_name)
 
     def clear_applied_slice(
         self,

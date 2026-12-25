@@ -121,24 +121,34 @@ def decode_env(record: AppliedStateSlice) -> EnvRecord:
         raise TypeError("an env record requires its matching owner slice")
     if record.payload.payload_version != _VERSION:
         raise UnsupportedEnvVersionError(
-            "the env record requires a different Agentworks version",
+            f"the env record of {record.instance_kind} '{record.instance_name}' requires a different "
+            "Agentworks version",
+            entity_kind=record.instance_kind,
+            entity_name=record.instance_name,
             hint="Use a release that understands this env record. The stored record was retained.",
         )
     try:
         return _decode_payload(record.instance_kind, record.payload.value)
     except (KeyError, TypeError, ValueError):
-        raise StateError(
-            "stored env record is malformed",
-            hint=f"Run '{apply_remedy(record.instance_kind, record.instance_name)}' to record it again.",
-        ) from None
+        raise _malformed(record.instance_kind, record.instance_name) from None
+
+
+def _malformed(kind: InstanceKind, name: str) -> StateError:
+    return StateError(
+        f"the stored env record of {kind} '{name}' is malformed",
+        entity_kind=kind,
+        entity_name=name,
+        hint=f"Run '{apply_remedy(kind, name)}' to record it again.",
+    )
 
 
 def read_env(db: Database, kind: InstanceKind, name: str) -> EnvRecord | None:
     """The owner's decoded ``env`` record, or ``None`` when it never applied one."""
-    for record in db.instance_state.get_applied_slices(kind, name):
-        if record.key is AppliedStateKey.ENV:
-            return decode_env(record)
-    return None
+    try:
+        stored = db.instance_state.get_applied_slice(kind, name, AppliedStateKey.ENV)
+    except StateError:
+        raise _malformed(kind, name) from None
+    return None if stored is None else decode_env(stored)
 
 
 def write_env(db: Database, kind: InstanceKind, name: str, record: EnvRecord, *, operation: str) -> None:

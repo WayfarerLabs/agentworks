@@ -241,6 +241,21 @@ def _report_contents(
             group.warn(f"VM '{vm.name}'", "unexpected initialization state")
 
 
+def _malformed_hint(metadata: InstanceRecordMetadata) -> str:
+    """How to repair a malformed record: applying a scope replaces its ``env`` record, whatever that holds."""
+    from agentworks.applied_set import apply_remedy
+    from agentworks.db import AppliedStateKey
+
+    if (
+        metadata.record_key == AppliedStateKey.ENV.value
+        and metadata.instance_kind is not None
+        and metadata.instance_name is not None
+        and metadata.owner_exists
+    ):
+        return f"Run '{apply_remedy(metadata.instance_kind, metadata.instance_name)}' to record it again."
+    return "Back up the state database before repairing it, or restore a known-good backup."
+
+
 def _append_unrecorded_env(
     group: HealthGroup, owners: Sequence[tuple[InstanceKind, str]], inspection: InstanceStateInspection
 ) -> None:
@@ -369,7 +384,7 @@ def _report_instance_state(
             f"record is malformed ({malformed_record.diagnostic.value})",
             InstanceStateHealthFactType.MALFORMED_RECORD,
             malformed_record.metadata,
-            hint="Back up the state database before repairing it, or restore a known-good backup.",
+            hint=_malformed_hint(malformed_record.metadata),
         )
 
     for unconsumed_record in inspection.unconsumed_records:
@@ -504,18 +519,14 @@ def _report_instance_state(
                 metadata,
                 hint="Use a compatible or newer Agentworks release to inspect this record.",
             )
-        except StateError as error:
-            # Applying a scope replaces its env record whatever it holds, so that repairs it.
-            applies = applied_record.record.key is AppliedStateKey.ENV
+        except StateError:
             add(
                 Status.FAIL,
                 label(metadata),
                 "record payload is malformed",
                 InstanceStateHealthFactType.MALFORMED_RECORD,
                 metadata,
-                hint=error.hint
-                if applies
-                else "Back up the state database before repairing it, or restore a known-good backup.",
+                hint=_malformed_hint(metadata),
             )
 
     current_identity: SSHIdentity | None = None

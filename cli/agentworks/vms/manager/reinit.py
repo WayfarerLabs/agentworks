@@ -23,7 +23,7 @@ from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.linux_users import managed_home
-from agentworks.recheck import applied_env_payload, require_unchanged, vm_fields
+from agentworks.recheck import require_unchanged, stored_env, vm_fields
 from agentworks.vms import contract
 
 from ._helpers import _require_vm
@@ -32,7 +32,7 @@ from .boundary import _warn_legacy_release
 if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
-    from agentworks.db.instance_state import DesiredOverlayRecord, VersionedPayload
+    from agentworks.db.instance_state import DesiredOverlayRecord, StoredPayload
     from agentworks.debian import DebianRelease
     from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -116,7 +116,7 @@ def reinit_vm(
     # Resolve the VM's templates and layers so init uses the right values.
     candidate_admin_template = vm.admin_template if admin_template is None else admin_template
     original_overlay = db.instance_state.get_desired_overlay("vm", vm.name)
-    applied_env = applied_env_payload(db, "vm", vm.name)
+    applied_env = stored_env(db, "vm", vm.name)
     # What every declaration below is resolved from and what the body runs on,
     # kept for the re-check under the lock: the gate refreshes its node's row,
     # so a change made before the gate would not show against that row.
@@ -370,7 +370,7 @@ def reinit_vm(
                 _reinit_inputs(
                     db.get_vm(name),
                     db.instance_state.get_desired_overlay("vm", name),
-                    applied_env_payload(db, "vm", name),
+                    stored_env(db, "vm", name),
                 ),
             )
 
@@ -488,7 +488,7 @@ def reinit_vm(
 
 
 def _reinit_inputs(
-    row: VMRow | None, overlay: DesiredOverlayRecord | None, applied_env: VersionedPayload | None
+    row: VMRow | None, overlay: DesiredOverlayRecord | None, applied_env: StoredPayload | None
 ) -> tuple[object, ...] | None:
     """What a reinit relies on staying as it read it: the VM row's compared fields, its overlay and its ``env`` record.
 

@@ -21,6 +21,7 @@ from agentworks.recheck import (
     require_request_unchanged,
     require_unchanged,
     require_vm_unchanged,
+    stored_env,
 )
 
 from ._common import _require_vm, agent_scope
@@ -35,7 +36,8 @@ if TYPE_CHECKING:
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
-    from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VersionedPayload, VMRow
+    from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VMRow
+    from agentworks.db.instance_state import StoredPayload
     from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
     from agentworks.env.applied import ScopeTable
     from agentworks.execution.access import VMAccess
@@ -97,8 +99,8 @@ class ReinitExecution:
     failures: tuple[SetupFailure, ...]
     native_setup: NativeSetupState | None
     converted_overlay: DesiredOverlayRecord | None
-    env: VersionedPayload
-    """The ``env`` record's payload this setup wrote."""
+    env: StoredPayload | None
+    """The ``env`` record this setup wrote, as stored."""
 
 
 def declaration(db: Database, name: str) -> tuple[str | None, DesiredOverlayRecord | None]:
@@ -320,7 +322,7 @@ def execute_setup(
     """
     from agentworks.agents.initializer import create_agent_on_vm
     from agentworks.capabilities.base import RunContext
-    from agentworks.env.record import EnvRecord, encode_env, write_env
+    from agentworks.env.record import EnvRecord, write_env
     from agentworks.git_credentials import credential_requests
     from agentworks.harness_setup.lifecycle import apply_agent_setup, require_prepared_setup
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
@@ -343,8 +345,9 @@ def execute_setup(
 
     credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup.inputs is None else (setup.inputs,))
-    env = EnvRecord({"agent": candidate.env.entries})
-    write_env(db, "agent", name, env, operation="agent-reinit")
+    with db.transaction():
+        write_env(db, "agent", name, EnvRecord({"agent": candidate.env.entries}), operation="agent-reinit")
+        env = stored_env(db, "agent", name)
     failures: list[SetupFailure] = []
     native = None
     converted = None
@@ -414,7 +417,7 @@ def execute_setup(
             entity_name=name,
             hint=f"Operation log: {log.display_path}",
         ) from error
-    return ReinitExecution(tuple(failures), native, converted, encode_env("agent", env))
+    return ReinitExecution(tuple(failures), native, converted, env)
 
 
 def _replay_grants(

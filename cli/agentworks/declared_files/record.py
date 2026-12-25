@@ -146,10 +146,8 @@ def decode_files(record: AppliedStateSlice) -> FilesRecord:
 
 def read_files(db: Database, kind: InstanceKind, name: str) -> FilesRecord:
     """The owner's decoded ``files`` record, or an empty one when none is stored."""
-    for record in db.instance_state.get_applied_slices(kind, name):
-        if record.key is AppliedStateKey.FILES:
-            return decode_files(record)
-    return {}
+    record = db.instance_state.get_applied_slice(kind, name, AppliedStateKey.FILES)
+    return {} if record is None else decode_files(record)
 
 
 def write_files(
