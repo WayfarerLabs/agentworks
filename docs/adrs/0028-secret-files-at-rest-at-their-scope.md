@@ -8,11 +8,12 @@ Accepted. Amends [ADR 0013](0013-cli-side-secret-injection.md): its decision, CL
 with no VM-side secret storage, holds for `env`, and a declared secret file is the explicit
 exception recorded here.
 
-Amended: the applied record of a secret file also holds the name of the provider item the value was
-read from, when the secret's backend selected one by a lookup such as an Azure Key Vault tag lookup.
-A lookup like that can select a different item after a rotation while the declaration stays the
-same, so the name shows which one the file on the VM came from. It is the item's name, not its value
-or a digest of it, so the decision stands; the description below includes it.
+Amended: the applied record of a secret file also holds the name or ID of the provider item the
+value was read from, when the secret's backend selected one by a lookup such as a 1Password or Azure
+Key Vault tag lookup. A lookup like that can select a different item after a rotation while the
+declaration stays the same, so the record shows which one the file on the VM came from. It is the
+item's name or ID, not its value or a digest of it, so the decision stands; the description below
+includes it.
 
 Amended: the command that copied a workspace is gone, and the description below no longer names it.
 The decision stands.
@@ -56,8 +57,8 @@ secret file is bounded as follows.
   It travels on the guest file program's stdin and is redacted from the operation log. Records,
   inspection output, logs and command lines carry the secret's name, never its value and never a
   digest of it, since a digest of a low-entropy secret is a fingerprint. The applied record holds
-  the written file's device, inode and change time instead, and the name of the provider item a
-  backend's lookup selected for it, if any.
+  the written file's device, inode and change time instead, and the name or ID of the provider item
+  a backend's lookup selected for it, if any.
 - **Rotation at re-application.** A secret file takes a changed value when its scope is re-applied,
   not at each shell-open. A value that changed in its source under the same name is not a pending
   declaration change. Nor is a lookup that now selects another provider item: describe shows the
@@ -119,4 +120,4 @@ other existing file at a declared path is refused, and nothing is changed.
 - The sample configuration's statement that secrets are not persisted on disk holds for `env` and
   points to secret files.
 - The `files` applied record stores a secret file's secret name, file identity and any selected
-  provider item's name, never its value or a digest of it.
+  provider item's name or ID, never its value or a digest of it.

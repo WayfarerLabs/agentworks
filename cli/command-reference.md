@@ -394,7 +394,7 @@ does not claim provider-observed realized hardware.
 VM, agent and workspace instance state also has a `files` fact once a scope's declared files have
 been applied. Its `value` maps each component (`vm`, `admin`, `agent` or `workspace`) to an array of
 `{path, kind, mode, last_selected_identifier?}` entries sorted by path. `kind` is `plaintext`,
-`secret` or `source`, and `mode` is octal text. `last_selected_identifier` is the name of the
+`secret` or `source`, and `mode` is octal text. `last_selected_identifier` is the name or ID of the
 provider item the last application read a secret from, such as the secret an Azure Key Vault tag
 lookup chose; it is never a value. It is absent when the secret's backend named none. It records the
 past and is not a current lookup.

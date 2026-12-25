@@ -74,7 +74,8 @@ can open a backup.
 - **Some failures move from the reason `unexpected`.** A value that is not valid UTF-8 now fails as
   `malformed-value`. A failure whose error text could not be decoded now reports its actual reason,
   such as `authentication`, and undecodable error text no longer fails a lookup that succeeded. The
-  reason appears in the JSON output of `agw secret describe` and `agw doctor`, and in human output.
+  reason appears in the JSON output of `agw secret describe`, `agw resource show secret/NAME` and
+  `agw doctor`, as well as in the human output of each of those commands and of `agw secret verify`.
   A script that matches `unexpected` for a `onepassword` source should match the new reasons as
   well.
 
