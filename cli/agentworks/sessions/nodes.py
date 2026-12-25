@@ -120,7 +120,7 @@ class LiveSessionNode:
     def config_secret_refs(self) -> tuple[ResourceReference, ...]:
         # The harness_integration_config secrets, as the harness_integration's declared full
         # references (owner/usage-bearing, sourced to the session
-        # template), then each activated feature's, its private env's among
+        # template), then each activated feature's, its private inputs' among
         # them. The preflight sweep predicts resolvability over
         # these; the session itself does not, because how a secret gets
         # a value is the operation's concern and not the session's.
@@ -226,7 +226,7 @@ class PendingSessionNode:
     def config_secret_refs(self) -> tuple[ResourceReference, ...]:
         # The harness_integration_config secrets, as the harness_integration's declared full
         # references (owner/usage-bearing, sourced to the session
-        # template), then each activated feature's, its private env's among
+        # template), then each activated feature's, its private inputs' among
         # them. The preflight sweep predicts resolvability over
         # these; the session itself does not, because how a secret gets
         # a value is the operation's concern and not the session's.

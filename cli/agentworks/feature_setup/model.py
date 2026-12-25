@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from pydantic import Field, JsonValue, field_validator, model_validator
 
 from agentworks.artifacts.declarations import ArtifactName
+from agentworks.capabilities.feature.base import PRIVATE_FIELDS
 from agentworks.env.entry import EnvVarName
 from agentworks.schema import AgwModel
 
@@ -42,9 +43,9 @@ class FeatureRecord(AgwModel):
     # Current-attempt diagnostics only, never an event history.
     incomplete_reasons: Annotated[tuple[Annotated[str, Field(pattern=r"\S")], ...], Field(strict=False)] = ()
     # The facet config of the attempt that last completed, without its private
-    # ``env`` block; a record that has not completed yet holds its first
-    # attempt's. The next init and a retirement receive it. Secret fields hold
-    # secret names, never values.
+    # ``env`` and ``files`` blocks; a record that has not completed yet holds
+    # its first attempt's. The next init and a retirement receive it. Secret
+    # fields hold secret names, never values.
     config: dict[str, JsonValue]
     # The literal env the facet returned when it last succeeded, which its scope
     # composes below authored env. A failed attempt keeps it; retirement clears it.
@@ -76,8 +77,8 @@ class FeatureRecord(AgwModel):
             raise ValueError("pending retirement cannot be complete setup")
         if self.complete and self.incomplete_reasons:
             raise ValueError("incomplete reasons cannot be complete setup")
-        if "env" in self.config:
-            raise ValueError("applied feature config cannot hold private env")
+        if not PRIVATE_FIELDS.isdisjoint(self.config):
+            raise ValueError("applied feature config cannot hold private env or files")
         if self.pending_retirement and (self.emitted_env or self.emitted_hints):
             raise ValueError("pending retirement cannot keep emitting")
         return self

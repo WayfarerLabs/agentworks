@@ -45,11 +45,14 @@ activation's block and hands it to that facet's invocation as `private_environme
 mapping from the `environment` the facet inherits from its scope. `request_environment()` forwards
 the scope environment only, so a feature that wants a private value in a remote process passes it
 explicitly. A feature may also declare typed secret fields in its config, delivered by secret name.
+Every facet config has a `files` block too, for tools that read their input from a path: its files
+are on the VM only while the operation runs, and the invocation's `private_files` gives their paths
+(bounds in [ADR 0028](0028-secret-files-at-rest-at-their-scope.md)).
 
 The boundary core guarantees for a secret-backed private value: it is resolved only by an operation
 that runs that facet, delivered only to that activation, never stored (the applied record holds the
-config without `env`), and present in the operation log's redaction set, which every owning
-operation now builds from every value it resolved. A plaintext private value is ordinary
+config without `env` and `files`), and present in the operation log's redaction set, which every
+owning operation now builds from every value it resolved. A plaintext private value is ordinary
 configuration.
 
 The boundary core does not provide: isolation from other processes running as the same Linux user
@@ -74,7 +77,8 @@ A secret among them rests on the VM while the activation lasts, within the bound
 A feature that implements `vm_init` or `user_init` must implement `vm_retire` or `user_retire`;
 registration refuses one without the other. When an owner drops an activation that has a record, the
 next owning operation calls the retire operation with the config that was last recorded, after the
-owner's remaining features have run. A retirement receives no private env and no secrets.
+owner's remaining features have run. A retirement receives no private env, no private files and no
+secrets.
 
 A retirement that cannot run (its plugin is disabled, or its recorded config no longer fits the
 feature's model) stays pending and warns without failing the command. A retire operation that runs

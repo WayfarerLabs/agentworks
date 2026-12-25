@@ -10,14 +10,16 @@ contract.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from agentworks.capabilities.base import Capability
+from agentworks.declared_files.entry import SecretFileEntry, TextFileEntry
+from agentworks.declared_files.paths import MAX_COMPONENT_BYTES, has_key_form
 from agentworks.env.entry import EnvTable
-from agentworks.errors import StateError
-from agentworks.schema import AgwModel
+from agentworks.errors import StateError, ValueFreeError
+from agentworks.schema import AgwModel, AgwRootModel, MergeStrategy, StructuralUnion
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -47,8 +49,30 @@ activation. A session facet keeps no record and leaves nothing to undo.
 """
 
 
+def _check_private_file_name(name: str) -> str:
+    """Boundary: a name from an operator-authored template or instance spec, which becomes part of a path on the VM."""
+    if "/" in name or not has_key_form(name, absolute=False):
+        raise ValueFreeError(
+            f"private file name {name!r} must be one printable path component of at most {MAX_COMPONENT_BYTES} bytes, "
+            "with no '/' or backslash, and not '.' or '..'"
+        )
+    return name
+
+
+PrivateFileName = Annotated[str, AfterValidator(_check_private_file_name)]
+"""What a facet looks a private file up by, and the file's own name on the VM."""
+
+
+class PrivateFileEntry(AgwRootModel[Annotated[TextFileEntry | SecretFileEntry, StructuralUnion()]]):
+    """One private file: exactly one of ``text`` or ``secret``, and optionally its ``mode``, "0600" by default."""
+
+
 class FeatureFacetConfig(AgwModel):
-    """What every feature facet's config accepts; a facet's own model extends it."""
+    """What every feature facet's config accepts; a facet's own model extends it.
+
+    Every field here is a private input of one run, so none is part of the
+    config an applied record keeps (:data:`PRIVATE_FIELDS`).
+    """
 
     env: EnvTable = Field(default_factory=dict)
     """Environment for this facet's execution only, delivered as the
@@ -57,6 +81,18 @@ class FeatureFacetConfig(AgwModel):
     facets never receive it. A plaintext value is ordinary configuration; a
     secret-backed value is resolved only by operations that run this facet and
     is never stored."""
+
+    files: dict[PrivateFileName, Annotated[PrivateFileEntry, MergeStrategy.REPLACE]] = Field(default_factory=dict)
+    """Files for this facet's execution only, by name. They are on the VM
+    while the facet runs, readable only by the user it runs as, and the
+    invocation's ``private_files`` gives each one's path; they are removed when
+    it ends. A text file's content is ordinary configuration; a secret-backed
+    one's is resolved only by operations that run this facet and is never
+    stored."""
+
+
+PRIVATE_FIELDS = frozenset(FeatureFacetConfig.model_fields)
+"""The config fields an applied record never holds."""
 
 
 @dataclass(frozen=True)
@@ -135,7 +171,7 @@ class Feature(Capability):
         return {}
 
     def secret_names(self) -> tuple[str, ...]:
-        """The secrets this activation's config references, those of its private env among them."""
+        """The secrets this activation's config references, those of its private env and files among them."""
         return tuple(dict.fromkeys(reference.name for reference in self._secret_refs))
 
     def config_secret_refs(self) -> tuple[ResourceReference, ...]:

@@ -18,6 +18,7 @@ from agentworks.agents import manager as agent_manager
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import Command
+from agentworks.feature_setup.private_files import user_private_files_dir
 from agentworks.linux_users import managed_home
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.agents.test_delete_grant_revoke_orchestrated import _reachable, _seed
@@ -197,3 +198,7 @@ def test_agent_create_rollback_still_warns_when_the_removal_fails(
 
     assert captured_output.warnings
     assert db.get_agent("a1") is None
+    # What an interrupted feature left for this account goes before the account does.
+    tools = [argv[0] for argv in guest.commands]
+    assert user_private_files_dir("agt-a1") in guest.commands[tools.index("rm")]
+    assert tools.index("rm") < tools.index("userdel")

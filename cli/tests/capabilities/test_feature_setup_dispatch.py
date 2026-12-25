@@ -116,6 +116,7 @@ class Case:
             Mock() if registry is None else registry,
             inputs,
             invocation,
+            admin_files=self.access.files(),
             values=_VALUES,
             context=self.context,
             ancestors=self.ancestors,
@@ -209,7 +210,9 @@ def test_no_private_value_reaches_applied_state(case: Case, db: Database) -> Non
         )
     )
     (record,) = case.records()
-    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(mode="json", exclude={"env"})
+    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(
+        mode="json", exclude={"env", "files"}
+    )
     stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("agent", "owner"))
     assert "literal-private" not in stored and "env-private" not in stored and "token-private" not in stored
 

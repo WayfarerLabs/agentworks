@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, cast
 from agentworks import output
 from agentworks.capabilities.config import validate_own_config
 from agentworks.capabilities.feature import feature_for
-from agentworks.capabilities.feature.base import RETIRED_FEATURE_FACETS, Feature
+from agentworks.capabilities.feature.base import PRIVATE_FIELDS, RETIRED_FEATURE_FACETS, Feature
 from agentworks.capabilities.feature.setup import (
     FeatureInvocation,
     UserFeatureInvocation,
@@ -29,6 +29,7 @@ from agentworks.capabilities.feature.setup import (
 from agentworks.errors import AgentworksError, ConfigError, StateError
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.private_files import private_files, private_files_on_vm
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.env.identity import ResourceContext
     from agentworks.env.merge import EmittedEnv
+    from agentworks.execution.files import Files
     from agentworks.feature_setup.inputs import FeatureInputs
     from agentworks.native_locks import LockRequest, NativeLockSet
     from agentworks.resources.registry import Registry
@@ -72,6 +74,7 @@ def run_feature_setup(
     inputs: FeatureInputs,
     invocation: FeatureInvocation,
     *,
+    admin_files: Files,
     values: Mapping[str, str],
     context: ResourceContext,
     ancestors: EmittedEnv,
@@ -85,7 +88,7 @@ def run_feature_setup(
 
     ``invocation`` carries what every entry of this component shares: its
     execution, redactor and identity. Each entry receives a copy with its
-    own private env, its own secrets from ``values``, its own
+    own private env and files, its own secrets from ``values``, its own
     incomplete-setup report, and its own ``environment``, which replaces
     the invocation's: the scope env composed with what features emitted.
     ``ancestors`` is the env emitted at the scopes outside this one. At
@@ -93,8 +96,9 @@ def run_feature_setup(
     this run's from one that succeeded and the one its record still holds
     from one that failed, and never a later feature's from an earlier run, so two
     identical runs behave alike. A retirement sees every desired
-    feature's. ``log_warning`` writes to the operation log, which records
-    each failed feature's reason.
+    feature's. ``admin_files`` is the VM admin's access, which only creates
+    the directory private files go in. ``log_warning`` writes to the
+    operation log, which records each failed feature's reason.
 
     A fresh owner's caller passes ``buffered`` and commits the returned
     state with its owner row; an existing owner's records are written as
@@ -119,6 +123,8 @@ def run_feature_setup(
         if any(name not in values for name in feature.secret_names()):
             raise StateError("feature setup received an unresolved config secret")
     private = {name: inputs.private_environment(name, feature, values, context) for name, feature in bound.items()}
+    files = {name: private_files(feature, values) for name, feature in bound.items()}
+    username = invocation.username if isinstance(invocation, UserFeatureInvocation) else invocation.vm.admin_username
 
     state = read_feature_setup(db, inputs.kind, inputs.name)
     prior = {record.feature: record for record in state.of(inputs.component)}
@@ -224,12 +230,14 @@ def run_feature_setup(
                 prior_config=recorded,
             )
             try:
-                if isinstance(call, VMFeatureInvocation):
-                    emission: object = feature.vm_init(call)
-                elif isinstance(call, UserFeatureInvocation):
-                    emission = feature.user_init(call)
-                else:
-                    emission = feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
+                with private_files_on_vm(
+                    files[name],
+                    files=invocation.files,
+                    admin_files=admin_files,
+                    username=username,
+                    redactor=invocation.redactor,
+                ) as paths:
+                    emission = _run_init(feature, replace(call, private_files=paths))
                 emitted = accepted_emission(emission, invocation.redactor)
             except SetupInfrastructureFailure as error:
                 raise error.original from None
@@ -322,9 +330,18 @@ def run_feature_setup(
     return state
 
 
+def _run_init(feature: Feature, call: FeatureInvocation) -> object:
+    """Run the facet ``call`` is for. What it returns is unchecked: the feature may be a plugin's."""
+    if isinstance(call, VMFeatureInvocation):
+        return feature.vm_init(call)
+    if isinstance(call, UserFeatureInvocation):
+        return feature.user_init(call)
+    return feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
+
+
 def _applied_config(config: BaseModel) -> dict[str, JsonValue]:
-    """The facet config as recorded: without its private env, whose values are never stored."""
-    return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
+    """The facet config as recorded: without its private env and files, whose values are never stored."""
+    return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude=set(PRIVATE_FIELDS)))
 
 
 def _scope_files_changed(
