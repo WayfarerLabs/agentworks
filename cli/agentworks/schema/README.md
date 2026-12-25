@@ -68,10 +68,10 @@ checking that field documentation can address them.
 Every `SecretRef` or `ResourceRef` carrier requires `min_length >= 1`, normally by declaring
 `Annotated[NonEmptyStr, ResourceRef(...)]` or `Annotated[NonEmptyStr, SecretRef(...)]`. The floor
 belongs to the scalar field, collection element, or mapping key that names the resource, not to the
-surrounding collection. Registration refuses an unconstrained carrier. Empty names fail at config
-load with the field and element index; JSON Schema exposes `minLength` and `explain` exposes
-`min_length` on the same carrier. This floor does not trim or normalize names; any additional
-field-specific constraints still apply.
+surrounding collection. Registration checks the carrier's declared minimum length. The shipped
+resource-reference lists reject empty elements at config load with the field and index. JSON Schema
+exposes `minLength`; for these lists, `explain` reports the element's minimum length. This floor
+does not trim or normalize names; any additional field-specific constraints still apply.
 
 ## Instance-only capability config
 
