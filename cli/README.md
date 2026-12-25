@@ -171,7 +171,10 @@ library failures) also get a clean single-line message, plus the full traceback 
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
 the traceback to stderr instead. Debug mode also restores the Azure VM provider's credential-chain
 log lines, which are otherwise suppressed so a credential failure renders once as the typed error.
-Key Vault lookup diagnostics stay suppressed even in debug mode to keep provider values private.
+An unexpected failure while `session create` builds its session is the exception: its message has
+the command's secrets redacted, and its redacted traceback goes to the operation log the hint names,
+not to `error.log` or stderr. Key Vault lookup diagnostics stay suppressed even in debug mode to
+keep provider values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),
