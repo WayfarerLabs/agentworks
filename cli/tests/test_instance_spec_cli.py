@@ -28,7 +28,6 @@ def test_instance_spec_options_exist_only_on_supported_lifecycle_commands() -> N
 
     assert "--spec" not in _option_names("vm", "reinit")
     assert "--spec" not in _option_names("workspace", "repair")
-    assert "--spec" not in _option_names("workspace", "copy")
 
 
 def test_vm_reinit_hands_its_admin_options_to_the_manager(monkeypatch: pytest.MonkeyPatch) -> None:

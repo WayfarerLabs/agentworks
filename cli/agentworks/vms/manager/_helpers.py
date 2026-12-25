@@ -73,8 +73,8 @@ def _resolve_vm_admin_env_scopes(
     ws_env: dict[str, EnvEntry] | None = None
     if ws is not None:
         # A stored instance layer can keep contributing after its selected
-        # base disappears. A workspace without either still contributes an
-        # empty scope, preserving copied-workspace compatibility.
+        # base disappears. A workspace whose stored template is not in config,
+        # and that has no such layer, contributes an empty scope.
         from agentworks.errors import ConfigError, NotFoundError
         from agentworks.instance_specs import ExplicitReplacementRequired, UnsupportedStoredOverlayError
         from agentworks.workspaces.templates import resolve_live_template, resolve_ws_template_env_or_empty

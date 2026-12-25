@@ -444,6 +444,7 @@ _BACKEND_FAILURE_REASONS = frozenset(
     {
         FailureReason.INVALID_MAPPING,
         FailureReason.LOOKUP_REJECTED,
+        FailureReason.PERMISSION_DENIED,
         FailureReason.AUTHENTICATION,
         FailureReason.CONNECTIVITY,
         FailureReason.DEADLINE_EXCEEDED,

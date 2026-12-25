@@ -40,6 +40,7 @@ from tests.plugins._keyvault_sdk_support import (
     _Adapter,
     _context,
     _Credential,
+    _forbidden,
     _request,
     _resolve_with_fallback,
 )
@@ -193,13 +194,13 @@ def _not_found(code: str) -> _Answer:
 @pytest.mark.parametrize(
     ("answers", "reads"),
     [
-        ([(403, {}, {"error": {"code": "Forbidden", "message": "sensitive-provider-text"}})], []),
+        ([_forbidden("SecretDisabled")], []),
         ([(400, {}, {"error": {"code": "BadParameter", "message": "sensitive-provider-text"}})], []),
         ([_not_found("VaultNotFound")], []),
         ([_not_found("SecretNotFound")], []),
         ([_page(_item("deleted-since", created=_NOW - 100)), _not_found("SecretNotFound")], ["deleted-since"]),
     ],
-    ids=["listing-forbidden", "listing-rejected", "listing-vault-not-found", "listing-not-found", "read-not-found"],
+    ids=["listing-refused", "listing-rejected", "listing-vault-not-found", "listing-not-found", "read-not-found"],
 )
 def test_provider_rejection_stops_lookup_and_never_reads_as_missing(
     monkeypatch: pytest.MonkeyPatch, answers: list[_Answer], reads: list[str]
@@ -213,6 +214,20 @@ def test_provider_rejection_stops_lookup_and_never_reads_as_missing(
     assert outcome.identifier == "tags agent=build-bot,sponsor=jane-doe"
     assert "sensitive-provider-text" not in repr(batch)
     assert _read_names(sdk) == reads
+
+
+@pytest.mark.parametrize("refused", ["listing", "read"])
+def test_missing_permission_has_its_own_reason_and_stops_the_chain(
+    monkeypatch: pytest.MonkeyPatch, refused: str
+) -> None:
+    listing = [_page(_item("first", created=_NOW - 100))] if refused == "read" else []
+    sdk = _SDK(monkeypatch, [*listing, _forbidden("ForbiddenByRbac")])
+    batch = _resolve_with_fallback(monkeypatch, {"tags": _TAGS})
+    assert batch.outcomes[0].status is ResolutionStatus.FAILED
+    assert batch.outcomes[0].reason is FailureReason.PERMISSION_DENIED
+    assert batch.outcomes[0].source == "work-kv"
+    assert "sensitive-provider-text" not in repr(batch)
+    assert _read_names(sdk) == (["first"] if refused == "read" else [])
 
 
 def test_failure_on_a_later_listing_page_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
