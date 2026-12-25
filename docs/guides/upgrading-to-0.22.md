@@ -19,8 +19,8 @@ agw session start my-session
 
 A session that ended has lost what its program held, such as running jobs and unsaved state.
 
-**To keep every session running,** keep Ctrl-D, which the old windows type as they close, from
-reaching the programs in them, by making it a tmux prefix key for a while:
+**To keep every session running,** make Ctrl-D a tmux prefix key for a while, so that the Ctrl-D an
+old window types as it closes never reaches the program. On each VM with such a console:
 
 1. Open a shell on the VM with `agw vm shell my-vm`, and run:
 
@@ -36,19 +36,22 @@ reaching the programs in them, by making it a tmux prefix key for a while:
    ```
 
    A `Skipped` line names a session that was not changed. That is expected for one that is not
-   running; do not go on while a running session is skipped. If you start an agent session before
-   step 2 is done, run the last line again.
+   running; do not go on while `agw session list --status` shows a skipped session as running. If
+   you start or restart an agent session before step 2 is done, run the last line again.
 
-2. From your workstation, run `agw console restart` for each running console on that VM.
-3. Back in the same VM shell, put Ctrl-D back:
+2. From your workstation, run `agw console restart` for each running console on that VM. Go on only
+   when all of them have restarted: one that you miss is at risk again after step 3.
+3. Back in the same VM shell, end the clients that old windows can leave behind, and put Ctrl-D
+   back:
 
    ```bash
+   sudo pkill -f \
+     '^/usr/sbin/runuser --pty -u [^ ]+ -- /bin/sh -c tmux -S /run/agentworks/agent-tmux-sockets/'
    agent_tmux -u prefix2
-   sudo pkill -f '^/usr/sbin/runuser --pty'
    ```
 
-   The second line ends any client an old window left behind, as happens on Debian 12. It types
-   nothing, and it also ends an agent `agw session attach` opened by an earlier release.
+   The first line also disconnects any agent `agw session attach` opened by an earlier release. The
+   sessions keep running.
 
 This changes every running agent session on the VM, not only those in a console. Until step 3,
 Ctrl-D in one of them acts as a second tmux prefix key: it does not reach the program, and the next
