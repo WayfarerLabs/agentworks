@@ -321,12 +321,15 @@ still disables prompt.
 ## Value handling
 
 Resolved values live only in the private operation batch and scoped delivery cache. NUL is rejected
-before resolution succeeds. Carriage returns and line feeds are otherwise opaque value content. Each
-secret declaration can set `encoding: base64` in its manifest `spec` to encode the successful source
-value once for every consumer. The default delivers it unchanged. Encoding uses UTF-8 with
-`surrogateescape` to preserve escaped OS bytes, standard base64 padding, and no wrapping, trimming,
-or added newline. Unsupported lone surrogates fail with a value-free diagnostic; encoding never
-bypasses the NUL refusal. Gate and operation caches retain the delivered value.
+before resolution succeeds, and so is a value that cannot be encoded: one holding a lone surrogate
+other than those that stand for undecodable bytes. That failure is `malformed-value`, with a
+value-free diagnostic. Carriage returns and line feeds are otherwise opaque value content. A value
+is encoded as UTF-8 with `surrogateescape`, so a value read from bytes that are not valid UTF-8, as
+an environment variable's can be, reaches the environment or a declared file as those same bytes.
+Each secret declaration can set `encoding: base64` in its manifest `spec` to encode the successful
+source value once for every consumer. The default delivers it unchanged. Encoding uses the same
+bytes, standard base64 padding, and no wrapping, trimming, or added newline, and never bypasses
+either refusal. Gate and operation caches retain the delivered value.
 
 Each consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale
 input require one logical line, while environment injection, which travels in the request, and

@@ -807,21 +807,22 @@ def _resolve_batch(
             }
             if isinstance(result, BackendResolved):
                 value = result.value
+                encoded: bytes | None
+                try:
+                    encoded = value.encode("utf-8", "surrogateescape")
+                except UnicodeEncodeError:
+                    # The codec exception holds the plaintext. Keep it out of
+                    # retained diagnostics by finishing outside its handler.
+                    encoded = None
+                if encoded is None:
+                    # No consumer could deliver this value as bytes.
+                    outcomes[request.name] = _resolution_outcome(
+                        request.name,
+                        ResolutionFailed(FailureReason.MALFORMED_VALUE),
+                        **identity,
+                    )
+                    continue
                 if declarations[request.name].encoding == "base64":
-                    encoded: bytes | None
-                    try:
-                        encoded = value.encode("utf-8", "surrogateescape")
-                    except UnicodeEncodeError:
-                        # The codec exception holds the plaintext. Keep it out of
-                        # retained diagnostics by finishing outside its handler.
-                        encoded = None
-                    if encoded is None:
-                        outcomes[request.name] = _resolution_outcome(
-                            request.name,
-                            ResolutionFailed(FailureReason.MALFORMED_VALUE),
-                            **identity,
-                        )
-                        continue
                     value = base64.b64encode(encoded).decode("ascii")
                 values[request.name] = value
                 outcomes[request.name] = _resolution_outcome(
