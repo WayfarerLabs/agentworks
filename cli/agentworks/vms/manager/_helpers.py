@@ -40,12 +40,12 @@ def _resolve_vm_admin_env_scopes(
 
     As a composition root it also validates their plaintext against the
     command's context, before any secret resolves, and warns once per
-    request for each composed scope whose declared files differ from its
-    record.
+    request for each composed scope with declared changes it has not
+    applied.
     """
-    from agentworks.declared_files.inspection import warn_if_composed_pending
     from agentworks.env.applied import applied_scopes
     from agentworks.interpolation import context_values
+    from agentworks.pending_changes import warn_if_pending
 
     scopes = applied_scopes(db, registry, vm, workspace=ws, admin=True, tolerant_workspace=True)
     scopes.target(label=f"vm={vm.name}").validate_context(
@@ -57,7 +57,7 @@ def _resolve_vm_admin_env_scopes(
             workspace_dir=ws.workspace_path if ws else None,
         ),
     )
-    warn_if_composed_pending(db, registry, vm, workspace=ws, admin=True)
+    warn_if_pending(db, registry, vm, workspace=ws, admin=True)
     return scopes
 
 

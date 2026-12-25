@@ -33,6 +33,8 @@ if TYPE_CHECKING:
     from agentworks.db import Database, DesiredOverlayRecord, InstanceStateInspection, VMRow
     from agentworks.declared_files.inspection import DeclaredFiles
     from agentworks.declared_files.record import FilesComponent
+    from agentworks.env.inspection import DeclaredEnv
+    from agentworks.env.record import EnvScope
     from agentworks.instance_description import InstanceSpecUnavailableReason, InstanceStateDescription
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
@@ -811,6 +813,7 @@ def _vm_instance_state(
     current_vm: SpecResolution
     current_admin: SpecResolution
     declared_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": None, "admin": None}
+    declared_env: dict[EnvScope, DeclaredEnv | None] = {"vm": None, "admin": None}
     if desired_unavailable is not None:
         vm_spec = admin_spec = InstanceSpec("unavailable", reason=desired_unavailable)
         current_vm = UnresolvedSpec(vm_selection, "instance-spec-unavailable")
@@ -846,6 +849,7 @@ def _vm_instance_state(
                 instance_name=vm.name,
             )
             declared_files["vm"] = vm_resolution.value.files
+            declared_env["vm"] = vm_resolution.value.env
             current_vm = project_resolved_spec(vm_resolution, vm_selection)
         except NotFoundError:
             current_vm = UnresolvedSpec(vm_selection, "missing-selection")
@@ -858,6 +862,7 @@ def _vm_instance_state(
                 instance_name=vm.name,
             )
             declared_files["admin"] = admin_resolution.value.files
+            declared_env["admin"] = admin_resolution.value.env
             current_admin = project_resolved_spec(admin_resolution, admin_selection)
         except NotFoundError:
             current_admin = UnresolvedSpec(admin_selection, "missing-selection")
@@ -1024,6 +1029,7 @@ def _vm_instance_state(
         issues=tuple(issues),
     )
     from agentworks.declared_files.inspection import include_declared_files
+    from agentworks.env.inspection import include_declared_env
     from agentworks.harness_setup.inspection import include_native_setup
 
     state = include_declared_files(
@@ -1033,6 +1039,7 @@ def _vm_instance_state(
         owner_name=vm.name,
         declared=declared_files,
     )
+    state = include_declared_env(state, inspection, owner_kind="vm", owner_name=vm.name, declared=declared_env)
     return state, ssh_applied
 
 

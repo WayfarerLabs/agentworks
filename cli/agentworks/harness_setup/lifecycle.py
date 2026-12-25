@@ -147,12 +147,18 @@ def prepare_agent_setup(
 ) -> SetupInputs | None:
     """Prepare this agent's VM + user chain, without admin or workspace env.
 
+    Warns when the VM, whose applied ``env`` this setup takes, has declared
+    changes it has not applied.
+
     ``scopes`` holds the VM's applied table and the one the agent is
     applying. The caller reads them with the layers it re-checks, since the
     artifact capture here is too slow to hold a snapshot over.
     """
     if not _needed(db, "agent", name, "agent", template.harness_integrations, template.artifacts):
         return None
+    from agentworks.pending_changes import warn_if_pending
+
+    warn_if_pending(db, registry, vm)
     inputs = SetupInputs(
         "agent",
         name,
@@ -188,11 +194,16 @@ def prepare_workspace_setup(
 ) -> SetupInputs | None:
     """Prepare this project's VM + workspace chain, without either user env.
 
+    Warns as :func:`prepare_agent_setup` does.
+
     ``scopes`` holds the VM's applied table and the one the workspace is
     applying, read as :func:`prepare_agent_setup`'s are.
     """
     if not _needed(db, "workspace", name, "workspace", template.harness_integrations, template.artifacts):
         return None
+    from agentworks.pending_changes import warn_if_pending
+
+    warn_if_pending(db, registry, vm)
     inputs = SetupInputs(
         "workspace",
         name,

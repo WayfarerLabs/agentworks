@@ -1,9 +1,10 @@
 """Service-layer implementation for ``agw env show``.
 
-Resolves a context from the operator's flags, computes the effective env
-with per-key provenance (which scope won, what value), and renders the
-result. Secret-backed entries are redacted by default; ``reveal_secrets``
-runs them through the configured source chain.
+Resolves a context from the operator's flags, composes the env a launch
+there would get with each variable's winning scope and declaring layer, and
+prints it above what each scope has yet to apply. Secret-backed entries are
+redacted by default; ``reveal_secrets`` runs them through the configured
+source chain.
 
 Lives next to the env model so the inspection logic stays close to the
 producers (``EnvScopes``, ``per_context_identity_env``) it inspects.
@@ -11,54 +12,29 @@ producers (``EnvScopes``, ``per_context_identity_env``) it inspects.
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from agentworks import output
-from agentworks.env.applied import applied_scopes, planned_table
+from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes, planned_table
 from agentworks.env.identity import ResourceContext, per_context_identity_env
+from agentworks.env.inspection import compare_env
+from agentworks.env.record import EnvScope, read_env
 from agentworks.env.render import render_plaintext
-from agentworks.errors import ValidationError
+from agentworks.env.view import LADDER, EnvView, ResolvedEnvRow, ScopeStatus, print_scopes, print_table
+from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation import runtime_values
 from agentworks.secrets.outcomes import format_outcome
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
-from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from agentworks.config import Config  # noqa: F401 - used in signatures
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
-    from agentworks.env.applied import EnvScopes, ScopeTable
+    from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EnvEntry
-    from agentworks.env.record import EnvScope
     from agentworks.resources.registry import Registry
     from agentworks.secrets.policy import TtyInteractionPolicy
-
-
-# Source scopes appear in this fixed order in the rendered output (most
-# general to most specific), matching the scope precedence ladder. The
-# "identity" scope sits last because per-context identity vars win on
-# collision with user-defined env.
-Scope = Literal["vm", "workspace", "admin", "agent", "session", "identity"]
-
-_SCOPE_ORDER: tuple[Scope, ...] = (
-    "vm",
-    "workspace",
-    "admin",
-    "agent",
-    "session",
-    "identity",
-)
-
-
-@dataclass(frozen=True)
-class ResolvedEnvRow:
-    """One row of the rendered output for ``agw env show``."""
-
-    key: str
-    rendered_value: str
-    scope: Scope
-    is_secret: bool
 
 
 @dataclass(frozen=True)
@@ -80,14 +56,16 @@ def show_env(
     workspace_name: str | None = None,
     agent_name: str | None = None,
     session_name: str | None = None,
+    declared: bool = False,
     reveal_secrets: bool = False,
     interaction: TtyInteractionPolicy,
-) -> list[ResolvedEnvRow]:
-    """Resolve the context, compute provenance-aware env, render rows.
+) -> EnvView:
+    """Show the env a launch in the context would get, and what each scope has yet to apply.
 
-    Returns the rendered rows AND emits them via ``agentworks.output`` for
-    the CLI to display. Returning the structured rows lets tests pin the
-    contract without having to parse the formatted output.
+    The variables come from what each scope last applied, or with
+    ``declared`` from what each now declares. A session's own are always its
+    current declaration, which its next launch applies. Returns what it
+    prints through ``agentworks.output``.
 
     Raises ``ValidationError`` when no context flag is provided.
     """
@@ -106,7 +84,10 @@ def show_env(
     # not claim a complete live graph and must remain usable when a stored
     # desired layer was written by a newer release.
     registry = load_request_registry(config, include_live_resources=False)
-    scopes = _launch_scopes(db, registry, ctx)
+    declarations = _declared_tables(db, registry, ctx)
+    scopes = _declared_scopes(declarations) if declared else _launch_scopes(db, registry, ctx, declarations)
+    statuses = _scope_statuses(db, ctx, declarations)
+    pending = {} if declared else _pending_marks(statuses)
 
     # Build the resource context for identity vars.
     resource_ctx = _build_resource_context(ctx, registry)
@@ -144,23 +125,27 @@ def show_env(
                 )
             )
             continue
-        entry = authored[key]
-        scope = winners[key][0]
-        if entry.secret is None:
+        scope, var = winners[key]
+        if var.entry.secret is None:
             rendered, is_secret = plaintext[key], False
         else:
-            rendered, is_secret = _render_secret(entry.secret, values, errors, reveal_secrets), True
+            rendered, is_secret = _render_secret(var.entry.secret, values, errors, reveal_secrets), True
+        table: ScopeTable = getattr(scopes, scope)
         rows.append(
             ResolvedEnvRow(
                 key=key,
                 rendered_value=rendered,
                 scope=scope,
                 is_secret=is_secret,
+                declared_by=var.declared_by,
+                pending=pending.get((scope, key)),
+                never_applied=table.unrecorded,
             )
         )
 
-    _print_table(rows, ctx=ctx, reveal_secrets=reveal_secrets)
-    return rows
+    print_table(rows, context=_context_line(ctx, declared), declared=declared, reveal_secrets=reveal_secrets)
+    print_scopes(statuses)
+    return EnvView(rows, statuses)
 
 
 # ---------------------------------------------------------------------------
@@ -252,18 +237,48 @@ def _resolve_context(
 # ---------------------------------------------------------------------------
 
 
-def _launch_scopes(db: Database, registry: Registry, ctx: _ResolvedContext) -> EnvScopes:
+def _declared_tables(db: Database, registry: Registry, ctx: _ResolvedContext) -> dict[EnvScope, ScopeTable | None]:
+    """Each composed scope's current declaration, or ``None`` when it does not resolve.
+
+    The session's raises instead, since every launch applies it: without it
+    there is nothing to preview.
+    """
+    from agentworks.scope_declarations import scope_declarations
+    from agentworks.sessions.templates import resolve_live_template_with_provenance
+
+    tables: dict[EnvScope, ScopeTable | None] = {
+        scope: None if resolution is None else planned_table(resolution)
+        for scope, resolution in scope_declarations(
+            db, registry, ctx.vm, workspace=ctx.workspace, agent=ctx.agent, admin=ctx.agent is None
+        ).items()
+    }
+    if ctx.session is not None:
+        tables["session"] = planned_table(
+            resolve_live_template_with_provenance(db, registry, ctx.session.name, ctx.session.template)
+        )
+    return tables
+
+
+def _declared_scopes(declarations: Mapping[EnvScope, ScopeTable | None]) -> EnvScopes:
+    """The scopes as declared. One that does not resolve is empty here and reported by its status."""
+    tables = {scope: table or ScopeTable({}) for scope, table in declarations.items()}
+    return EnvScopes(
+        vm=tables["vm"],
+        workspace=tables.get("workspace"),
+        admin=tables.get("admin"),
+        agent=tables.get("agent"),
+        session=tables.get("session"),
+    )
+
+
+def _launch_scopes(
+    db: Database, registry: Registry, ctx: _ResolvedContext, declarations: Mapping[EnvScope, ScopeTable | None]
+) -> EnvScopes:
     """The scopes a launch in ``ctx`` composes: the applied ones, and a session's current declaration.
 
     A session's own scope is what its next launch applies.
     """
-    from agentworks.sessions.templates import resolve_live_template_with_provenance
-
-    applying: dict[EnvScope, ScopeTable] = {}
-    if ctx.session is not None:
-        applying["session"] = planned_table(
-            resolve_live_template_with_provenance(db, registry, ctx.session.name, ctx.session.template)
-        )
+    session = declarations.get("session")
     return applied_scopes(
         db,
         registry,
@@ -271,9 +286,51 @@ def _launch_scopes(db: Database, registry: Registry, ctx: _ResolvedContext) -> E
         workspace=ctx.workspace,
         agent=ctx.agent,
         admin=ctx.agent is None,
-        applying=applying,
+        applying={} if session is None else {"session": session},
         tolerant_workspace=True,
     )
+
+
+def _scope_statuses(
+    db: Database, ctx: _ResolvedContext, declarations: Mapping[EnvScope, ScopeTable | None]
+) -> tuple[ScopeStatus, ...]:
+    """Each composed scope's status, in the order the scopes override each other."""
+    owners: dict[EnvScope, tuple[InstanceKind, str]] = {"vm": ("vm", ctx.vm.name), "admin": ("vm", ctx.vm.name)}
+    if ctx.workspace is not None:
+        owners["workspace"] = ("workspace", ctx.workspace.name)
+    if ctx.agent is not None:
+        owners["agent"] = ("agent", ctx.agent.name)
+    if ctx.session is not None:
+        owners["session"] = ("session", ctx.session.name)
+
+    def status(scope: EnvScope) -> ScopeStatus:
+        kind, name = owners[scope]
+        try:
+            record = read_env(db, kind, name)
+        except StateError:
+            return ScopeStatus(scope, kind, name, "unreadable")
+        if record is None:
+            return ScopeStatus(scope, kind, name, "never-applied", resolves=declarations[scope] is not None)
+        table = declarations[scope]
+        if table is None:
+            return ScopeStatus(scope, kind, name, "unresolved")
+        changes = compare_env(table.env(), record.components[scope])
+        return ScopeStatus(scope, kind, name, "current" if changes.current else "pending", changes)
+
+    return tuple(status(scope) for scope in LADDER if scope in declarations)
+
+
+def _pending_marks(statuses: tuple[ScopeStatus, ...]) -> dict[tuple[EnvScope, str], Literal["changed", "removed"]]:
+    """The mark for each applied variable its scope no longer declares as applied.
+
+    A session has none: its rows are already what its next launch applies.
+    """
+    marks: dict[tuple[EnvScope, str], Literal["changed", "removed"]] = {}
+    for status in statuses:
+        if status.scope != "session":
+            marks.update(((status.scope, key), "changed") for key in status.changes.changed)
+            marks.update(((status.scope, key), "removed") for key in status.changes.removed)
+    return marks
 
 
 def _build_resource_context(ctx: _ResolvedContext, registry: Registry) -> ResourceContext:
@@ -323,7 +380,7 @@ def _reveal_values(
     per-secret failures land in ``errors`` and render inline instead of
     aborting the table, while successfully-resolved values (including
     already-answered prompts) are kept. A value is returned as resolved,
-    line breaks included; the table escapes it (:func:`_table_value`).
+    line breaks included; the table escapes it.
     """
     if not reveal:
         return {}, {}
@@ -368,55 +425,12 @@ def _render_secret(
     return values[name]
 
 
-def _table_value(value: str) -> str:
-    r"""``value`` as one table cell: ``\`` doubled and every terminal-unsafe character escaped.
-
-    A plaintext value or a revealed secret may hold line breaks, and a raw
-    one would end its row and print the rest as rows of its own. Each control,
-    format or separator character is shown as Python spells it in a string
-    (``\n``, ``\r``, ``\t``, ``\x1b``, ``\u202e``), and the backslash is
-    doubled, so every value has one spelling and no spelling two values.
-    """
-    return "".join(
-        character.encode("unicode_escape").decode("ascii")
-        if character == "\\" or unicodedata.category(character) in TERMINAL_UNSAFE_CATEGORIES
-        else character
-        for character in value
-    )
-
-
-def _print_table(
-    rows: list[ResolvedEnvRow],
-    *,
-    ctx: _ResolvedContext,
-    reveal_secrets: bool,
-) -> None:
-    """Render the rows as a header + table."""
-    context_parts = [f"vm={ctx.vm.name}"]
-    if ctx.workspace is not None:
-        context_parts.append(f"workspace={ctx.workspace.name}")
-    if ctx.agent is not None:
-        context_parts.append(f"agent={ctx.agent.name}")
+def _context_line(ctx: _ResolvedContext, declared: bool) -> str:
+    """The line above the table: the context's owners, and where its variables come from."""
+    owners = {"vm": ctx.vm, "workspace": ctx.workspace, "agent": ctx.agent, "session": ctx.session}
+    names = " ".join(f"{kind}={owner.name}" for kind, owner in owners.items() if owner is not None)
+    if declared:
+        return f"Env declared for {names}, whether or not it is applied"
     if ctx.session is not None:
-        context_parts.append(f"session={ctx.session.name}")
-    output.info(f"Effective env for {' '.join(context_parts)}")
-
-    if not rows:
-        output.info("(no env entries; identity vars only appear when scope applies)")
-        return
-
-    if not reveal_secrets and any(r.is_secret for r in rows):
-        output.detail("Secret values redacted. Pass --resolve to resolve and print.")
-
-    # Sort by (scope-order, key) so the table groups by precedence ladder
-    # and keys within each scope are alphabetical.
-    scope_idx = {s: i for i, s in enumerate(_SCOPE_ORDER)}
-    sorted_rows = sorted(rows, key=lambda r: (scope_idx[r.scope], r.key))
-
-    key_w = max((len(r.key) for r in sorted_rows), default=3)
-    scope_w = max((len(r.scope) for r in sorted_rows), default=5)
-    header = f"{'KEY':<{key_w}}  {'SCOPE':<{scope_w}}  VALUE"
-    output.info(header)
-    output.info(f"{'-' * key_w}  {'-' * scope_w}  {'-' * 5}")
-    for r in sorted_rows:
-        output.info(f"{r.key:<{key_w}}  {r.scope:<{scope_w}}  {_table_value(r.rendered_value)}")
+        return f"Env the next launch gets for {names}"
+    return f"Env applied for {names}"

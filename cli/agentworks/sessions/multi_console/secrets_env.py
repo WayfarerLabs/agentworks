@@ -99,8 +99,13 @@ def _pane_secret_target(
     whose owner is the VM's admin) would route through the ``agent_name is
     None`` branch and silently return ``None``, breaking the eager-resolve
     guarantee for that shape.
+
+    Every console command builds its panes' targets before it resolves their
+    secrets, so this is where it warns, once per request, of each composed
+    scope with declared changes it has not applied.
     """
     from agentworks.interpolation import context_values
+    from agentworks.pending_changes import warn_if_pending
 
     pane = _pane_scopes(db, registry, vm=vm, session=session, is_admin_pane=is_admin_pane)
     if pane is None:
@@ -115,6 +120,7 @@ def _pane_secret_target(
             workspace_dir=pane.workspace.workspace_path,
         )
     )
+    warn_if_pending(db, registry, vm, workspace=pane.workspace, agent=pane.agent, admin=is_admin_pane)
     return target
 
 
@@ -129,14 +135,16 @@ def _admin_only_secret_target(
 
     Used for ``console.admin_shell`` panes at build time: a vanilla
     admin login shell with vm + admin scope. Workspace and session
-    contexts don't apply (the admin shell isn't tied to either).
-
+    contexts don't apply (the admin shell isn't tied to either). Like
+    :func:`_pane_secret_target`, it warns of pending changes.
     """
     from agentworks.env.applied import applied_scopes
     from agentworks.interpolation import context_values
+    from agentworks.pending_changes import warn_if_pending
 
     target = applied_scopes(db, registry, vm, admin=True).target(label=label)
     target.validate_context(context_values(vm_name=vm.name, user=vm.admin_username))
+    warn_if_pending(db, registry, vm, admin=True)
     return target
 
 
@@ -264,11 +272,7 @@ def _resolve_pane_env(
     Returns ``{}`` when the session's row is missing fields that the env
     resolution needs (e.g. workspace lookup fails); the caller proceeds
     without env injection rather than raising mid-pane-split.
-
-    As a composition root it also warns once per request for each
-    composed scope whose declared files differ from its record.
     """
-    from agentworks.declared_files.inspection import warn_if_composed_pending
     from agentworks.env import ResourceContext
     from agentworks.vms.sites import site_platform_name
 
@@ -287,9 +291,7 @@ def _resolve_pane_env(
         workspace_dir=pane.workspace.workspace_path,
         agent_name=None if pane.agent is None else pane.agent.name,
     )
-    env = pane.scopes.compose(values, ctx)
-    warn_if_composed_pending(db, registry, vm, workspace=pane.workspace, agent=pane.agent, admin=is_admin_pane)
-    return env
+    return pane.scopes.compose(values, ctx)
 
 
 def _resolve_admin_env(
@@ -299,13 +301,12 @@ def _resolve_admin_env(
     values: Mapping[str, str],
     vm: VMRow,
 ) -> dict[str, str]:
-    """Compose the VM/admin environment for a standalone admin shell, warning of pending VM and admin files."""
-    from agentworks.declared_files.inspection import warn_if_composed_pending
+    """Compose the VM/admin environment for a standalone admin shell."""
     from agentworks.env import ResourceContext
     from agentworks.env.applied import applied_scopes
     from agentworks.vms.sites import site_platform_name
 
-    env = applied_scopes(db, registry, vm, admin=True).compose(
+    return applied_scopes(db, registry, vm, admin=True).compose(
         values,
         ResourceContext(
             vm_name=vm.name,
@@ -314,8 +315,6 @@ def _resolve_admin_env(
             user=vm.admin_username,
         ),
     )
-    warn_if_composed_pending(db, registry, vm, admin=True)
-    return env
 
 
 def _validate_console_build_values(

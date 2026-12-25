@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 from agentworks.path_rendering import format_host_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from agentworks.config import Config
     from agentworks.db import (
         Database,
+        InstanceKind,
         InstanceRecordMetadata,
         InstanceStateInspection,
         VMRow,
@@ -175,8 +176,14 @@ def check_database(config: Config | None = None) -> HealthGroup:
                     vms = database.list_vms()
                     counts = _live_resource_counts(database, vms)
                     inspection = database.instance_state.inspect_all_instance_state()
+                    owners: list[tuple[InstanceKind, str]] = [
+                        *(("vm", vm.name) for vm in vms),
+                        *(("workspace", workspace.name) for workspace in database.list_workspaces()),
+                        *(("agent", agent.name) for agent in database.list_agents()),
+                    ]
                 _report_contents(group, vms=vms, counts=counts)
                 _report_instance_state(group, config, vms, inspection)
+                _append_unrecorded_env(group, owners, inspection)
             elif current < latest:
                 group.warn(
                     "Schema",
@@ -232,6 +239,35 @@ def _report_contents(
             group.warn(f"VM '{vm.name}'", f"initialized with warnings.{log_hint(vm.name)}")
         elif vm.init_status not in (InitStatus.COMPLETE.value, InitStatus.PENDING.value):
             group.warn(f"VM '{vm.name}'", "unexpected initialization state")
+
+
+def _append_unrecorded_env(
+    group: HealthGroup, owners: Sequence[tuple[InstanceKind, str]], inspection: InstanceStateInspection
+) -> None:
+    """Warn of each VM, workspace and agent that has never recorded its ``env``.
+
+    Sessions are left out: every launch records a session's own.
+    """
+    from agentworks.applied_set import apply_remedy
+    from agentworks.db import AppliedStateKey
+    from agentworks.env.unrecorded import UNRECORDED_ENV_REMOVAL
+
+    metadata = (
+        *(item.metadata for item in inspection.applied_slices),
+        *(item.metadata for item in inspection.unconsumed_records),
+        *(item.metadata for item in inspection.malformed_records),
+    )
+    recorded = {
+        (item.instance_kind, item.instance_name) for item in metadata if item.record_key == AppliedStateKey.ENV.value
+    }
+    for kind, name in owners:
+        if (kind, name) not in recorded:
+            group.warn(
+                f"{kind} {name!r} env",
+                "never applied, so new shells and sessions take its current declarations",
+                hint=f"Run '{apply_remedy(kind, name)}' before upgrading to {UNRECORDED_ENV_REMOVAL}, "
+                "which requires it.",
+            )
 
 
 def _report_instance_state(
@@ -468,14 +504,18 @@ def _report_instance_state(
                 metadata,
                 hint="Use a compatible or newer Agentworks release to inspect this record.",
             )
-        except StateError:
+        except StateError as error:
+            # Applying a scope replaces its env record whatever it holds, so that repairs it.
+            applies = applied_record.record.key is AppliedStateKey.ENV
             add(
                 Status.FAIL,
                 label(metadata),
                 "record payload is malformed",
                 InstanceStateHealthFactType.MALFORMED_RECORD,
                 metadata,
-                hint="Back up the state database before repairing it, or restore a known-good backup.",
+                hint=error.hint
+                if applies
+                else "Back up the state database before repairing it, or restore a known-good backup.",
             )
 
     current_identity: SSHIdentity | None = None

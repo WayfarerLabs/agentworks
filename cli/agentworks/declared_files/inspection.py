@@ -1,4 +1,4 @@
-"""Whether a scope's declared files are current: the describe comparison and the pending-change warning.
+"""Whether a scope's declared files are current, for describe and for the pending-change warning.
 
 Both read only the declarations and the ``files`` record: they resolve no
 secret, capture no source and connect to nothing. Each entry projects to its
@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from agentworks.applied_set import apply_remedy, compare, warn_pending
+from agentworks.applied_set import apply_remedy, compare
 from agentworks.db import AppliedStateKey
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
 from agentworks.declared_files.record import (
@@ -22,7 +22,7 @@ from agentworks.declared_files.record import (
     decode_files,
     read_files,
 )
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import StateError
 from agentworks.instance_description import (
     ComparisonDifference,
     InstanceComparison,
@@ -34,14 +34,13 @@ from agentworks.instance_description import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
 
-    from agentworks.db import AgentRow, Database, InstanceStateInspection, VMRow, WorkspaceRow
+    from agentworks.applied_set import SetComparison
+    from agentworks.db import Database, InstanceStateInspection
     from agentworks.declared_files.entry import FileEntry
-    from agentworks.declared_files.prepare import DeclaresFiles
     from agentworks.declared_files.record import ComponentFiles, FilesComponent, FilesRecord, RecordedFile
     from agentworks.machine_output import JsonObject, JsonValue
-    from agentworks.resources import Registry
 
 type FilesOwnerKind = Literal["vm", "agent", "workspace"]
 type DeclaredFiles = Mapping[str, FileEntry]
@@ -126,85 +125,21 @@ def include_declared_files(
     return replace(state, comparisons=(*state.comparisons, *comparisons))
 
 
-def warn_if_pending(
+def pending_files(
     db: Database,
     owner_kind: FilesOwnerKind,
     owner_name: str,
-    declared: Mapping[FilesComponent, DeclaredFiles | None],
-) -> None:
-    """Warn once per request for each composed component whose declared files differ from its record.
-
-    A component whose declaration does not resolve, or an owner whose record
-    does not decode, is left to describe, which reports it as unverifiable.
-    """
+    declared: Mapping[FilesComponent, DeclaredFiles],
+) -> dict[FilesComponent, SetComparison]:
+    """Each declared component's comparison with the ``files`` record, or none when that does not decode."""
     try:
         record = read_files(db, owner_kind, owner_name)
     except StateError:
-        return
-    for component, files in declared.items():
-        if files is None:
-            continue
-        warn_pending(
-            _KEY,
-            owner_kind,
-            owner_name,
-            component,
-            compare(declared_references(component, files), recorded_references(record.get(component, {}))),
-            remedy=apply_remedy(owner_kind, owner_name),
-        )
-
-
-def warn_if_composed_pending(
-    db: Database,
-    registry: Registry,
-    vm: VMRow,
-    *,
-    workspace: WorkspaceRow | None = None,
-    agent: AgentRow | None = None,
-    admin: bool = False,
-) -> None:
-    """:func:`warn_if_pending` for each scope a command composes, whose current declarations it resolves."""
-    from agentworks.agents.templates import resolve_live_template as resolve_agent
-    from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
-    from agentworks.vms.templates import resolve_live_template as resolve_vm
-
-    def declared(resolve: Callable[[], DeclaresFiles]) -> DeclaredFiles | None:
-        try:
-            return resolve().files
-        except AgentworksError:
-            return None
-
-    components: dict[FilesComponent, DeclaredFiles | None] = {
-        "vm": declared(lambda: resolve_vm(db, registry, vm.name, vm.template))
+        return {}
+    return {
+        component: compare(declared_references(component, files), recorded_references(record.get(component, {})))
+        for component, files in declared.items()
     }
-    if admin:
-        components["admin"] = declared(lambda: resolve_admin(db, registry, vm.name, vm.admin_template))
-    warn_if_pending(db, "vm", vm.name, components)
-    if workspace is not None:
-        warn_if_workspace_pending(db, registry, workspace)
-    if agent is not None:
-        files = declared(lambda: resolve_agent(db, registry, agent.name, agent.template))
-        warn_if_pending(db, "agent", agent.name, {"agent": files})
-
-
-def warn_if_workspace_pending(db: Database, registry: Registry, workspace: WorkspaceRow) -> None:
-    """:func:`warn_if_pending` for a composed workspace, whose declared files come from strict selection."""
-    warn_if_pending(db, "workspace", workspace.name, {"workspace": _strict_workspace_files(db, registry, workspace)})
-
-
-def _strict_workspace_files(db: Database, registry: Registry, workspace: WorkspaceRow) -> DeclaredFiles | None:
-    """A workspace's declared files by strict selection, or ``None`` when its binding does not resolve.
-
-    Strict selection resolves the selected template with the stored overlay and
-    never falls back to the overlay alone, which would leave the template's
-    files undeclared and so show them as removals.
-    """
-    from agentworks.workspaces.templates import resolve_strict_template_with_provenance
-
-    try:
-        return resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template).value.files
-    except AgentworksError:
-        return None
 
 
 def _inspected_record(

@@ -82,6 +82,6 @@ def warn_pending(
         if keys
     )
     output.warn_once(
-        f"Declared {kind} for {scope} differ from what was last applied ({counts}); run '{remedy}' to apply them.",
+        f"{scope} has declared {kind} changes that are not applied yet ({counts}); run '{remedy}' to apply them.",
         key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
     )

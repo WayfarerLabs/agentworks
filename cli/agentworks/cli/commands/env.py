@@ -45,6 +45,13 @@ def env_show(
             help=("Anchor the chain at this session (its workspace, agent, and VM are auto-resolved)."),
         ),
     ] = None,
+    declared: Annotated[
+        bool,
+        typer.Option(
+            "--declared",
+            help="Show the env each scope now declares, applied or not (default: what each last applied).",
+        ),
+    ] = False,
     resolve: Annotated[
         bool,
         typer.Option(
@@ -56,12 +63,15 @@ def env_show(
         ),
     ] = False,
 ) -> None:
-    """Show the effective env for a resource context.
+    """Show the env a shell or session would get, and any changes not applied yet.
 
     At least one of --vm / --workspace / --agent / --session is required.
-    Entries are precedence-sorted and scope-annotated. Secret-backed
-    entries are redacted by default; pass --resolve to resolve them
-    through the active source chain.
+    With --session, shows what that session's next launch would get.
+
+    Values come from what each scope last applied. A change to a template or
+    instance spec shows as pending until its scope is applied; the list
+    below the table gives the command. Secret-backed entries are redacted
+    unless --resolve is given.
     """
     interaction = ordinary_tty_interaction_policy()
     from agentworks.config import load_config
@@ -74,6 +84,7 @@ def env_show(
         workspace_name=workspace,
         agent_name=agent,
         session_name=session,
+        declared=declared,
         reveal_secrets=resolve,
         interaction=interaction,
     )

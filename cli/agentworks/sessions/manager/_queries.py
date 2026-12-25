@@ -198,6 +198,19 @@ def _session_structural_description(
         registry = load_instance_description_registry(db, config, "session", name)
         inspection = db.instance_state.inspect_owner_state("session", name)
         instance_state = _session_instance_state(registry, session, inspection)
+        if status is SessionStatus.RUNNING:
+            from agentworks.env.inspection import include_launch_env
+
+            instance_state = include_launch_env(
+                instance_state,
+                db,
+                registry,
+                inspection,
+                session=session,
+                vm=_mgr._require_vm_for_workspace(db, workspace),
+                workspace=workspace,
+                agent=None if session.agent_name is None else db.get_agent(session.agent_name),
+            )
         harness_integration = _session_harness_integration(instance_state)
         return SessionDescription(
             name=session.name,
@@ -254,6 +267,7 @@ def _session_instance_state(
             overlay=cast("SessionTemplate | None", overlay),
             instance_name=session.name,
         ),
+        env=lambda resolved: resolved.env,
     )
 
 

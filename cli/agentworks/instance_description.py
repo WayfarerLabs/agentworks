@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from agentworks.db import Database, DesiredOverlayRecord, InstanceKind, InstanceStateInspection
     from agentworks.db.instance_state import JsonObject, JsonValue
     from agentworks.declared_files.inspection import DeclaredFiles
+    from agentworks.env.inspection import DeclaredEnv
     from agentworks.resources.access import ResourceIdentity
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -98,8 +99,8 @@ class ComparisonDifference:
 class InstanceComparison:
     """A comparison whose outcome is supported by available evidence.
 
-    ``remedy`` names the command that brings a drifted comparison back to a
-    match, where one command does.
+    ``remedy`` names the command that brings a comparison that drifted, or
+    was never recorded, to a match, where one command does.
     """
 
     key: str
@@ -241,13 +242,14 @@ def single_declaration_instance_state[T: BaseModel, R](
     selection: ResourceIdentity,
     inspection: InstanceStateInspection,
     resolve: Callable[[T | None], LayeredResolution[R]] | None,
+    env: Callable[[R], DeclaredEnv],
     files: Callable[[R], DeclaredFiles] | None = None,
 ) -> InstanceStateDescription:
     """Collect one non-VM declaration slot from a singular DB inspection.
 
-    ``files`` reads the declared files table from the resolved declaration,
-    for an agent or a workspace, whose files are compared with their record;
-    a session declares none.
+    ``env`` and ``files`` read the declared tables from the resolved
+    declaration, each compared with the owner's record of it. A session
+    declares no files.
     """
     from agentworks.declared_files.entry import project_file_texts
     from agentworks.errors import NotFoundError, StateError
@@ -368,17 +370,25 @@ def single_declaration_instance_state[T: BaseModel, R](
     )
 
     state = include_native_setup(state, inspection)
-    if files is None:
-        return state
-    from agentworks.declared_files.inspection import include_declared_files
+    if files is not None:
+        from agentworks.declared_files.inspection import include_declared_files
 
-    owner_kind = cast("Literal['workspace', 'agent']", instance_kind)
-    return include_declared_files(
+        owner_kind = cast("Literal['workspace', 'agent']", instance_kind)
+        state = include_declared_files(
+            state,
+            inspection,
+            owner_kind=owner_kind,
+            owner_name=instance_name,
+            declared={owner_kind: None if layered is None else files(layered.value)},
+        )
+    from agentworks.env.inspection import include_declared_env
+
+    return include_declared_env(
         state,
         inspection,
-        owner_kind=owner_kind,
+        owner_kind=instance_kind,
         owner_name=instance_name,
-        declared={owner_kind: None if layered is None else files(layered.value)},
+        declared={instance_kind: None if layered is None else env(layered.value)},
     )
 
 

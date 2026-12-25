@@ -149,7 +149,7 @@ def _values(target: Any) -> dict[str, str]:
 
 def _show(**names: str) -> Callable[[World], Env]:
     def run(world: World) -> Env:
-        rows = show_env(world.db, world.config, reveal_secrets=True, interaction=REFUSE, **names)
+        rows = show_env(world.db, world.config, reveal_secrets=True, interaction=REFUSE, **names).rows
         return {row.key: row.rendered_value for row in rows}
 
     return run

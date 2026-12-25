@@ -2,7 +2,8 @@
 
 An instance that predates the record has none until its next apply, and an
 empty table would strip its environment. Removed in 0.23.0, from which such a
-scope must be applied before anything composes from it.
+scope must be applied before anything composes from it
+(:data:`UNRECORDED_ENV_REMOVAL`).
 """
 
 from __future__ import annotations
@@ -21,6 +22,9 @@ if TYPE_CHECKING:
     from agentworks.env.record import EnvScope
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
+
+UNRECORDED_ENV_REMOVAL = "0.23.0"
+"""The release in which an owner with no ``env`` record stops composing."""
 
 
 def unrecorded_table(
