@@ -230,3 +230,21 @@ reports 781 scoped Keychain, native, core secret, declared-file, process and con
 passing, scoped typing/style checks and README file quality passing. This is portable evidence, not
 a renewed native Mac validation of this successor. Exact-state private reviews and complete gates
 remain the next handoff requirements.
+
+## Upstream integration on current main, 2026-12-25
+
+The ongoing file-secret alignment instruction now brings main `b343b0e4a` into this branch. It
+includes PR 1084's 1Password selected-item recording and the workspace/backup changes. The 1Password
+adapter now supplies the already-existing `BackendResolved.selected_identifier` on resolution; this
+backend already uses that contract with no selected identifier for direct service/account lookups.
+No shared contract version or accepted requirement changes. Secret files remain at VM/admin/agent
+scopes, with no workspace secret-file support. PR 1080 is not on this synchronized main; no local
+failure-taxonomy substitute is introduced.
+
+The backend, shared secret helpers and dependency declarations are byte-identical to the previous
+feature handoff. Guide conflicts, where present, retain both the new 1Password provenance teaching
+and this backend's available selector. This is upstream integration under the original alignment
+instruction, not another published feedback/fix round; the completed three-round allowance stays
+closed. Exact-state private review, required checks and renewed independent disposition are required
+before re-handoff. Earlier native/installed evidence remains attributed to its actual head, and
+operator working confirmation remains separate.
