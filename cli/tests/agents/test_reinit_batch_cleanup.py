@@ -98,5 +98,6 @@ def test_after_real_release_and_close_failures_preserve_primary_metadata_and_att
         assert [row.name for row in independent.list_agents()] == ["first", "second"]
     render(tuple(outcomes))
     warnings = [message for role, _, message in captured_output.lines if role is Role.WARNING]
-    assert len(warnings) == len(outcomes[0].cleanup_errors)
+    # A success whose cleanup failed is itself reported as a warning.
+    assert len(warnings) == len(outcomes[0].cleanup_errors) + (not primary_failure)
     assert all("git-canary" not in message for _, _, message in captured_output.lines)
