@@ -242,3 +242,15 @@ regression. The earlier cancellation concern was withdrawn. The PR returned to D
 This is the final standing round; feedback arriving later requires separate disposition.
 Implementation evidence, all three private lanes, exact-state gates and renewed independent
 disposition remain pending. Operator working confirmation remains unchecked.
+
+Worker repair `7c23025ee`, integrated as `38cf293fa`, selects the checked cache through the native
+token provider's cache factory. The native constructor continues to supply its own serializer; no
+datetime formatter is copied. Expected factory and resulting checked-cache guards refuse an
+unsupported SDK interface. Legacy token-cache reads remain checked separately. The regression
+executes an actual near-expiry named-session refresh using synthetic SDK responses and an owned
+temporary cache, verifies native `Z` expiry output, then loads the new token in a fresh guarded
+session without another refresh. It failed on the generic `UTC` output before the repair. The
+additional selector case refuses a newer partial tag match in favor of the older complete match. The
+worker reports 82 AWS tests, scoped strict typing, Ruff and whitespace checks passing; this is
+offline SDK evidence. Exact-state private lanes, full gates and positive live disposition remain
+required.
