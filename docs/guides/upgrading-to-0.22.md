@@ -3,13 +3,16 @@
 ## Restart running consoles that show agent sessions
 
 Closing a console no longer ends the agent sessions shown in it. A console started by an earlier
-release keeps its old windows until it is rebuilt, so closing it can still end those sessions one
-last time. Closing includes `agw console stop`, `restart` and `delete`, and `remove-sessions` for
-the windows it removes. An agent session is at risk when its program exits on Ctrl-D, as a shell at
-an empty prompt does; admin sessions are not. Once a console has been restarted with 0.22, closing
-it is safe.
+release keeps its old windows until it is rebuilt, though, and closing one of those can still end
+its session. That happens with `agw console stop`, `restart`, `delete` and `remove-sessions`, and
+when you close a window from inside tmux. An agent session is at risk when its program exits on
+Ctrl-D, as a shell at an empty prompt does; admin sessions are not.
 
-**The simple way** is to restart each running console, then start any session that ended:
+So restart each such console once with 0.22, unless `agw console list --status` shows it as
+`stopped`. A restart also ends the shells opened in the console itself (extra panes and the admin
+shell), so finish work there first.
+
+**The simple way** is to restart the consoles, then start any session that ended:
 
 ```bash
 agw console restart my-console
@@ -27,7 +30,7 @@ old window types as it closes never reaches the program. On each VM with such a 
    ```bash
    agent_tmux() {
      sudo sh -c 'cd /; for s in /run/agentworks/agent-tmux-sockets/*/*.sock; do
-       setsid --wait runuser -u "$(basename "$(dirname "$s")")" -- \
+       setsid --wait timeout 10 runuser -u "$(basename "$(dirname "$s")")" -- \
          tmux -S "$s" set-option -t "=$(basename "$s" .sock):" "$@" \
          </dev/null >/dev/null 2>&1 || printf "Skipped: %s\n" "$(ls -dq "$s")"
      done' sh "$@"
@@ -35,14 +38,15 @@ old window types as it closes never reaches the program. On each VM with such a 
    agent_tmux prefix2 C-d
    ```
 
-   A `Skipped` line names a session that was not changed. That is expected for one that is not
-   running; do not go on while `agw session list --status` shows a skipped session as running. If
-   you start or restart an agent session before step 2 is done, run the last line again.
+   It prints only the sessions it could not change. Go on only when `agw session list --status`
+   shows each of those as `stopped`. If you start or restart an agent session before step 2 is done,
+   run the last line again.
 
-2. From your workstation, run `agw console restart` for each running console on that VM. Go on only
-   when all of them have restarted: one that you miss is at risk again after step 3.
-3. Back in the same VM shell, end the clients that old windows can leave behind, and put Ctrl-D
-   back:
+2. From your workstation, restart each console that `agw console list --status --vm my-vm` does not
+   show as `stopped`. Go on only when all of them have restarted: one that you miss is at risk again
+   after step 3.
+3. Back in the same VM shell (a new one needs the function again), end the clients that old windows
+   can leave behind, and put Ctrl-D back:
 
    ```bash
    sudo pkill -f \
@@ -51,12 +55,13 @@ old window types as it closes never reaches the program. On each VM with such a 
    ```
 
    The first line also disconnects any agent `agw session attach` opened by an earlier release. The
-   sessions keep running.
+   sessions keep running. If the second skips a running session, run it again: Ctrl-D stays a prefix
+   key there until it succeeds.
 
-This changes every running agent session on the VM, not only those in a console. Until step 3,
-Ctrl-D in one of them acts as a second tmux prefix key: it does not reach the program, and the next
-key is read as a tmux command. A `prefix2` from an agent's tmux configuration works again after step
-3; one that was set only on the running session has to be set again.
+Until step 3, Ctrl-D in every running agent session on the VM, in a console or not, acts as a second
+tmux prefix key: it does not reach the program, and the next key is read as a tmux command. A
+`prefix2` from an agent's tmux configuration works again after step 3; one that was set only on the
+running session has to be set again.
 
 An agent `agw session attach` opened by an earlier release has the same problem if its connection
 drops or its terminal is closed. Leave it by detaching, which is safe, and attach again with 0.22.
