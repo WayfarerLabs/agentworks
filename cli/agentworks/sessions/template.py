@@ -19,7 +19,7 @@ from pydantic import Field
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
 from agentworks.declared_resource import DeclaredResource
 from agentworks.env.entry import EnvTable, env_references
-from agentworks.schema import CapabilityBlock, RefOwner, ResourceRef
+from agentworks.schema import CapabilityBlock, NonEmptyStr, RefOwner, ResourceRef
 from agentworks.schema.reference import RefRelationship
 from agentworks.sessions.layouts import AW_SESSION_VERTICAL_LAYOUT, TmuxLayout
 
@@ -157,7 +157,7 @@ class SessionTemplate(DeclaredResource):
 
     inherits: list[
         Annotated[
-            str,
+            NonEmptyStr,
             ResourceRef(
                 kind="session-template",
                 usage="a parent template",
