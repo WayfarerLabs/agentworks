@@ -47,7 +47,7 @@ CLEANUP_DEADLINE = 30
 def default_workspace_path(config: Config, ws_name: str) -> str:
     """The VM-side path a workspace named ``ws_name`` is created at:
     ``paths.vm_workspaces/<name>``. The single home of that convention,
-    shared by the create/copy backends and the pending workspace node
+    shared by the create backend and the pending workspace node
     (which must know the path before the row exists); the ROW stays the
     source of truth for a live workspace (``workspace rehome`` can move
     one anywhere)."""

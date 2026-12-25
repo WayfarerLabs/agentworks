@@ -1,5 +1,12 @@
 # Upgrading to 0.22
 
+## `agw vm backup` on Windows includes instance specs
+
+Backing up a VM from native Windows no longer fails when the VM, or any of its workspaces, agents or
+sessions, has an instance spec. The backup holds any plaintext values in those specs, so keep
+`paths.backups` on trusted storage. The [command reference](../../cli/command-reference.md) says who
+can open a backup.
+
 ## Restart running consoles that show agent sessions
 
 Closing a console no longer ends the agent sessions shown in it. A console started by an earlier
@@ -79,6 +86,36 @@ drops or its terminal is closed. Leave it by detaching, which is safe, and attac
 - **Some failures move from the reason `unexpected`.** A value that is not valid UTF-8 now fails as
   `malformed-value`. A failure whose error text could not be decoded now reports its actual reason,
   such as `authentication`, and undecodable error text no longer fails a lookup that succeeded. The
-  reason appears in the JSON output of `agw secret describe` and `agw doctor`, and in human output.
+  reason appears in the JSON output of `agw secret describe`, `agw resource show secret/NAME` and
+  `agw doctor`, as well as in the human output of each of those commands and of `agw secret verify`.
   A script that matches `unexpected` for a `onepassword` source should match the new reasons as
   well.
+
+## `agw workspace copy` is removed
+
+Create workspaces from templates, which give them their repository, Git identity, `env` and files.
+
+To duplicate an existing working tree:
+
+- **For a repository, use Git,** uncommitted work included: commit it to a branch, push, and check
+  that branch out in the new workspace.
+- **For any other tree, use `scp`.** Create the new workspace from a template that clones no
+  repository and declares no `files`, move the tree through the workstation, then repair the new
+  workspace. `./tree` must not exist yet:
+
+  ```bash
+  agw vm scp -r --workspace old-workspace my-vm:. ./tree
+  agw vm scp -r --workspace new-workspace ./tree/. my-other-vm:.
+  agw workspace repair new-workspace
+  ```
+
+  The repair matters: uploaded files keep their source permissions, which can leave them read-only
+  for agents in the new workspace. It also writes the template's declared files again, over an
+  uploaded file at the same path, which is why the template should declare none.
+  `agw agent scp -r --workspace` moves a tree the same way between two workspaces on one VM, as an
+  agent granted both.
+
+  Unlike the removed command, `scp` follows symbolic links instead of keeping them, and refuses
+  broken links and special files such as sockets.
+
+Workspaces already made by copying are unchanged and need no action.

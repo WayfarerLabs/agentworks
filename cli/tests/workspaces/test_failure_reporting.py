@@ -10,24 +10,19 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from agentworks.errors import AlreadyExistsError, ExternalError
-from agentworks.execution.errors import CommandFailed, ExecutionIncomplete
+from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import Command
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
-from agentworks.workspaces.backends.vm import default_workspace_path
-from agentworks.workspaces.guest import archive_tree
 from tests.workspaces._lifecycle_support import (
     FailingGuest,
     Guest,
     RehomeGuest,
-    argv,
     reachable,
     route,
     seed,
     seed_vm_only,
-    starts,
 )
 from tests.workspaces._lifecycle_support import make_config as make_config
 from tests.workspaces._lifecycle_support import stub_ssh_identity as stub_ssh_identity
@@ -36,17 +31,6 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from tests.conftest import CapturedOutput
     from tests.vm_access_support import Call
-
-
-def _copy(db: Database, config: object) -> None:
-    workspace_manager.copy_workspace(
-        db,
-        config,  # type: ignore[arg-type]
-        "ws1",
-        dest_name="ws2",
-        vm_name="box",
-        interaction=TtyInteractionPolicy.REFUSE,
-    )
 
 
 def _ready(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,117 +90,6 @@ def test_a_failed_create_names_its_log(
         )
 
     assert caught.value.hint is not None and "workspace-create" in caught.value.hint
-
-
-def test_a_failed_extraction_names_the_destinations_log_and_records_no_workspace(
-    db: Database,
-    make_config,
-    monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
-) -> None:
-    _ready(db, monkeypatch)
-    route(monkeypatch, FailingGuest({("tar", "xzf"): "tar: fixture truncated archive"}))
-
-    with pytest.raises(CommandFailed) as caught:
-        _copy(db, make_config())
-
-    assert caught.value.hint is not None and "workspace-copy.log" in caught.value.hint
-    assert db.get_workspace("ws2") is None
-
-
-@pytest.mark.parametrize("side", ["source", "destination"])
-def test_a_copy_that_fails_outside_a_request_names_the_log_of_the_side_that_failed(
-    db: Database,
-    make_config,
-    monkeypatch: pytest.MonkeyPatch,
-    side: str,  # noqa: ANN001
-) -> None:
-    _ready(db, monkeypatch)
-    guest = FailingGuest()
-    recorder = route(monkeypatch, guest)
-
-    def failing(request: object) -> bool:
-        if side == "source":
-            return request == archive_tree("/srv/ws1")
-        return isinstance(request, Command) and "xzf" in request.argv
-
-    def answer(call: Call) -> Result | None:
-        request = call.request
-        if failing(request):
-            raise OSError(5, "Input/output error")
-        return guest.answer(call)
-
-    recorder.answer = answer
-
-    with pytest.raises(ExternalError) as caught:
-        _copy(db, make_config())
-
-    log = "workspace-copy-source" if side == "source" else "workspace-copy.log"
-    assert caught.value.hint is not None and log in caught.value.hint
-    assert isinstance(caught.value.__cause__, OSError)
-    assert db.get_workspace("ws2") is None
-
-
-def test_a_source_read_that_does_not_complete_names_its_log(
-    db: Database,
-    make_config,
-    monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
-) -> None:
-    _ready(db, monkeypatch)
-    guest = FailingGuest()
-    recorder = route(monkeypatch, guest)
-    lost = ExecutionIncomplete("box", Result(Unknown(UnknownReason.CONNECTION)))
-
-    def answer(call: Call) -> Result | None:
-        request = call.request
-        if request == archive_tree("/srv/ws1"):
-            raise lost
-        return guest.answer(call)
-
-    recorder.answer = answer
-
-    with pytest.raises(ExecutionIncomplete) as caught:
-        _copy(db, make_config())
-
-    assert caught.value is lost and caught.value.hint is not None
-    assert "workspace-copy-source" in caught.value.hint
-
-
-# -- What copy leaves behind ----------------------------------------------------------------------
-
-
-def test_copy_refuses_an_occupied_destination_before_extracting(
-    db: Database,
-    make_config,
-    monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
-) -> None:
-    _ready(db, monkeypatch)
-    guest = Guest()  # every probe succeeds, so the destination is occupied
-    route(monkeypatch, guest)
-
-    with pytest.raises(AlreadyExistsError):
-        _copy(db, make_config())
-
-    assert not any(
-        starts(*prefix)(request) for request in guest.requests for prefix in (("tar", "xzf"), ("mkdir",), ("chown",))
-    )
-    assert db.get_workspace("ws2") is None
-
-
-def test_copy_restores_the_workspace_mode_after_extraction(
-    db: Database,
-    make_config,
-    monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
-) -> None:
-    _ready(db, monkeypatch)
-    guest = FailingGuest()
-    route(monkeypatch, guest)
-    config = make_config()
-
-    _copy(db, config)
-
-    path = default_workspace_path(config, "ws2")
-    extracted = guest.index(starts("tar", "xzf"))
-    assert ("chmod", "2770", path) in [argv(request) for request in guest.requests[extracted:]]
 
 
 # -- Repair's bounded output ----------------------------------------------------------------------

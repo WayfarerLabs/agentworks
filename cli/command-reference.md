@@ -392,7 +392,7 @@ does not claim provider-observed realized hardware.
 VM, agent and workspace instance state also has a `files` fact once a scope's declared files have
 been applied. Its `value` maps each component (`vm`, `admin`, `agent` or `workspace`) to an array of
 `{path, kind, mode, last_selected_identifier?}` entries sorted by path. `kind` is `plaintext`,
-`secret` or `source`, and `mode` is octal text. `last_selected_identifier` is the name of the
+`secret` or `source`, and `mode` is octal text. `last_selected_identifier` is the name or ID of the
 provider item the last application read a secret from, such as the secret an Azure Key Vault tag
 lookup chose; it is never a value. It is absent when the secret's backend named none. It records the
 past and is not a current lookup.
@@ -1051,12 +1051,14 @@ desired instance specs, and workspace files. It does not create or copy a provid
 disk, export, or other recovery artifact. The workspace archive is built on the VM in a root-only
 directory under `/var/lib/agentworks/detached`, which the backup removes when it ends; it keeps
 running across a dropped connection, and the backup waits for it. On POSIX, the backup's local
-timestamp directory is created with mode 0700 and its JSON files with mode 0600. Native Windows
-refuses backups containing instance specs until private access-control export is supported. Instance
-specs can contain plaintext environment values, so keep the configured backup path on a trusted
-local filesystem and protect any copies of the archive with equivalent access controls. Current
-archives use manifest version 5; their VM and session rows include the nullable latest-start
-observations.
+timestamp directory is created with mode 0700 and its JSON files with mode 0600. On native Windows
+only its owner and administrators can open the directory when the drive supports access rules, as
+NTFS does, and Python is 3.12.4 or later. An older 3.12 gives it the access rules of its parent
+folder, and a drive without access rules, such as exFAT, cannot restrict it at all. Instance specs
+can contain plaintext environment values, and a secret only by name. Keep the configured backup path
+on a trusted local filesystem, on Windows one that supports access rules, and protect any copies of
+the archive with equivalent access controls. Current archives use manifest version 5; their VM and
+session rows include the nullable latest-start observations.
 
 `agw vm shell` is the Agentworks-wrapped entry point; for raw SSH (VS Code Remote-SSH, `scp`, etc.),
 use the `awvm--<vm>` alias documented under [Direct SSH aliases](#direct-ssh-aliases).
@@ -1268,28 +1270,19 @@ under `~/.config/agentworks/known_hosts/`, and import a verified file with
 
 Manage workspaces on VMs.
 
-| Command                              | Description                         |
-| ------------------------------------ | ----------------------------------- |
-| `agw workspace create <name>`        | Create a workspace on a VM          |
-| `agw workspace describe <name>`      | Show workspace details and sessions |
-| `agw workspace list`                 | List workspaces                     |
-| `agw workspace copy <source> <name>` | Copy a workspace to a new VM        |
-| `agw workspace rehome <name>`        | Move workspace to a new path        |
-| `agw workspace repair <name>`        | Repair workspace infrastructure     |
-| `agw workspace delete <name>`        | Delete a workspace                  |
+| Command                         | Description                         |
+| ------------------------------- | ----------------------------------- |
+| `agw workspace create <name>`   | Create a workspace on a VM          |
+| `agw workspace describe <name>` | Show workspace details and sessions |
+| `agw workspace list`            | List workspaces                     |
+| `agw workspace rehome <name>`   | Move workspace to a new path        |
+| `agw workspace repair <name>`   | Repair workspace infrastructure     |
+| `agw workspace delete <name>`   | Delete a workspace                  |
 
 `workspace create <name>` takes the workspace name as a required positional. Optional flags: `--vm`,
 `--template`, `--spec`, and `--open-vscode`. `--open-vscode` opens the new workspace's VS Code
 workspace file with VS Code's `code` command; on Windows `agw` does not start VS Code and instead
 names the file to open.
-
-`workspace copy <source> <name>` copies a workspace to a new VM workspace. Accepts `--vm`. Source
-and destination can be the same VM (a clone) or different VMs. The tree travels through the
-workstation as a compressed tar stream that is never unpacked there, so modes and links survive any
-workstation, and nothing is staged on either VM. The destination extracts it as root without the
-source's owners and then gives it to the admin and the workspace group; an extraction that fails or
-is interrupted leaves the partial tree in the new directory and no workspace row, so remove the
-directory before retrying.
 
 `workspace rehome <name>` moves the workspace to `--target`, an absolute path on the VM (a trailing
 `/` is dropped), or to the configured workspace directory without it.
