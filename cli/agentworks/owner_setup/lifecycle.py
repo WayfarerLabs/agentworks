@@ -388,6 +388,7 @@ def _apply(
     vm: VMRow,
     access: VMAccess,
     files: Files,
+    admin_files: Files,
     context: ResourceContext,
     ancestors: EmittedEnv,
     feature: Callable[[_Execution], FeatureInvocation],
@@ -410,6 +411,9 @@ def _apply(
     component's. The harness integrations also receive what this
     component's own features emitted, in this run or as their records keep it.
 
+    ``admin_files`` is the VM admin's access, for what a feature's private
+    files need created as root; no invocation carries it.
+
     ``reserved`` holds the absolute paths of the owner's declared files,
     which setup leaves alone.
     """
@@ -424,6 +428,7 @@ def _apply(
             feature(
                 _Execution(vm=vm, access=access, files=files, environment={}, redactor=redactor, reserved=reserved)
             ),
+            admin_files=admin_files,
             values=values,
             context=context,
             ancestors=ancestors,
@@ -522,6 +527,7 @@ def apply_vm_setup(
             vm=vm,
             access=files.access,
             files=files,
+            admin_files=files,
             context=context,
             # The admin's VM layer is what the VM facet's features emitted, in this run included.
             ancestors=EmittedEnv() if for_vm else _vm_emitted(db, vm),
@@ -574,6 +580,7 @@ def apply_agent_setup(
         vm=vm,
         access=access,
         files=access.files(),
+        admin_files=execution.vm_access(vm, config, Admin(), log=logger.record).files(),
         context=context,
         ancestors=_vm_emitted(db, vm),
         feature=lambda shared: UserFeatureInvocation(**shared, **user),
@@ -619,6 +626,7 @@ def apply_workspace_setup(
         workspace_dir=root,
     )
     access = execution.vm_access(vm, config, Admin(), log=logger.record)
+    files = access.files()
     workspace = _WorkspaceIdentity(workspace_name=plan.name, root=root, linux_group=linux_group)
     return _apply(
         db,
@@ -626,7 +634,8 @@ def apply_workspace_setup(
         plan,
         vm=vm,
         access=access,
-        files=access.files(),
+        files=files,
+        admin_files=files,
         context=context,
         ancestors=_vm_emitted(db, vm),
         feature=lambda shared: WorkspaceFeatureInvocation(**shared, **workspace),

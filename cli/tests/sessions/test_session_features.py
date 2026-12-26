@@ -18,7 +18,7 @@ from agentworks.capabilities.feature.setup import SessionFeatureInvocation
 from agentworks.capabilities.harness_integration import ShellIntegration
 from agentworks.db import Database, InitStatus, SessionMode, SessionStatus
 from agentworks.errors import AgentworksError, ExternalError, StateError
-from agentworks.execution.access import Agent
+from agentworks.execution.access import Admin, Agent
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager as session_manager
@@ -39,6 +39,8 @@ from tests.vm_access_support import guest_result
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from tests.vm_access_support import AccessRecorder
 
 _SECRETS = {"api-key": "env-private", "feature-token": "token-private", "private-token": "feature-private"}
 _SOCKET = "/run/agentworks/admin-tmux-sockets/agentworks/s1.sock"
@@ -87,6 +89,7 @@ def launch(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
         pane_env: dict[str, str] = {}
         contexts: list[Any] = []
         harness_reads: list[str] = []
+        recorder: AccessRecorder
 
         def config(
             self,
@@ -134,7 +137,7 @@ def launch(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
                 return guest_result(stdout="/home/agentworks")
             return super().answer(call)
 
-    _route_guests(monkeypatch, Guest(result.events), Guest(result.events))
+    result.recorder = _route_guests(monkeypatch, Guest(result.events), Guest(result.events))
     # The guest double has no file system: publication of the staged run is out of these tests' reach.
     monkeypatch.setattr("agentworks.artifacts.session.publish_artifacts", lambda *a, **k: ArtifactPublication())
 
@@ -497,6 +500,55 @@ def test_an_agent_sessions_features_run_as_the_agent(
     assert (invocation.username, invocation.home) == ("agt-a1", "/home/agt-a1")
     assert invocation.access.identity == Agent("a1", "agt-a1")
     assert invocation.environment["AGENTWORKS_SESSION_KIND"] == "agent"
+
+
+def test_an_agent_sessions_private_files_are_the_agents_and_gone_before_the_harness_starts(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, resolve_counter: list[list[str]]
+) -> None:
+    config = launch.config({"double": {"files": {"key": {"secret": "private-token"}}}})
+    db.insert_agent("a1", "box", "agt-a1", template="default")
+    monkeypatch.setattr("agentworks.agents.grants.add_to_workspace_group", lambda *a, **k: None)
+    calls = launch.recorder.calls
+    at_facet: list[int] = []
+    original = DoubleFeature.session_init
+
+    def marking(self: Any, invocation: Any) -> FeatureEmission:
+        at_facet.append(len(calls))
+        return original(self, invocation)
+
+    at_start: list[int] = []
+    start = ShellIntegration.start
+
+    def marking_start(self: Any, *args: Any, **kwargs: Any) -> Any:
+        at_start.append(len(calls))
+        return start(self, *args, **kwargs)
+
+    monkeypatch.setattr(DoubleFeature, "session_init", marking)
+    monkeypatch.setattr(ShellIntegration, "start", marking_start)
+
+    session_manager.create_session(
+        db, config, name="s1", workspace="ws1", agent="a1", interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    (invocation,) = _invocations()
+    assert invocation.secrets == {"private-token": "feature-private"}
+    assert "private-token" in [name for batch in resolve_counter for name in batch]
+    directory = invocation.private_files["key"].removesuffix("/key")
+    before, after = calls[: at_facet[0]], calls[at_facet[0] : at_start[0]]
+    # The agent's own directory is made for it as root, on the admin's access; the agent does the rest.
+    assert [(call.identity, call.request.elevated) for call in before[-4:]] == [
+        (Admin(), True),
+        (Admin(), True),
+        (Agent("a1", "agt-a1"), False),
+        (Agent("a1", "agt-a1"), False),
+    ]
+    assert before[-1].request.stdin.data.endswith(b"feature-private")
+    removal = next(call for call in after if getattr(call.request, "argv", ())[-1:] == (directory,))
+    assert removal.identity == Agent("a1", "agt-a1")
+    # Neither the files nor their content outlive the facet in what the session is launched with.
+    assert not any(value in str(launch.pane_env) for value in ("feature-private", directory))
+    stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("session", "s1"))
+    assert "feature-private" not in stored and directory not in stored
 
 
 def test_a_hint_the_session_template_declares_beats_one_a_feature_emits(db: Database, launch: Any) -> None:

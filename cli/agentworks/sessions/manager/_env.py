@@ -464,6 +464,7 @@ def _run_session_features(
     agent_name: str | None,
     linux_user: str,
     access: VMAccess,
+    admin_access: VMAccess,
     redactions: Iterable[str],
 ) -> SessionEmission:
     """Run a session's features before its launch, as the session's user, on its composed env.
@@ -471,7 +472,8 @@ def _run_session_features(
     Called after the session env is composed and before artifact
     preparation and the harness ``start``: nothing of the new launch
     exists yet, and on a restart the running session has not been touched.
-    A feature that fails raises, which refuses the launch.
+    A feature that fails raises, which refuses the launch. ``admin_access`` is
+    for what core itself does as root around a feature, and none receives it.
     """
     from agentworks.capabilities.feature.setup import SessionFeatureInvocation
     from agentworks.feature_setup.session import run_session_features
@@ -493,4 +495,11 @@ def _run_session_features(
     context = _session_resource_context(
         registry, vm=vm, ws=ws, session_name=session_name, mode=mode, agent_name=agent_name, linux_user=linux_user
     )
-    return run_session_features(features, invocation, values=values, context=context, authored=session_template.env)
+    return run_session_features(
+        features,
+        invocation,
+        admin_files=admin_access.files(),
+        values=values,
+        context=context,
+        authored=session_template.env,
+    )

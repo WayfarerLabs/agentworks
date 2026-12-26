@@ -18,6 +18,7 @@ from agentworks.agents import manager as agent_manager
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import Command
+from agentworks.feature_setup.private_files import user_private_files_dir
 from agentworks.linux_users import managed_home
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.agents.test_delete_grant_revoke_orchestrated import _reachable, _seed
@@ -28,6 +29,9 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.execution.results import Result
     from tests.conftest import CapturedOutput
+
+
+_PRIVATE_FILES_REMOVAL = ("rm", "-rf", "--", user_private_files_dir("agt-a1"))
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +54,7 @@ class _AccountGuest:
         self.alive_polls: int | None = 0
         """How many ``pgrep`` checks still find a process; ``None`` is a process that never ends."""
         self.userdel_veto: int | None = None
+        self.private_files_stay = False
         self.commands: list[tuple[str, ...]] = []
 
     def answer(self, call: Call) -> Result | None:
@@ -67,6 +72,8 @@ class _AccountGuest:
                 if self.alive_polls:
                     self.alive_polls -= 1
                 return guest_result(0)
+            return guest_result(1)
+        if self.private_files_stay and argv == _PRIVATE_FILES_REMOVAL:
             return guest_result(1)
         if argv[0] == "userdel":
             if not self.account:
@@ -170,14 +177,28 @@ def test_a_failed_userdel_raises_keeps_the_row_and_a_rerun_retries(
     assert db.get_agent("a1") is None
 
 
-def test_agent_create_rollback_still_warns_when_the_removal_fails(
-    db: Database,
-    make_config,  # noqa: ANN001
-    guest: _AccountGuest,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
+def test_private_files_that_are_not_removed_keep_the_account_and_the_row_and_a_rerun_retries(
+    db: Database, config: Any, guest: _AccountGuest
 ) -> None:
-    """Agent create's rollback runs before any row exists, so it warns and the create's own failure surfaces."""
+    """They can hold a secret an interrupted run left, which a later account given the uid could read."""
+    guest.private_files_stay = True
+
+    with pytest.raises(CommandFailed):
+        _delete(db, config)
+
+    assert not guest.ran("userdel")
+    assert guest.account and guest.home and guest.spool
+    assert db.get_agent("a1") is not None
+
+    guest.private_files_stay = False
+    _delete(db, config)
+
+    assert not guest.account
+    assert db.get_agent("a1") is None
+
+
+def _failing_create(db: Database, make_config, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ANN001
+    """Create an agent whose setup fails after its account exists, so the create rolls back with no row to keep."""
     db.insert_vm("box", site="proxmox", hostname="box")
     db.update_vm_tailscale("box", "100.64.0.9")
     from tests.conftest import seed_vm_trust
@@ -190,10 +211,40 @@ def test_agent_create_rollback_still_warns_when_the_removal_fails(
         raise RuntimeError("ssh exploded")
 
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
-    guest.userdel_veto = 1
-
     with pytest.raises(ExternalError, match="ssh exploded"):
         agent_manager.create_agent(db, make_config(), name="a1", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
+    assert db.get_agent("a1") is None
+
+
+def test_agent_create_rollback_still_warns_when_the_removal_fails(
+    db: Database,
+    make_config,  # noqa: ANN001
+    guest: _AccountGuest,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+) -> None:
+    """Agent create's rollback runs before any row exists, so it warns and the create's own failure surfaces."""
+    guest.userdel_veto = 1
+
+    _failing_create(db, make_config, monkeypatch)
 
     assert captured_output.warnings
-    assert db.get_agent("a1") is None
+    # What an interrupted feature left for this account goes before the account does.
+    removal = guest.commands.index(_PRIVATE_FILES_REMOVAL)
+    assert removal < guest.commands.index(("userdel", "-r", "agt-a1"))
+
+
+def test_agent_create_rollback_names_private_files_it_could_not_remove(
+    db: Database,
+    make_config,  # noqa: ANN001
+    guest: _AccountGuest,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+) -> None:
+    """No row is left to delete again, so the warning has to say where they are."""
+    guest.private_files_stay = True
+
+    _failing_create(db, make_config, monkeypatch)
+
+    assert any(user_private_files_dir("agt-a1") in warning for warning in captured_output.warnings)
+    assert not guest.ran("userdel")

@@ -109,20 +109,22 @@ def test_binding_refuses_files_the_owner_could_not_declare(
     assert refused.value.entity_name == "owner"
 
 
-def test_a_kept_secret_may_not_come_from_the_private_env() -> None:
-    config = {"env": {"KEY": {"secret": "env-only"}}, "keep": {".config/key": {"secret": "env-only"}}}
+@pytest.mark.parametrize("field", ["env", "files"])
+def test_a_kept_secret_may_not_come_from_a_private_input(field: str) -> None:
+    config = {field: {"KEY": {"secret": "private-only"}}, "keep": {".config/key": {"secret": "private-only"}}}
     with pytest.raises(StateError):
         _bind("user", config)
     # A config field that names the same secret is the declaration to keep it.
-    _bind("user", {**config, "token": "env-only"})
+    _bind("user", {**config, "token": "private-only"})
 
 
-def test_scope_files_cannot_read_the_private_env(monkeypatch) -> None:
-    def from_env(self: DoubleFeature) -> dict[str, FileEntry]:
-        return {name: FileEntry(TextFileEntry(text="x")) for name in self._config_as(DoubleConfig).env}
+def test_scope_files_cannot_read_the_private_inputs(monkeypatch) -> None:
+    def from_private(self: DoubleFeature) -> dict[str, FileEntry]:
+        config = self._config_as(DoubleConfig)
+        return {name: FileEntry(TextFileEntry(text="x")) for name in (*config.env, *config.files)}
 
-    monkeypatch.setattr(DoubleFeature, "scope_files", from_env)
-    assert _plan({}, {"double": {"env": {"NOTES": "x"}}}).files == {}
+    monkeypatch.setattr(DoubleFeature, "scope_files", from_private)
+    assert _plan({}, {"double": {"env": {"NOTES": "x"}, "files": {"key": {"text": "x"}}}}).files == {}
 
 
 @pytest.mark.parametrize("error", [KeyError("config-value"), None], ids=["key-error", "invalid-entry"])

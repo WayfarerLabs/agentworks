@@ -64,7 +64,8 @@ class _DeclaredFile(AgwModel):
 
     mode: FileMode | None = None
     """The file's permission bits in octal, quoted, such as "0755". Omitted,
-    the file takes its scope's mode. Owner and group are always the scope's."""
+    a scope's file takes its scope's mode and a feature's private file is "0600".
+    Owner and group cannot be set."""
 
     def permission_bits(self) -> int | None:
         """The declared mode as a number, or ``None`` when the entry declares none."""
@@ -82,7 +83,14 @@ class TextFileEntry(_DeclaredFile):
     @field_validator("text")
     @classmethod
     def _bounded(cls, text: str) -> str:
-        if len(text.encode()) > DEFAULT_CAPTURE_LIMITS.member_bytes:
+        try:
+            size = len(text.encode())
+        except UnicodeEncodeError:
+            size = None
+        # Raised here, not in the handler: the codec's error holds the whole text.
+        if size is None:
+            raise ValueFreeError("a file's text must be encodable as UTF-8")
+        if size > DEFAULT_CAPTURE_LIMITS.member_bytes:
             raise ValueFreeError(f"a file's text may hold at most {DEFAULT_CAPTURE_LIMITS.member_bytes} bytes")
         return text
 
@@ -92,7 +100,7 @@ class TextFileEntry(_DeclaredFile):
 
 
 class SecretFileEntry(_DeclaredFile):
-    """A file whose content is a declared secret's value, kept at rest on the VM."""
+    """A file whose content is a declared secret's value, at rest on the VM for as long as the file is there."""
 
     model_config = ConfigDict(title="secret", hide_input_in_errors=True)
 

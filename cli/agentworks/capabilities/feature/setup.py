@@ -15,19 +15,26 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, kw_only=True)
 class FeatureInvocation(FacetInvocation):
-    """A facet invocation that also carries the activation's private env.
+    """A facet invocation that also carries the activation's private env and files.
 
     ``private_environment`` is the activation's own rendered ``env`` block.
     It is kept apart from ``environment``, so ``request_environment``
     never forwards it: pass a private value to a request explicitly, for
     example ``request_environment({"TOKEN": invocation.private_environment["TOKEN"]})``.
+
+    ``private_files`` maps each name in the activation's ``files`` block to
+    the file's absolute path on the VM. The files are there only until this
+    operation returns or raises, so nothing it leaves behind may refer to one.
+    A tool that reads a path from its environment is given it the same way:
+    ``request_environment({"KEY_FILE": invocation.private_files["key"]})``.
     """
 
     private_environment: Mapping[str, str] = field(default_factory=dict, repr=False)
+    private_files: Mapping[str, str] = field(default_factory=dict)
     prior_config: BaseModel | None = None
     """The facet config this owner's record holds, validated against the facet's
-    current model and without its ``env`` block: the config of the attempt that
-    last completed. ``None`` when the owner has no record or it no longer
+    current model and without its ``env`` and ``files`` blocks: the config of the
+    attempt that last completed. ``None`` when the owner has no record or it no longer
     validates. A record that has not completed yet holds an attempt that failed,
     so probe for an effect before undoing it."""
 
@@ -76,8 +83,8 @@ class FeatureRetirement(FacetInvocation):
 
     ``prior_config`` is the facet config the record holds, the one that last
     completed, validated against the facet's current model, without its ``env``
-    block. A retirement receives
-    no private env and no secrets, so it cannot authenticate with either.
+    and ``files`` blocks. A retirement receives no private env, no private
+    files and no secrets, so it cannot authenticate with any of them.
     """
 
     prior_config: BaseModel

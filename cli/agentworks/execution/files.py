@@ -294,7 +294,7 @@ class Files:
         *,
         expected: str | None,
         mode: int,
-        parent_mode: int,
+        parent_mode: int | None,
         group: str | int | None = None,
         preserve_metadata: bool = False,
         elevated: bool = False,
@@ -304,8 +304,8 @@ class Files:
         The file is written beside the destination, private to the writer until
         the destination is checked, then given ``mode`` (and ``group``, a name
         or a gid, set first) and renamed over it. With ``expected=None`` missing parents
-        are created with ``parent_mode``; otherwise a missing parent is a
-        conflict. ``preserve_metadata`` gives the new file the existing
+        are created with ``parent_mode``; otherwise, or when ``parent_mode``
+        is ``None``, a missing parent is a conflict. ``preserve_metadata`` gives the new file the existing
         one's owner, group, mode and extended attributes instead. A changed
         destination is ``FileConflict``, and nothing is written. Returns the
         identity of the file written, read on the guest after the rename.

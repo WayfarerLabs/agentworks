@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter, ValidationError
 
+from agentworks.capabilities.feature.base import PRIVATE_FIELDS
 from agentworks.declared_files.entry import AccountFiles, FileEntry, SecretFileEntry, VMFiles
 from agentworks.errors import StateError, ValueFreeError
 from agentworks.feature_setup.inputs import applied_config
@@ -37,7 +38,7 @@ def accepted_scope_files(
 
     Boundary: a value returned by a feature, which may be a plugin's, and
     whatever its method raises. The feature is asked bound to ``config``
-    without its private ``env``, which is never stored: its files cannot
+    without its private ``env`` and ``files``, which are never stored: its files cannot
     depend on what a record does not show, and a private value cannot end up
     at rest. Only the vm and user facets may keep files. The table must pass
     the rules of the owner's own ``files`` block, and a ``secret`` entry must
@@ -50,7 +51,7 @@ def accepted_scope_files(
     def refused(problem: str) -> StateError:
         return StateError(f"feature '{implementation.name}' {problem}", entity_kind=owner_kind, entity_name=owner_name)
 
-    stored = {key: value for key, value in config.items() if key != "env"}
+    stored = {key: value for key, value in config.items() if key not in PRIVATE_FIELDS}
     feature = implementation(owner_name, stored, facet=facet, owner_kind=owner_kind)
     try:
         returned: object = feature.scope_files()
@@ -75,7 +76,7 @@ def accepted_scope_files(
         if isinstance(entry.root, SecretFileEntry) and entry.root.secret not in own:
             raise refused(
                 f"returned scope file {key!r} holding secret '{entry.root.secret}', which its config outside "
-                "the private env does not name"
+                "its private env and files does not name"
             )
     return table
 

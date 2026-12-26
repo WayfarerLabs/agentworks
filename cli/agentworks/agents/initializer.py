@@ -568,19 +568,22 @@ def delete_agent_on_vm(
     logger: InitLog | None = None,
 ) -> None:
     """Remove agent ``agent_name``'s Linux user from a VM, along with related on-VM
-    state: their processes are stopped, the per-agent tmux socket
-    directory is cleaned up, and the user and home directory are removed.
+    state: their processes are stopped, their tmux socket directory and
+    their directory of features' private files are removed, and the user and
+    home directory are removed.
 
     Runs as root on the admin's access. Any failure raises its typed error,
     with a hint naming the tool and where its output is, and leaves the
     account for a rerun: a process still alive :data:`ACCOUNT_STOP_SECONDS`
-    after the signal refuses the removal before ``userdel`` runs, and a
+    after the signal, or a private-files directory that was not removed,
+    refuses the removal before ``userdel`` runs, and a
     ``userdel -r`` status outside :data:`USERDEL_REMOVED_STATUSES` raises
     ``CommandFailed``. When the account was already gone but its home is
     not (an earlier ``userdel -r`` that removed the account and failed on
     the home), it warns and names the home. A caller that tracks the
     account in a row drops it only once this returns.
     """
+    from agentworks.feature_setup.private_files import user_private_files_dir
     from agentworks.sessions.tmux import agent_socket_dir
 
     admin = execution.vm_access(vm, config, Admin(), log=None if logger is None else logger.record)
@@ -598,6 +601,22 @@ def delete_agent_on_vm(
     # this ordering is safe.
     admin.run(Command(("rm", "-rf", "--", agent_socket_dir(linux_user)), elevated=True)).require_completed(vm.name)
     _await_account_stopped(admin, vm.name, linux_user, agent_name=agent_name)
+    # Remove the directory features' private files go in, which holds whatever
+    # an interrupted run left, secrets among it. It is on tmpfs under /run, not
+    # in the home userdel removes, and belongs to the agent uid, so a later
+    # account given that uid could read it. Unlike the socket directory's, this
+    # removal is checked: the account stays until the directory is gone.
+    private_files = user_private_files_dir(linux_user)
+    request = Command(("rm", "-rf", "--", private_files), elevated=True)
+    result = admin.run(request)
+    status = result.require_completed(vm.name)
+    if status != 0:
+        error = CommandFailed(vm.name, status, result, streams_logged=request.log_streams)
+        error.add_hint(
+            f"'rm -rf {private_files}' did not remove what features' private files left there, so 'userdel' "
+            f"was not run; run 'agw vm logs {vm.name}' for its output."
+        )
+        raise error
     # Remove the user and their home directory
     request = Command(("userdel", "-r", linux_user), elevated=True)
     result = admin.run(request)
