@@ -348,3 +348,23 @@ operator's requested upstream alignment without reopening the exhausted three-ro
 allowance. Private review, exact-state required checks and renewed independent disposition precede
 the next handoff; prior live results remain attributed to their tested heads. The existing live
 coverage disposition and operator working confirmation remain separate and open.
+
+## Shared byte delivery and error containment alignment, 2026-12-26
+
+The branch now integrates main `3c34ef3e346e0f59d09e7be27e6a977794a63579`, including PR 1109's
+byte-preserving declared-file delivery and captured-output redaction, and PR 1111's session launch
+error containment. Core validates every resolved value can encode with UTF-8 `surrogateescape`;
+file preparation preserves those bytes. The shared backend contract also permits rejecting invalid
+UTF-8 as malformed value, so this backend keeps its existing strict text policy. Its provider code,
+selection rules, shared provider helpers and dependencies do not change. The HLA now distinguishes
+that policy from the broader consumer boundary, rather than relying on a missing core encoder guard.
+
+This is upstream maintenance under the ongoing file-secret alignment instruction. All three
+published feedback/fix rounds remain exhausted; no published finding is reclassified as a new fix.
+The PR returned to Draft before its head changed. The operator-owned FRD, completed plan history,
+accepted requirements and Azure's closed records are preserved. Source-composition probes against
+this main passed before integration, including the core/file/log/session regression cases; those
+source-only probes are not installed-build or live-provider acceptance. Exact-candidate private
+reviews and complete required gates remain pending before the renewed handoff. Prior independent
+reports retain their tested heads, and the standard Ready pipeline must give the new handoff its
+own disposition. Operator coverage decisions and working/completion confirmation remain separate.

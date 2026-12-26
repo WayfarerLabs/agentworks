@@ -83,10 +83,12 @@ evidence independently determine merge readiness.
 ## Declared files and selection evidence
 
 The merged declared-files consumer registers ordinary secret names in the existing resolution pass
-and UTF-8-encodes the delivered strings. Preserve strict UTF-8-encodable text, including empty
-strings and exact line endings; reject invalid text before it reaches file preparation. This
-prevents a later encoder exception from retaining the plaintext. Backend results precede the shared
-secret-level encoding transformation; do not apply it again in the backend or file sink.
+and encodes delivered strings as UTF-8 with `surrogateescape`. This preserves undecodable OS bytes
+when another source supplies them. This backend retains its strict UTF-8 text contract: preserve
+empty strings and exact line endings, and reject invalid provider text before returning a value.
+Core also rejects NUL and values that cannot encode with `surrogateescape`, without retaining the
+codec exception or plaintext in diagnostics. Backend results precede the shared secret-level
+encoding transformation; do not apply it again in the backend or file sink.
 
 Direct mappings address an item explicitly, so preview and resolution leave `selected_identifier`
 unset. A version alias or stage selecting a version of that named item does not change this rule and
@@ -110,8 +112,8 @@ Original design baseline: main `54ba3adcd229599fdfd35a210d8496c4d6eeb3fd`, inclu
 1Password are available sibling examples. The version-3 backend contract already admits optional
 selection evidence; this design needs no contract-version bump or new file API.
 
-[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080) is merged in the current
-integration baseline, main `fa867ce3f74c7cc81399061ced8ab68cbbabc2f3`, alongside
+The earlier integration baseline, main `fa867ce3f74c7cc81399061ced8ab68cbbabc2f3`, includes
+[PR #1080](https://github.com/WayfarerLabs/agentworks/pull/1080), alongside
 [1Password resolution provenance #1084](https://github.com/WayfarerLabs/agentworks/pull/1084). Use
 the shared closed `PERMISSION_DENIED` reason only when the provider's structured response
 establishes that the authenticated identity lacks permission. Ambiguous refusals remain
@@ -122,6 +124,14 @@ core owns mixed-structural-union errors and selected-identifier validation: an u
 rejected by result construction becomes `UNEXPECTED`; a forged result that bypasses construction
 becomes `BACKEND_PROTOCOL`. This design uses the real shared contract without a contract-version
 bump.
+
+The current integration baseline is main `3c34ef3e346e0f59d09e7be27e6a977794a63579`, including
+[byte-preserving file delivery #1109](https://github.com/WayfarerLabs/agentworks/pull/1109) and
+[session launch error containment #1111](https://github.com/WayfarerLabs/agentworks/pull/1111). The
+shared contract permits either surrogateescaped bytes or a malformed-value refusal for invalid
+UTF-8; this backend keeps the latter policy. File delivery, replacement-decoded guest-output
+redaction and session error containment remain shared core responsibilities. No provider decoder,
+fallback rule, selection evidence or dependency changes are needed for this integration.
 
 ## Locked authentication transport boundary
 
