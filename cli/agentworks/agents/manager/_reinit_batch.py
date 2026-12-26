@@ -325,14 +325,15 @@ def run_agent_batch(
             try:
                 reason = failed(target.name, completion_error.error, values=projection).reason
                 diagnostics.append(
-                    (completion_error.index, f"Agent '{target.name}' coordinator {completion_error.phase}: {reason}")
+                    (completion_error.index, f"agent '{target.name}' coordinator {completion_error.phase}: {reason}")
                 )
             finally:
                 projection.clear()
-        render(results)
+        # Before the summary, whose line for a target says whether anything warned about it.
         for index, diagnostic in diagnostics:
             with output.target_output(f"agent:{targets[index].name}"):
                 output.warn(diagnostic)
+        render(results)
         if reporter_diagnostic is not None:
             output.warn(reporter_diagnostic)
         reporting_failed = bool(diagnostics) or reporter_diagnostic is not None

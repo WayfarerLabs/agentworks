@@ -58,7 +58,7 @@ def _mise_shims_path(home: str) -> list[str]:
 def _write_mise_config(
     files: Files,
     packages: list[str],
-    install_before: str,
+    minimum_release_age: str,
     home: str,
     log: InitLog,
 ) -> None:
@@ -74,7 +74,7 @@ def _write_mise_config(
     log.step("Mise config")
     output.info(f"Writing mise config with {output.count(len(packages), 'package')}...")
 
-    settings_lines = ["[settings]", f'minimum_release_age = "{install_before}"', ""]
+    settings_lines = ["[settings]", f'minimum_release_age = "{minimum_release_age}"', ""]
     tools_lines = ["[tools]"]
 
     for pkg in packages:

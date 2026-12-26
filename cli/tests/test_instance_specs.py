@@ -448,8 +448,8 @@ def test_admin_final_layer_uses_scalar_map_and_unique_append_semantics() -> None
 def test_admin_partial_validation_defers_until_after_template_fold(monkeypatch: pytest.MonkeyPatch) -> None:
     from agentworks.config import validation
 
-    def require_template_age(packages: list[str], lockfile: str | None, install_before: str) -> None:
-        if packages and install_before == "7d":
+    def require_template_age(packages: list[str], lockfile: str | None, minimum_release_age: str) -> None:
+        if packages and minimum_release_age == "7d":
             raise ValueError("template-specific install age required")
 
     monkeypatch.setattr(validation, "check_mise_settings", require_template_age)
@@ -457,18 +457,18 @@ def test_admin_partial_validation_defers_until_after_template_fold(monkeypatch: 
     assert overlays is not None and overlays.admin is not None
 
     resolution = resolve_admin(
-        {"ops": AdminConfig(name="ops", mise_install_before="30d")},
+        {"ops": AdminConfig(name="ops", mise_minimum_release_age="30d")},
         "ops",
         overlay=overlays.admin,
         instance_name="vm-1",
     )
 
     assert resolution.value.mise_packages == ["node@22"]
-    assert resolution.value.mise_install_before == "30d"
+    assert resolution.value.mise_minimum_release_age == "30d"
 
 
 def test_admin_effective_validation_rejects_invalid_folded_declaration() -> None:
-    overlays = parse_vm_instance_specs(None, '{"mise_install_before":"invalid"}')
+    overlays = parse_vm_instance_specs(None, '{"mise_minimum_release_age":"invalid"}')
     assert overlays is not None and overlays.admin is not None
 
     with pytest.raises(ValidationError) as caught:
@@ -476,7 +476,7 @@ def test_admin_effective_validation_rejects_invalid_folded_declaration() -> None
 
     assert caught.value.entity_kind == "vm"
     assert caught.value.entity_name == "vm-1"
-    assert "mise_install_before" in str(caught.value)
+    assert "mise_minimum_release_age" in str(caught.value)
 
 
 def test_admin_effective_validation_does_not_echo_custom_validator_input() -> None:
@@ -513,7 +513,7 @@ def test_admin_scalar_defaults_have_default_provenance() -> None:
         "mise_activate",
         "mise_lockfile",
         "mise_allow_unlocked",
-        "mise_install_before",
+        "mise_minimum_release_age",
         "mise_prune_on_reinit",
         "git_force_safe_directory",
     ):

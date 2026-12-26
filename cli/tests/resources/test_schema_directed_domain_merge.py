@@ -190,7 +190,7 @@ def test_admin_omissions_do_not_materialize_layer_defaults() -> None:
         shell="zsh",
         git_credentials=["base", "shared"],
         user_install_commands=["base-command"],
-        mise_install_before="30d",
+        mise_minimum_release_age="30d",
     )
     overlay = AdminConfig(
         name="overlay",
@@ -202,7 +202,7 @@ def test_admin_omissions_do_not_materialize_layer_defaults() -> None:
 
     assert resolution.value.shell == "zsh"
     assert resolution.value.git_credentials == ["base", "shared", "instance"]
-    assert resolution.value.mise_install_before == "30d"
+    assert resolution.value.mise_minimum_release_age == "30d"
     assert resolution.provenance[("shell",)][-1].name == "ops"
     reference_owners = {
         (reference.kind, reference.name): reference.declarer
