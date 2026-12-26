@@ -13,8 +13,8 @@ way to obtain a ``module.PLUGIN``", not a new authoring contract.
 
 ``_INSTALLED_MODULES`` ships the installed system plugins (``onepassword``,
 ``claude``, ``proxmox``, ``azure``, ``codex``, ``grok``, ``aws``, ``gcp``,
-``antigravity``, ``apt``, and ``install-command``); importing this package registers each, seating its
-capability impls into the core code registries, and indexes it into
+``antigravity``, ``apt``, ``install-command``, and ``macos-keychain``); importing this package
+registers each, seating its capability impls into the core code registries, and indexes it into
 ``SYSTEM_PLUGINS``. A shipped plugin's rows publish present-but-disabled until
 an operator opts in via ``[plugins].system``.
 """
@@ -32,6 +32,7 @@ from agentworks.plugins import codex as _codex
 from agentworks.plugins import gcp as _gcp
 from agentworks.plugins import grok as _grok
 from agentworks.plugins import install_command as _install_command
+from agentworks.plugins import macos_keychain as _macos_keychain
 from agentworks.plugins import onepassword as _onepassword
 from agentworks.plugins import proxmox as _proxmox
 from agentworks.plugins.adapters import CapabilityAdapter, capability_adapters
@@ -89,6 +90,7 @@ def _build_installed_index(modules: Sequence[_PluginModule]) -> dict[str, Plugin
 # registered (seating its capability impls) and indexed at import.
 _INSTALLED_MODULES: tuple[_PluginModule, ...] = (
     _onepassword,
+    _macos_keychain,
     _claude,
     _proxmox,
     _azure,

@@ -101,7 +101,8 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # refused at use) with an "enable plugin <name>" hint, never an unknown-name
 # error. Only installed plugin names are valid in `system` (an unknown name is a
 # hard error, as is any key in `[plugins]` other than `system`). The shipped
-# build installs `onepassword` (the 1Password secret backend), `apt` (optional
+# build installs `onepassword` (the 1Password secret backend), `macos-keychain`
+# (the native macOS file-keychain secret backend), `apt` (optional
 # apt sources and package sets), `install-command` (optional user install
 # commands), `claude` (the
 # Claude Code harness integration and its `claude` CLI install-command), `codex`
@@ -127,7 +128,7 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # a resource is disabled, its standard message names the plugin: add that name
 # here or replace the dependency.
 #[plugins]
-#system = ["apt", "install-command", "onepassword", "claude", "codex", "grok", "antigravity", "proxmox", "azure", "aws", "gcp"]   # installed plugins to enable
+#system = ["apt", "install-command", "onepassword", "macos-keychain", "claude", "codex", "grok", "antigravity", "proxmox", "azure", "aws", "gcp"]   # installed plugins to enable
 
 # --- Default values for CLI flags ---
 
@@ -206,6 +207,12 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `spec.backend.name: azure-keyvault`, and add that source's name to the chain.
 # `agw resource explain secret-backend/azure-keyvault` documents its source
 # fields; `agw guide show concept-azure` links to Azure setup guidance.
+# For macOS Keychain, enable `macos-keychain` and declare a source selecting
+# that backend, with an optional `keychain` path (otherwise the native default).
+# Map each secret to exact `service` and `account` fields. Allowed preview and
+# resolution may unlock the keychain or persist access for this Python interpreter
+# and other scripts using it; cleanup does not undo grants or relock the keychain.
+# `agw resource explain secret-backend/macos-keychain` documents this boundary.
 
 #[secret_config]
 #sources = ["env-var", "work-op", "prompt"]     # example; default is ["env-var", "prompt"].
