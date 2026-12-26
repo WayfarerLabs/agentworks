@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from agentworks.db import InitStatus, ProvisioningStatus
-from agentworks.errors import ConfigError, StateError
+from agentworks.errors import ConfigError, ExternalError
 from agentworks.execution import oplog
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.manager import create_session
@@ -100,7 +100,7 @@ def test_the_new_agent_s_files_reach_its_realization_with_their_secrets(
 
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", realize)
 
-    with pytest.raises(StateError, match="_Realized") as caught:
+    with pytest.raises(ExternalError, match="_Realized") as caught:
         _create(db, make_config())
 
     assert SECRET not in str(caught.value)
