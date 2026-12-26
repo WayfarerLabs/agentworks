@@ -246,9 +246,10 @@ validates and discards that value inside the backend before returning. It must n
 to core as a probe.
 
 `BackendResolved` is the only value-bearing boundary type and has a redacted representation. NUL is
-invalid. Core keeps values in a private batch separate from value-free outcomes. Values must not
-appear in identifiers, provider text, exceptions, logs, warnings, cleanup diagnostics, previews, or
-representations.
+invalid. Return bytes that are not valid UTF-8 decoded with `surrogateescape`, or fail with
+`MALFORMED_VALUE`; core fails a value holding any other lone surrogate that way itself. Core keeps
+values in a private batch separate from value-free outcomes. Values must not appear in identifiers,
+provider text, exceptions, logs, warnings, cleanup diagnostics, previews, or representations.
 
 ## Complete implementation example
 

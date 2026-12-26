@@ -190,7 +190,7 @@ def _az(invocation: FacetInvocation, arguments: tuple[str, ...], *, secret: str 
             interactive=True,
             env=invocation.request_environment(),
             deadline=_DEADLINE,
-            stdin=NoInput() if secret is None else Bytes(secret.encode()),
+            stdin=NoInput() if secret is None else Bytes(secret.encode("utf-8", "surrogateescape")),
             log_streams=secret is None,
         )
     )

@@ -81,6 +81,28 @@ def test_ancestor_conflict_skips_pending_head_and_overlaps_unrelated_work(tmp_pa
     assert not result.coordinator_errors and not result.interrupted
 
 
+def test_workspace_name_conflict_serializes_creators_on_different_vms(tmp_path: Path) -> None:
+    def creator(vm: str, name: str) -> Target:
+        return Target(vm, LockRequest(exclusive=(workspace_entity(vm, name),), workspace_names=(name,)))
+
+    plans = (creator("one", "new"), creator("two", "new"), creator("three", "other"))
+    overlap, released = Barrier(2), Event()
+
+    def work(plan: Target) -> str:
+        if plan.name == "two":
+            assert released.is_set()
+        with native_locks(tmp_path / "db", plan.request):
+            if plan.name in ("one", "three"):
+                overlap.wait(timeout=10)
+        if plan.name == "one":
+            released.set()
+        return plan.name
+
+    result = dispatch(plans, work)
+    assert [item.value for item in result.outcomes] == ["one", "two", "three"]
+    assert not result.coordinator_errors and not result.interrupted
+
+
 def test_one_invocation_budget_bounds_all_vms() -> None:
     entered, release, mutex = Event(), Event(), Lock()
     active = peak = started = 0
