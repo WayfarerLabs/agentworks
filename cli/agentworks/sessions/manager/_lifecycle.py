@@ -24,17 +24,36 @@ if TYPE_CHECKING:
     from agentworks.db import Database, SessionRow
     from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.vms.initializer.steps import InitLog
 
 
 @contextmanager
-def _redacted_launch_errors(redactions: Iterable[str]) -> Iterator[None]:
-    """Sanitize operation failures before the CLI renders or logs them."""
+def _redacted_launch_errors(redactions: Iterable[str], *, log: InitLog | None = None) -> Iterator[None]:
+    """Sanitize operation failures before the CLI renders or logs them.
+
+    An exception that is not an ``AgentworksError``, such as an integration's own
+    bug, leaves as a :class:`StateError` naming its type: its message, attributes
+    and causes may hold a secret, and only its message can be sanitized in
+    general. The traceback keeps the original frames, so the operation log still
+    shows where it was raised; with ``log``, the error's hint names that log.
+    """
     from agentworks.harness_setup.outcomes import sanitize_setup_error
 
     values = tuple(redactions)
     try:
-        yield
+        try:
+            yield
+        except AgentworksError:
+            raise
+        except Exception as error:
+            replacement = StateError(
+                f"{type(error).__name__}: {error}",
+                entity_kind="session",
+                hint=None if log is None else f"Operation log: {log.display_path}",
+            )
+            raise replacement.with_traceback(error.__traceback__) from None
     except AgentworksError as error:
+        # This also drops the original exception, which is still the context.
         sanitize_setup_error(error, redactions=values)
         raise
 
