@@ -85,7 +85,7 @@ class _SubmissionGate:
 
 
 def _conflict(first: LockRequest, second: LockRequest) -> bool:
-    return any(
+    return bool(set(first.workspace_names) & set(second.workspace_names)) or any(
         entity in second.modes() and (mode is LockMode.EXCLUSIVE or second.modes()[entity] is LockMode.EXCLUSIVE)
         for entity, mode in first.modes().items()
     )

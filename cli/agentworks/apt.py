@@ -32,7 +32,7 @@ from agentworks.declared_resource import DeclaredResource
 from agentworks.errors import ConfigError
 from agentworks.resource_loading import _require_field, _require_list
 from agentworks.resources.kind import KIND_REGISTRY, synthesize_no_default
-from agentworks.schema import ResourceRef
+from agentworks.schema import NonEmptyStr, ResourceRef
 from agentworks.topics import TopicProse
 
 if TYPE_CHECKING:
@@ -202,7 +202,7 @@ class AptPackageEntry(DeclaredResource):
     """The apt package names to install. May be empty when the entry exists
     only to install its ``apt_sources``."""
 
-    apt_sources: list[Annotated[str, ResourceRef(kind="apt-source", usage="an apt source")]] = Field(
+    apt_sources: list[Annotated[NonEmptyStr, ResourceRef(kind="apt-source", usage="an apt source")]] = Field(
         default_factory=list
     )
     """Names of ``apt-source`` entries whose key and stanza must be
