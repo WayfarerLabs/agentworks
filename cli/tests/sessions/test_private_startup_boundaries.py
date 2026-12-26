@@ -210,8 +210,8 @@ def test_multiline_ansi_secret_is_redacted_whole_before_caps_and_outer_handler(o
     assert marker not in "".join(lines)
 
 
-@pytest.mark.parametrize("error_type", [RuntimeError, StateError])
-def test_an_error_of_any_type_leaves_a_launch_without_its_secrets(error_type):
+@pytest.mark.parametrize(("error_type", "leaves_as"), [(RuntimeError, ExternalError), (StateError, StateError)])
+def test_an_error_of_any_type_leaves_a_launch_without_its_secrets(error_type, leaves_as):
     secret = "launch-" + uuid4().hex
 
     def integration_start() -> None:
@@ -222,7 +222,7 @@ def test_an_error_of_any_type_leaves_a_launch_without_its_secrets(error_type):
             failure.add_note(f"tried {secret}")
             raise failure from error
 
-    with pytest.raises(StateError) as caught, redacted_errors((secret,), entity_kind="session"):
+    with pytest.raises(leaves_as) as caught, redacted_errors((secret,), entity_kind="session"):
         integration_start()
 
     rendered = "".join(traceback.format_exception(caught.value))

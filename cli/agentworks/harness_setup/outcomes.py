@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.secrets.redaction import secret_redaction_forms
 from agentworks.terminal import sanitize_fact_line
 
@@ -85,10 +85,11 @@ def redacted_errors(redactions: Iterable[str], *, entity_kind: str, hint: str | 
     """Sanitize an operation's failures before the CLI renders or logs them.
 
     An exception that is not an ``AgentworksError``, such as an integration's own
-    bug, leaves as a :class:`StateError` naming its type, with ``entity_kind`` and
-    ``hint``: its message, attributes and causes may hold a secret, and only its
-    message can be sanitized in general. The traceback keeps the original frames,
-    so a log still shows where it was raised.
+    bug, leaves as an :class:`ExternalError` naming its type: its message,
+    attributes and causes may hold a secret, and only its message can be sanitized
+    in general. The traceback keeps the original frames, so the error log that the
+    CLI writes for this type, or ``--debug``, still shows where it was raised.
+    ``hint`` can name an operation log that also has the causes, redacted.
     """
     values = tuple(redactions)
     try:
@@ -97,7 +98,7 @@ def redacted_errors(redactions: Iterable[str], *, entity_kind: str, hint: str | 
         except AgentworksError:
             raise
         except Exception as error:
-            replacement = StateError(f"{type(error).__name__}: {error}", entity_kind=entity_kind, hint=hint)
+            replacement = ExternalError(f"{type(error).__name__}: {error}", entity_kind=entity_kind, hint=hint)
             raise replacement.with_traceback(error.__traceback__) from None
     except AgentworksError as error:
         # This also drops the original exception, which is still the context.

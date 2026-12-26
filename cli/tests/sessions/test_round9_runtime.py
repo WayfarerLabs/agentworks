@@ -463,7 +463,7 @@ def test_rejected_create_recovery_row_cannot_adopt_preexisting_server(tmp_path, 
 
     monkeypatch.setattr("agentworks.artifacts.session.cleanup_session_artifacts", retain_artifacts)
     try:
-        with pytest.raises(StateError):
+        with pytest.raises(ExternalError):
             invoke(db, "create_session", workspace="ws1", agent="a1")
         before = db.get_session("s1")
         assert before is not None and before.pid is None and before.boot_id is None

@@ -94,8 +94,8 @@ def _raise_init_failure(db: Database, vm_name: str, cause: Exception) -> NoRetur
     ``ProvisioningError`` with delete guidance; otherwise the VM provisioned
     but a later step failed, so it raises an ``ExternalError`` (the VM may
     still be usable, reinit guidance). Both name the most recent ``vm-create``
-    log when one exists, before the cause, which may be cut short. Shared by Phase A and
-    Phase B so both fail identically.
+    log when one exists, before the cause, which may be cut short. Shared by
+    Phase A and Phase B so both fail identically.
 
     A cause whose hint names ``agw vm recover`` (python3 missing, no host-key
     record) is not chained on a VM that never completed: recover refuses that
@@ -423,12 +423,10 @@ def create_vm(
                 secret_name=vm_tmpl.tailscale_auth_key,
             )
             from agentworks.git_credentials import (
-                credential_redactions,
                 credential_requests,
             )
 
             credential_ops = credential_requests(cred_nodes, scoped_ctx)
-            git_redactions = credential_redactions(cred_nodes, resolver.values)
             site_node.runup(scoped_ctx(site_node.secret_refs()))
 
             # Create DB record with as-provisioned resource values. This is the
@@ -486,21 +484,7 @@ def create_vm(
             # success, failure, and interrupt after construction exits it. A
             # close error warns but cannot replace the primary operation result.
             try:
-                logger = OperationLogFile(
-                    vm_name,
-                    "vm-create",
-                    redactions=tuple(
-                        dict.fromkeys(
-                            (
-                                tailscale_auth_key,
-                                *git_redactions,
-                                *(resolver.values.values() if setup_inputs else ()),
-                                *declared_vm_files.redactions(resolver.values),
-                                *declared_admin_files.redactions(resolver.values),
-                            )
-                        )
-                    ),
-                )
+                logger = OperationLogFile(vm_name, "vm-create", redactions=tuple(resolver.values.values()))
             except (KeyboardInterrupt, UserAbort):
                 log.unwind()
                 raise

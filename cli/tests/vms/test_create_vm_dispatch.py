@@ -23,6 +23,7 @@ from agentworks.errors import (
     AuthorizationError,
     ConfigError,
     ConnectivityError,
+    ExternalError,
     NotFoundError,
     ProvisioningError,
     StateError,
@@ -295,7 +296,7 @@ def test_create_vm_metadata_failure_retains_owner_and_reports_once(
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("metadata write failed")),
     )
 
-    with pytest.raises(StateError, match="metadata write failed"):
+    with pytest.raises(ExternalError, match="metadata write failed"):
         vm_manager.create_vm(
             db,
             config,
@@ -588,7 +589,7 @@ def test_create_vm_logger_close_failure_retains_owner_and_reports_once(
     monkeypatch.setattr(vm_manager, "run_initialization", lambda *args, **kwargs: None)
     monkeypatch.setattr(OperationLogFile, "close", lambda self: (_ for _ in ()).throw(RuntimeError("close failed")))
 
-    with pytest.raises(StateError, match="close failed"):
+    with pytest.raises(ExternalError, match="close failed"):
         vm_manager.create_vm(
             db,
             config,

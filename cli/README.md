@@ -169,8 +169,8 @@ Domain errors (SSH timeouts, validation failures, missing resources, etc.) surfa
 line: `Error: <message>`. Truly unexpected failures (internal bugs, OS-level errors, third-party
 library failures) also get a clean single-line message, plus the full traceback appended to
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
-the traceback to stderr instead. An unexpected failure while `session create` starts its session is
-the exception: its redacted traceback goes only to the operation log that the hint names. Debug mode
+the traceback to stderr instead. For `session create`, session launches and `vm create`, that
+traceback has the secrets they resolved redacted, and leaves out the original exception. Debug mode
 also restores the Azure VM provider's credential-chain log lines, which are otherwise suppressed so
 a credential failure renders once as the typed error. Key Vault lookup diagnostics stay suppressed
 even in debug mode to keep provider values private.

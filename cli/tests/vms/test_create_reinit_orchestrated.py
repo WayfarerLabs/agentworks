@@ -575,6 +575,7 @@ def test_a_failed_create_shows_no_secret_it_resolved(
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,
+    tmp_path: Path,
     stage: str,
 ) -> None:
     """Wherever create fails, its error quotes the failure without the secret and keeps no raw cause."""
@@ -582,6 +583,7 @@ def test_a_failed_create_shows_no_secret_it_resolved(
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
     from agentworks.db import Database as _Db
 
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
     said = f"{stage}-sentinel vm-secret"
     failure = {
         "typed": StateError(said, hint=said),
@@ -614,6 +616,12 @@ def test_a_failed_create_shows_no_secret_it_resolved(
     shown = "".join(traceback.format_exception(caught.value)) + str(caught.value.hint) + repr(captured_output.lines)
     assert f"{stage}-sentinel" in str(caught.value)
     assert "vm-secret" not in shown
+    # The CLI records a traceback for every failure but a typed refusal.
+    assert isinstance(caught.value, ExternalError) is (stage != "typed")
+    logs = oplog.vm_logs("svm", stem="vm-create")
+    assert len(logs) == (stage not in ("runup", "log"))
+    for log in logs:
+        assert f"{stage}-sentinel" in log.read_text() and "vm-secret" not in log.read_text()
 
 
 def test_create_rollback_failure_warns_and_never_masks(

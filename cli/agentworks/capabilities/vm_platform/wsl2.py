@@ -1057,7 +1057,8 @@ class WSL2Platform(VMPlatform):
         output.warn(f"could not clean up the partial WSL2 distro '{distro_name}'")
         output.warn(self._manual_removal_hint(distro_name))
         what = "create was interrupted" if failure is None else f"create failed ({failure})"
-        raise self._retained(vm_name, distro_name, f"{what}, and removing the distro failed: {detail}") from cause
+        # The removal's own reason goes first, since core cuts a long message short.
+        raise self._retained(vm_name, distro_name, f"removing the distro failed ({detail}) after {what}") from cause
 
     def _rollback_create_on_interrupt(self, distro_name: str, *, vm_name: str) -> None:
         """Roll back the partially created distro after an operator

@@ -33,7 +33,7 @@ from agentworks.bootstrap import build_registry as _real_build_registry
 from agentworks.bootstrap import load_request_registry as _real_load_request_registry
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent, HarnessStart, ShellIntegration
 from agentworks.db import Database, InitStatus, ProvisioningStatus, SessionMode, SessionRuntimeSnapshot, SessionStatus
-from agentworks.errors import AgentworksError, NotFoundError, StateError, UserAbort, ValidationError
+from agentworks.errors import AgentworksError, ExternalError, NotFoundError, StateError, UserAbort, ValidationError
 from agentworks.execution.requests import PythonProgram
 from agentworks.execution.results import Completed, Result
 from agentworks.secrets.orchestration import (
@@ -1121,7 +1121,7 @@ def test_create_failure_cleans_session_slice_then_unwinds_ephemerals(
 
     monkeypatch.setattr(tmux_mod, "deploy_restricted_config", _explode)
 
-    with pytest.raises(StateError, match="tmux exploded"):
+    with pytest.raises(ExternalError, match="tmux exploded"):
         create_session(
             db,
             SimpleNamespace(  # type: ignore[arg-type]
@@ -1271,7 +1271,7 @@ def test_compound_child_post_commit_failure_unwinds_owner_and_overlay_without_ou
             "agent_spec": '{"shell":"zsh"}',
         }
 
-    with pytest.raises(StateError, match="post-commit failure"):
+    with pytest.raises(ExternalError, match="post-commit failure"):
         create_session(
             db,
             SimpleNamespace(
@@ -2429,7 +2429,7 @@ def test_a_failed_compound_create_unwinds_through_the_real_deletes_beside_unrela
         exclusive=(elsewhere, bystander, session_entity("busy", workspace=elsewhere, account=bystander))
     )
 
-    with native_locks(db.path, unrelated), pytest.raises(StateError, match="tmux exploded"):
+    with native_locks(db.path, unrelated), pytest.raises(ExternalError, match="tmux exploded"):
         create_session(
             db,
             SimpleNamespace(  # type: ignore[arg-type]
