@@ -10,7 +10,7 @@ from agentworks.artifacts.mcp import MCPDefinition, definition_error
 from agentworks.artifacts.model import ArtifactType
 from agentworks.artifacts.names import ARTIFACT_NAME_PATTERN, MAX_ARTIFACT_NAME_LENGTH
 from agentworks.package_sources import validate_artifact_source
-from agentworks.schema import AgwModel, MergeStrategy, NonBlankStr, ResourceRef
+from agentworks.schema import AgwModel, MergeStrategy, NonBlankStr, NonEmptyStr, ResourceRef
 from agentworks.sources import SourceRefError
 
 if TYPE_CHECKING:
@@ -153,8 +153,8 @@ class ArtifactDefinitions(AgwModel):
 class ArtifactsConfig(AgwModel):
     """Bundle selection and direct artifact definitions at one owning scope."""
 
-    bundles: list[Annotated[str, ResourceRef(kind="artifact-bundle", usage="an artifact bundle")]] | None = Field(
-        default_factory=list
+    bundles: list[Annotated[NonEmptyStr, ResourceRef(kind="artifact-bundle", usage="an artifact bundle")]] | None = (
+        Field(default_factory=list)
     )
     """Ordered bundle references append and deduplicate across layers.
     Omission or an empty list inherits; null clears inherited references."""

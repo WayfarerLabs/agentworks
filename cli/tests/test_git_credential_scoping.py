@@ -666,6 +666,30 @@ def test_hard_linked_lock_fails_closed_then_repairs_without_mutating_external_in
     assert _query(tmp_path, _request("example.com")).stdout == "username=user\npassword=value\n\n"
 
 
+def test_helper_reads_credentials_from_read_only_state(tmp_path: Path) -> None:
+    state = build_user_credential_state(
+        [("one", (HttpsCredentialScope("example.com"),), StoredCredential("user", "value"))]
+    )
+    assert _install(tmp_path, state).returncode == 0
+    parent = tmp_path / ".agentworks"
+    modes = {path: stat.S_IMODE(path.stat().st_mode) for path in [parent, *parent.rglob("*")] if not path.is_symlink()}
+    try:
+        for path, mode in modes.items():
+            path.chmod(mode & ~0o222)
+        lock = parent / "git-credentials/lock"
+        with pytest.raises(PermissionError), lock.open("r+"):
+            pass
+
+        response = _query(tmp_path, _request("example.com"))
+        assert response.returncode == 0, response.stderr
+        assert response.stdout == "username=user\npassword=value\n\n"
+        assert lock.read_bytes() == b""
+        assert all(stat.S_IMODE(path.stat().st_mode) == mode & ~0o222 for path, mode in modes.items())
+    finally:
+        for path, mode in modes.items():
+            path.chmod(mode)
+
+
 def test_mode_zero_lock_recovers_on_reconciliation_and_retry(tmp_path: Path) -> None:
     state = build_user_credential_state(
         [("one", (HttpsCredentialScope("example.com"),), StoredCredential("user", "value"))]

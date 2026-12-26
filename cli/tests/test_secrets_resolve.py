@@ -1317,7 +1317,10 @@ def test_duplicate_declarations_use_first_delivery_encoding(first_encoded: bool)
     assert Found.calls == [("a",)]
 
 
-def test_unencodable_secret_failure_does_not_retain_codec_exception_or_value() -> None:
+@pytest.mark.parametrize("encoding", [None, "base64"])
+def test_unencodable_secret_failure_does_not_retain_codec_exception_or_value(
+    encoding: Literal["base64"] | None,
+) -> None:
     from agentworks.errors import ExternalError
 
     value = "private-codec-marker\ud800"
@@ -1326,7 +1329,7 @@ def test_unencodable_secret_failure_does_not_retain_codec_exception_or_value() -
         resolution_results = {"a": BackendResolved(value)}
 
     batch = resolve_batch(
-        [SecretDecl(name="a", description="encoded", encoding="base64")],
+        [SecretDecl(name="a", description="unencodable", encoding=encoding)],
         [_source("found", client_type=Found)],
         tty_access=TtyInteractionAccess.DISABLED,
         interaction_broker=None,
