@@ -89,7 +89,8 @@ def redacted_errors(redactions: Iterable[str], *, entity_kind: str, hint: str | 
     attributes and causes may hold a secret, and only its message can be sanitized
     in general. The traceback keeps the original frames, so the error log that the
     CLI writes for this type, or ``--debug``, still shows where it was raised.
-    ``hint`` can name an operation log that also has the causes, redacted.
+    ``hint`` can name the operation log, which has the original exception and its
+    causes, redacted, only if it closes inside this context.
     """
     values = tuple(redactions)
     try:
