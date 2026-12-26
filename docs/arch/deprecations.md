@@ -47,3 +47,6 @@ even if they resemble either syntax. Env compatibility follows the winning decla
 scope, including inherited and stored session overrides; other env scopes and native integration
 fields do not accept the brace aliases. Secrets and discarded entries are not scanned. The full
 contract is in [runtime context](runtime-context.md).
+
+An instance spec saved with `mise_install_before` is read without a notice, and `agw doctor` does
+not report it: the operator has nothing to change, because the removal migrates saved specs.
