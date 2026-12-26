@@ -218,7 +218,9 @@ def test_an_error_of_any_type_leaves_a_launch_without_its_secrets(error_type):
         try:
             raise ValueError(f"provider said {secret}")
         except ValueError as error:
-            raise error_type(f"cannot start with {secret}") from error
+            failure = error_type(f"cannot start with {secret}")
+            failure.add_note(f"tried {secret}")
+            raise failure from error
 
     with pytest.raises(StateError) as caught, _redacted_launch_errors((secret,)):
         integration_start()

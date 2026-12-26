@@ -8,8 +8,9 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from agentworks.errors import UserAbort
+from agentworks.errors import StateError, UserAbort
 from agentworks.orchestration.unwind import RealizationLog
+from agentworks.owner_setup.outcomes import Redactor
 
 
 @dataclass
@@ -42,7 +43,7 @@ class _N:
 def test_mark_realized_flips_and_records_in_order() -> None:
     events: list[str] = []
     a, b = _N("workspace/ws1", events), _N("agent/dev", events)
-    log = RealizationLog()
+    log = RealizationLog(Redactor())
     log.mark_realized(a)
     log.mark_realized(b)
     assert a.realized and b.realized
@@ -54,7 +55,7 @@ def test_unwind_tears_down_in_reverse_realization_order() -> None:
     ordering discipline."""
     events: list[str] = []
     nodes = [_N("workspace/ws1", events), _N("agent/dev", events), _N("session/s1", events)]
-    log = RealizationLog()
+    log = RealizationLog(Redactor())
     for node in nodes:
         log.mark_realized(node)
     log.unwind()
@@ -73,15 +74,18 @@ def test_failed_teardown_warns_and_never_masks(
     tear down, and unwind returns so the caller's original error
     propagates unmasked."""
     events: list[str] = []
+    failure = StateError("db locked for unwind-secret " * 1000, hint="remove-it, unwind-secret")
     a = _N("vm/box", events)
-    b = _N("agent/dev", events, fail_teardown=RuntimeError("db locked"))
+    b = _N("agent/dev", events, fail_teardown=failure)
     c = _N("session/s1", events)
-    log = RealizationLog()
+    log = RealizationLog(Redactor(["unwind-secret"]))
     for node in (a, b, c):
         log.mark_realized(node)
     log.unwind()  # no raise
     assert events[-2:] == ["teardown:session/s1", "teardown:vm/box"]
-    assert any("rollback: teardown of agent/dev failed: db locked" in w for w in captured_output.warnings)
+    (warning,) = captured_output.warnings
+    assert "agent/dev" in warning and "db locked" in warning and "remove-it" in warning
+    assert "unwind-secret" not in warning
 
 
 def test_user_abort_during_teardown_is_reraised() -> None:
@@ -90,7 +94,7 @@ def test_user_abort_during_teardown_is_reraised() -> None:
     events: list[str] = []
     a = _N("vm/box", events)
     b = _N("agent/dev", events, fail_teardown=UserAbort("operator said stop"))
-    log = RealizationLog()
+    log = RealizationLog(Redactor())
     log.mark_realized(a)
     log.mark_realized(b)
     with pytest.raises(UserAbort):
@@ -101,4 +105,4 @@ def test_user_abort_during_teardown_is_reraised() -> None:
 
 
 def test_unwind_with_nothing_realized_is_a_no_op() -> None:
-    RealizationLog().unwind()  # no raise, no output
+    RealizationLog(Redactor()).unwind()  # no raise, no output
