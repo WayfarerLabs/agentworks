@@ -189,7 +189,7 @@ Design: [`azure-lld.md`](azure-lld.md), "The VM facet".
 - [x] `vm_init` installs, updates or checks `az`; `vm_retire` leaves it
 - [x] The user facet's hint for a missing `az` names the VM facet
 - [x] Tests per the design; guides, the plugin's topic and sample config
-- [ ] Draft PR opened, review dispositions recorded in its description
+- [x] Draft PR opened (#1112), review dispositions recorded in its description
 
 Done when a VM whose template activates `azure` has an `az` after create, an install of the
 feature's own is current after every reinit, and an `az` something else installed is checked but
