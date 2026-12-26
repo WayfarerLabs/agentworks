@@ -132,10 +132,9 @@ not written to a filesystem on disk, though its pages can reach the VM's swap fi
 ends, `systemd-logind` removes what they hold there, and Agentworks' requests are separate logins,
 so a facet's files could vanish between two of its own requests.
 
-Deleting an agent removes `/run/agentworks/feature-files/<user>` once its processes have stopped and
-before the account goes, and a create that rolls back does the same. A later agent given the freed
-uid would otherwise own whatever an interrupted run left there. So a removal that fails stops the
-deletion: the account and its row stay, and deleting the agent again retries it.
+Deleting an agent removes `/run/agentworks/feature-files/<user>` before the account goes, beside its
+tmux socket directory (`agents/initializer.py:596`), and a create that rolls back does the same. A
+later agent given the freed uid would otherwise own whatever an interrupted run left there.
 
 Core writes the files just before the facet's operation and removes the whole directory after it
 with one `rm -rf` of that exact path, on success, failure and interruption. An activation with no
@@ -165,8 +164,7 @@ A session facet's private files follow the same rule within its launch.
   not.
 - After create, describe and every composing command report nothing pending; editing the activation
   so the file changes reports it, naming the feature's file.
-- Deleting an agent, and rolling a create back, leaves nothing under `feature-files`. A removal that
-  fails keeps the account.
+- Deleting an agent, and rolling a create back, leaves nothing under `feature-files`.
 - Private files are present during the operation with the right mode, are absent afterwards on
   success, failure and interruption, and appear in no record. No request is made when none are
   declared.

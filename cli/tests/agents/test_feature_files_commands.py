@@ -188,7 +188,7 @@ def test_the_certificate_is_in_place_before_sign_in_and_gone_before_the_sign_out
     guest.az_saw.clear()
     agent_manager.reinit_agent(db, config, name="dev", interaction=REFUSE)
     assert guest.certificate is None and guest.az.accounts == []
-    assert [seen for _, seen in guest.az_saw] == [None, None]
+    assert guest.az_saw == [("logout", None)]
     assert read_files(db, "agent", "dev") == {} and read_feature_setup(db, "agent", "dev").records == ()
     assert _own_env(db) == {}
 

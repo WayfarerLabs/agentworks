@@ -214,8 +214,9 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
    Setup fails, naming the account it found, if selecting the subscription activated a different
    signed-in account. No access token is requested or printed.
 5. Signs out the client an earlier config of this activation named, when the client changed. This
-   happens only after the new sign-in verified. The Azure CLI signs out by client, so changing only
-   the tenant of the same client leaves the old tenant's entry in place.
+   happens only after the new sign-in verified, and it removes the credential the Azure CLI stored
+   for that client. The Azure CLI signs out by client, so changing only the tenant of the same
+   client leaves the old tenant's entry in place.
 6. With `client-certificate`, emits `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
    `AZURE_CLIENT_CERTIFICATE_PATH` to the user's environment. These are the names the Azure SDKs'
    environment credential reads, so tools built on an SDK find the same identity in that user's
@@ -228,9 +229,9 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
    integration they use, and it holds identifiers only. A hint you declare on the same template
    under that name replaces it.
 
-If any step from the sign-in on fails, the feature signs the new client out again before it reports
-the failure, unless the earlier config named the same client. If that sign-out fails too, setup says
-so.
+If any step from the sign-in on fails, or you interrupt it, the feature signs the new client out
+again before it reports the failure, unless the earlier config named the same client. If that
+sign-out fails too, setup says so.
 
 Signing in again on every reinit is deliberate, so a rotated secret is picked up. It has two costs:
 a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without
@@ -246,8 +247,10 @@ What a failed reinit leaves depends on what changed:
   integrations, a copy of the hint that one of them placed on the VM stays until the next reinit. An
   earlier identity whose certificate file was replaced or removed can get no new tokens until then,
   which setup also reports.
-- **The config changed between two client secrets.** The earlier identity stays signed in, and its
-  hint is kept.
+- **The config changed between two client secrets.** The hint is kept. If the new sign-in was
+  refused, the earlier identity stays signed in. If a later step failed, such as selecting a
+  subscription, `az` may no longer work as the earlier identity until a reinit succeeds, which setup
+  also reports.
 
 Removing the activation signs the recorded service principal out at the user's next reinit and
 removes the hint, the environment and the certificate file. If `az` is missing then, the removal

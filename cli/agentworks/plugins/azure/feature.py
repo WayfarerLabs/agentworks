@@ -14,13 +14,14 @@ import json
 import re
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from agentworks import output
 from agentworks.capabilities.feature import Feature, FeatureEmission, FeatureFacetConfig
 from agentworks.command_checks import check_required_commands
 from agentworks.declared_files.entry import FileEntry, SecretFileEntry
 from agentworks.errors import AgentworksError, ExternalError, StateError
+from agentworks.execution import cancellation
 from agentworks.execution.envelope import new_nonce
 from agentworks.execution.files import RegularFile
 from agentworks.execution.requests import Bytes, Command, NoInput, Script, Shell, shell_command_line
@@ -52,7 +53,10 @@ stays valid when the client changes. It is outside ``~/.azure``, which ``az``
 owns and a user may clear or move.
 """
 _MARKER_PREFIX = "agentworks-az:"
-_Guid = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")]
+_Guid = Annotated[
+    str, Field(pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"), AfterValidator(str.lower)
+]
+"""One spelling per identifier: ``az`` finds a stored credential by the exact text it was signed in with."""
 _MISSING_HINT = (
     "Activate the 'azure' feature on the VM's template ('features: {azure: {}}') and run 'agw vm reinit'. If it is "
     "already active there, its last run failed: check that reinit's output."
@@ -178,8 +182,8 @@ class AzureFeature(Feature):
     def user_init(self, invocation: UserFeatureInvocation) -> FeatureEmission:
         """Sign in, select the subscription, verify the identity, sign a replaced client out, then emit.
 
-        A failure after the sign-in succeeded signs the new client out again,
-        unless the recorded config already had that client signed in.
+        A failure or an interruption from the sign-in on signs the new client
+        out again, unless the recorded config already had that client signed in.
         """
         config = self._config_as(AzureUserConfig)
         auth = config.auth
@@ -198,15 +202,27 @@ class AzureFeature(Feature):
                 _az(invocation, ("account", "set", f"--subscription={config.subscription}"))
             # After ``account set``, which can activate another signed-in account that holds the subscription.
             _verify(invocation, auth)
-            # Only now, so a failed change never leaves the user with neither identity. ``az logout``
+            # Only now, so a sign-in that is refused leaves the earlier one working. ``az logout``
             # is keyed by client, so a tenant change for the same client has nothing separate to sign out.
-            if prior is not None and not _same(prior.client_id, auth.client_id):
+            if prior is not None and prior.client_id != auth.client_id:
                 _sign_out(invocation, prior.client_id)
-        except AgentworksError:
-            same_client = prior is not None and _same(prior.client_id, auth.client_id)
+        except (AgentworksError, KeyboardInterrupt) as error:
+            same_client = prior is not None and prior.client_id == auth.client_id
+            refused = not signed_in and isinstance(error, _AzRefused)
+            if prior is not None and attempted and not same_client and not refused:
+                # ``az`` lists one account per subscription and has one default, so the new sign-in can
+                # have taken either from the earlier one, and signing it out again gives neither back.
+                invocation.report_incomplete(
+                    f"Until setup succeeds, the earlier Azure CLI sign-in of user '{invocation.username}' as "
+                    f"'{prior.client_id}' may no longer work, whatever a '{HINT_NAME}' hint its sessions still "
+                    "receive says"
+                )
+            elif prior is not None and not (signed_in and same_client and prior.tenant == auth.tenant):
+                # Otherwise a sign-in that succeeded took the place of an earlier one for the same client and tenant.
+                _report_lost_certificate(invocation, prior, auth)
             if attempted and not same_client:
                 # The record keeps the earlier config, so whatever this attempt signed in must not
-                # outlive it; a sign-in whose outcome is unknown is probed like any other.
+                # outlive it, a sign-in whose outcome is unknown included.
                 _undo_sign_in(invocation, auth.client_id)
             elif attempted:
                 # The same client stays signed in, perhaps with another default subscription
@@ -215,14 +231,11 @@ class AzureFeature(Feature):
                     f"Until setup succeeds, the Azure CLI's sign-in for user '{invocation.username}' may differ "
                     f"from its configuration and from any '{HINT_NAME}' hint its sessions still receive"
                 )
-            # A sign-in that succeeded took the place of an earlier one for the same client and tenant.
-            if prior is not None and not (signed_in and same_client and _same(prior.tenant, auth.tenant)):
-                _report_lost_certificate(invocation, prior, auth)
             raise
         return FeatureEmission(env=_emitted_env(invocation, auth), hints={HINT_NAME: _hint(config)})
 
     def user_retire(self, invocation: UserFeatureRetirement) -> None:
-        """Sign the recorded service principal out, when the Azure CLI still holds it."""
+        """Sign the recorded service principal out, which removes any credential the Azure CLI still holds for it."""
         prior = invocation.prior_config
         if not isinstance(prior, AzureUserConfig):
             raise StateError("the Azure feature's recorded config is not its own")
@@ -402,19 +415,30 @@ def _verify(invocation: UserFeatureInvocation, auth: AzureCliAuth) -> None:
 
 
 def _undo_sign_in(invocation: UserFeatureInvocation, client_id: str) -> None:
-    """Sign out the client a failed init just signed in, so the failure leaves nothing it added."""
+    """Sign out the client a failed init may have signed in, so the failure leaves nothing it added."""
     try:
-        _sign_out(invocation, client_id)
-    except AgentworksError as error:
-        detail = invocation.redactor.sanitize(str(error))
+        with cancellation.shield():
+            _sign_out(invocation, client_id)
+    except BaseException as error:
+        detail = invocation.redactor.sanitize(str(error)) or type(error).__name__
         invocation.report_incomplete(f"Could not sign '{client_id}' out after its setup failed: {detail}")
+        if not isinstance(error, Exception):
+            # The operator interrupted the sign-out itself.
+            raise
 
 
 def _sign_out(invocation: FacetInvocation, client_id: str) -> None:
-    """Sign ``client_id`` out if it is signed in; ``az logout`` fails when it is not."""
-    names = _az_json(invocation, ("account", "list", "--all", "--query=[].user.name", "--output=json"))
-    if isinstance(names, list) and any(_same(name, client_id) for name in names):
-        _az(invocation, ("logout", f"--username={client_id}"))
+    """Remove every credential ``az`` holds for ``client_id``; it is no error when there is none.
+
+    Not only when ``az account list`` names the client. That list has one
+    entry per subscription, so another identity's sign-in can replace the
+    client's entry while its secret stays in ``az``'s separate credential file.
+    """
+    _az(invocation, ("logout", f"--username={client_id}"))
+
+
+class _AzRefused(ExternalError):
+    """``az`` ran and exited non-zero."""
 
 
 def _az(
@@ -461,7 +485,7 @@ def _az(
         # Only what follows the marker is the command's; the shell's startup writes before it.
         _, found, said = result.stderr.rpartition(begin + b"\n")
         detail = invocation.redactor.sanitize(said.decode("utf-8", "replace")) if found else ""
-        raise ExternalError(f"'az {arguments[0]}' failed with status {status}: {detail}".rstrip(": "))
+        raise _AzRefused(f"'az {arguments[0]}' failed with status {status}: {detail}".rstrip(": "))
     return b"\n".join(lines[starts[0] + 1 : ends[0][0]])
 
 

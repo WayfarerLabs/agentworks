@@ -613,8 +613,8 @@ def delete_agent_on_vm(
     if status != 0:
         error = CommandFailed(vm.name, status, result, streams_logged=request.log_streams)
         error.add_hint(
-            f"The Linux user '{linux_user}' was kept, because {private_files}, which can hold features' private "
-            f"files, was not removed; run 'agw vm logs {vm.name}' for the output."
+            f"'rm -rf {private_files}' did not remove what features' private files left there, so 'userdel' "
+            f"was not run; run 'agw vm logs {vm.name}' for its output."
         )
         raise error
     # Remove the user and their home directory
