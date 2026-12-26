@@ -153,9 +153,9 @@ holds what earlier features of the same owner emitted.
 
 Emitted env is literal and public within its scope. The contract:
 
-- Never emit a secret or anything derived from one. Core refuses a name or a value equal to a secret
-  the operation resolved, which catches only a secret handed straight back. It cannot see a token a
-  tool minted. Review enforces the rest.
+- Never emit a secret or anything derived from one. Core refuses a name or a value equal to one of
+  the activation's own secrets, which catches only a secret handed straight back. It cannot see a
+  token a tool minted, or a secret copied from the scope's env. Review enforces the rest.
 - Names are shell variable names outside `AGENTWORKS_*` and the launch's own `_AGW_` names, and an
   entry fits a request (`execution.envelope.checked_env`).
 - Values are used as they are: no `${agw:...}` interpolation happens on them.
@@ -172,8 +172,8 @@ emitted one. The contract:
 - A hint's name is an artifact name, and its text is non-blank UTF-8 of at most 16 KiB. Line endings
   are normalized as a declared hint's are.
 - Hint text carries identifiers and instructions, never a credential. Core refuses a hint whose name
-  or whose whole text equals a secret the operation resolved. It does not otherwise scan the text:
-  matching secrets inside prose would refuse legitimate text. Review enforces the rest.
+  or whose whole text equals one of the activation's own secrets. It does not otherwise scan the
+  text: matching secrets inside prose would refuse legitimate text. Review enforces the rest.
 - One emission holds at most 64 hints.
 - Hint text is stable across runs: derive it from config, not from a timestamp, a counter or other
   per-run output. A hint whose text changes is a changed artifact, so everything that delivered the
