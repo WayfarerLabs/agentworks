@@ -48,9 +48,9 @@ status comes from the closing marker, and a failure quotes only the error text a
 Operator-authored values are passed as `--option=value`.
 
 1. **Probe.** `command -v az` in the user's login and interactive shell
-   (`command_checks.check_required_commands`). Absent: a `StateError` whose hint names the plugin's
-   `az-cli` install command and `agw vm reinit`. A probe cannot tell an install command that was
-   never selected from one that failed, so the hint covers both.
+   (`command_checks.check_required_commands`). Absent: a `StateError` whose hint says to activate
+   `azure` on the VM's template and run `agw vm reinit`. A probe cannot tell a VM facet that was
+   never activated from one that failed, so the hint covers both.
 2. **Sign in**, with the secret as the request's standard input and stream logging off for the
    request. A principal with no subscription signs in at tenant level.
 
@@ -143,7 +143,8 @@ az login --service-principal --username=<client> --tenant=<tenant> \
 ```
 
 `--certificate` arrived in `az` 2.66.0; 2.67.0 stopped accepting a certificate through `--password`.
-An older `az` fails on the unknown argument, and the guide names the minimum.
+An older `az` refuses the unknown argument, and the failure quotes that. The guide names the
+minimum.
 
 **Emitted env**, all literals: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
 `AZURE_CLIENT_CERTIFICATE_PATH`, the names the Azure SDKs' environment credential reads. Sessions
@@ -153,11 +154,17 @@ secret in every session's environment.
 
 **What differs in failure and change.** The files step replaces or removes the old file before the
 new sign-in runs. So where the `client-secret` method leaves the old identity working when a change
-fails, here a rejected certificate, or a failed change of client, leaves that user's `az` unable to
-get new tokens until setup succeeds. When the config changed, the previous env and hint are withheld
-as well ([`files-lld.md`](files-lld.md)), so no new session is told it is signed in. The failure is
-reported and recorded as any other. Keeping the old file until the new sign-in verified would need a
-second lifetime for one file, which one reinit does not justify.
+fails, a failed change from one certificate to another leaves that user's `az` unable to get new
+tokens until setup succeeds. A failed switch from a client secret to a certificate replaces no file
+the old identity used, so that identity keeps working. When the config changed, the previous env and
+hint are withheld as well ([`files-lld.md`](files-lld.md)), so no new session is told it is signed
+in. The failure is reported and recorded as any other, and when the recorded config used a
+certificate it is also reported as incomplete that the earlier sign-in can get no new tokens until
+setup succeeds. That covers a changed client, a switch to a client secret, and a missing `az`. When
+both configs name the same certificate secret, the note says "unless the certificate is still the
+one it used", since the feature cannot see whether the value changed. A completed sign-in for the
+same client and tenant replaces the earlier one, so it needs no note. Keeping the old file until the
+new sign-in verified would need a second lifetime for one file, which one reinit does not justify.
 
 **Retire** signs out as above. `az logout` reads no certificate (`logout_service_principal`), so it
 does not matter that the file is already gone.
