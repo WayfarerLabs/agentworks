@@ -161,9 +161,8 @@ rotated value at the next reinit, and is removed with the activation.
 
 ### Installing and updating the CLI
 
-The activation on the VM's template takes no settings of its own. It runs at `agw vm create` and at
-every `agw vm reinit`, after the template's packages and install commands and before any user's
-features. What it does depends on where the VM's `az` came from:
+The activation on the VM's template takes no settings of its own. What it does at `agw vm create`
+and every `agw vm reinit` depends on where the VM's `az` came from:
 
 - **The VM has no `az`.** The feature downloads Microsoft's installer and runs it as root. That adds
   Microsoft's apt repository and installs the latest release.
@@ -174,18 +173,30 @@ features. What it does depends on where the VM's `az` came from:
   both versions if it is older. Update that install yourself, or remove it and run `agw vm reinit`
   so that the feature installs its own.
 
-The installer uses apt, which refuses to run beside another apt or dpkg process. If a background
-upgrade holds apt's lock at that moment, setup for the feature fails with apt's message; run
-`agw vm reinit` again once the upgrade is done. After any failed install, the next reinit retries
-it.
+The feature looks for `az` on the standard system `PATH`. It does not see one that only the admin
+has, or one that a shell startup file makes visible, and installs its own beside it.
+
+It runs after the admin's own setup and before the admin's features and any agent's setup. That is
+too late for the admin's user install commands and Git credential checks: if one of those calls
+`az`, use the plugin's `az-cli` system install command instead. Otherwise choose the feature, and do
+not select both. The command runs first and installs `az` once, so the feature would then only check
+its version. To move an existing VM from the command to the feature, stop selecting the command,
+activate the feature, run `sudo apt-get remove azure-cli` on the VM, and run `agw vm reinit`.
+
+The installer receives the proxy variables (`http_proxy`, `https_proxy`, `all_proxy` and `no_proxy`,
+in either case) from the VM's `env` and from the activation's own private `env`, which wins. It
+receives nothing else from either.
+
+After a failed install, the next `agw vm reinit` tries again. Two failures need a wait first:
+
+- Another apt or dpkg process held the lock, which the quoted output names. Wait for it to finish.
+- The install passed its deadline. The installer may still be running on the VM.
 
 Removing the activation leaves `az` and Microsoft's apt repository in place, as Agentworks does with
-every system package, and a reinit no longer updates it. If you activate the feature again later, it
-treats that `az` as one something else installed.
-
-The plugin also ships an `az-cli` system install command, for a VM that wants the CLI without the
-feature. Choose one of them, not both. The command runs first and installs `az` once, so the feature
-would then only check its version and never update it.
+every system package, and a reinit no longer updates it. Activating the feature again resumes the
+updates. To keep the install and manage it yourself, delete
+`/var/lib/agentworks/features/azure/az-installed` on the VM. The feature then treats that `az` as
+one something else installed.
 
 ### Signing a user in
 
@@ -193,8 +204,7 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
 `agw vm reinit`) the feature:
 
 1. Checks that `az` is on the user's path. If it is not, setup for this feature fails with a hint to
-   activate `azure` on the VM's template and run `agw vm reinit`. With `client-certificate` it also
-   checks that `az` is 2.66.0 or later, and fails before signing in if it is older.
+   activate `azure` on the VM's template and run `agw vm reinit`.
 2. Signs in as the service principal. A client secret is sent on the sign-in command's standard
    input, so it is in no command line and no environment; a certificate is named by its path. The
    command's output is kept out of the operation log. A service principal with no subscription signs

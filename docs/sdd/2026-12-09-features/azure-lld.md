@@ -50,9 +50,7 @@ Operator-authored values are passed as `--option=value`.
 1. **Probe.** `command -v az` in the user's login and interactive shell
    (`command_checks.check_required_commands`). Absent: a `StateError` whose hint says to activate
    `azure` on the VM's template and run `agw vm reinit`. A probe cannot tell a VM facet that was
-   never activated from one that failed, or from an `az` only the admin has, so the hint covers all
-   three. The `client-certificate` method then requires `az` 2.66.0
-   ([Client certificate](#client-certificate)).
+   never activated from one that failed, so the hint covers both.
 2. **Sign in**, with the secret as the request's standard input and stream logging off for the
    request. A principal with no subscription signs in at tenant level.
 
@@ -145,9 +143,8 @@ az login --service-principal --username=<client> --tenant=<tenant> \
 ```
 
 `--certificate` arrived in `az` 2.66.0; 2.67.0 stopped accepting a certificate through `--password`.
-So after the probe, and before anything is signed in, this method reads `az version --output=json`
-and requires 2.66.0. Older is a `StateError` that gives both versions. The VM facet makes the same
-check on an install that is not its own.
+An older `az` refuses the unknown argument, and the failure quotes that. The guide names the
+minimum.
 
 **Emitted env**, all literals: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
 `AZURE_CLIENT_CERTIFICATE_PATH`, the names the Azure SDKs' environment credential reads. Sessions
@@ -163,12 +160,11 @@ the old identity used, so that identity keeps working. When the config changed, 
 hint are withheld as well ([`files-lld.md`](files-lld.md)), so no new session is told it is signed
 in. The failure is reported and recorded as any other, and when the recorded config used a
 certificate it is also reported as incomplete that the earlier sign-in can get no new tokens until
-setup succeeds. That covers a changed client, a switch to a client secret, and an `az` that is
-missing or too old. When both configs name the same certificate secret, the note says "unless the
-certificate is still the one it used", since the feature cannot see whether the value changed. A
-completed sign-in for the same client and tenant replaces the earlier one, so it needs no note.
-Keeping the old file until the new sign-in verified would need a second lifetime for one file, which
-one reinit does not justify.
+setup succeeds. That covers a changed client, a switch to a client secret, and a missing `az`. When
+both configs name the same certificate secret, the note says "unless the certificate is still the
+one it used", since the feature cannot see whether the value changed. A completed sign-in for the
+same client and tenant replaces the earlier one, so it needs no note. Keeping the old file until the
+new sign-in verified would need a second lifetime for one file, which one reinit does not justify.
 
 **Retire** signs out as above. `az logout` reads no certificate (`logout_service_principal`), so it
 does not matter that the file is already gone.
@@ -226,11 +222,6 @@ script exits zero.
 private `env`, and nothing else from either. A root process that runs other people's code has no use
 for the VM's secrets, and a scope's `PATH` or `HOME` must not decide what root runs. Core's own
 package steps run without the scope's env too.
-
-**A concurrent apt run.** Nothing waits for apt's locks. `DPkg::Lock::Timeout` would cover only the
-dpkg locks, not the package lists' lock that the installer's `apt-get update` takes, and core's own
-package steps do not wait either. A held lock fails the installer, whose last error lines, apt's
-naming the lock among them, are quoted in the failure.
 
 **Failure.** Every failure is an ordinary failed facet: recorded, reported, and retried by the next
 `vm reinit`. It quotes the installer's last lines of output from both streams, since the installer

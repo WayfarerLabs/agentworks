@@ -18,12 +18,14 @@ source name to its lookup.
 
 Activated on a `vm-template`, the `azure` feature provides the Azure CLI for every user of the VM.
 At `agw vm create` and every `agw vm reinit` it installs the latest release when the VM has none,
-and updates the release it installed. An `az` something else installed is never changed: the feature
-only checks that it is 2.66.0 or later, and fails if it is older. Removing the activation leaves the
-CLI installed and stops the updates. Use the feature or the `az-cli` system install command, not
-both. Activating it adds Microsoft's apt repository and runs Microsoft's installer as root on the
-VM, so do it only when the operator's instruction covers installing software there; otherwise
-describe the effect and leave the template unchanged.
+and updates the release it installed. An `az` something else installed on the system `PATH` is never
+changed: the feature only checks that it is 2.66.0 or later, and fails if it is older. Removing the
+activation leaves the CLI installed and stops the updates until the feature is activated again. Use
+the feature or the `az-cli` system install command, not both; an admin's install command or Git
+credential check that calls `az` needs the command, since the feature runs after them. Activating it
+adds Microsoft's apt repository and runs Microsoft's installer as root on the VM, so do it only when
+the operator's instruction covers installing software there; otherwise describe the effect and leave
+the template unchanged.
 
 Activated on an `agent-template` or `admin-template`, the feature signs the Azure CLI in for that
 agent or the VM's admin as a service principal, at that user's create and reinit, and tells that

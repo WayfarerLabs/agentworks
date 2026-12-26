@@ -23,7 +23,7 @@ from agentworks.declared_files.entry import FileEntry, SecretFileEntry
 from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.execution.envelope import new_nonce
 from agentworks.execution.files import RegularFile
-from agentworks.execution.requests import Bytes, NoInput, Script, Shell, shell_command_line
+from agentworks.execution.requests import Bytes, Command, NoInput, Script, Shell, shell_command_line
 from agentworks.execution.ssh_process import tail_lines
 from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
 
@@ -55,7 +55,7 @@ _MARKER_PREFIX = "agentworks-az:"
 _Guid = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")]
 _MISSING_HINT = (
     "Activate the 'azure' feature on the VM's template ('features: {azure: {}}') and run 'agw vm reinit'. If it is "
-    "already active there, its last run failed or found an 'az' that only the VM's admin has: check its output."
+    "already active there, its last run failed: check that reinit's output."
 )
 _MINIMUM_VERSION = (2, 66, 0)
 """The oldest ``az`` every sign-in method works with: ``az login`` takes ``--certificate`` from here on."""
@@ -66,18 +66,29 @@ INSTALL_MARKER = "/var/lib/agentworks/features/azure/az-installed"
 It and its directories are readable by everyone, so looking for it needs no root.
 """
 _INSTALLER = """\
+exec 2>&1
 set -e
-installer=$(curl -fsSL https://aka.ms/InstallAzureCLIDeb)
+export DEBIAN_FRONTEND=noninteractive
+dpkg --configure -a
+installer=$(curl -fsSL --proto '=https' https://aka.ms/InstallAzureCLIDeb)
+if [ -z "$installer" ]; then
+  echo "the Azure CLI installer's download was empty"
+  exit 1
+fi
 bash -c "$installer"
 """
 """Microsoft's installer, which adds its apt repository and installs or updates ``azure-cli``.
 
-It is downloaded whole before any of it runs. A pipe from ``curl`` would
-succeed when the download fails, since an empty script exits zero.
+``dpkg --configure -a`` finishes what an interrupted run left, which apt
+otherwise refuses to work after. The installer is downloaded whole before any
+of it runs: a pipe from ``curl`` would succeed when the download fails, since
+an empty script exits zero. Both streams are one, because the installer
+prints some of its own refusals on standard output.
 """
 _INSTALLER_DEADLINE = 600
 """Seconds the installer may take: two ``apt-get update`` runs, a few prerequisites and one large package."""
-_INSTALLER_ERROR_LINES = 10
+_INSTALLER_QUOTED_LINES = 8
+_PROXY_VARIABLES = frozenset({"http_proxy", "https_proxy", "all_proxy", "no_proxy"})
 
 
 class ClientSecretAuth(AgwModel):
@@ -150,23 +161,19 @@ class AzureFeature(Feature):
 
     def vm_init(self, invocation: VMFeatureInvocation) -> FeatureEmission:
         """Install ``az`` or update this feature's own install; only check the version of any other."""
-        present = not check_required_commands(("az",), invocation.access, deadline=_DEADLINE)
         ours = isinstance(invocation.files.stat(INSTALL_MARKER), RegularFile)
-        if present and not ours:
-            _require_minimum_version(
-                invocation,
-                hint="The 'azure' feature did not install this 'az', so it does not change it. Update it the way it "
-                "was installed, or remove it so that the feature installs its own.",
-            )
+        if ours or not _on_system_path(invocation):
+            _install(invocation)
         else:
-            _install(invocation, update=present)
+            _require_minimum_version(invocation)
         return FeatureEmission()
 
     def vm_retire(self, invocation: VMFeatureRetirement) -> None:
-        """Stop managing the install. The CLI stays, since other users of the VM may rely on it."""
-        marker = invocation.files.stat(INSTALL_MARKER)
-        if isinstance(marker, RegularFile):
-            invocation.files.remove_if(INSTALL_MARKER, expected=marker.digest, elevated=True)
+        """Do nothing: the CLI, its apt source and the marker stay.
+
+        Other users of the VM may rely on the CLI. The marker is still true,
+        so activating the feature again resumes the updates.
+        """
 
     def user_init(self, invocation: UserFeatureInvocation) -> FeatureEmission:
         """Sign in, select the subscription, verify the identity, sign a replaced client out, then emit.
@@ -183,12 +190,6 @@ class AzureFeature(Feature):
                 raise StateError(
                     f"the Azure CLI ('az') is not installed or not on PATH for user '{invocation.username}'",
                     hint=_MISSING_HINT,
-                )
-            if isinstance(auth, ClientCertificateAuth):
-                _require_minimum_version(
-                    invocation,
-                    hint="Run 'agw vm reinit' if the 'azure' feature installed the VM's 'az': that updates it. "
-                    "Otherwise update it the way it was installed.",
                 )
             attempted = True
             _sign_in(invocation, auth)
@@ -235,52 +236,75 @@ class AzureFeature(Feature):
         _sign_out(invocation, prior.auth.client_id)
 
 
-def _install(invocation: VMFeatureInvocation, *, update: bool) -> None:
+def _on_system_path(invocation: VMFeatureInvocation) -> bool:
+    """Whether ``az`` is on the standard system ``PATH``, which a request with no env and no login shell has.
+
+    The admin's own shell would also find an ``az`` in the admin's home,
+    which no agent can use.
+    """
+    result = invocation.access.run(Script("command -v az >/dev/null", Shell.SH, deadline=_DEADLINE))
+    return result.require_completed(invocation.access.vm_name) == 0
+
+
+def _install(invocation: VMFeatureInvocation) -> None:
     """Run Microsoft's installer as root, marked as this feature's first, and require the ``az`` it provides.
 
     The marker comes first so that an interrupted install is still known to
     be the feature's, and the next run finishes it.
     """
-    output.info(f"{'Updating' if update else 'Installing'} the Azure CLI...")
+    output.info("Installing or updating the Azure CLI...")
     invocation.files.write(INSTALL_MARKER, b"", mode=0o644, parent_mode=0o755, elevated=True)
     result = invocation.access.run(
-        Script(
-            _INSTALLER,
-            Shell.SH,
-            env=invocation.request_environment(),
-            elevated=True,
-            deadline=_INSTALLER_DEADLINE,
-        )
+        Script(_INSTALLER, Shell.SH, env=_proxy_environment(invocation), elevated=True, deadline=_INSTALLER_DEADLINE)
     )
     status = result.require_completed(invocation.access.vm_name)
     if status != 0:
-        # The end of the error stream: the installer echoes its own source there as it runs.
-        said = tail_lines(result.stderr.decode("utf-8", "replace"), _INSTALLER_ERROR_LINES)
-        kept = "; the version already installed stays in use" if update else ""
+        said = tail_lines(result.stdout.decode("utf-8", "replace"), _INSTALLER_QUOTED_LINES)
         raise ExternalError(
-            f"the Azure CLI installer failed with status {status}{kept}: {invocation.redactor.sanitize(said)}".rstrip(
-                ": "
-            )
+            f"the Azure CLI installer failed with status {status}, after printing: "
+            f"{invocation.redactor.sanitize(said) or '(nothing)'}"
         )
-    if check_required_commands(("az",), invocation.access, deadline=_DEADLINE):
+    if not _on_system_path(invocation):
         raise StateError(
-            "the Azure CLI installer succeeded, but 'az' is not on PATH for the VM's admin",
-            hint="Check that the admin's login and interactive shell startup keeps /usr/bin on PATH.",
+            "the Azure CLI installer succeeded, but 'az' is not on the VM's system PATH",
+            hint="The operation log has the installer's output.",
         )
 
 
-def _require_minimum_version(invocation: FacetInvocation, *, hint: str) -> None:
-    """Require an ``az`` that every sign-in method works with."""
-    versions = _az_json(invocation, ("version", "--output=json"))
+def _proxy_environment(invocation: VMFeatureInvocation) -> dict[str, str]:
+    """The proxy settings of the VM's env, with the activation's private env over it, and nothing else of either.
+
+    The installer is other people's code run as root: it has no use for the
+    scope's secrets, and the scope's ``PATH`` or ``HOME`` must not decide what
+    root runs. Names are lowercased, which every tool the installer runs
+    reads, so a private value wins however the VM's env spells the name.
+    """
+    return {
+        name.lower(): value
+        for environment in (invocation.environment, invocation.private_environment)
+        for name, value in environment.items()
+        if name.lower() in _PROXY_VARIABLES
+    }
+
+
+def _require_minimum_version(invocation: VMFeatureInvocation) -> None:
+    """Require the VM's ``az``, which this feature did not install, to be one every sign-in method works with."""
+    result = invocation.access.run(Command(("az", "version", "--output=json"), deadline=_DEADLINE))
+    status = result.require_completed(invocation.access.vm_name)
+    try:
+        versions = json.loads(result.stdout)
+    except ValueError:
+        versions = None
     found = versions.get("azure-cli") if isinstance(versions, dict) else None
-    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", found) if isinstance(found, str) else None
-    if numbers is None:
-        raise ExternalError("'az version' did not report the Azure CLI's version")
+    numbers = re.match(r"(\d{1,6})\.(\d{1,6})\.(\d{1,6})", found) if isinstance(found, str) else None
+    if status != 0 or numbers is None:
+        raise ExternalError(f"'az version' did not report the Azure CLI's version (status {status})")
     if tuple(int(number) for number in numbers.groups()) < _MINIMUM_VERSION:
         minimum = ".".join(str(number) for number in _MINIMUM_VERSION)
         raise StateError(
-            f"the Azure CLI is version {numbers[0]}, and the 'azure' feature needs {minimum} or later",
-            hint=hint,
+            f"the VM's Azure CLI is version {numbers[0]}, and the 'azure' feature needs {minimum} or later",
+            hint="The 'azure' feature did not install this 'az', so it does not change it. Update it the way it "
+            "was installed, or remove it so that the feature installs its own.",
         )
 
 
