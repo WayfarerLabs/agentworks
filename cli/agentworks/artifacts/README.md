@@ -784,7 +784,9 @@ A feature activated on an owner can emit hints (see the
 After the owner's features run, core adds each emitted hint to that owner's capture as a hint
 artifact whose producer is `feature/<name>`, and persists and routes from that capture. From there
 an emitted hint is handled exactly as a declared one: the owner's active integrations deliver it, an
-owner with none defers it to its users or sessions, and removing it retires what was delivered.
+owner with none defers it to its users or sessions, and removing it retires what was delivered. A
+stored hint that its feature's record no longer emits, as after a reinit that stopped partway, is
+not routed.
 
 A hint declared on the same owner under the same name replaces the emitted one. Between two features
 of one owner the later declared wins, and the operation warns when their texts differ. The capture's
