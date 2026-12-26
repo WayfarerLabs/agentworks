@@ -17,7 +17,7 @@ from pydantic.json_schema import SkipJsonSchema
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
 from agentworks.declared_files.entry import AccountFiles, file_references
-from agentworks.declared_resource import DeclaredResource
+from agentworks.declared_resource import DeclaredResource, Rename
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
 from agentworks.git_credentials.credential import credential_references
@@ -90,7 +90,9 @@ class AdminConfig(DeclaredResource):
     framework.
     """
 
-    RENAMED_FIELDS: ClassVar[dict[str, str]] = {"mise_install_before": "mise_minimum_release_age"}
+    RENAMED_FIELDS: ClassVar[dict[str, Rename]] = {
+        "mise_install_before": Rename("mise_minimum_release_age", removal_release="0.24.0")
+    }
 
     # Override the base's required ``name``: the admin-template surface is a
     # singleton today, so an omitted-name construction defaults to "default".

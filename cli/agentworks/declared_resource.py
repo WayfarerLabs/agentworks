@@ -47,7 +47,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final, Self
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final, NamedTuple, Self
 
 from pydantic import BaseModel, BeforeValidator, Field, ModelWrapValidatorHandler, PrivateAttr, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -135,6 +135,17 @@ class EnvelopeMetadata(AgwModel):
     RFC 3339 timestamp. Recorded and validated; nothing acts on it yet."""
 
 
+class Rename(NamedTuple):
+    """What became of a field's former name."""
+
+    name: str
+    """The field's name now."""
+
+    removal_release: str
+    """The release that stops accepting the former name, as announced in
+    ``docs/arch/deprecations.md``."""
+
+
 class DeclaredResource(EnvelopeMetadata):
     """Common metadata every declared resource carries. Concrete resource
     rows inherit this and add only their kind-specific fields.
@@ -174,8 +185,8 @@ class DeclaredResource(EnvelopeMetadata):
     module that owns its sink (see ``agentworks.naming.validate_name``).
     """
 
-    RENAMED_FIELDS: ClassVar[dict[str, str]] = {}
-    """Each former name of a field this kind still accepts, to the field's name.
+    RENAMED_FIELDS: ClassVar[dict[str, Rename]] = {}
+    """Each former name of a field this kind still accepts, to its rename.
 
     A declaration may use either name, not both. The value lands in the field,
     so nothing past validation sees the former name, and
@@ -198,7 +209,7 @@ class DeclaredResource(EnvelopeMetadata):
         """
         json_schema = super().__get_pydantic_json_schema__(core_schema, handler)
         properties = handler.resolve_ref_schema(json_schema).get("properties", {})
-        for former, name in cls.RENAMED_FIELDS.items():
+        for former, (name, _) in cls.RENAMED_FIELDS.items():
             properties[former] = {**properties[name], "deprecated": True}
         return json_schema
 
@@ -210,7 +221,7 @@ class DeclaredResource(EnvelopeMetadata):
             return handler(data)
         renamed = dict(data)
         for former in used:
-            name = cls.RENAMED_FIELDS[former]
+            name = cls.RENAMED_FIELDS[former].name
             if name in renamed:
                 raise ValueFreeError(f"{former} is the former name of {name}: set only {name}")
             renamed[name] = renamed.pop(former)
@@ -242,7 +253,7 @@ class DeclaredResource(EnvelopeMetadata):
         that GAINS inheritance inherits the rule with it.
         """
         super().__pydantic_init_subclass__(**kwargs)
-        for former, name in cls.RENAMED_FIELDS.items():
+        for former, (name, _) in cls.RENAMED_FIELDS.items():
             if former in cls.model_fields or name not in cls.model_fields:
                 raise StateError(
                     f"{cls.__name__} renames {former} to {name}, which must be its field in place of {former}"
@@ -301,7 +312,11 @@ class DeclaredResource(EnvelopeMetadata):
         or an instance spec (``instance_specs.parse_instance_spec``).
         Base behavior: each former field name it uses (``RENAMED_FIELDS``).
         """
-        return {former: f"use {self.RENAMED_FIELDS[former]}" for former in self._former_names_used}
+        return {
+            former: f"use {rename.name}; {former} will be removed in {rename.removal_release}"
+            for former, rename in self.RENAMED_FIELDS.items()
+            if former in self._former_names_used
+        }
 
     def validate_config(self, context: FinalizeContext) -> None:
         """Throwing correctness check for the resource's own capability

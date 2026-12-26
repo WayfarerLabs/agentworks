@@ -47,7 +47,9 @@ def _load(directory: Path, kind: str, spec: Mapping[str, object]) -> ManifestSet
 def test_a_manifest_using_the_former_name_sets_the_field_and_is_deprecated(tmp_path: Path, kind: str) -> None:
     former = _load(tmp_path, kind, {FORMER: "30d"})
     (deprecation,) = former.deprecations
+    (row,) = (entry.resource for entry in former.entries)
     assert FORMER in deprecation and NAME in deprecation
+    assert row.RENAMED_FIELDS[FORMER].removal_release in deprecation
 
     current = _load(tmp_path, kind, {NAME: "30d"})
     assert not current.deprecations

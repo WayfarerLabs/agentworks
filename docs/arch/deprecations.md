@@ -37,12 +37,13 @@ the warning before removal. A scheduled issue records work; it does not authoriz
 
 ## Active compatibility windows
 
-| Input                                    | Owner and scope                                                                                 | Canonical input                                | Warning releases      | Planned removal                                                             |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------- | --------------------- | --------------------------------------------------------------------------- |
-| `{{session_name}}`, `{{workspace_name}}` | Shell `command` / `resume_command`, and winning session-scope plaintext env across integrations | `${agw:session_name}`, `${agw:workspace_name}` | CLI 0.20.x and 0.21.x | 0.22.0, [issue #878](https://github.com/WayfarerLabs/agentworks/issues/878) |
+| Input                                    | Owner and scope                                                                                 | Canonical input                                | Warning releases      | Planned removal                                                               |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------- | --------------------- | ----------------------------------------------------------------------------- |
+| `{{session_name}}`, `{{workspace_name}}` | Shell `command` / `resume_command`, and winning session-scope plaintext env across integrations | `${agw:session_name}`, `${agw:workspace_name}` | CLI 0.20.x and 0.21.x | 0.22.0, [issue #878](https://github.com/WayfarerLabs/agentworks/issues/878)   |
+| `mise_install_before`                    | Admin and agent templates, and VM admin and agent instance specs                                | `mise_minimum_release_age`                     | CLI 0.22.x and 0.23.x | 0.24.0, [issue #1119](https://github.com/WayfarerLabs/agentworks/issues/1119) |
 
-Compatibility aliases and canonical references share a single rendering pass. Inserted values remain
-data even if they resemble either syntax. Env compatibility follows the winning declaration's
-session scope, including inherited and stored session overrides; other env scopes and native
-integration fields do not accept the brace aliases. Secrets and discarded entries are not scanned.
-The full contract is in [runtime context](runtime-context.md).
+Brace aliases and canonical references share a single rendering pass. Inserted values remain data
+even if they resemble either syntax. Env compatibility follows the winning declaration's session
+scope, including inherited and stored session overrides; other env scopes and native integration
+fields do not accept the brace aliases. Secrets and discarded entries are not scanned. The full
+contract is in [runtime context](runtime-context.md).
