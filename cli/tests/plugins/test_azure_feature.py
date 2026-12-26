@@ -49,12 +49,21 @@ def _option(command: list[str], name: str) -> str:
 
 @dataclass
 class FakeAz:
-    """A guest whose ``az`` keeps signed-in service principals, each in a tenant, and one active account."""
+    """A guest whose ``az`` keeps signed-in service principals, each in a tenant, and one active account.
+
+    As the real one does, it lists one account per subscription and keeps
+    credentials apart from that list. With ``one_subscription`` every client
+    has the same one, so a sign-in replaces the listed account, whose
+    credential stays.
+    """
 
     installed: bool = True
     accounts: list[tuple[str, str]] = field(default_factory=list)
+    unlisted: list[str] = field(default_factory=list)
+    one_subscription: bool = False
     active: tuple[str, str] | None = None
     refuse_login: bool = False
+    interrupt_login: bool = False
     refuse: tuple[str, ...] = ()
     set_activates: tuple[str, str] | None = None
     startup_output: bytes = b""
@@ -91,8 +100,13 @@ class FakeAz:
                     # A tool can echo what it was given.
                     return 1, b"", f"AADSTS7000215: invalid secret {_SECRET}".encode()
                 account = (_option(argv, "username"), _option(argv, "tenant"))
+                if self.one_subscription:
+                    self.unlisted += [client for client, _ in self.accounts if client != account[0]]
+                    self.accounts = []
                 self.accounts = [*(item for item in self.accounts if item != account), account]
                 self.active = account
+                if self.interrupt_login:
+                    raise KeyboardInterrupt
             case ["account", "set"]:
                 if self.set_activates is not None:
                     self.active = self.set_activates
@@ -100,15 +114,10 @@ class FakeAz:
                 client, tenant = self.active or (None, None)
                 shown = {"tenantId": tenant, "user": {"name": client, "type": "servicePrincipal"}}
                 return 0, json.dumps(shown, indent=2).encode(), b""
-            case ["account", "list"]:
-                # The one projection the feature asks for; anything else would print whole accounts.
-                assert _option(argv, "query") == "[].user.name"
-                return 0, json.dumps([client for client, _ in self.accounts]).encode(), b""
             case ["logout", *_]:
                 client = _option(argv, "username")
-                if not any(item[0] == client for item in self.accounts):
-                    return 1, b"", b"no such account"
                 self.accounts = [item for item in self.accounts if item[0] != client]
+                self.unlisted = [item for item in self.unlisted if item != client]
         return 0, b"", b""
 
 
@@ -275,8 +284,8 @@ def test_a_refused_sign_in_fails_without_quoting_the_secret_and_leaves_nothing_s
     # The upstream error code the operator needs survives redaction; the shell's own stderr does not.
     assert "AADSTS7000215" in str(failed.value)
     assert "shell startup complaint" not in str(failed.value)
-    # A refused sign-in may still have stored something, so the attempt is probed like any other.
-    assert [command[:2] for command in guest.az.commands] == [["login", "--service-principal"], ["account", "list"]]
+    # A refused sign-in may still have stored something, so the attempt is undone like any other.
+    assert [command[0] for command in guest.az.commands] == ["login", "logout"]
     assert guest.az.accounts == []
 
 
@@ -303,7 +312,9 @@ def test_a_failure_after_sign_in_signs_the_new_client_out(db, guest, refused) ->
     guest.az.refuse = (refused,)
     with pytest.raises(ExternalError):
         guest.init(db, _config(subscription="prod"), prior=_config(client=_OTHER))
-    assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.incomplete == []
+    assert guest.az.accounts == [(_OTHER, _TENANT)]
+    # The new sign-in took the default, and perhaps the subscription, from the earlier one.
+    assert len(guest.incomplete) == 1 and _OTHER in guest.incomplete[0]
 
 
 def test_a_failure_after_sign_in_keeps_a_client_the_recorded_config_already_had(db, guest) -> None:
@@ -332,7 +343,7 @@ def test_a_prior_client_that_cannot_be_signed_out_undoes_the_new_sign_in(db, gue
         guest.init(db, _config(), prior=_config(client=_OTHER))
     # The record keeps the earlier config, so the new client must not stay behind it. Here its
     # sign-out is refused too, which is reported, never hidden.
-    assert len(guest.incomplete) == 1
+    assert any(_CLIENT in reason for reason in guest.incomplete)
 
 
 def test_a_changed_client_is_signed_out_only_after_the_new_one_verified(db, guest) -> None:
@@ -341,10 +352,36 @@ def test_a_changed_client_is_signed_out_only_after_the_new_one_verified(db, gues
     assert [command[:2] for command in guest.az.commands] == [
         ["login", "--service-principal"],
         ["account", "show"],
-        ["account", "list"],
         ["logout", f"--username={_OTHER}"],
     ]
     assert guest.az.accounts == [(_CLIENT, _TENANT)]
+
+
+def test_a_replaced_client_that_az_no_longer_lists_is_signed_out(db, guest) -> None:
+    guest.az.one_subscription = True
+    guest.init(db, _config(client=_OTHER))
+    guest.init(db, _config(), prior=_config(client=_OTHER))
+    assert guest.az.accounts == [(_CLIENT, _TENANT)] and guest.az.unlisted == []
+
+
+@pytest.mark.parametrize("prior", [None, _config(client=_OTHER)], ids=["first-setup", "client-changed"])
+def test_an_interruption_after_sign_in_signs_the_new_client_out(db, guest, prior) -> None:
+    guest.az.accounts = [] if prior is None else [(_OTHER, _TENANT)]
+    listed = list(guest.az.accounts)
+    guest.az.interrupt_login = True
+    with pytest.raises(KeyboardInterrupt):
+        guest.init(db, _config(), prior=prior)
+    assert guest.az.accounts == listed
+    assert len(guest.incomplete) == (0 if prior is None else 1)
+
+
+def test_a_client_is_one_client_however_its_identifier_is_spelled(db, guest) -> None:
+    client = "abcdef00-0000-0000-0000-000000000000"
+    guest.init(db, _config(client=client))
+    guest.init(db, _config(client=client.upper()), prior=_config(client=client))
+    assert guest.az.accounts == [(client, _TENANT)]
+    guest.retire(db, _config(client=client.upper()))
+    assert guest.az.accounts == []
 
 
 def test_a_tenant_change_for_the_same_client_signs_nothing_out(db, guest) -> None:
@@ -361,7 +398,7 @@ def test_a_failed_change_leaves_the_previous_identity_signed_in(db, guest) -> No
     guest.az.refuse_login = True
     with pytest.raises(ExternalError):
         guest.init(db, _config(), prior=_config(client=_OTHER))
-    assert guest.az.accounts == [(_OTHER, _TENANT)]
+    assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.incomplete == []
 
 
 def test_an_unchanged_identity_signs_nothing_out(db, guest) -> None:
@@ -378,11 +415,16 @@ def test_retirement_signs_the_recorded_client_out(db, guest, config) -> None:
     assert all(script.stdin == NoInput() for script in guest.az.scripts)
 
 
-def test_retirement_does_nothing_when_the_client_is_already_signed_out(db, guest) -> None:
+def test_retirement_signs_out_a_client_that_az_no_longer_lists(db, guest) -> None:
+    guest.az.accounts, guest.az.unlisted = [(_OTHER, _TENANT)], [_CLIENT]
+    guest.retire(db, _config())
+    assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.az.unlisted == []
+
+
+def test_retirement_of_a_client_already_signed_out_succeeds(db, guest) -> None:
     guest.az.accounts = [(_OTHER, _TENANT)]
     guest.retire(db, _config())
-    assert [command[:2] for command in guest.az.commands] == [["account", "list"]]
-    assert guest.incomplete == []
+    assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.incomplete == []
 
 
 def test_retirement_without_the_cli_reports_incomplete_and_runs_nothing(db, guest) -> None:
@@ -424,7 +466,8 @@ def test_a_failed_change_from_a_certificate_reports_the_earlier_sign_in_lost(
     guest.az.refuse = ("account show",) if failure == "after-login" else ()
     with pytest.raises(AgentworksError):
         guest.init(db, config, prior=prior)
-    assert len(guest.incomplete) == (1 if lost else 0)
+    # Without a certificate the earlier sign-in outlives any failure but one after the new sign-in.
+    assert len(guest.incomplete) == (1 if lost or failure == "after-login" else 0)
     assert all(_CLIENT in reason for reason in guest.incomplete)
 
 

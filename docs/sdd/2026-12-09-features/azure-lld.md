@@ -68,7 +68,7 @@ Operator-authored values are passed as `--option=value`.
    print a bearer token into the operation log, whose redaction set is fixed before the token exists
    (`execution/oplog.py:110-133`).
 5. **Sign the previous identity out**, if the record's config names a different client. Only after
-   the new login verified, so a failed change never leaves the user with neither identity.
+   the new login verified, so a new login that is refused leaves the earlier one working.
    `az logout` is keyed by client across tenants, so a tenant change for the same client signs
    nothing out and leaves the old tenant's entry.
 
@@ -78,10 +78,18 @@ Operator-authored values are passed as `--option=value`.
    sign-in missing or expired, since the operator's reinit repeats it). Identifiers only.
 
 **Undo.** The record keeps the config that last completed, so an attempt that fails must not leave
-its own sign-in behind it. When any of steps 2 to 5 fails and the client differs from the recorded
-one, the feature signs the new client out (probing first, since a failed or interrupted sign-in may
-or may not have stored anything) and then raises the original error. An undo that itself fails is
-reported as incomplete.
+its own sign-in behind it. When any of steps 2 to 5 fails or is interrupted (Ctrl-C included) and
+the client differs from the recorded one, the feature signs the new client out, whether or not the
+sign-in is known to have stored anything, and then raises the original error. An undo that itself
+fails is reported as incomplete.
+
+The undo cannot give the earlier identity back. `az` lists one account per subscription, so a new
+sign-in on the same subscription replaces the earlier client's entry, and one on another
+subscription takes the default, which `az logout` does not return. So once the new sign-in may have
+succeeded, a failure is also reported as incomplete, saying the earlier sign-in may no longer work
+whatever a kept hint says. A sign-in that `az` refused changes none of that. Trying the new identity
+in a temporary `AZURE_CONFIG_DIR` first would keep the earlier one through every failure, but it
+doubles each sign-in and puts the credential in a second place to clean up.
 
 If verification fails after `az account set` activated another account, the facet fails with that
 other account active, and its previously emitted hint may be stale until the owner is repaired; the
@@ -100,11 +108,15 @@ Guest output quoted in an error passes through the invocation's redactor.
 
 The retire invocation carries the validated prior config. If `az` is absent, report the retirement
 incomplete and leave the record pending; the secret `az` stored stays on disk until `az` is back or
-the agent is deleted, and the message says so. Otherwise, if `az account list` shows an account for
-the prior client, run `az logout --username <client>`; if not, there is nothing to do. The record
-and its emitted hint are then removed.
+the agent is deleted, and the message says so. Otherwise run `az logout --username=<client>`. The
+record and its emitted hint are then removed.
 
-`az logout` fails when nothing is signed in, which is why the list check comes first.
+Neither retirement nor step 5 asks `az account list` first whether the client is signed in. Another
+identity's sign-in can have replaced its entry there (above) while its secret stays in
+`~/.azure/service_principal_entries.json`, which only a logout that names the client clears. That
+form succeeds when there is nothing to remove, from 2.66.0 on; only a bare `az logout` fails when
+nothing is signed in. `az` finds a stored credential by the exact text of its client ID, so config
+keeps these IDs in lower case.
 
 ## Client certificate
 
@@ -284,10 +296,12 @@ Against a stand-in `az` on the transport test double:
 - The request sequence; that no request argument or env value equals the secret; that the secret is
   the sign-in request's standard input; that the sign-in request does not log streams.
 - Missing `az`, failed sign-in, identity mismatch after `account set`, and an identity change (new
-  login verified before the old one is signed out; a failed new login leaves the old one).
+  login verified before the old one is signed out, also when `az` no longer lists it; a refused new
+  login leaves the old one; a later failure or an interruption signs the new one out and reports the
+  old one).
 - The emitted hint names the identity and carries no secret.
-- Retirement signs out the prior client, is a no-op when already signed out, and stays pending when
-  `az` is missing or the prior config no longer validates.
+- Retirement signs out the prior client, succeeds when it is already signed out, and stays pending
+  when `az` is missing or the prior config no longer validates.
 - The VM facet: each of the cases in its step list, that an `az` only the admin has does not count,
   that an install which is not its own gets no elevated request at all, that the marker precedes the
   installer, that no environment but the proxy variables reaches it, a failed download, a failed
