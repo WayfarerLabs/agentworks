@@ -655,10 +655,10 @@ and the operator-facing command banners that the rest of the codebase calls "pha
 
 The required `request.tailscale_auth_key` is a domain-owned operation input. The vm-template
 declares its secret name and the VM manager resolves the value once, constructs the operation logger
-with the Tailscale key and git tokens in its redaction set before platform dispatch, and passes both
-the key and its value-free progress surface in the request. This is separate from platform-config
-secrets delivered through `ctx.secret(name)`. The manager owns and closes the same logger exactly
-once after platform bootstrap, Phase A, and initialization.
+with every secret the command resolved in its redaction set before platform dispatch, and passes
+both the key and its value-free progress surface in the request. This is separate from
+platform-config secrets delivered through `ctx.secret(name)`. The manager owns and closes the same
+logger exactly once after platform bootstrap, Phase A, and initialization.
 
 A platform-native configuration that the provider retains must never contain the resolved key, and
 no generated bootstrap can: the generator takes no key. The provider-faithful test
