@@ -16,6 +16,7 @@ from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import bind_activations, private_env, render_private_environment
 from agentworks.feature_setup.private_files import private_files_on_vm
+from agentworks.owner_setup.outcomes import Redactor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -110,7 +111,7 @@ def run_session_features(
         try:
             with private_files_on_vm(feature, call, admin_files=admin_files) as paths:
                 emission: object = feature.session_init(replace(call, private_files=paths))
-            emitted = accepted_emission(emission, invocation.redactor)
+            emitted = accepted_emission(emission, Redactor(call.secrets.values()))
         except UserAbort:
             # The operator stopped it; no feature refused anything.
             raise

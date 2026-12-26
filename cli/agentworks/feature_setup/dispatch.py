@@ -33,6 +33,7 @@ from agentworks.feature_setup.private_files import private_files_on_vm
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
+    Redactor,
     SetupFailure,
     SetupInfrastructureFailure,
     collect_setup_failure,
@@ -226,7 +227,7 @@ def run_feature_setup(
             try:
                 with private_files_on_vm(feature, call, admin_files=admin_files) as paths:
                     emission = _run_init(feature, replace(call, private_files=paths))
-                emitted = accepted_emission(emission, invocation.redactor)
+                emitted = accepted_emission(emission, Redactor(call.secrets.values()))
             except SetupInfrastructureFailure as error:
                 raise error.original from None
             except RECOVERABLE_SETUP_ERRORS as error:
