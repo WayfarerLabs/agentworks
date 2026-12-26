@@ -18,6 +18,11 @@ changes `agw secret verify`'s output shape.
 
 Agentworks synthesizes `env-var` and `prompt`. The default chain is `['env-var', 'prompt']`.
 
+The opt-in `aws` plugin also provides `aws-secrets-manager`: one explicit region, an optional native
+AWS profile, direct name/ARN/version lookups and exact-tag selection of the unique newest secret
+item. See the [AWS guide](../../../docs/guides/aws.md#secrets-manager) for source declarations,
+separate listing/read IAM grants and native credential interaction limits.
+
 - `env-var` reads `AW_SECRET_<UPPER_SNAKE_NAME>` unless the secret maps that source to another
   environment variable. Preview reads, validates, and discards a present value. An unset variable is
   ordinary missing and falls through. Resolution preserves the value exactly.

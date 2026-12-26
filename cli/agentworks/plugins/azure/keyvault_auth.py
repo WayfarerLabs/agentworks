@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import os
-import re
-import stat
-from pathlib import Path
 from typing import TYPE_CHECKING
+
+from agentworks.capabilities.secret_backend.files import read_regular_file
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -15,54 +14,13 @@ if TYPE_CHECKING:
     from azure.core.credentials import TokenCredential
 
 
-def _descriptor_alias(path: Path) -> bool:
-    return (
-        re.fullmatch(
-            r"/(?:dev/(?:stdin|stdout|stderr|fd/[0-9]+)|proc/(?:self|thread-self|[0-9]+)/fd/[0-9]+)", path.as_posix()
-        )
-        is not None
-    )
-
-
 def _read_regular_file(path: str) -> bytes:
-    """Read an environment-selected credential file through one checked descriptor.
-
-    Opening nonblocking prevents FIFO aliases from hanging where supported.
-    Resolve ordinary symlinks for projected workload token volumes, while
-    rejecting descriptor aliases. The opened descriptor's type gates reading;
-    no standard-input descriptor is inspected or read.
-    """
+    """Translate the shared credential-file boundary into the Azure SDK error."""
     from azure.core.exceptions import ClientAuthenticationError
 
     try:
-        configured = Path(path).absolute()
-        if _descriptor_alias(configured):
-            raise ClientAuthenticationError("ambient Azure credential input cannot be a descriptor alias")
-        resolved = configured.resolve(strict=True)
-        if _descriptor_alias(resolved):
-            raise ClientAuthenticationError("ambient Azure credential input cannot be a descriptor alias")
-        flags = os.O_RDONLY
-        for name in ("O_NONBLOCK", "O_NOCTTY", "O_CLOEXEC", "O_BINARY", "O_NOFOLLOW"):
-            flags |= getattr(os, name, 0)
-        descriptor = os.open(resolved, flags)
-        primary_failed = False
-        try:
-            opened = os.fstat(descriptor)
-            if not stat.S_ISREG(opened.st_mode):
-                raise ClientAuthenticationError("ambient Azure credential input must be a readable regular file")
-            with os.fdopen(descriptor, "rb", closefd=False) as stream:
-                return stream.read()
-        except BaseException:
-            primary_failed = True
-            raise
-        finally:
-            try:
-                os.close(descriptor)
-            except OSError:
-                # Cleanup must not replace a primary cancellation or failure.
-                if not primary_failed:
-                    raise
-    except (OSError, ValueError, RuntimeError):
+        return read_regular_file(path)
+    except OSError:
         raise ClientAuthenticationError("ambient Azure credential file could not be read") from None
 
 
