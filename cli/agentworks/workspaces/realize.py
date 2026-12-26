@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, ExternalError
+from agentworks.owner_setup.outcomes import Redactor, setup_completion_suffix
 from agentworks.path_rendering import format_host_path
 
 if TYPE_CHECKING:
@@ -129,8 +130,9 @@ def realize_workspace(
         try:
             _cleanup()
         except Exception as cleanup_err:
+            reason = Redactor((setup_values or {}).values()).sanitize(str(cleanup_err))
             output.warn(
-                f"rollback during workspace create '{name}' failed: {cleanup_err}. "
+                f"rollback during workspace create '{name}' failed: {reason}. "
                 f"VM may have residual files or VS Code workspace file. "
                 f"Operation log: {log.display_path}"
             )
@@ -227,8 +229,6 @@ def realize_workspace(
             # (per-agent failures warn, they do not abort); the invariant,
             # ordering rationale, and KI handling live with the helper.
             materialize_grant_all_agents(db, config, vm, name, logger=log)
-
-    from agentworks.owner_setup.outcomes import setup_completion_suffix
 
     setup_suffix = setup_completion_suffix(applied_setup)
     output.info(f"Workspace '{name}' created{setup_suffix}")
