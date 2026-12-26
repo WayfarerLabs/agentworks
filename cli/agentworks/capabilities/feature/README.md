@@ -47,9 +47,9 @@ unimplemented facet stops the operation before any feature has changed anything.
 `session_init(invocation: SessionFeatureInvocation) -> FeatureEmission` runs before every launch of
 a session that activates the feature: create, start and restart. It runs as the session's user,
 after the session's env is composed (`invocation.environment`, with what earlier session features
-emitted) and its declared artifacts are captured, and before the harness `start`. Its emission is used for that one
-launch: env joins the launch env unless the session template authors the name, and hints join the
-session's captured artifacts. Core validates the emission as it does any other.
+emitted) and its declared artifacts are captured, and before the harness `start`. Its emission is
+used for that one launch: env joins the launch env unless the session template authors the name, and
+hints join the session's captured artifacts. Core validates the emission as it does any other.
 
 There is no applied record and no retirement, so the contract is stricter than a setup facet's:
 
