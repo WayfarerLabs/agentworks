@@ -186,7 +186,8 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
   names (`Feature.shareable_secret_names()`), so what an operator declares private stays private: a
   feature hands on only what the operator gave it. A workspace facet may not name one: nothing runs
   it again, so retiring that secret would stop every session there with no repair. A string equal to
-  a resolved secret is still refused, and the error now says to name the secret instead.
+  one of the activation's own secrets is still refused, and the error now says to name the secret
+  instead.
 - **Storage.** The record holds `{"secret": <name>}`, under a new payload version. Never a value,
   and no source: each launch resolves the current value, so rotation needs no reinit.
 - **Collection.** A `SecretTarget` keeps its authored tables and gains the emitted layers beside
