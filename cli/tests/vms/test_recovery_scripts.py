@@ -40,6 +40,8 @@ pytestmark = pytest.mark.skipif(
 KEY = "tskey-auth-scripts-0123456789"
 PUBLIC_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOU3HUqrGubKZio8MVx9WOFPYHGIHl5tIyF3skwoAxv0 operator@host"
 AUTHORIZED_KEYS = f"# managed\n{PUBLIC_KEY}\n"
+REJOIN = "tailscale up --auth-key=file:/dev/stdin --accept-routes=false --hostname="
+"""The repair's join of a node whose settings are at their defaults."""
 
 _STUB = """#!/bin/bash
 name=$(basename "$0")
@@ -58,6 +60,7 @@ case "$name" in
                 if [ "$(wc -l < {root}/state)" -gt 1 ]; then
                     tail -n +2 {root}/state > {root}/state.next && mv {root}/state.next {root}/state
                 fi ;;
+            debug) cat {root}/prefs; exit "$(cat {root}/prefs-status)" ;;
             up) cat > {root}/joined-with ;;
             logout) echo "logout output"; exit "$(cat {root}/logout-status)" ;;
         esac ;;
@@ -128,6 +131,8 @@ def guest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Guest:
         ("state", "Running"),
         ("logout-status", "0"),
         ("tailscaled-active", "0"),
+        ("prefs", '{"RouteAll": false, "Hostname": ""}'),
+        ("prefs-status", "0"),
     ):
         made.set(knob, value)
     return made
@@ -172,8 +177,38 @@ def test_a_node_that_needs_a_login_joins_with_the_key_on_stdin(guest: Guest) -> 
 
     assert result.status == 0
     assert recovery.joined(result)
-    assert guest.called("tailscale")[-1] == "tailscale up --auth-key=file:/dev/stdin"
+    assert guest.called("tailscale")[-1] == REJOIN
     assert (guest.root / "joined-with").read_text() == f"{KEY}\n"
+
+
+@pytest.mark.parametrize(
+    ("routes", "hostname", "flags"),
+    [
+        ("true", "box", "--accept-routes=true --hostname=box"),
+        ("true", "", "--accept-routes=true --hostname="),
+        ("false", "lab-box", "--accept-routes=false --hostname=lab-box"),
+    ],
+)
+def test_a_rejoin_keeps_the_nodes_route_setting_and_name(guest: Guest, routes: str, hostname: str, flags: str) -> None:
+    guest.set("state", "NeedsLogin")
+    guest.set("prefs", f'{{"RouteAll": {routes}, "Hostname": "{hostname}"}}')
+
+    result = _repair(guest)
+
+    assert result.status == 0
+    assert guest.called("tailscale")[-1] == f"tailscale up --auth-key=file:/dev/stdin {flags}"
+
+
+@pytest.mark.parametrize(("prefs", "status"), [("not json", "0"), ("{}", "0"), ("", "1")])
+def test_settings_that_cannot_be_read_fail_without_a_join(guest: Guest, prefs: str, status: str) -> None:
+    guest.set("state", "NeedsLogin")
+    guest.set("prefs", prefs)
+    guest.set("prefs-status", status)
+
+    result = _repair(guest)
+
+    assert result.status == 1
+    assert guest.called("tailscale")[-1] == "tailscale debug prefs"
 
 
 def test_a_settling_state_is_read_again_until_it_settles(guest: Guest) -> None:
@@ -183,7 +218,7 @@ def test_a_settling_state_is_read_again_until_it_settles(guest: Guest) -> None:
 
     assert result.status == 0
     assert recovery.joined(result)
-    assert guest.called("tailscale") == ["tailscale status --json"] * 3 + ["tailscale up --auth-key=file:/dev/stdin"]
+    assert guest.called("tailscale") == ["tailscale status --json"] * 3 + ["tailscale debug prefs", REJOIN]
 
 
 def test_a_state_that_never_settles_fails_after_a_bounded_number_of_reads(guest: Guest) -> None:

@@ -316,7 +316,7 @@ def test_every_secret_reference_shape_in_source_config_is_rejected(config_model:
 def test_a_non_secret_reference_in_source_config_is_allowed() -> None:
     class ConfigWithResourceRef(AgwModel):
         name: Literal["phase3-fixture"]
-        site: Annotated[str, ResourceRef(kind="vm-site", usage="the selected site")]
+        site: Annotated[NonEmptyStr, ResourceRef(kind="vm-site", usage="the selected site")]
 
     assert conformance_error(DESCRIPTOR, _backend(config_model=ConfigWithResourceRef)) is None
 

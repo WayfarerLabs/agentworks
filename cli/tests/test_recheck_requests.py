@@ -48,3 +48,16 @@ def test_a_console_whose_members_changed_refuses() -> None:
     current = console_entity("box", "c", members=[_session("a"), _session("b")])
     with pytest.raises(StateConflictError):
         require_request_unchanged("console", "c", LockRequest(exclusive=(locked,)), LockRequest(exclusive=(current,)))
+
+
+@pytest.mark.parametrize("names", [(), ("other",), ("ws", "other")])
+def test_changed_workspace_creation_claim_refuses(names: tuple[str, ...]) -> None:
+    read = LockRequest(exclusive=(WORKSPACE,), workspace_names=("ws",))
+    with pytest.raises(StateConflictError):
+        require_request_unchanged("workspace", "ws", read, LockRequest(exclusive=(WORKSPACE,), workspace_names=names))
+
+
+def test_claim_order_and_duplicates_do_not_change_request() -> None:
+    first = LockRequest(exclusive=(WORKSPACE,), workspace_names=("a", "b"))
+    second = LockRequest(exclusive=(WORKSPACE,), workspace_names=("b", "a", "a"))
+    require_request_unchanged("workspace", "ws", first, second)

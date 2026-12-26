@@ -398,13 +398,15 @@ still disables prompt.
 
 ## Value handling
 
-Resolved values live only in the private operation batch and scoped delivery cache. NUL is rejected
-before resolution succeeds. Carriage returns and line feeds are otherwise opaque value content. Each
-secret declaration can set `encoding: base64` in its manifest `spec` to encode the successful source
-value once for every consumer. The default delivers it unchanged. Encoding uses UTF-8 with
-`surrogateescape` to preserve escaped OS bytes, standard base64 padding, and no wrapping, trimming,
-or added newline. Unsupported lone surrogates fail with a value-free diagnostic; encoding never
-bypasses the NUL refusal. Gate and operation caches retain the delivered value.
+Resolved values live only in the private operation batch and scoped delivery cache. A value is
+encoded as UTF-8 with `surrogateescape`, so one read from bytes that are not valid UTF-8, as an
+environment variable's can be, reaches the environment or a declared file as those same bytes. A
+value that cannot be encoded this way fails as `malformed-value`, with a value-free diagnostic. NUL
+is also rejected before resolution succeeds. Carriage returns and line feeds are otherwise opaque
+value content. Each secret declaration can set `encoding: base64` in its manifest `spec` to encode
+the successful source value once for every consumer. The default delivers it unchanged. The base64
+text has standard padding and no wrapping, trimming, or added newline, and encoding never bypasses
+the NUL refusal. Gate and operation caches retain the delivered value.
 
 Each consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale
 input require one logical line, while environment injection, which travels in the request, and
@@ -414,13 +416,14 @@ not suitability for every sink.
 Operation logs and guest diagnostics redact each secret an operation registers with them as a whole:
 the delivered value (encoded when configured), its shell-quoted and Python `repr` spellings, the
 value without leading or trailing line breaks, and bash's `$'...'` spelling (`printf %q`,
-`declare -p`) in the C locale and in the guest's `C.UTF-8`. In `C.UTF-8` bash prints a printable
-non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction approximates as
-Python's `str.isprintable` plus space, format and private-use characters; a code point one side's
-Unicode tables assign and the other's do not can still be spelled differently. One line of a
-multi-line secret shown on its own is not redacted: matching each line would also redact common
-lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary derived
-values printed by workloads.
+`declare -p`) in the C locale and in the guest's `C.UTF-8`. Undecodable bytes are also matched as
+the replacement characters captured guest output shows in their place. In `C.UTF-8` bash prints a
+printable non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction
+approximates as Python's `str.isprintable` plus space, format and private-use characters; a code
+point one side's Unicode tables assign and the other's do not can still be spelled differently. One
+line of a multi-line secret shown on its own is not redacted: matching each line would also redact
+common lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary
+derived values printed by workloads.
 
 Factory construction and context entry perform no provider or broker work. Cleanup always runs;
 cleanup failure emits fixed source-only warning text and never masks the primary result or

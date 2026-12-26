@@ -48,7 +48,7 @@ if [ -L "$root/lock" ] || [ ! -f "$root/lock" ] || \
     echo "agentworks: Git credential state is unavailable; reinitialize this user" >&2
     exit 1
 fi
-exec 9<>"$root/lock" || {
+exec 9<"$root/lock" || {
     exec 6<&- 7<&-
     echo "agentworks: Git credential state is unavailable; reinitialize this user" >&2
     exit 1

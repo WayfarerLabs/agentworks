@@ -74,7 +74,7 @@ def _write_mise_config(
     log.step("Mise config")
     output.info(f"Writing mise config with {output.count(len(packages), 'package')}...")
 
-    settings_lines = ["[settings]", f'install_before = "{install_before}"', ""]
+    settings_lines = ["[settings]", f'minimum_release_age = "{install_before}"', ""]
     tools_lines = ["[tools]"]
 
     for pkg in packages:
