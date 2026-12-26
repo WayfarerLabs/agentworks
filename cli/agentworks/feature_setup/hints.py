@@ -19,16 +19,21 @@ from agentworks.errors import StateError
 from agentworks.sources import SourceRefError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from agentworks.artifacts.model import ArtifactOwner
     from agentworks.artifacts.state import CapturedArtifacts
-    from agentworks.feature_setup.model import FeatureRecord
 
 
-def capture_with_emitted_hints(capture: CapturedArtifacts, records: tuple[FeatureRecord, ...]) -> CapturedArtifacts:
-    """``capture`` plus the hints ``records`` hold, each with its feature as producer.
+def capture_with_emitted_hints(
+    capture: CapturedArtifacts, emitted_by: Sequence[tuple[str, Mapping[str, str]]]
+) -> CapturedArtifacts:
+    """``capture`` plus the hints features emitted, each with its feature as producer.
 
-    ``records`` are one owner component's, in declaration order, and
-    ``capture`` is that component's declared capture. A declared hint of
+    ``emitted_by`` pairs each feature of one owner component, in
+    declaration order, with the hints it emitted (as an owner's records
+    hold them, or as a session's features returned them for one launch),
+    and ``capture`` is that component's declared capture. A declared hint of
     the same name wins, silently: that is the operator overriding the
     feature. Between two features the later one wins, with a warning when
     their texts differ, since one feature's hint is then lost. Either
@@ -38,18 +43,18 @@ def capture_with_emitted_hints(capture: CapturedArtifacts, records: tuple[Featur
     persist and route from, so recorded inputs name nothing it lacks. One
     the capture codec refuses raises a ``StateError`` naming the owner.
     """
-    if not any(record.emitted_hints for record in records):
+    if not any(hints for _, hints in emitted_by):
         return capture
     owner = capture.inputs.owner
     hints = dict(capture.inputs.hints)
     declared = frozenset(hints)
-    for record in records:
-        for name, text in record.emitted_hints.items():
+    for feature, emitted_hints in emitted_by:
+        for name, text in emitted_hints.items():
             origin = ArtifactOrigin(
                 owner.component,
                 owner.resource_kind,
                 owner.resource_name,
-                producer=f"feature/{record.feature}",
+                producer=f"feature/{feature}",
                 entry=name,
             )
             try:

@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, cast
 
 from agentworks.artifacts.declarations import ArtifactsConfig
 from agentworks.errors import unknown_template_error
-from agentworks.schema import merge_model
+from agentworks.schema import CapabilityConfig, merge_model
 
 #: The integration explicitly selected by the synthesized default template.
 DEFAULT_HARNESS_INTEGRATION = "shell"
@@ -55,6 +55,7 @@ class ResolvedSessionTemplate:
     description: str = "Login shell"
     artifacts: ArtifactsConfig = field(default_factory=ArtifactsConfig)
     env: dict[str, EnvEntry] = field(default_factory=dict)
+    features: dict[str, CapabilityConfig] = field(default_factory=dict)
     harness_integration: str = DEFAULT_HARNESS_INTEGRATION
     harness_integration_config: dict[str, object] = field(default_factory=dict)
 
@@ -438,12 +439,15 @@ def _merge_template(
     _source: object,
 ) -> tuple[ResolvedSessionTemplate, tuple[LayerContribution, ...]]:
     """Merge the session-owned fields after applying authored absence rules."""
+    from agentworks.capabilities.activations import merge_activation_layer
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
     from agentworks.env.entry import EnvEntry
 
     previous: dict[str, object] = {
         "description": target.description,
         "artifacts": target.artifacts.model_dump(mode="python"),
         "env": {key: entry.model_dump(mode="python") for key, entry in target.env.items()},
+        "features": target.features,
     }
     incoming: dict[str, object] = {}
     if tmpl.description is not None:
@@ -452,8 +456,13 @@ def _merge_template(
         incoming["artifacts"] = tmpl.artifacts.model_dump(mode="python", exclude_unset=True)
     if tmpl.env:
         incoming["env"] = {key: entry.model_dump(mode="python") for key, entry in tmpl.env.items()}
-    merged, operations = merge_model(type(tmpl), previous, incoming)
-    raw = cast("dict[str, object]", merged)
+    if tmpl.features is not None:
+        incoming["features"] = tmpl.features
+    # The feature map merges by feature name against each session facet's own model, as on every
+    # other host. The harness selection is a single tagged block and merges in the caller.
+    raw, operations = merge_activation_layer(
+        type(tmpl), previous, incoming, facet="session", fields=(FEATURE_ACTIVATIONS,)
+    )
     defaults = ResolvedSessionTemplate(name=target.name)
     description = cast("str", raw.get("description", defaults.description))
     env = {
@@ -461,4 +470,5 @@ def _merge_template(
         for key, value in cast("dict[str, object]", raw.get("env", defaults.env)).items()
     }
     artifacts = ArtifactsConfig.model_validate(raw.get("artifacts", defaults.artifacts))
-    return replace(target, description=description, env=env, artifacts=artifacts), operations
+    features = cast("dict[str, CapabilityConfig]", raw.get("features", defaults.features))
+    return replace(target, description=description, env=env, artifacts=artifacts, features=features), operations

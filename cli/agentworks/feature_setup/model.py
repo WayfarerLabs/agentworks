@@ -107,6 +107,10 @@ class FeatureSetupState(AgwModel):
         """
         return {name: record for record in self.of(component) for name in record.emitted_env}
 
+    def emitted_hints(self, component: FeatureComponent) -> tuple[tuple[str, dict[str, str]], ...]:
+        """Each of this component's features with the hints it emitted, in declaration order."""
+        return tuple((record.feature, record.emitted_hints) for record in self.of(component))
+
     def emitted_env(self, component: FeatureComponent) -> dict[str, str]:
         """The env this component's features emitted, as its scope composes it."""
         return {name: record.emitted_env[name] for name, record in self.emitters(component).items()}

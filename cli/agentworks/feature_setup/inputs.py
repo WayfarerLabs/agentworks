@@ -54,26 +54,20 @@ class FeatureInputs:
         """
         from agentworks.capabilities.activations import validate_activations
         from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
-        from agentworks.resources.access import ensure_reference_enabled
 
         validate_activations(
             self.activations, field=FEATURE_ACTIVATIONS, facet=self.facet, source=(self.kind, self.name), provenance={}
         )
-        bound = {}
-        for name, selected in self.activations.items():
-            ensure_reference_enabled(registry, FEATURE_ACTIVATIONS.kind, name)
-            implementation = feature_for(name)
-            implementation.require_implementation(self.facet, owner_kind=self.kind, owner_name=self.name)
-            bound[name] = implementation(
-                self.name, _without_reserved_env(selected.config), facet=self.facet, owner_kind=self.kind
-            )
-        return bound
+        return {
+            name: bind_feature(registry, name, selected, facet=self.facet, owner_kind=self.kind, owner_name=self.name)
+            for name, selected in self.activations.items()
+        }
 
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
         """Check the scope's and each activation's authored plaintext env before any secret resolves."""
         setup_environment_target(self.target).validate_context(values)
         for name, feature in self.bind(registry).items():
-            render_plaintext(_private_env(feature), values, field=self._private_env_field(name))
+            render_plaintext(private_env(feature), values, field=self._private_env_field(name))
 
     def secret_names(self, registry: Registry) -> tuple[str, ...]:
         """The source-free footprint: the scope env's secrets, then each activation's own."""
@@ -95,15 +89,39 @@ class FeatureInputs:
 
         ``values`` holds every secret ``feature.secret_names()`` lists.
         """
-        entries = _private_env(feature)
-        plaintext = render_plaintext(entries, runtime_values(context), field=self._private_env_field(name))
-        return {key: plaintext[key] if entry.secret is None else values[entry.secret] for key, entry in entries.items()}
+        return render_private_environment(feature, values, context, field=self._private_env_field(name))
 
     def _private_env_field(self, name: str) -> str:
         return f"{self.kind}/{self.name}.features.{name}.env"
 
 
-def _without_reserved_env(config: Mapping[str, object]) -> Mapping[str, object]:
+def bind_feature(
+    registry: Registry, name: str, selected: CapabilityConfig, *, facet: FeatureFacet, owner_kind: str, owner_name: str
+) -> Feature:
+    """Bind one activation to its feature, for any facet, mutating nothing.
+
+    Refuses a feature whose plugin is disabled, a facet the feature does
+    not implement, and a config the facet's model refuses.
+    """
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
+    from agentworks.resources.access import ensure_reference_enabled
+
+    ensure_reference_enabled(registry, FEATURE_ACTIVATIONS.kind, name)
+    implementation = feature_for(name)
+    implementation.require_implementation(facet, owner_kind=owner_kind, owner_name=owner_name)
+    return implementation(owner_name, without_reserved_env(selected.config), facet=facet, owner_kind=owner_kind)
+
+
+def render_private_environment(
+    feature: Feature, values: Mapping[str, str], context: ResourceContext, *, field: str
+) -> dict[str, str]:
+    """One activation's own ``env`` block as its invocation receives it; ``field`` names it in an error."""
+    entries = private_env(feature)
+    plaintext = render_plaintext(entries, runtime_values(context), field=field)
+    return {key: plaintext[key] if entry.secret is None else values[entry.secret] for key, entry in entries.items()}
+
+
+def without_reserved_env(config: Mapping[str, object]) -> Mapping[str, object]:
     """An activation's config without private env entries in core's identity namespace.
 
     As in a scope's env (``owner_setup.scope_env``), such an entry has no
@@ -116,6 +134,6 @@ def _without_reserved_env(config: Mapping[str, object]) -> Mapping[str, object]:
     return {**config, "env": {key: entry for key, entry in env.items() if not str(key).startswith("AGENTWORKS_")}}
 
 
-def _private_env(feature: Feature) -> dict[str, EnvEntry]:
+def private_env(feature: Feature) -> dict[str, EnvEntry]:
     # Registration conformance guarantees every offered model extends FeatureFacetConfig.
     return feature._config_as(FeatureFacetConfig).env

@@ -36,6 +36,7 @@ from agentworks.errors import StateError
 
 if TYPE_CHECKING:
     from agentworks.capabilities.base import RunContext
+    from agentworks.capabilities.feature import Feature
     from agentworks.capabilities.harness_integration import HarnessIntegration
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow
@@ -67,6 +68,7 @@ class LiveSessionNode:
         vm: LiveVMNode,
         *,
         harness_integration_state: dict[str, object],
+        features: tuple[Feature, ...],
     ) -> None:
         self._row = row
         self._harness_integration = harness_integration
@@ -74,6 +76,7 @@ class LiveSessionNode:
         self._workspace = workspace
         self._vm = vm
         self._harness_integration_state = harness_integration_state
+        self._features = features
 
     @property
     def key(self) -> str:
@@ -107,16 +110,25 @@ class LiveSessionNode:
             deps = (self._agent, *deps)
         return deps
 
+    @property
+    def features(self) -> tuple[Feature, ...]:
+        """The session's bound feature instances, in declaration order, for the launch to run."""
+        return self._features
+
     def secret_refs(self) -> tuple[str, ...]:
-        return tuple(ref.name for ref in self._harness_integration.config_secret_refs())
+        return tuple(dict.fromkeys(ref.name for ref in self.config_secret_refs()))
 
     def config_secret_refs(self) -> tuple[ResourceReference, ...]:
         # The harness_integration_config secrets, as the harness_integration's declared full
         # references (owner/usage-bearing, sourced to the session
-        # template). The preflight sweep predicts resolvability over
+        # template), then each activated feature's, its private env's among
+        # them. The preflight sweep predicts resolvability over
         # these; the session itself does not, because how a secret gets
         # a value is the operation's concern and not the session's.
-        return self._harness_integration.config_secret_refs()
+        return (
+            *self._harness_integration.config_secret_refs(),
+            *(ref for feature in self._features for ref in feature.config_secret_refs()),
+        )
 
     def preflight(self, ctx: RunContext) -> None:
         """Fan into the held harness_integration's readiness fork.
@@ -159,6 +171,7 @@ class PendingSessionNode:
         vm: LiveVMNode,
         *,
         harness_integration_state: dict[str, object],
+        features: tuple[Feature, ...],
     ) -> None:
         self._db = db
         self._config = config
@@ -168,6 +181,7 @@ class PendingSessionNode:
         self._workspace = workspace
         self._vm = vm
         self._harness_integration_state = harness_integration_state
+        self._features = features
         self._realized = False
 
     @property
@@ -202,16 +216,25 @@ class PendingSessionNode:
             deps = (self._agent, *deps)
         return deps
 
+    @property
+    def features(self) -> tuple[Feature, ...]:
+        """The session's bound feature instances, in declaration order, for the launch to run."""
+        return self._features
+
     def secret_refs(self) -> tuple[str, ...]:
-        return tuple(ref.name for ref in self._harness_integration.config_secret_refs())
+        return tuple(dict.fromkeys(ref.name for ref in self.config_secret_refs()))
 
     def config_secret_refs(self) -> tuple[ResourceReference, ...]:
         # The harness_integration_config secrets, as the harness_integration's declared full
         # references (owner/usage-bearing, sourced to the session
-        # template). The preflight sweep predicts resolvability over
+        # template), then each activated feature's, its private env's among
+        # them. The preflight sweep predicts resolvability over
         # these; the session itself does not, because how a secret gets
         # a value is the operation's concern and not the session's.
-        return self._harness_integration.config_secret_refs()
+        return (
+            *self._harness_integration.config_secret_refs(),
+            *(ref for feature in self._features for ref in feature.config_secret_refs()),
+        )
 
     def preflight(self, ctx: RunContext) -> None:
         """Fan into the held harness_integration's readiness fork.
@@ -399,6 +422,7 @@ def pending_session_node(
     admin: bool,
     workspace: WorkspaceNode,
     vm: LiveVMNode,
+    features: tuple[Feature, ...],
 ) -> PendingSessionNode:
     """Build the pending ``session/<name>`` node.
 
@@ -412,7 +436,12 @@ def pending_session_node(
     cannot check whether the template's harness integration is a disabled plugin. Every
     caller MUST call ``ensure_harness_integration_enabled(registry, template.harness_integration)``
     first; the drift guard ``test_every_session_factory_caller_gates_the_harness_integration``
-    pins that a future caller cannot silently bypass it."""
+    pins that a future caller cannot silently bypass it.
+
+    ``features`` are the template's activations as the caller bound them
+    (``bind_session_features``, which needs the registry this factory does
+    not thread). They are required, so no caller builds a session node
+    without deciding them."""
     if (agent is not None) == admin:
         raise StateError(
             f"session '{name}': exactly one of an agent node or "
@@ -439,6 +468,7 @@ def pending_session_node(
         workspace,
         vm,
         harness_integration_state=harness_integration_state,
+        features=features,
     )
 
 
@@ -449,6 +479,7 @@ def live_session_node(
     agent: AgentNode | None,
     workspace: WorkspaceNode,
     vm: LiveVMNode,
+    features: tuple[Feature, ...],
 ) -> LiveSessionNode:
     """Build the live ``session/<name>`` node from its row, with the
     same one-object target wiring as the pending factory.
@@ -464,7 +495,12 @@ def live_session_node(
     cannot check whether the template's harness integration is a disabled plugin. Every
     caller MUST call ``ensure_harness_integration_enabled(registry, template.harness_integration)``
     first; the drift guard ``test_every_session_factory_caller_gates_the_harness_integration``
-    pins that a future caller cannot silently bypass it."""
+    pins that a future caller cannot silently bypass it.
+
+    ``features`` are the template's activations as the caller bound them
+    (``bind_session_features``, which needs the registry this factory does
+    not thread). They are required, so no caller builds a session node
+    without deciding them."""
     if row.agent_name is not None:
         if agent is None:
             raise StateError(
@@ -501,4 +537,5 @@ def live_session_node(
         workspace,
         vm,
         harness_integration_state=harness_integration_state,
+        features=features,
     )

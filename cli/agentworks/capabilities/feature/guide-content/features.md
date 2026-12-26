@@ -21,6 +21,8 @@ owner; otherwise report what the change would do and leave it.
 
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="When features run" -->
 
+<!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Session features" -->
+
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Feature environment" -->
 
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Emitted environment" -->

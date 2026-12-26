@@ -21,7 +21,9 @@ from agentworks.manifests.spec_model import spec_model
 from agentworks.plugins import Plugin, PluginError, register_plugin
 from agentworks.resources.graph import FinalizeContext
 from agentworks.resources.live_publish import project_agent_live_resource
-from agentworks.schema import AgwModel, CapabilityConfig
+from agentworks.schema import AgwModel, CapabilityBlock, CapabilityConfig
+from agentworks.sessions.template import SessionTemplate
+from agentworks.sessions.templates import resolve_from_dict_with_provenance as resolve_session
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.admin_templates import resolve_from_dict_with_provenance as resolve_admin
 from agentworks.vms.template import VMTemplate
@@ -142,6 +144,44 @@ def test_host_validation_covers_feature_config(doubles, model, resolve, kind, fa
         template.validate_config(FinalizeContext(rows={kind: {"bad": template}}))
 
 
+def test_a_session_templates_feature_map_inherits_merges_projects_and_validates(doubles) -> None:
+    shell = CapabilityBlock.of("shell")
+    parent = SessionTemplate(
+        name="base",
+        harness_integration=shell,
+        features={
+            "double": CapabilityConfig.model_validate({"label": "base", "env": {"A": "1", "B": {"secret": "b"}}}),
+            "second": CapabilityConfig(),
+        },
+    )
+    child = SessionTemplate(
+        name="child",
+        inherits=["base"],
+        features={"double": CapabilityConfig.model_validate({"token": "t", "env": {"B": "plain"}}), "second": None},
+    )
+    rows = {"base": parent, "child": child}
+    resolved = resolve_session(rows, "child").value
+
+    assert list(resolved.features) == ["double"] and resolved.harness_integration == "shell"
+    merged = DoubleConfig.model_validate(resolved.features["double"].config)
+    assert (merged.label, merged.token) == ("base", "t")
+    assert {key: (entry.value, entry.secret) for key, entry in merged.env.items()} == {
+        "A": ("1", None),
+        "B": ("plain", None),
+    }
+    ctx = FinalizeContext(rows={"session-template": rows})
+    edges = [(ref.kind, ref.name) for ref in child.dependencies(ctx)]
+    assert ("feature", "double") in edges and ("secret", "t") in edges
+    assert ("feature", "second") not in edges and ("secret", "b") not in edges
+    child.validate_config(ctx)
+
+    bad = SessionTemplate(
+        name="bad", harness_integration=shell, features={"double": CapabilityConfig.model_validate({"unknown": 1})}
+    )
+    with pytest.raises(ConfigError):
+        bad.validate_config(FinalizeContext(rows={"session-template": {"bad": bad}}))
+
+
 def test_admin_template_carries_both_maps(doubles) -> None:
     template = AdminConfig(
         name="admin",
@@ -175,9 +215,9 @@ def test_live_publish_validates_feature_activations(doubles) -> None:
 
 def test_the_field_reference_documents_each_facet_and_its_host_field(doubles) -> None:
     facets = {entry.name: entry for entry in implementation_reference("feature", "double").spec}
-    assert set(facets) == {"vm", "user", "workspace"}
+    assert set(facets) == {"vm", "user", "workspace", "session"}
     assert all({"env", "token"} <= {child.name for child in entry.children} for entry in facets.values())
-    for host in ("vm-template", "admin-template", "agent-template", "workspace-template"):
+    for host in ("vm-template", "admin-template", "agent-template", "workspace-template", "session-template"):
         field = next(entry for entry in kind_reference(host).spec if entry.name == "features")
         assert [arm.target for arm in field.alternatives if arm.name == "double"] == ["feature/double"]
 

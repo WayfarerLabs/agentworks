@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.feature.setup import (
         FeatureInvocation,
         FeatureRetirement,
+        SessionFeatureInvocation,
         UserFeatureInvocation,
         UserFeatureRetirement,
         VMFeatureInvocation,
@@ -95,6 +96,9 @@ class DoubleFeature(Feature):
 
     def workspace_init(self, invocation: WorkspaceFeatureInvocation) -> FeatureEmission:
         return self._init("workspace_init", invocation)
+
+    def session_init(self, invocation: SessionFeatureInvocation) -> FeatureEmission:
+        return self._init("session_init", invocation)
 
     def vm_retire(self, invocation: VMFeatureRetirement) -> None:
         self._retire("vm_retire", invocation)
