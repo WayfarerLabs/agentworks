@@ -42,7 +42,7 @@ from agentworks.errors import (
 )
 from agentworks.execution import trust
 from agentworks.execution.errors import TrustMissing, VMNotReady
-from agentworks.harness_setup.outcomes import Redactor, SetupFailure, raise_setup_failures
+from agentworks.harness_setup.outcomes import Redactor, SetupFailure, raise_setup_failures, redacted_errors
 from agentworks.naming import validate_vm_name
 
 if TYPE_CHECKING:
@@ -93,9 +93,9 @@ def _raise_init_failure(db: Database, vm_name: str, cause: Exception) -> NoRetur
     reinit and every ordinary command refuse it) raises a
     ``ProvisioningError`` with delete guidance; otherwise the VM provisioned
     but a later step failed, so it raises an ``ExternalError`` (the VM may
-    still be usable, reinit guidance). Both carry the ``Details:`` pointer to
-    the most recent ``vm-create`` log when one exists. Shared by Phase A and
-    Phase B so both fail identically.
+    still be usable, reinit guidance). Both name the most recent ``vm-create``
+    log when one exists, before the cause, which may be cut short. Shared by
+    Phase A and Phase B so both fail identically.
 
     A cause whose hint names ``agw vm recover`` (python3 missing, no host-key
     record) is not chained on a VM that never completed: recover refuses that
@@ -105,12 +105,12 @@ def _raise_init_failure(db: Database, vm_name: str, cause: Exception) -> NoRetur
     from agentworks.path_rendering import format_host_path
 
     logs = oplog.vm_logs(vm_name, stem="vm-create")
-    log_hint = f"\nDetails: {format_host_path(logs[0])}" if logs else ""
+    details = f" (details: {format_host_path(logs[0])})" if logs else ""
 
     vm = db.get_vm(vm_name)
     if vm is not None and vm.provisioning_status != ProvisioningStatus.COMPLETE.value:
         failure = ProvisioningError(
-            f"provisioning failed: {cause}{log_hint}",
+            f"provisioning failed{details}: {cause}",
             entity_kind="vm",
             entity_name=vm_name,
             hint=f"VM '{vm_name}' did not complete provisioning. Use 'vm delete {vm_name}' to clean up.",
@@ -119,7 +119,7 @@ def _raise_init_failure(db: Database, vm_name: str, cause: Exception) -> NoRetur
             raise failure from None
         raise failure from cause
     raise ExternalError(
-        f"initialization failed: {cause}{log_hint}",
+        f"initialization failed{details}: {cause}",
         entity_kind="vm",
         entity_name=vm_name,
         hint=f"VM '{vm_name}' may still be usable. Use 'vm reinit {vm_name}' to retry.",
@@ -394,7 +394,7 @@ def create_vm(
     from agentworks.native_locks.rows import vm_exclusive
 
     setup_failures: list[SetupFailure] = []
-    with ExitStack() as init_stack:
+    with redacted_errors(resolver.values.values(), entity_kind="vm"), ExitStack() as init_stack:
         # First in, so last out: SIGTERM and SIGHUP unwind like Ctrl-C through
         # every interrupt arm below (a cloud's create rolls back its bootstrap
         # allow and its partial VM) and through the stack's own exits.
@@ -423,12 +423,10 @@ def create_vm(
                 secret_name=vm_tmpl.tailscale_auth_key,
             )
             from agentworks.git_credentials import (
-                credential_redactions,
                 credential_requests,
             )
 
             credential_ops = credential_requests(cred_nodes, scoped_ctx)
-            git_redactions = credential_redactions(cred_nodes, resolver.values)
             site_node.runup(scoped_ctx(site_node.secret_refs()))
 
             # Create DB record with as-provisioned resource values. This is the
@@ -458,7 +456,8 @@ def create_vm(
                     desired_runtime_state=DesiredRuntimeState.RUNNING,
                 )
                 overlay_outcome = persist_vm_creation_overlays(db, vm_name, desired_overlays)
-            log = RealizationLog(Redactor(resolver.values.values()))
+            redactor = Redactor(resolver.values.values())
+            log = RealizationLog(redactor)
             log.mark_realized(pending_vm)
 
             # Reset the host-key store file now that the name is ours, so a
@@ -485,21 +484,7 @@ def create_vm(
             # success, failure, and interrupt after construction exits it. A
             # close error warns but cannot replace the primary operation result.
             try:
-                logger = OperationLogFile(
-                    vm_name,
-                    "vm-create",
-                    redactions=tuple(
-                        dict.fromkeys(
-                            (
-                                tailscale_auth_key,
-                                *git_redactions,
-                                *(resolver.values.values() if setup_inputs else ()),
-                                *declared_vm_files.redactions(resolver.values),
-                                *declared_admin_files.redactions(resolver.values),
-                            )
-                        )
-                    ),
-                )
+                logger = OperationLogFile(vm_name, "vm-create", redactions=tuple(resolver.values.values()))
             except (KeyboardInterrupt, UserAbort):
                 log.unwind()
                 raise
@@ -522,7 +507,8 @@ def create_vm(
                         render_retained_creation_overlay(db, "vm", vm_name)
                         raise
                     try:  # noqa: SIM105 - warning failure must not replace the active primary
-                        output.warn(f"could not close provisioning log {logger.display_path}: {close_error}")
+                        reason = redactor.sanitize(str(close_error))
+                        output.warn(f"could not close provisioning log {logger.display_path}: {reason}")
                     except BaseException:
                         pass
 
@@ -612,7 +598,7 @@ def create_vm(
             except Exception as e:
                 log.unwind()
                 raise ProvisioningError(
-                    f"provisioning failed: {e}\nDetails: {logger.display_path}",
+                    f"provisioning failed (details: {logger.display_path}): {e}",
                     entity_kind="vm",
                     entity_name=vm_name,
                     # The wrapped error's own guidance (a rerun, the admin console) still applies.

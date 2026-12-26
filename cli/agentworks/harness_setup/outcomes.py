@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.secrets.redaction import secret_redaction_forms
 from agentworks.terminal import sanitize_fact_line
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from agentworks.harness_setup.model import NativeSetupState
 
@@ -77,6 +78,33 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
             current.__cause__ = None
             break
         current = cause
+
+
+@contextmanager
+def redacted_errors(redactions: Iterable[str], *, entity_kind: str, hint: str | None = None) -> Iterator[None]:
+    """Sanitize an operation's failures before the CLI renders or logs them.
+
+    An exception that is not an ``AgentworksError``, such as an integration's own
+    bug, leaves as an :class:`ExternalError` naming its type: its message,
+    attributes and causes may hold a secret, and only its message can be sanitized
+    in general. The traceback keeps the original frames, so the error log that the
+    CLI writes for this type, or ``--debug``, still shows where it was raised.
+    ``hint`` can name the operation log, which has the original exception and its
+    causes, redacted, only if it closes inside this context.
+    """
+    values = tuple(redactions)
+    try:
+        try:
+            yield
+        except AgentworksError:
+            raise
+        except Exception as error:
+            replacement = ExternalError(f"{type(error).__name__}: {error}", entity_kind=entity_kind, hint=hint)
+            raise replacement.with_traceback(error.__traceback__) from None
+    except AgentworksError as error:
+        # This also drops the original exception, which is still the context.
+        sanitize_setup_error(error, redactions=values)
+        raise
 
 
 class Redactor:

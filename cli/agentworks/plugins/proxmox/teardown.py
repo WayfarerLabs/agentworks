@@ -143,8 +143,9 @@ def rollback_partial_create(
         _settle_and_teardown(api, node, vmid, pending_upid, vm_name=vm_name, clone_name=clone_name)
     except Exception as cleanup_error:
         output.warn(f"Rollback incomplete: Proxmox VM {vmid} may remain on node '{node}'.")
+        # The removal's own reason goes first, since core cuts a long message short.
         raise _retained(
-            vm_name, node, vmid, f"create failed ({failure}), and removing the VM failed: {cleanup_error}"
+            vm_name, node, vmid, f"removing the VM failed ({cleanup_error}) after create failed ({failure})"
         ) from cleanup_error
 
 
@@ -178,7 +179,7 @@ def rollback_create_on_interrupt(
         # interrupts it, and either leaves a VMID only the row can target.
         detail = "the cleanup was interrupted" if isinstance(cleanup_error, KeyboardInterrupt) else str(cleanup_error)
         output.warn(f"Cleanup abandoned: Proxmox VM {vmid} may remain on node '{node}'.")
-        raise _retained(vm_name, node, vmid, f"create was interrupted, and removing the VM failed: {detail}") from (
+        raise _retained(vm_name, node, vmid, f"removing the VM failed ({detail}) after create was interrupted") from (
             cleanup_error
         )
 
