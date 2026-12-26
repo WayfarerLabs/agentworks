@@ -42,7 +42,7 @@ class ResolvedAgentTemplate:
     mise_packages: list[str] = field(default_factory=list)
     mise_lockfile: str | None = None
     mise_allow_unlocked: bool = False
-    mise_install_before: str = "7d"
+    mise_minimum_release_age: str = "7d"
     mise_prune_on_reinit: bool = True
     npm_enabled: bool = True
     npm_packages: list[str] = field(default_factory=list)

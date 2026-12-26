@@ -111,8 +111,9 @@ and the command warns.
 ## Reinitialize VMs that use `mise_packages` before creating or reinitializing agents
 
 Agentworks now writes mise's `minimum_release_age` setting instead of `install_before`, which mise
-has deprecated and warns about in every shell. Templates do not change: the field is still
-`mise_install_before`.
+has deprecated and warns about in every shell. The template field is renamed to match: use
+`mise_minimum_release_age` in place of `mise_install_before`, in templates and in instance specs.
+The old name still works, with a deprecation warning. Setting both in one declaration is an error.
 
 **A mise older than 2026.4.22 ignores the new setting.** It then installs the newest matching
 release of a tool whose version is not pinned exactly, however recent that release is.

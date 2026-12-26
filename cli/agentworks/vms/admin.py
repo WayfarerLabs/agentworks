@@ -10,7 +10,7 @@ ownership follows who provisions and consumes it.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, ClassVar
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -90,6 +90,8 @@ class AdminConfig(DeclaredResource):
     framework.
     """
 
+    RENAMED_FIELDS: ClassVar[dict[str, str]] = {"mise_install_before": "mise_minimum_release_age"}
+
     # Override the base's required ``name``: the admin-template surface is a
     # singleton today, so an omitted-name construction defaults to "default".
     # ``SkipJsonSchema`` rides along because the field is still METADATA:
@@ -158,7 +160,7 @@ class AdminConfig(DeclaredResource):
     """Whether to install ``mise_packages`` with no lockfile present.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
-    mise_install_before: str = "7d"
+    mise_minimum_release_age: str = "7d"
     """Minimum age for fuzzy mise versions such as ``latest`` or ``node@20``:
     a positive duration such as ``7d``, or an ISO date. Explicitly pinned
     versions install regardless."""
@@ -217,7 +219,7 @@ class AdminConfig(DeclaredResource):
         # the kind registry.
         from agentworks.config.validation import check_mise_settings
 
-        check_mise_settings(self.mise_packages, self.mise_lockfile, self.mise_install_before)
+        check_mise_settings(self.mise_packages, self.mise_lockfile, self.mise_minimum_release_age)
         return self
 
     def dependencies(self, context: FinalizeContext) -> list[ResourceReference]:

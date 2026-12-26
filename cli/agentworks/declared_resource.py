@@ -47,12 +47,12 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import date, datetime
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final, Self
 
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, ModelWrapValidatorHandler, PrivateAttr, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from agentworks.errors import StateError
+from agentworks.errors import StateError, ValueFreeError
 from agentworks.origin import Origin
 from agentworks.schema import AgwModel, marker_of
 from agentworks.source_location import SourceLocation, synthesized
@@ -170,6 +170,32 @@ class DeclaredResource(EnvelopeMetadata):
     module that owns its sink (see ``agentworks.naming.validate_name``).
     """
 
+    RENAMED_FIELDS: ClassVar[dict[str, str]] = {}
+    """Each former name of a field this kind still accepts, to the field's name.
+
+    A declaration may use either name, not both. The value lands in the field,
+    so nothing past validation sees the former name, and
+    ``deprecated_fields`` reports its use.
+    """
+
+    _former_names_used: tuple[str, ...] = PrivateAttr(default=())
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _accept_former_names(cls, data: Any, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        used = tuple(former for former in cls.RENAMED_FIELDS if isinstance(data, dict) and former in data)
+        if not used:
+            return handler(data)
+        renamed = dict(data)
+        for former in used:
+            name = cls.RENAMED_FIELDS[former]
+            if name in renamed:
+                raise ValueFreeError(f"{former} is the former name of {name}: set only {name}")
+            renamed[name] = renamed.pop(former)
+        resource = handler(renamed)
+        resource._former_names_used = used
+        return resource
+
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
         """Refuse an owner-templated default on an INHERITING kind's row.
@@ -246,9 +272,9 @@ class DeclaredResource(EnvelopeMetadata):
         value-free guidance. Reported as a deprecation wherever an operator
         authors a declaration: a manifest document (``ManifestSet.deprecations``)
         or an instance spec (``instance_specs.parse_instance_spec``).
-        Base behavior: none.
+        Base behavior: each former field name it uses (``RENAMED_FIELDS``).
         """
-        return {}
+        return {former: f"use {self.RENAMED_FIELDS[former]}" for former in self._former_names_used}
 
     def validate_config(self, context: FinalizeContext) -> None:
         """Throwing correctness check for the resource's own capability
