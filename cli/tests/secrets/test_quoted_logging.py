@@ -9,7 +9,7 @@ from uuid import uuid4
 import pytest
 
 from agentworks.execution.oplog import OperationLogFile
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 
 
 @pytest.mark.parametrize("value_shape", ["quoted", "spaced", "multiline"])

@@ -17,7 +17,7 @@ from .test_create_start_restart_orchestrated import _stub_build_registry as _stu
 @pytest.mark.parametrize("operation", ["create_session", "start_session", "restart_session"])
 def test_completion_uses_recorded_session_application_state(tmp_path, monkeypatch, captured_output, operation):
     from agentworks.artifacts import session as artifacts
-    from agentworks.harness_setup import outcomes
+    from agentworks.owner_setup import outcomes
 
     if operation == "create_session":
         db = _create_stubs(tmp_path, monkeypatch, [])

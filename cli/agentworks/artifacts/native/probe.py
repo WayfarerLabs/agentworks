@@ -21,7 +21,7 @@ from agentworks.capabilities.harness_integration.setup import (
 )
 from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.execution.requests import Bytes, CaptureOutput, PythonProgram
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS
 from agentworks.sources import SourceRefError
 

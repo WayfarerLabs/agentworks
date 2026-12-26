@@ -68,11 +68,14 @@ class SetupInputs:
 
     def secret_names(self, registry: Registry) -> tuple[str, ...]:
         """Validate authored setup inputs and collect their source-free footprint."""
-        from agentworks.capabilities.harness_integration.activations import activation_references, validate_activations
+        from agentworks.capabilities.activations import activation_references, validate_activations
+        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
         from agentworks.secrets.orchestration import compute_needed_secrets
 
         source = (self.kind, self.name)
-        validate_activations(self.activations, facet=self.facet, source=source, provenance={})
+        validate_activations(
+            self.activations, field=HARNESS_INTEGRATION_ACTIVATIONS, facet=self.facet, source=source, provenance={}
+        )
         facet = self.facet
         for name in self.activations:
             ensure_harness_integration_enabled(registry, name)
@@ -81,7 +84,9 @@ class SetupInputs:
                     facet, owner_kind=self.kind, owner_name=self.name
                 )
         names = [decl.name for decl in compute_needed_secrets([self.environment_target], registry)]
-        for reference in activation_references(self.activations, facet=self.facet, source=source, provenance={}):
+        for reference in activation_references(
+            self.activations, field=HARNESS_INTEGRATION_ACTIVATIONS, facet=self.facet, source=source, provenance={}
+        ):
             if reference.kind == "secret":
                 names.append(reference.name)
         return tuple(dict.fromkeys(names))

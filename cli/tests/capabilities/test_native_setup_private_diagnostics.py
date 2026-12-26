@@ -10,8 +10,8 @@ import pytest
 from agentworks.capabilities.harness_integration import harness_integration_for
 from agentworks.errors import ExternalError
 from agentworks.execution.oplog import OperationLogFile
-from agentworks.harness_setup.outcomes import Redactor, SetupFailure, describe_setup_failures
 from agentworks.harness_setup.state import read_native_setup
+from agentworks.owner_setup.outcomes import Redactor, SetupFailure, describe_setup_failures
 from tests.capabilities.test_native_setup_dispatch import setup_case as setup_case
 from tests.nested_locks_support import run_setup_held
 

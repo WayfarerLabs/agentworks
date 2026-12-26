@@ -13,7 +13,7 @@ from agentworks.artifacts.native.common import ancestor_diagnostics
 from agentworks.artifacts.native.probe import probe_native
 from agentworks.errors import ExternalError
 from agentworks.execution.results import Completed, Result
-from agentworks.harness_setup.outcomes import Redactor, sanitize_setup_diagnostic
+from agentworks.owner_setup.outcomes import Redactor, sanitize_setup_diagnostic
 from tests.artifacts.test_native_probe import probe
 from tests.vm_access_support import Admin, RecordingVMAccess, account_shell, local_vm_access
 
@@ -115,7 +115,7 @@ def test_native_inventory_rejects_invalid_registration_rows(kind, registered):
 
 def test_safe_domain_causes_survive_without_unsafe_implicit_context():
     from agentworks.errors import StateError
-    from agentworks.harness_setup.outcomes import sanitize_setup_error
+    from agentworks.owner_setup.outcomes import sanitize_setup_error
 
     secret, payload = hostile_text()
     cause = ExternalError(payload, hint=payload)

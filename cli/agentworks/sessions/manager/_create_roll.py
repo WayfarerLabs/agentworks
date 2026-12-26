@@ -14,8 +14,8 @@ from agentworks import output
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent, require_implemented_start
 from agentworks.db import DesiredRuntimeState, SessionMode
 from agentworks.errors import AgentworksError, ExternalError, NotFoundError, ValidationError
-from agentworks.harness_setup.outcomes import describe_setup_failures
 from agentworks.harness_setup.readiness import RequiredSetupMissingError
+from agentworks.owner_setup.outcomes import Redactor, describe_setup_failures
 from agentworks.sessions.manager._lifecycle import _redacted_launch_errors
 
 if TYPE_CHECKING:
@@ -25,9 +25,9 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow
     from agentworks.execution.access import VMAccess
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.unwind import RealizationLog
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.vms.initializer.steps import InitLog
 
@@ -151,7 +151,7 @@ def _start_session_slice(
     """The session's own realizing slice: the grant, the DB row, the tmux
     launch, and the completion bookkeeping.
 
-    The inner ``except`` runs the session node's partial-state teardown
+    The inner ``except`` runs the session node's partial-state cleanup
     (rollback level 1); a completed session is then flipped and never
     rolled back. The terminal result line and the post-start bookkeeping
     render at column 0, outside the ``Starting Session`` section.
@@ -305,7 +305,7 @@ def _start_session_slice(
             # membership, implicit-grant row, session row, restricted-config
             # write, tmux session) runs inside this block so a KI /
             # exception anywhere here triggers the session node's
-            # partial-state teardown.
+            # partial-state cleanup.
             if resolved_agent_name is not None:
                 # Auto-grant implicit workspace access if the agent has no
                 # existing grant on this workspace.
@@ -474,7 +474,7 @@ def _start_session_slice(
                     except AgentworksError:
                         retain_unknown_runtime = True
             # Session-internal cleanup only (DB row, grant, group
-            # membership: the node's partial-state teardown). The
+            # membership: the node's partial-state cleanup). The
             # realized ephemerals are unwound by the outer handlers,
             # whose warn prints one clean reason line before the
             # rollback's delete messages start landing.
@@ -491,7 +491,7 @@ def _start_session_slice(
                         )
                         retain_unknown_runtime = True
                 if not retain_unknown_runtime:
-                    session_node.teardown()
+                    session_node.clean_partial_state(Redactor(secret_values.values()))
             if retain_unknown_runtime:
                 on_session_retained()
                 output.warn(f"Session '{name}' and its dependencies were retained for runtime recovery.")
@@ -512,8 +512,8 @@ def _start_session_slice(
     # session itself is never rolled back).
     mode_label = f"agent: {resolved_agent_name}" if resolved_agent_name else "admin"
     started = f"Session '{name}' started ({mode_label}, template: {template.name})"
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
     from agentworks.harness_setup.state import read_native_setup
+    from agentworks.owner_setup.outcomes import setup_completion_suffix
 
     suffix = setup_completion_suffix(read_native_setup(db, "session", name))
     if setup_incomplete or suffix:
@@ -543,10 +543,10 @@ def _roll_forward(
     # Realize the pending nodes in dependency order, recording each
     # completed realization; on later core failure the log unwinds them in
     # reverse (agent before workspace, today's proven rollback order). The
-    # session's own partial state is cleaned by its node's teardown in the
-    # slice, and a COMPLETED session (tmux up) is deliberately never
+    # session's own partial state is cleaned by its node in the slice
+    # (``clean_partial_state``), and a COMPLETED session (tmux up) is deliberately never
     # rolled back.
-    log = RealizationLog()
+    log = RealizationLog(Redactor(secret_values.values()))
     retain_dependencies = False
 
     def retain_session() -> None:

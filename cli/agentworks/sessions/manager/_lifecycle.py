@@ -37,7 +37,7 @@ def _redacted_launch_errors(redactions: Iterable[str], *, log: InitLog | None = 
     general. The traceback keeps the original frames, so the operation log still
     shows where it was raised; with ``log``, the error's hint names that log.
     """
-    from agentworks.harness_setup.outcomes import sanitize_setup_error
+    from agentworks.owner_setup.outcomes import sanitize_setup_error
 
     values = tuple(redactions)
     try:

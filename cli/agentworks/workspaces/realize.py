@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, ExternalError
+from agentworks.owner_setup.outcomes import Redactor, setup_completion_suffix
 from agentworks.path_rendering import format_host_path
 
 if TYPE_CHECKING:
@@ -40,9 +41,9 @@ if TYPE_CHECKING:
     from agentworks.db import Database, VMRow
     from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.workspaces.templates import ResolvedTemplate
 
@@ -129,13 +130,14 @@ def realize_workspace(
         try:
             _cleanup()
         except Exception as cleanup_err:
+            reason = Redactor((setup_values or {}).values()).sanitize(str(cleanup_err))
             output.warn(
-                f"rollback during workspace create '{name}' failed: {cleanup_err}. "
+                f"rollback during workspace create '{name}' failed: {reason}. "
                 f"VM may have residual files or VS Code workspace file. "
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
     from agentworks.workspaces.locks import workspace_create_request
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)
@@ -164,7 +166,7 @@ def realize_workspace(
 
             native_setup = None
             if setup_inputs is not None:
-                from agentworks.harness_setup.lifecycle import apply_workspace_setup
+                from agentworks.owner_setup.lifecycle import apply_workspace_setup
 
                 native_setup = apply_workspace_setup(
                     db,
@@ -241,8 +243,6 @@ def realize_workspace(
             # (per-agent failures warn, they do not abort); the invariant,
             # ordering rationale, and KI handling live with the helper.
             materialize_grant_all_agents(db, config, vm, name, logger=log)
-
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
 
     setup_suffix = setup_completion_suffix(native_setup)
     output.info(f"Workspace '{name}' created{setup_suffix}")

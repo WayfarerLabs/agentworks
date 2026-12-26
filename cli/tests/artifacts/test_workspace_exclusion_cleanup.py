@@ -13,8 +13,8 @@ from agentworks.errors import StateError
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces.manager import delete_workspace
 from tests.artifacts.test_git_excludes import Guest, apply, file, git

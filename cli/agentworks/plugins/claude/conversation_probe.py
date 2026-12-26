@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from agentworks.errors import AgentworksError, StateError
 from agentworks.execution.requests import Script, Shell
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, ExternalError
+from agentworks.owner_setup.outcomes import Redactor, setup_completion_suffix
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -51,9 +52,9 @@ if TYPE_CHECKING:
     from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.git_credentials import CredentialRequest
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
 
     from .templates import ResolvedAgentTemplate
@@ -116,14 +117,15 @@ def realize_agent(
         try:
             delete_agent_on_vm(vm, config, linux_user, agent_name=name, logger=log)
         except Exception as cleanup_err:
+            reason = Redactor(values.values()).sanitize(str(cleanup_err))
             output.warn(
-                f"rollback during agent create failed: {cleanup_err}. "
+                f"rollback during agent create failed: {reason}. "
                 f"VM may have residual user/files for '{linux_user}'. "
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
     from agentworks.native_locks import LockRequest, account_entity
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_inputs is None else (setup_inputs,))
@@ -174,7 +176,7 @@ def realize_agent(
 
             native_setup = None
             if setup_inputs is not None:
-                from agentworks.harness_setup.lifecycle import apply_agent_setup
+                from agentworks.owner_setup.lifecycle import apply_agent_setup
 
                 native_setup = apply_agent_setup(
                     db,
@@ -260,8 +262,6 @@ def realize_agent(
         from agentworks.ssh_config import sync_ssh_config
 
         sync_ssh_config(config, db)
-
-        from agentworks.harness_setup.outcomes import setup_completion_suffix
 
         setup_suffix = setup_completion_suffix(native_setup)
         output.info(f"Agent '{name}' created on VM '{vm.name}' (user: {agent.linux_user}){setup_suffix}")

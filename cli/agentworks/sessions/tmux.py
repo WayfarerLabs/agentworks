@@ -290,15 +290,23 @@ def as_socket_owner_line(
     return f"{{ {guard}; }} || {{ {notice}exit {SOCKET_GUARD_REFUSED}; }}; {line}"
 
 
+_DETACHED_LINE_SECONDS = 10
+"""How long a line the admin's shell runs without a terminal may take (``as_socket_owner_from_admin``)."""
+
+
 def as_socket_owner_from_admin(command: str, *, socket_path: str, owner: str, terminal: bool = False) -> str:
     """A shell line the admin runs that runs ``command`` as ``owner`` behind the socket guard, through ``sudo -n``.
 
     For the admin's own shells (a console window), which
     must never be a tmux client of a server another account controls.
-    ``terminal`` is ``as_socket_owner_line``'s, for an attach.
+    ``terminal`` is ``as_socket_owner_line``'s, for an attach. Any other line
+    runs in a session of its own, with no terminal, which redirecting its
+    streams alone does not give. The shell's Ctrl-C does not reach it there,
+    so ``timeout`` ends it when the server does not answer.
     """
     line = as_socket_owner_line(command, socket_path=socket_path, owner=owner, switch_user=True, terminal=terminal)
-    return f"sudo -n /bin/sh -c {shlex.quote(line)}"
+    detach = "" if terminal else f"/usr/bin/setsid --wait /usr/bin/timeout {_DETACHED_LINE_SECONDS} "
+    return f"sudo -n {detach}/bin/sh -c {shlex.quote(line)}"
 
 
 def socket_owner_run_command(
@@ -839,7 +847,7 @@ def _trim_captured_output(
     workload's own error message lands), and caps each line to
     ``max_line_chars`` characters.
     """
-    from agentworks.harness_setup.outcomes import normalize_setup_diagnostic
+    from agentworks.owner_setup.outcomes import normalize_setup_diagnostic
     from agentworks.secrets.redaction import secret_redaction_forms
 
     values = tuple(redactions)

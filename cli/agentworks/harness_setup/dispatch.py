@@ -21,11 +21,11 @@ from agentworks.capabilities.harness_integration.setup import (
     VMSetupInvocation,
     WorkspaceSetupInvocation,
 )
-from agentworks.errors import ConfigError, ConnectivityError, ExternalError, StateError
+from agentworks.errors import ConfigError, StateError
 from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure
 from agentworks.harness_setup.state import read_native_setup, replace_setup_record, write_native_setup
+from agentworks.owner_setup.outcomes import RECOVERABLE_SETUP_ERRORS, SetupFailure
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -327,7 +327,7 @@ def run_setup(
                 )
         except _SetupInfrastructureFailure as error:
             raise error.original from None
-        except (ConfigError, StateError, ExternalError, ConnectivityError) as error:
+        except RECOVERABLE_SETUP_ERRORS as error:
             reason = invocation.redactor.sanitize(str(error)).strip() or type(error).__name__
             hint = invocation.redactor.sanitize(f"{error.hint} {remediation}" if error.hint else remediation)
             current = current.model_copy(

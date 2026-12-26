@@ -12,8 +12,8 @@ from agentworks.artifacts.model import ArtifactComponent
 from agentworks.artifacts.names import is_artifact_name
 from agentworks.errors import NotFoundError, StateError, ValidationError
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
 

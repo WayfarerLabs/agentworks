@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
     from agentworks.artifacts.application import OwnedArtifactFile
     from agentworks.execution.access import VMAccess
-    from agentworks.harness_setup.outcomes import Redactor
+    from agentworks.owner_setup.outcomes import Redactor
 
 GIT_EXCLUDE_ROLE = "artifact-git-exclude"
 METADATA_DEADLINE_SECONDS = 30

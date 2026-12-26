@@ -10,14 +10,14 @@ ownership follows who provisions and consumes it.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, ClassVar
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
 from agentworks.declared_files.entry import AccountFiles, file_references
-from agentworks.declared_resource import DeclaredResource
+from agentworks.declared_resource import DeclaredResource, Rename
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
 from agentworks.git_credentials.credential import credential_references
@@ -39,7 +39,8 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective VM admin declaration."""
-    from agentworks.capabilities.harness_integration.activations import activation_references
+    from agentworks.capabilities.activations import activation_references
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.resources.reference import ResourceReference as _ResourceReq
     from agentworks.value_provenance import longest_prefix_value
 
@@ -69,7 +70,13 @@ def effective_references(
         for index, name in enumerate(effective.user_install_commands)
     )
     refs.extend(
-        activation_references(effective.active_harness_integrations, facet="user", source=source, provenance=provenance)
+        activation_references(
+            effective.active_harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
+            facet="user",
+            source=source,
+            provenance=provenance,
+        )
     )
     return tuple(refs)
 
@@ -89,6 +96,10 @@ class AdminConfig(DeclaredResource):
     the VM DB column; that work can land without re-touching the
     framework.
     """
+
+    RENAMED_FIELDS: ClassVar[dict[str, Rename]] = {
+        "mise_install_before": Rename("mise_minimum_release_age", removal_release="0.24.0")
+    }
 
     # Override the base's required ``name``: the admin-template surface is a
     # singleton today, so an omitted-name construction defaults to "default".
@@ -158,7 +169,7 @@ class AdminConfig(DeclaredResource):
     """Whether to install ``mise_packages`` with no lockfile present.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
-    mise_install_before: str = "7d"
+    mise_minimum_release_age: str = "7d"
     """Minimum age for fuzzy mise versions such as ``latest`` or ``node@20``:
     a positive duration such as ``7d``, or an ISO date. Explicitly pinned
     versions install regardless."""
@@ -217,17 +228,19 @@ class AdminConfig(DeclaredResource):
         # the kind registry.
         from agentworks.config.validation import check_mise_settings
 
-        check_mise_settings(self.mise_packages, self.mise_lockfile, self.mise_install_before)
+        check_mise_settings(self.mise_packages, self.mise_lockfile, self.mise_minimum_release_age)
         return self
 
     def dependencies(self, context: FinalizeContext) -> list[ResourceReference]:
         return list(effective_references(self, ("admin-template", self.name), {}))
 
     def validate_config(self, context: FinalizeContext) -> None:
-        from agentworks.capabilities.harness_integration.activations import validate_activations
+        from agentworks.capabilities.activations import validate_activations
+        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
 
         validate_activations(
             self.active_harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
             facet="user",
             source=("admin-template", self.name),
             provenance={},

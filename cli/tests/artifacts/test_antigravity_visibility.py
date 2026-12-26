@@ -20,7 +20,7 @@ from agentworks.capabilities.harness_integration import HarnessLaunchIntent
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution.requests import Bytes, PythonProgram
 from agentworks.execution.results import Completed, Result
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.plugins.antigravity import harness_integration, visibility
 from agentworks.plugins.antigravity.harness_integration import AntigravityIntegration
 from tests.artifacts._fixtures import received

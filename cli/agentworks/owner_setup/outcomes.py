@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, ConfigError, ConnectivityError, ExternalError, StateError
 from agentworks.secrets.redaction import secret_redaction_forms
 from agentworks.terminal import sanitize_fact_line
 
@@ -64,6 +64,9 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
         current.args = (sanitize_setup_diagnostic(str(current), redactions=values),)
         if current.hint:
             current.hint = sanitize_setup_diagnostic(current.hint, redactions=values)
+        # A traceback prints an exception's notes under its message.
+        if notes := getattr(current, "__notes__", None):
+            current.__notes__ = [sanitize_setup_diagnostic(str(note), redactions=values) for note in notes]
         # Provider exception attributes can embed SSH argv and resolved values.
         # Keep safe domain causes, but do not expose raw provider chains in logs
         # or --debug output after sanitizing only their outer message.
@@ -77,11 +80,12 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
 
 
 class Redactor:
-    """Sanitizes guest text against a fixed set of secret values that are not part of its interface.
+    """Sanitizes text against a fixed set of secret values that are not part of its interface.
 
     Core builds one from every secret an operation resolved or its log
-    registered and gives it to integrations, which sanitize the guest text
-    an error or warning quotes without receiving those values themselves.
+    registered. It sanitizes the errors its own warnings quote, and gives one
+    to integrations, which sanitize the guest text an error or warning
+    quotes without receiving those values themselves.
     Integrations are trusted Python, so this scopes what core delivers; it
     is not an isolation boundary. :meth:`including` returns a new one rather
     than changing this one. Equality is identity, so a dataclass that holds
@@ -111,14 +115,24 @@ class Redactor:
 
 @dataclass(frozen=True)
 class SetupFailure:
-    """One failed integration attempt, with sanitized runtime diagnostics."""
+    """One failed setup entry of an owner's facet, with sanitized runtime diagnostics."""
 
     owner_kind: str
     owner_name: str
     facet: str
-    integration: str
+    entry: str
     reason: str
     hint: str | None = None
+
+
+RECOVERABLE_SETUP_ERRORS = (ConfigError, StateError, ExternalError, ConnectivityError)
+"""What fails one setup entry without failing the operation, when the entry raises it.
+
+An engine records such an error against the entry and goes on to the next;
+anything else propagates and aborts the operation. The same types raised by
+core's own work inside an entry (persisting state, reporting a warning) are
+not the entry's failure, so an engine keeps those out of this check.
+"""
 
 
 def setup_completion_suffix(state: NativeSetupState | None) -> str:
@@ -138,7 +152,7 @@ def describe_setup_failures(failures: list[SetupFailure]) -> str:
         detail = (
             f"{sanitize_setup_diagnostic(failure.owner_kind)}/{sanitize_setup_diagnostic(failure.owner_name)} "
             f"facet={sanitize_setup_diagnostic(failure.facet)}{scope} "
-            f"integration={sanitize_setup_diagnostic(failure.integration)}: "
+            f"integration={sanitize_setup_diagnostic(failure.entry)}: "
             f"{sanitize_setup_diagnostic(failure.reason)}"
         )
         if failure.hint:

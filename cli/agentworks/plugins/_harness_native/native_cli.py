@@ -22,7 +22,7 @@ from agentworks.capabilities.harness_integration.settings import parse_settings
 from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.files import guest_path
 from agentworks.execution.requests import CaptureOutput, Command, DiscardOutput, PythonProgram, Script, Shell
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

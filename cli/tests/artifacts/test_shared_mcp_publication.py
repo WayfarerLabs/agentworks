@@ -26,7 +26,7 @@ from agentworks.capabilities.harness_integration.setup import WorkspaceSetupInvo
 from agentworks.errors import StateError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeClaim
-from agentworks.harness_setup.outcomes import Redactor, SetupFailure
+from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget

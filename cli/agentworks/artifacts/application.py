@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Annotated
 from pydantic import Field, field_validator, model_validator
 
 from agentworks.artifacts.model import ArtifactFacet, ArtifactInputs
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.schema import AgwModel
 
 if TYPE_CHECKING:

@@ -11,13 +11,13 @@ TOML loader that constructs this.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, ClassVar
 
 from pydantic import Field, field_validator, model_validator
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
 from agentworks.declared_files.entry import AccountFiles, file_references
-from agentworks.declared_resource import DeclaredResource
+from agentworks.declared_resource import DeclaredResource, Rename
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
 from agentworks.git_credentials.credential import credential_references
@@ -41,7 +41,8 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective agent declaration."""
-    from agentworks.capabilities.harness_integration.activations import activation_references
+    from agentworks.capabilities.activations import activation_references
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.resources.reference import ResourceReference as _ResourceReq
     from agentworks.value_provenance import longest_prefix_value
 
@@ -77,7 +78,13 @@ def effective_references(
         for index, name in enumerate(effective.user_install_commands)
     )
     refs.extend(
-        activation_references(effective.harness_integrations, facet="user", source=source, provenance=provenance)
+        activation_references(
+            effective.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
+            facet="user",
+            source=source,
+            provenance=provenance,
+        )
     )
     return tuple(refs)
 
@@ -90,6 +97,10 @@ class AgentTemplate(DeclaredResource):
     distinction, so a default applied at this layer would make every child
     override its parent. The concrete values live on the resolved layer.
     """
+
+    RENAMED_FIELDS: ClassVar[dict[str, Rename]] = {
+        "mise_install_before": Rename("mise_minimum_release_age", removal_release="0.24.0")
+    }
 
     inherits: list[
         Annotated[
@@ -160,7 +171,7 @@ class AgentTemplate(DeclaredResource):
     """Whether to install ``mise_packages`` with no lockfile present.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
-    mise_install_before: str | None = None
+    mise_minimum_release_age: str | None = None
     """Minimum age for fuzzy mise versions such as ``latest`` or ``node@20``:
     a positive duration such as ``7d``, or an ISO date. Explicitly pinned
     versions install regardless."""
@@ -211,7 +222,7 @@ class AgentTemplate(DeclaredResource):
         # unset field to be legal.
         from agentworks.config.validation import check_mise_settings
 
-        check_mise_settings(self.mise_packages or [], self.mise_lockfile, self.mise_install_before or "7d")
+        check_mise_settings(self.mise_packages or [], self.mise_lockfile, self.mise_minimum_release_age or "7d")
         return self
 
     def dependencies(self, context: FinalizeContext) -> list[ResourceReference]:
@@ -233,11 +244,13 @@ class AgentTemplate(DeclaredResource):
     def validate_config(self, context: FinalizeContext) -> None:
         """Validate the effective native integration activations for this resource."""
         from agentworks.agents.templates import effective_template_with_provenance
-        from agentworks.capabilities.harness_integration.activations import validate_activations
+        from agentworks.capabilities.activations import validate_activations
+        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
 
         layered = effective_template_with_provenance({**context.rows_of("agent-template"), self.name: self}, self.name)
         validate_activations(
             layered.value.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
             facet="user",
             source=("agent-template", self.name),
             provenance=layered.provenance,

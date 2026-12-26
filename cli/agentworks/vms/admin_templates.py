@@ -121,8 +121,8 @@ def _safe_mise_validation_message(error: object) -> str | None:
         return None
     if error.kind is MiseSettingsErrorKind.PACKAGE_SYNTAX:
         return "mise_packages entries must use non-empty name@version syntax"
-    if error.kind is MiseSettingsErrorKind.INSTALL_BEFORE:
-        return "mise_install_before must be a positive duration such as '7d' or an ISO date"
+    if error.kind is MiseSettingsErrorKind.MINIMUM_RELEASE_AGE:
+        return "mise_minimum_release_age must be a positive duration such as '7d' or an ISO date"
     return None
 
 
@@ -167,7 +167,8 @@ def _merge_template(
 ) -> tuple[AdminConfig, tuple[LayerContribution, ...]]:
     """Merge only fields explicitly authored by this admin declaration."""
     from agentworks.artifacts.declarations import ArtifactsConfig
-    from agentworks.capabilities.harness_integration.activations import merge_activation_layer
+    from agentworks.capabilities.activations import merge_activation_layer
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.instance_overlay_codec import OVERLAY_EXCLUDED_FIELDS
     from agentworks.template_layers import ENTRY_TABLE_FIELDS
 
@@ -180,7 +181,9 @@ def _merge_template(
         exclude=set(OVERLAY_EXCLUDED_FIELDS),
         exclude_unset=True,
     )
-    merged, operations = merge_activation_layer(type(layer), previous, authored, facet="user")
+    merged, operations = merge_activation_layer(
+        type(layer), previous, authored, facet="user", fields=(HARNESS_INTEGRATION_ACTIVATIONS,)
+    )
     raw = merged
     defaults = type(target)(name=target.name).model_dump(
         mode="python",
