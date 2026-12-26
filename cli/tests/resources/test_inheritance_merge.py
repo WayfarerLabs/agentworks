@@ -106,7 +106,7 @@ KINDS = {
             "mise_packages": ["node@22"],
             "mise_lockfile": "mise.lock",
             "mise_allow_unlocked": True,
-            "mise_install_before": "30d",
+            "mise_minimum_release_age": "30d",
             "mise_prune_on_reinit": False,
             "npm_enabled": False,
             "npm_packages": ["typescript@latest"],

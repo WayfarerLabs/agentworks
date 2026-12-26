@@ -1371,11 +1371,11 @@ Once target dispatch begins, every selected branch is attempted regardless of pe
 the operator interrupts. Progress names its target; the ordered final summary reports each outcome
 and its actual operation-log path, or why no log exists. A failed or blocked target's line is an
 error; a skipped or canceled target's, and that of one that succeeded with warnings, is a warning.
-Both go to stderr. The command succeeds only if every target succeeds, with or without warnings.
-Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before releasing
-its resources. Completed native setup checkpoints and uncertain guest effects retain their ordinary
-retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup success does
-not claim that a harness process is running.
+Both go to stderr. The command succeeds only if every target succeeds and its cleanup does; a
+warning alone does not fail it. Ctrl-C stops new dispatch, requests active cancellation, and drains
+submitted work before releasing its resources. Completed native setup checkpoints and uncertain
+guest effects retain their ordinary retry/recovery semantics. There is no stop-on-error mode or
+atomic rollback, and setup success does not claim that a harness process is running.
 
 ```console
 agw agent reinit build review --jobs 2 --yes
@@ -1558,11 +1558,13 @@ arbitrary shell command cannot prove that it resumed harness state.
 
 After dispatch begins, every selected target is attempted regardless of peer failures. Progress
 identifies its target; the final ordered summary includes one outcome and the actual operation-log
-path, or the reason no log exists, per target. The command succeeds only when every target succeeds.
-Ctrl-C stops new dispatch, requests cancellation of active work, and drains submitted operations
-before releasing their logs, locks, and secret values. Completed effects remain recorded; uncertain
-remote effects retain their normal recovery evidence. Interruption returns the ordinary interrupted
-command status. There is no stop-on-error mode and no automatic rollback.
+path, or the reason no log exists, per target. A failed or blocked target's line is an error; a
+skipped or canceled target's, and that of one that succeeded with warnings, is a warning. Both go to
+stderr. The command succeeds only when every target succeeds and its cleanup does; a warning alone
+does not fail it. Ctrl-C stops new dispatch, requests cancellation of active work, and drains
+submitted operations before releasing their logs, locks, and secret values. Completed effects remain
+recorded; uncertain remote effects retain their normal recovery evidence. Interruption returns the
+ordinary interrupted command status. There is no stop-on-error mode and no automatic rollback.
 
 ```console
 agw session start build review --jobs 2 --yes
