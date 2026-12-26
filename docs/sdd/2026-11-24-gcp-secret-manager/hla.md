@@ -128,8 +128,8 @@ bump.
 The current integration baseline is main `3c34ef3e346e0f59d09e7be27e6a977794a63579`, including
 [byte-preserving file delivery #1109](https://github.com/WayfarerLabs/agentworks/pull/1109) and
 [session launch error containment #1111](https://github.com/WayfarerLabs/agentworks/pull/1111). The
-shared contract permits either surrogateescaped bytes or a malformed-value refusal for invalid
-UTF-8; this backend keeps the latter policy. File delivery, replacement-decoded guest-output
+shared contract permits either bytes decoded with `surrogateescape` or a malformed-value refusal for
+invalid UTF-8; this backend keeps the latter policy. File delivery, replacement-decoded guest-output
 redaction and session error containment remain shared core responsibilities. No provider decoder,
 fallback rule, selection evidence or dependency changes are needed for this integration.
 
