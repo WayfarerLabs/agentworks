@@ -173,7 +173,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
             )
         raise_setup_failures(failures)
 
-    with holding_vm(db, vm.name) as held:
+    with holding_vm(db, vm.name, new_workspace=name if kind == "workspace" else None) as held:
         if fail_feature:
             with pytest.raises(StateError):
                 create()

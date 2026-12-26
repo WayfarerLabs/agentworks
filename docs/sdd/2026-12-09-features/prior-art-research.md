@@ -68,8 +68,8 @@ Findings and the decisions they drive:
   an identity, so it could not be validated.
 - **`AZURE_CONFIG_DIR` relocates all persisted state.** Not used in this version (the default
   location is what the user's sessions read), but it is how an isolated login would be built.
-- **Newest stable release at least seven days old:** 2.94.0, published 2026-11-30. The feature does
-  not install the CLI in this version.
+- **Newest stable release at least seven days old:** 2.94.0, published 2026-11-30. Microsoft's
+  install script adds its apt repository and installs or updates the package from it.
 
 ## Considered and not relied on
 

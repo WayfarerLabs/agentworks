@@ -95,7 +95,7 @@ def test_a_capture_the_codec_refuses_fails_naming_the_owner(registry) -> None:
 def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, registry, vm, native, parent):
     template = ResolvedTemplate("default", features=_features(double={"emit_hints": {"note": "emitted"}}))
     failures: list[SetupFailure] = []
-    with holding_vm(db, vm.name) as held:
+    with holding_vm(db, vm.name, new_workspace="project") as held:
         plan = prepare_workspace_setup(db, registry, vm=vm, name="project", template=template, root="/work/project")
         realize_workspace(
             db,

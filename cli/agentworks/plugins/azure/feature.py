@@ -312,7 +312,7 @@ def _az(
             interactive=True,
             env=invocation.request_environment(),
             deadline=_DEADLINE,
-            stdin=NoInput() if stdin is None else Bytes(stdin.encode()),
+            stdin=NoInput() if stdin is None else Bytes(stdin.encode("utf-8", "surrogateescape")),
             log_streams=log_streams,
         )
     )

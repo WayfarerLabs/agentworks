@@ -14,7 +14,7 @@ from agentworks.errors import StateError
 from agentworks.path_rendering import format_host_path
 
 from ._entities import LockMode, order_key, vm_entity
-from ._files import entity_lock_path, holders_directory
+from ._files import entity_lock_path, holders_directory, workspace_name_lock_path
 from ._os import open_lock_file, try_lock, unlock
 from ._records import find_holder, remove_record, write_record
 
@@ -71,8 +71,9 @@ def format_duration(seconds: float) -> str:
 class NativeLockSet:
     """A held lock set, passed to nested operations so they reuse it rather than lock again.
 
-    Its entity map is fixed at acquisition, so other threads of the same
-    operation may read it; only the owning thread releases it.
+    Its entity map and database name claims are fixed at acquisition, so
+    other threads of the same operation may read them; only the owning
+    thread releases them.
     """
 
     def __init__(self, database_path: Path, request: LockRequest, *, prompts: bool) -> None:
@@ -80,6 +81,7 @@ class NativeLockSet:
         self.vm = request.vm
         self.prompts = prompts
         self._modes = request.modes()
+        self._workspace_names = frozenset(request.workspace_names)
         self._active = True
         self._notice_shown = False
 
@@ -105,7 +107,7 @@ class NativeLockSet:
         """Check that a nested operation's ``request`` is already covered; acquire nothing.
 
         Raises ``StateError`` for a released set, another database or VM, or
-        any entity of the request the set does not cover: an interior
+        any entity or database name claim the set does not cover: an interior
         contract, since the caller built both requests.
         """
         if not self._active:
@@ -113,6 +115,9 @@ class NativeLockSet:
         if database_path.resolve() != self.database_path or request.vm != self.vm:
             raise StateError(f"a nested operation on VM '{request.vm}' received the lock set of another VM or database")
         missing = [entity.key for entity, mode in request.modes().items() if not self.covers(entity, mode)]
+        missing.extend(
+            f"workspace-name/{name}" for name in request.workspace_names if name not in self._workspace_names
+        )
         if missing:
             raise StateError(
                 f"a nested operation on VM '{request.vm}' needs locks its caller does not hold: {', '.join(missing)}"
@@ -127,9 +132,10 @@ _held_sets: ContextVar[tuple[NativeLockSet, ...]] = ContextVar("native_lock_held
 def native_locks(database_path: Path, request: LockRequest, *, prompts: bool = False) -> Iterator[NativeLockSet]:
     """Acquire ``request`` without waiting, hold it for the block, then release it.
 
-    Raises :class:`NativeLockBusyError` at the first refusal, and
-    ``StateError`` naming the path when a lock file cannot be opened or
-    created, after releasing what this call took. Pass ``prompts=True``
+    Raises :class:`NativeLockBusyError` at an entity refusal, ``StateError``
+    naming a busy workspace creation name, or ``StateError`` naming the path
+    when a lock file cannot be opened or created, after releasing what this
+    call took. Pass ``prompts=True``
     only at the acquisitions sanctioned to prompt while held; any other
     prompt under a held set raises (:func:`prompt_notice`).
     """
@@ -156,8 +162,8 @@ def native_locks(database_path: Path, request: LockRequest, *, prompts: bool = F
 def probe_locks(database_path: Path, request: LockRequest) -> None:
     """Try ``request`` without waiting and release it at once, writing no record.
 
-    Raises :class:`NativeLockBusyError` like :func:`native_locks`, so a
-    conflict fails before any prompt or boot, and ``StateError`` naming the
+    Refuses entity and workspace creation name conflicts like :func:`native_locks`,
+    before any prompt or boot, and raises ``StateError`` naming the
     path when a lock file cannot be opened or created. It decides nothing,
     since the real acquisition follows.
     """
@@ -192,6 +198,22 @@ def _acquire(database_path: Path, request: LockRequest) -> list[BinaryIO]:
     taken: list[BinaryIO] = []
     refused: tuple[Entity, LockMode] | None = None
     try:
+        for name in request.workspace_names:
+            lock_file = _open_lock_path(workspace_name_lock_path(database_path, name))
+            try:
+                locked = try_lock(lock_file.fileno(), LockMode.EXCLUSIVE)
+            except BaseException:
+                lock_file.close()
+                raise
+            if not locked:
+                lock_file.close()
+                raise StateError(
+                    f"workspace name '{name}' is being created by another operation",
+                    entity_kind="workspace",
+                    entity_name=name,
+                    hint="Retry when that operation finishes.",
+                )
+            taken.append(lock_file)
         for entity, mode in request.modes().items():
             lock_file = _open_entity_lock(database_path, entity)
             try:
@@ -219,11 +241,14 @@ def _open_entity_lock(database_path: Path, entity: Entity) -> BinaryIO:
     """Open ``entity``'s lock file, creating it and its directory when new.
 
     Raises ``StateError`` naming the path that could not be opened or
-    created. The vm file, the longest lock path, is always opened first, so
-    a lock directory too deep fails here, as does one not writable when the
-    vm file is first created.
+    created. The vm file is the longest lock path; opening it also checks
+    that the lock directory is not too deep for the workstation.
     """
-    path = entity_lock_path(database_path, entity)
+    return _open_lock_path(entity_lock_path(database_path, entity))
+
+
+def _open_lock_path(path: Path) -> BinaryIO:
+    """Open a native lock file, attributing filesystem refusals to the database."""
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         return open_lock_file(path)

@@ -65,7 +65,7 @@ def test_a_fresh_owner_composes_the_vms_emission_and_its_own_and_reads_as_curren
     features = _features(double={"emit_env": {"FROM_OWNER": "owner", "VM_ONLY": "inner"}}, second={})
     authored = _authored(OWNER_ONLY="owner")
     failures: list[SetupFailure] = []
-    with holding_vm(db, vm.name) as held:
+    with holding_vm(db, vm.name, new_workspace=name if kind == "workspace" else None) as held:
         if kind == "agent":
             plan = prepare_agent_setup(
                 db,

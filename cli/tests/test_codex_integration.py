@@ -36,6 +36,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tomllib
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -225,6 +226,14 @@ def _raw_codex_argv(command: str | HarnessStart) -> list[str]:
     tokens = shlex.split(_inner(command))
     codex = tokens.index("codex")
     return tokens[codex + 1 :]
+
+
+def _writable_roots(argv: list[str]) -> list[str]:
+    """The sandbox roots the one ``writable_roots`` override carries."""
+    key = "sandbox_workspace_write.writable_roots="
+    [at] = [index for index, token in enumerate(argv) if token.startswith(key)]
+    assert argv[at - 1] == "-c"
+    return cast("list[str]", tomllib.loads(argv[at])["sandbox_workspace_write"]["writable_roots"])
 
 
 # -- config vocabulary -------------------------------------------------------
@@ -948,7 +957,7 @@ def test_notify_lands_after_the_managed_flags_and_before_extra_args() -> None:
         'approvals_reviewer="auto_review"',
         'model_reasoning_effort="high"',
         "tui.vim_mode_default=true",
-        "/srv/cache",
+        'sandbox_workspace_write.writable_roots=["/srv/cache"]',
         'web_search="live"',
     ):
         assert argv.index(managed) < notify_at
@@ -1089,17 +1098,20 @@ def test_vim_mode_true_emits_override_and_false_emits_nothing() -> None:
     assert "tui.vim_mode_default" not in off
 
 
-def test_writable_dirs_emit_one_add_dir_each_in_order_and_quoted() -> None:
-    command = _harness_integration({"writable_dirs": ["/srv/cache", "/data/shared dir"]}).start(
-        _op_ctx(_target(rollout=0))
-    )
-    argv = _sh_argv(command, home="/home/me")
-    assert "/data/shared dir" in argv  # the spaced dir survives as ONE token
-    first = argv.index("/srv/cache")
-    second = argv.index("/data/shared dir")
-    assert argv[first - 1] == "--add-dir"
-    assert argv[second - 1] == "--add-dir"
-    assert first < second
+@pytest.mark.parametrize("resumes", [False, True], ids=["fresh", "resume"])
+def test_writable_dirs_forward_as_one_config_override(resumes: bool) -> None:
+    """Codex refuses to resume with ``--add-dir``, so neither form may emit it."""
+    dirs = ["/srv/cache", '/data/shared "dir"']
+    integration = _harness_integration({"writable_dirs": dirs}, state=None if resumes else {})
+    argv = _sh_argv(integration.start(_op_ctx(_target(rollout=0))), home="/home/me")
+    assert ("resume" in argv) == resumes
+    assert "--add-dir" not in argv
+    assert _writable_roots(argv) == dirs
+
+
+def test_no_writable_dirs_leaves_the_targets_own_roots_alone() -> None:
+    argv = _sh_argv(_harness_integration().start(_op_ctx(_target(rollout=0))), home="/home/me")
+    assert not any("writable_roots" in token for token in argv)
 
 
 def test_web_search_legacy_bools_keep_their_existing_behavior() -> None:
@@ -1194,10 +1206,7 @@ def test_writable_dirs_render_as_argv_data_once_and_keep_authored_config() -> No
 
     argv = _sh_argv(integration.start(_op_ctx(_target()), intent=HarnessLaunchIntent.CREATE), home="/home/me")
 
-    assert [argv[index + 1] for index, token in enumerate(argv) if token == "--add-dir"] == [
-        f"{directory}/cache",
-        "${agw:user_home_dir}",
-    ]
+    assert _writable_roots(argv) == [f"{directory}/cache", "${agw:user_home_dir}"]
     assert argv[-1] == directory
     assert integration.config.writable_dirs == source
 
