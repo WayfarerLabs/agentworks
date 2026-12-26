@@ -163,7 +163,7 @@ class CreatableNode(Node, Protocol):
         """Delete what this node's realizing mutation made. Invoked
         only by the orchestrator's unwind, only after this node
         realized. A raised teardown error must NAME the artifact left
-        standing and how to remove it before it quotes any other error:
+        standing, and any command that removes it, before it quotes another error:
         the unwind's warning shows the message redacted and cut to a
         bounded length, and "teardown failed" without the what is not
         actionable."""

@@ -261,7 +261,8 @@ class PendingSessionNode:
         never torn down at all: session create's completed-session
         window is deliberately non-rollbackable, matching the
         imperative shape, so this method is only ever driven against
-        partial state. ``redactor`` covers the command's resolved secrets,
+        partial state. So this is not ``CreatableNode.teardown``: session
+        create calls it directly, never the unwind. ``redactor`` covers the command's resolved secrets,
         which an error a warning quotes may hold.
         """
         from agentworks import output
