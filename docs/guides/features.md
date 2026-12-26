@@ -286,8 +286,10 @@ Removing a `vm` or `user` activation retires it at the owner's next create or re
 undoes what it set up, and its record is removed. Two cases differ:
 
 - A retirement that cannot run stays pending with a warning and does not fail the command. This
-  happens when the feature's plugin is disabled, or when its recorded config no longer fits the
-  feature. Enable the plugin, or reactivate the feature with a current config and then remove it.
+  happens when the feature's plugin is disabled, when its recorded config no longer fits the
+  feature, or when a later version of the feature can no longer undo what an earlier one set up.
+  Enable the plugin, reactivate the feature with a current config and then remove it, or run the
+  reinit once with a release whose feature still can.
 - A retirement that runs and fails does fail the command, and stays pending until a later run
   succeeds.
 

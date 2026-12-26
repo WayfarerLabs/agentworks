@@ -268,15 +268,11 @@ def run_feature_setup(
             ),
         )
         try:
-            retirement = _bind_retirement(registry, inputs, name, previous)
+            feature, prior_config = _bind_retirement(registry, inputs, name, previous)
         except _RetirementBlocked as blocked:
             settle(name, mine[name].model_copy(update={"incomplete_reasons": (blocked.reason,)}))
             output.warn(f"Retirement of feature {name} for {owner} remains pending. {blocked.reason} {remediation}")
             continue
-        if retirement is None:
-            settle(name, None)
-            continue
-        feature, prior_config = retirement
         report = reporter(name)
         try:
             if isinstance(invocation, UserFeatureInvocation):
@@ -364,11 +360,12 @@ class _RetirementBlocked(Exception):
 
 def _bind_retirement(
     registry: Registry, inputs: FeatureInputs, name: str, previous: FeatureRecord
-) -> tuple[Feature, BaseModel] | None:
+) -> tuple[Feature, BaseModel]:
     """Bind a dropped activation's feature and validate what it last applied.
 
-    Returns ``None`` when the feature no longer has a retire operation for
-    this facet and so owns nothing there to undo.
+    A feature that no longer has a retire operation for this facet is a
+    later version than the one that ran. That does not show that what the
+    earlier one set up is gone, so the record stays.
     """
     from agentworks.resources.access import ensure_reference_enabled
 
@@ -379,7 +376,10 @@ def _bind_retirement(
     except (ConfigError, StateError):
         raise _RetirementBlocked("Enable the plugin that provides the feature.") from None
     if not implementation.overrides(f"{facet}_retire"):
-        return None
+        raise _RetirementBlocked(
+            "This version of the feature can no longer undo what an earlier version set up. "
+            "Run this once with a release whose feature still can."
+        )
     prior_config = inputs.recorded_config(implementation, previous)
     if prior_config is None:
         raise _RetirementBlocked(
