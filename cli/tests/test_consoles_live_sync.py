@@ -139,7 +139,11 @@ def test_an_agent_sessions_window_reaches_its_server_only_as_the_agent(
     assert {socket_guard(line) for _prefix, line in elevated} == {(socket, "bot-user")}
     # Probes run in a session with no terminal; the attach, an interactive client, on a relay terminal of its own.
     assert {(prefix, owner_probe_line(line), owner_switch(line)) for prefix, line in elevated} == {
-        (("sudo", "-n", "/usr/bin/setsid", "--wait"), f"tmux -S {socket} has-session -t '=s'", ("bot-user", False)),
+        (
+            ("sudo", "-n", "/usr/bin/setsid", "--wait", "/usr/bin/timeout", "10"),
+            f"tmux -S {socket} has-session -t '=s'",
+            ("bot-user", False),
+        ),
         (("sudo", "-n"), f"tmux -S {socket} attach -t '=s'", ("bot-user", True)),
     }
 
