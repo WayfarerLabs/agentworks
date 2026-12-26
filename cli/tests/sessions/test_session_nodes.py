@@ -13,6 +13,7 @@ import pytest
 from agentworks.capabilities.base import OperationScope, RunContext, ScopeLevel
 from agentworks.capabilities.harness_integration import HarnessIntegration, HarnessLaunchIntent, HarnessStart
 from agentworks.errors import ConfigError, StateError
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.nodes import pending_session_node
@@ -505,7 +506,9 @@ def test_pending_agent_teardown_is_todays_rollback_body(db: Database, monkeypatc
     assert call["vm_node"] is vm
 
 
-def test_pending_agent_teardown_failure_names_the_artifact(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pending_agent_teardown_failure_names_the_artifact_and_its_removal(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from agentworks.agents import manager as agents_manager
 
     def _boom(*a: object, **k: object) -> None:
@@ -516,9 +519,8 @@ def test_pending_agent_teardown_failure_names_the_artifact(db: Database, monkeyp
     agent = _pending_agent(db, vm)
     with pytest.raises(StateError) as exc:
         agent.teardown()
-    assert "ephemeral agent 'dev'" in str(exc.value)
-    assert "left standing" in str(exc.value)
-    assert "agw agent delete --force dev" in str(exc.value)
+    assert "agent 'dev'" in str(exc.value)
+    assert "agw agent delete --force dev" in str(exc.value.hint)
 
 
 def test_pending_workspace_teardown_is_todays_rollback_body(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -565,7 +567,7 @@ def _seed_session_partial_state(db: Database, *, with_grant: bool = True) -> Non
     )
 
 
-def test_pending_session_teardown_is_todays_rollback_body(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pending_session_cleanup_is_todays_rollback_body(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     """The session's partial-state cleaner: delete the row, revoke the
     implicit grant, and (no other grant remaining) remove the agent
     from the workspace group, exactly the imperative session-internal
@@ -583,14 +585,14 @@ def test_pending_session_teardown_is_todays_rollback_body(db: Database, monkeypa
     session = _session(db, agent=agent, vm=vm)
     _seed_session_partial_state(db)
 
-    session.teardown()
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
     assert not db.has_any_grant("dev", "ws1")
     assert removed == [("agt-dev", "ws1")]
 
 
-def test_pending_session_teardown_keeps_group_with_other_grants(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pending_session_cleanup_keeps_group_with_other_grants(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit grant survives the implicit revoke, so the group
     membership stays (it backs the remaining grant)."""
     from agentworks.agents import grants as agents_grants
@@ -607,14 +609,14 @@ def test_pending_session_teardown_keeps_group_with_other_grants(db: Database, mo
     _seed_session_partial_state(db)
     db.insert_agent_grant("dev", "ws1", "explicit")
 
-    session.teardown()
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
     assert db.has_any_grant("dev", "ws1")  # the explicit grant remains
     assert removed == []
 
 
-def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fails(
+def test_pending_session_cleanup_keeps_its_rows_when_the_membership_removal_fails(
     db: Database, monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
 ) -> None:
     """The membership goes before the rows: a removal that fails keeps the
@@ -624,7 +626,9 @@ def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fai
     from agentworks.execution.errors import CommandFailed
     from agentworks.execution.results import Completed, Result
 
-    failures = [CommandFailed("box", 10, Result(Completed(10)), streams_logged=True)]
+    failure = CommandFailed("box", 10, Result(Completed(10)), streams_logged=True)
+    failure.args = (f"{failure} for membership-secret",)
+    failures = [failure]
     removed: list[str] = []
 
     def remove(vm: object, config: object, db_: object, linux_user: str, ws: str, **k: object) -> None:
@@ -638,21 +642,22 @@ def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fai
     session = _session(db, agent=agent, vm=vm)
     _seed_session_partial_state(db)
 
-    session.teardown()
+    session.clean_partial_state(Redactor(["membership-secret"]))
 
     assert db.get_session("s1") is not None
     assert db.has_any_grant("dev", "ws1")
     assert removed == []
-    assert len(captured_output.warnings) == 1
+    (warning,) = captured_output.warnings
+    assert "membership-secret" not in warning
 
-    session.teardown()
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
     assert not db.has_any_grant("dev", "ws1")
     assert removed == ["ws1"]
 
 
-def test_pending_session_teardown_admin_mode_deletes_only_the_row(
+def test_pending_session_cleanup_admin_mode_deletes_only_the_row(
     db: Database,
 ) -> None:
     from agentworks.db import SessionMode
@@ -665,31 +670,35 @@ def test_pending_session_teardown_admin_mode_deletes_only_the_row(
     db._conn.commit()
     db.insert_session("s1", "ws1", "claude", SessionMode.ADMIN)
 
-    session.teardown()
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
 
 
-def test_pending_session_teardown_warns_and_never_raises(
+def test_pending_session_cleanup_warns_and_never_raises(
     db: Database, monkeypatch: pytest.MonkeyPatch, captured_output
 ) -> None:
     """The cleaner runs inside an exception path on PARTIAL state, so a
-    failing step warns and the teardown continues; raising would mask
+    failing step warns and the cleanup continues; raising would mask
     the original error."""
-    from agentworks.db import Database as _Db
+    from agentworks.agents import grants as agents_grants
 
-    monkeypatch.setattr(
-        _Db,
-        "delete_session",
-        lambda self, name: (_ for _ in ()).throw(RuntimeError("db locked")),
-    )
-    session = _session(db, agent=None, admin=True)
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("db locked for cleanup-secret")
 
-    session.teardown()  # no raise
+    monkeypatch.setattr(agents_grants, "remove_from_workspace_group", lambda *args, **kwargs: None)
+    monkeypatch.setattr(db, "delete_session", fail)
+    monkeypatch.setattr(db, "delete_agent_grant", fail)
+    vm = _vm_node(db)
+    session = _session(db, agent=_pending_agent(db, vm), vm=vm)
+    _seed_session_partial_state(db)
 
-    (warning,) = [w for w in captured_output.warnings if "rollback" in w]
-    assert "failed to delete session row 's1'" in warning
-    assert "db locked" in warning
+    session.clean_partial_state(Redactor(["cleanup-secret"]))  # no raise
+
+    row, grant = captured_output.warnings
+    assert "'s1'" in row and "'dev'" in grant
+    for warning in (row, grant):
+        assert "db locked" in warning and "cleanup-secret" not in warning
 
 
 def test_reverse_realization_order_reproduces_rollback_order(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -715,7 +724,7 @@ def test_reverse_realization_order_reproduces_rollback_order(db: Database, monke
     vm = _vm_node(db)
     workspace = pending_workspace_node(db, _stub_config(), "ws1", vm, None, interaction=TtyInteractionPolicy.REFUSE)
     agent = _pending_agent(db, vm)
-    log = RealizationLog()
+    log = RealizationLog(Redactor())
     log.mark_realized(workspace)  # creation order: workspace, then agent
     log.mark_realized(agent)
     log.unwind()
