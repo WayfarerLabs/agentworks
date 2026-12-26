@@ -358,3 +358,22 @@ def test_default_handler_style_status_never_colorizes() -> None:
     handler = output._DefaultHandler()
     assert handler.style_status("[ok]", output.StatusStyle.GOOD) == "[ok]"
     assert handler.style_status("[FAIL]", output.StatusStyle.BAD) == "[FAIL]"
+
+
+@pytest.mark.parametrize(
+    ("status", "warned", "role"),
+    [
+        ("success", False, output.Role.RESULT),
+        ("success", True, output.Role.WARNING),
+        ("failed", False, output.Role.ERROR),
+        ("blocked", False, output.Role.ERROR),
+        ("skipped", False, output.Role.WARNING),
+        ("canceled", False, output.Role.WARNING),
+    ],
+)
+def test_a_batch_targets_summary_line_has_the_role_of_its_outcome(
+    captured_output: CapturedOutput, status: output.TargetStatus, warned: bool, role: output.Role
+) -> None:
+    output.summarize_target("agent:a", "agent 'a'", status, "; no log", warned=warned)
+
+    assert [line.role for line in captured_output.emissions] == [role]

@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from agentworks.native_locks import LockRequest
     from agentworks.resources.declaration_inputs import DeclarationInputs
 
-type Status = Literal["success", "failed", "blocked", "skipped", "canceled"]
 type SessionBatchOperation = Literal["start", "restart", "stop", "stop-all"]
 
 
@@ -43,7 +42,7 @@ class SessionTarget:
 @dataclass(frozen=True)
 class SessionBatchResult:
     name: str
-    status: Status
+    status: output.TargetStatus
     reason: str | None = None
     log_path: str | None = None
     missing_log: str | None = "target did not reach logged execution"
@@ -56,7 +55,7 @@ def failed(
     target: SessionTarget,
     error: BaseException | str,
     *,
-    status: Status = "failed",
+    status: output.TargetStatus = "failed",
     redactions: tuple[str, ...] = (),
     db: Database | None = None,
 ) -> SessionBatchResult:
@@ -134,14 +133,15 @@ def render(results: tuple[SessionBatchResult, ...]) -> None:
     from agentworks.intent_restore import restore_wording
 
     for result in results:
-        with output.target_output(f"session:{result.name}"):
-            detail = f": {result.reason}" if result.reason else ""
-            if result.parent_off:
-                detail += "; parent VM inactive, guest uninspected; recorded runtime evidence retained"
-            if result.restore_intent is not None:
-                detail += f"; {restore_wording(result.restore_intent)}"
-            log = f"log {result.log_path}" if result.log_path else f"no log: {result.missing_log}"
-            output.result(f"session '{result.name}': {result.status}{detail}; {log}")
+        label, subject = f"session:{result.name}", f"session '{result.name}'"
+        detail = f": {result.reason}" if result.reason else ""
+        if result.parent_off:
+            detail += "; parent VM inactive, guest uninspected; recorded runtime evidence retained"
+        if result.restore_intent is not None:
+            detail += f"; {restore_wording(result.restore_intent)}"
+        log = f"log {result.log_path}" if result.log_path else f"no log: {result.missing_log}"
+        output.summarize_target(label, subject, result.status, f"{detail}; {log}", warned=bool(result.cleanup_errors))
+        with output.target_output(label):
             for diagnostic in result.cleanup_errors:
                 output.warn(f"Session '{result.name}' cleanup: {diagnostic}")
 

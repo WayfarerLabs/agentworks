@@ -1555,11 +1555,13 @@ arbitrary shell command cannot prove that it resumed harness state.
 
 After dispatch begins, every selected target is attempted regardless of peer failures. Progress
 identifies its target; the final ordered summary includes one outcome and the actual operation-log
-path, or the reason no log exists, per target. The command succeeds only when every target succeeds.
-Ctrl-C stops new dispatch, requests cancellation of active work, and drains submitted operations
-before releasing their logs, locks, and secret values. Completed effects remain recorded; uncertain
-remote effects retain their normal recovery evidence. Interruption returns the ordinary interrupted
-command status. There is no stop-on-error mode and no automatic rollback.
+path, or the reason no log exists, per target. A failed or blocked target's line is an error; a
+skipped or canceled target's, and that of one that succeeded with warnings, is a warning. Both go to
+stderr. The command succeeds only when every target succeeds, with or without warnings. Ctrl-C stops
+new dispatch, requests cancellation of active work, and drains submitted operations before releasing
+their logs, locks, and secret values. Completed effects remain recorded; uncertain remote effects
+retain their normal recovery evidence. Interruption returns the ordinary interrupted command status.
+There is no stop-on-error mode and no automatic rollback.
 
 ```console
 agw session start build review --jobs 2 --yes
