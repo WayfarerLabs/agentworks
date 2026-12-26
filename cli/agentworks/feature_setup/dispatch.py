@@ -368,8 +368,7 @@ def _bind_retirement(
         raise _RetirementBlocked("Enable the plugin that provides the feature.") from None
     if not implementation.overrides(f"{facet}_retire"):
         raise _RetirementBlocked(
-            "This version of the feature can no longer undo what an earlier version set up. "
-            "Run this once with a release whose feature still can."
+            "This version of the feature cannot undo what an earlier version set up. Use a release whose feature can."
         )
     prior_config = inputs.recorded_config(implementation, previous)
     if prior_config is None:
