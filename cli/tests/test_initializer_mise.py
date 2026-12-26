@@ -126,7 +126,7 @@ def test_a_locked_failure_falls_back_when_allowed_and_a_failed_prune_is_ignored(
 
 def _mise_setup(guest: StepGuest, template: ResolvedAgentTemplate, home: str) -> None:
     """An account's mise steps around its dotfiles sync, as both accounts take them."""
-    _write_mise_config(guest.files, template.mise_packages, template.mise_install_before, home, guest.log)
+    _write_mise_config(guest.files, template.mise_packages, template.mise_minimum_release_age, home, guest.log)
     install_mise(
         guest.files,
         packages=template.mise_packages,
