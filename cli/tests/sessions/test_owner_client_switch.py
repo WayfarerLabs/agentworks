@@ -213,15 +213,16 @@ def test_a_console_windows_check_ends_when_the_server_does_not_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The check fails rather than holding its window, and its client does not outlive it."""
-    sudo, runuser, client = tmp_path / "sudo", tmp_path / "runuser", tmp_path / "client"
+    sudo, runuser = tmp_path / "sudo", tmp_path / "runuser"
     sudo.write_text('#!/bin/sh\nshift\nexec "$@"\n')
-    runuser.write_text(f"#!/bin/sh\necho $$ > {client}\nexec sleep 60\n")
+    runuser.write_text("#!/bin/sh\nexec sleep 60\n")
     for stub in (sudo, runuser):
         stub.chmod(0o755)
     monkeypatch.setattr(tmux, "RUNUSER_PATH", str(runuser))
     monkeypatch.setattr(tmux, "_DETACHED_LINE_SECONDS", 1)
     check = tmux.as_socket_owner_from_admin("true", socket_path=str(tmp_path / "s1.sock"), owner=OWNER)
 
+    # The client holds the captured streams, so this also times out if the client outlives the check.
     done = subprocess.run(
         ["/bin/sh", "-c", check],
         stdin=subprocess.DEVNULL,
@@ -232,5 +233,3 @@ def test_a_console_windows_check_ends_when_the_server_does_not_answer(
     )
 
     assert done.returncode not in (0, tmux.SOCKET_GUARD_REFUSED)
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(client.read_text()), 0)
