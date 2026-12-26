@@ -505,20 +505,18 @@ def test_pending_agent_teardown_is_todays_rollback_body(db: Database, monkeypatc
 def test_pending_agent_teardown_failure_names_the_artifact_and_its_removal(
     db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The unwind warning bounds the message, so both come before a long error."""
     from agentworks.agents import manager as agents_manager
 
     def _boom(*a: object, **k: object) -> None:
-        raise RuntimeError("ssh down " * 1000)
+        raise RuntimeError("ssh down")
 
     monkeypatch.setattr(agents_manager, "delete_agent", _boom)
     vm = _vm_node(db)
     agent = _pending_agent(db, vm)
     with pytest.raises(StateError) as exc:
         agent.teardown()
-    shown = Redactor().sanitize(str(exc.value))
-    assert "agent 'dev'" in shown
-    assert "agw agent delete --force dev" in shown
+    assert "agent 'dev'" in str(exc.value)
+    assert "agw agent delete --force dev" in str(exc.value.hint)
 
 
 def test_pending_workspace_teardown_is_todays_rollback_body(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -583,7 +581,7 @@ def test_pending_session_teardown_is_todays_rollback_body(db: Database, monkeypa
     session = _session(db, agent=agent, vm=vm)
     _seed_session_partial_state(db)
 
-    session.teardown(Redactor())
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
     assert not db.has_any_grant("dev", "ws1")
@@ -607,7 +605,7 @@ def test_pending_session_teardown_keeps_group_with_other_grants(db: Database, mo
     _seed_session_partial_state(db)
     db.insert_agent_grant("dev", "ws1", "explicit")
 
-    session.teardown(Redactor())
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
     assert db.has_any_grant("dev", "ws1")  # the explicit grant remains
@@ -624,7 +622,9 @@ def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fai
     from agentworks.execution.errors import CommandFailed
     from agentworks.execution.results import Completed, Result
 
-    failures = [CommandFailed("box", 10, Result(Completed(10)), streams_logged=True)]
+    failure = CommandFailed("box", 10, Result(Completed(10)), streams_logged=True)
+    failure.args = (f"{failure} for membership-secret",)
+    failures = [failure]
     removed: list[str] = []
 
     def remove(vm: object, config: object, db_: object, linux_user: str, ws: str, **k: object) -> None:
@@ -638,14 +638,15 @@ def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fai
     session = _session(db, agent=agent, vm=vm)
     _seed_session_partial_state(db)
 
-    session.teardown(Redactor())
+    session.clean_partial_state(Redactor(["membership-secret"]))
 
     assert db.get_session("s1") is not None
     assert db.has_any_grant("dev", "ws1")
     assert removed == []
-    assert len(captured_output.warnings) == 1
+    (warning,) = captured_output.warnings
+    assert "membership-secret" not in warning
 
-    session.teardown(Redactor())
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
     assert not db.has_any_grant("dev", "ws1")
@@ -665,7 +666,7 @@ def test_pending_session_teardown_admin_mode_deletes_only_the_row(
     db._conn.commit()
     db.insert_session("s1", "ws1", "claude", SessionMode.ADMIN)
 
-    session.teardown(Redactor())
+    session.clean_partial_state(Redactor())
 
     assert db.get_session("s1") is None
 
@@ -685,7 +686,7 @@ def test_pending_session_teardown_warns_and_never_raises(
     )
     session = _session(db, agent=None, admin=True)
 
-    session.teardown(Redactor(["teardown-secret"]))  # no raise
+    session.clean_partial_state(Redactor(["teardown-secret"]))  # no raise
 
     (warning,) = [w for w in captured_output.warnings if "rollback" in w]
     assert "failed to delete session row 's1'" in warning

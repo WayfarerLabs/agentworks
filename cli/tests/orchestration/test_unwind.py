@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from agentworks.errors import UserAbort
+from agentworks.errors import StateError, UserAbort
 from agentworks.harness_setup.outcomes import Redactor
 from agentworks.orchestration.unwind import RealizationLog
 
@@ -75,7 +75,7 @@ def test_failed_teardown_warns_and_never_masks(
     propagates unmasked."""
     events: list[str] = []
     a = _N("vm/box", events)
-    b = _N("agent/dev", events, fail_teardown=RuntimeError("db locked for unwind-secret"))
+    b = _N("agent/dev", events, fail_teardown=StateError("db locked for unwind-secret " * 1000, hint="remove-it"))
     c = _N("session/s1", events)
     log = RealizationLog(Redactor(["unwind-secret"]))
     for node in (a, b, c):
@@ -83,7 +83,7 @@ def test_failed_teardown_warns_and_never_masks(
     log.unwind()  # no raise
     assert events[-2:] == ["teardown:session/s1", "teardown:vm/box"]
     (warning,) = captured_output.warnings
-    assert "agent/dev" in warning and "db locked" in warning
+    assert "agent/dev" in warning and "db locked" in warning and "remove-it" in warning
     assert "unwind-secret" not in warning
 
 

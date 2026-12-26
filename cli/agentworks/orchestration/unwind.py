@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.errors import UserAbort
+from agentworks.errors import AgentworksError, UserAbort
 
 if TYPE_CHECKING:
     from agentworks.harness_setup.outcomes import Redactor
@@ -73,5 +73,8 @@ class RealizationLog:
             except UserAbort:
                 raise
             except Exception as exc:
-                output.warn(f"rollback: teardown of {node.key} failed: {self._redactor.sanitize(str(exc))}")
+                warning = f"rollback: teardown of {node.key} failed: {self._redactor.sanitize(str(exc))}"
+                if isinstance(exc, AgentworksError) and exc.hint:
+                    warning += f"\n{self._redactor.sanitize(exc.hint)}"
+                output.warn(warning)
             self._realized.pop()

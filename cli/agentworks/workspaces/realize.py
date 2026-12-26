@@ -129,13 +129,15 @@ def realize_workspace(
         try:
             _cleanup()
         except Exception as cleanup_err:
+            reason = Redactor((setup_values or {}).values()).sanitize(str(cleanup_err))
             output.warn(
-                f"rollback during workspace create '{name}' failed: {cleanup_err}. "
+                f"rollback during workspace create '{name}' failed: {reason}. "
                 f"VM may have residual files or VS Code workspace file. "
                 f"Operation log: {log.display_path}"
             )
 
     from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.workspaces.locks import workspace_create_request
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)

@@ -116,13 +116,15 @@ def realize_agent(
         try:
             delete_agent_on_vm(vm, config, linux_user, agent_name=name, logger=log)
         except Exception as cleanup_err:
+            reason = Redactor((*credential_redactions, *values.values())).sanitize(str(cleanup_err))
             output.warn(
-                f"rollback during agent create failed: {cleanup_err}. "
+                f"rollback during agent create failed: {reason}. "
                 f"VM may have residual user/files for '{linux_user}'. "
                 f"Operation log: {log.display_path}"
             )
 
     from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.native_locks import LockRequest, account_entity
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)

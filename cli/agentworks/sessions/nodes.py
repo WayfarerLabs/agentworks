@@ -247,7 +247,7 @@ class PendingSessionNode:
             )
         self._realized = True
 
-    def teardown(self, redactor: Redactor) -> None:
+    def clean_partial_state(self, redactor: Redactor) -> None:
         """Clean up the session's PARTIAL realization artifacts: the
         agent's workspace-group membership (when no other grant
         remains), then the DB row and the implicit workspace grant.
@@ -261,9 +261,8 @@ class PendingSessionNode:
         never torn down at all: session create's completed-session
         window is deliberately non-rollbackable, matching the
         imperative shape, so this method is only ever driven against
-        partial state. So this is not ``CreatableNode.teardown``: session
-        create calls it directly, never the unwind. ``redactor`` covers the command's resolved secrets,
-        which an error a warning quotes may hold.
+        partial state. ``redactor`` covers the command's resolved
+        secrets, which an error a warning quotes may hold.
         """
         from agentworks import output
 
