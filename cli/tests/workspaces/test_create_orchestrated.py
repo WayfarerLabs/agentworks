@@ -335,7 +335,7 @@ def test_create_mutation_failure_cleans_up_and_leaves_no_row(
         lambda vm, config_, path, linux_group, *, logger=None: deletes.append(path),
     )
 
-    with pytest.raises(ExternalError, match="creating workspace: ssh exploded"):
+    with pytest.raises(ExternalError, match="creating workspace: RuntimeError: ssh exploded"):
         workspace_manager.create_workspace(
             db,
             config,

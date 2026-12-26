@@ -387,7 +387,7 @@ def execute_setup(
         raise
     except Exception as error:
         raise ExternalError(
-            f"reinitializing agent: {error}",
+            f"reinitializing agent: {type(error).__name__}: {error}",
             entity_kind="agent",
             entity_name=name,
             hint=f"Operation log: {log.display_path}",

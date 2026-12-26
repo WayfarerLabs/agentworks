@@ -31,6 +31,7 @@ from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
 from tests.declared_files._apply_support import applying_no_files
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
+from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
 from tests.vm_access_support import answer_destination_identity, install_access_recorder
 
 if TYPE_CHECKING:
@@ -202,21 +203,20 @@ def test_agent_mutation_refuses_ssh_identity_before_activation(
     assert mutation == {}
 
 
-def test_create_and_reinit_loggers_receive_all_git_credential_inputs(
+def test_create_and_reinit_loggers_redact_every_resolved_secret(
     db: Database,
     make_config,
     mutation: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both agent mutation roots bind the complete resolved credential set
-    when constructing their incremental logger."""
-    captured: list[tuple[str, str, tuple[str, ...]]] = []
+    """Both logs redact the git token and the VM site's own secret."""
+    captured: list[tuple[str, str, set[str]]] = []
 
     class _LoggerSpy:
         path = "/dev/null"
 
         def __init__(self, vm_name: str, command_stem: str, *, redactions: tuple[str, ...] = ()) -> None:
-            captured.append((vm_name, command_stem, redactions))
+            captured.append((vm_name, command_stem, set(redactions)))
 
         def close(self) -> None:
             pass
@@ -231,8 +231,8 @@ def test_create_and_reinit_loggers_receive_all_git_credential_inputs(
     agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
     assert captured == [
-        ("box", "agent-create", ("ghtok",)),
-        ("box", "agent-reinit", ("ghtok",)),
+        ("box", "agent-create", {"ghtok", "pve-token"}),
+        ("box", "agent-reinit", {"ghtok", "pve-token"}),
     ]
 
 
@@ -442,11 +442,42 @@ def test_create_mutation_failure_cleans_up_and_leaves_no_row(
         lambda vm, config_, linux_user, **k: deletes.append(linux_user),
     )
 
-    with pytest.raises(ExternalError, match="creating agent: ssh exploded"):
+    with pytest.raises(ExternalError, match="creating agent: RuntimeError: ssh exploded"):
         agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
 
     assert deletes == ["agt-dev"]  # the body's partial-state cleanup ran
     assert db.get_agent("dev") is None
+
+
+@pytest.mark.parametrize("operation", ["create", "reinit"])
+def test_a_failed_create_or_reinit_shows_no_secret_it_resolved(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    tmp_path: Path,
+    operation: str,
+) -> None:
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    resolve_secret(monkeypatch, tmp_path / "logs")
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError(FAILURE)
+
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(fail))
+    monkeypatch.setattr(agent_initializer, "delete_agent_on_vm", lambda *a, **k: None)
+
+    with pytest.raises(ExternalError) as caught:
+        if operation == "create":
+            agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
+        else:
+            db.insert_agent("dev", "box", "agt-dev", template="default")
+            agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert_hidden(caught.value, "box", f"agent-{operation}")
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_create_overlay_persistence_failure_rolls_back_the_remote_agent_and_owner(
@@ -504,7 +535,7 @@ def test_create_logger_close_failure_retains_owner_and_reports_once(
     monkeypatch.setattr("agentworks.instance_specs.render_overlay_outcome", outcomes.append)
     monkeypatch.setattr(OperationLogFile, "close", lambda self: (_ for _ in ()).throw(RuntimeError("close failed")))
 
-    with pytest.raises(RuntimeError, match="close failed"):
+    with pytest.raises(ExternalError, match="close failed"):
         agent_manager.create_agent(
             db,
             config,
@@ -535,7 +566,7 @@ def test_reinit_mutation_failure_wraps_and_keeps_the_agent(
 
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
 
-    with pytest.raises(ExternalError, match="reinitializing agent: ssh exploded"):
+    with pytest.raises(ExternalError, match="reinitializing agent: RuntimeError: ssh exploded"):
         agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
     assert db.get_agent("dev") is not None  # re-runnable, as before
@@ -853,7 +884,7 @@ def test_reinit_update_template_persists_before_convergence_so_a_mid_failure_kee
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
 
-    with pytest.raises(ExternalError, match="reinitializing agent: ssh exploded"):
+    with pytest.raises(ExternalError, match="reinitializing agent: RuntimeError: ssh exploded"):
         agent_manager.reinit_agent(
             db, config, name="dev", update_template="other", interaction=TtyInteractionPolicy.REFUSE
         )

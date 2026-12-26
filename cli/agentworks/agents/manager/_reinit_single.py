@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.capabilities.base import RunContext
-from agentworks.harness_setup.outcomes import raise_setup_failures, setup_completion_suffix
+from agentworks.harness_setup.outcomes import raise_setup_failures, redacted_errors, setup_completion_suffix
 from agentworks.instance_specs import report_overlay_outcome
 from agentworks.native_locks import probe_locks
 from agentworks.recheck import require_vm_unchanged
@@ -41,7 +41,7 @@ def reinit_one(
     """Preserve ordinary consent, source policy, setup, final refresh and recovery."""
     from agentworks.declared_files.prepare import prepare_files
     from agentworks.execution.oplog import OperationLogFile
-    from agentworks.git_credentials import announce_git_credentials, credential_redactions
+    from agentworks.git_credentials import announce_git_credentials
     from agentworks.orchestration.activation import activation_gate, gate_secret_resolver
     from agentworks.orchestration.readiness import preflight_all
     from agentworks.secrets.resolver import Resolver
@@ -83,17 +83,8 @@ def reinit_one(
         resources.callback(values.clear)
         with setup.vm_node.locked(candidate.request) as held:
             validate_setup(db, config, setup)
-            with output.section("Agent Initialization"):
-                redactions = tuple(
-                    dict.fromkeys(
-                        (
-                            *credential_redactions(setup.template_node.credentials, values),
-                            *(values.values() if setup.inputs is not None else ()),
-                            *declared_files.redactions(values),
-                        )
-                    )
-                )
-                log = OperationLogFile(candidate.vm.name, "agent-reinit", redactions=redactions)
+            with redacted_errors(values.values(), entity_kind="agent"), output.section("Agent Initialization"):
+                log = OperationLogFile(candidate.vm.name, "agent-reinit", redactions=tuple(values.values()))
                 try:
                     result = execute_setup(
                         db,

@@ -69,7 +69,6 @@ def realize_agent(
     vm: VMRow,
     template: ResolvedAgentTemplate,
     credential_requests: tuple[CredentialRequest, ...],
-    credential_redactions: tuple[str, ...],
     grant_all_workspaces: bool = False,
     overlay: InstanceOverlay[BaseModel] | None = None,
     defer_overlay_report: bool = False,
@@ -133,15 +132,7 @@ def realize_agent(
     log = OperationLogFile(
         vm.name,
         "agent-create",
-        redactions=tuple(
-            dict.fromkeys(
-                (
-                    *credential_redactions,
-                    *(values.values() if setup_inputs else ()),
-                    *declared_files.redactions(values),
-                )
-            )
-        ),
+        redactions=tuple(values.values()),
     )
     # The logger's close() writes a "Finished" footer; defer it via finally so
     # rollback commands are logged BEFORE the footer, not after.
@@ -233,7 +224,7 @@ def realize_agent(
         except Exception as e:
             _safe_rollback()
             raise ExternalError(
-                f"creating agent: {e}",
+                f"creating agent: {type(e).__name__}: {e}",
                 entity_kind="agent",
                 entity_name=name,
                 hint=f"Operation log: {log.display_path}",

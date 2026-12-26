@@ -21,7 +21,7 @@ from agentworks.capabilities.base import RunContext
 from agentworks.db import SYSTEM_SLUG_KEY, InitStatus, ProvisioningStatus
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
+from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures, redacted_errors
 from agentworks.linux_users import managed_home
 from agentworks.recheck import require_unchanged, vm_fields
 from agentworks.vms import contract
@@ -354,6 +354,7 @@ def reinit_vm(
 
             with output.section("Resolving Secrets"):
                 resolver.resolve()
+            locked.enter_context(redacted_errors(resolver.values.values(), entity_kind="vm"))
 
             # Every prompt is answered: the vm exclusive is held from here to the
             # end, and what the declarations were resolved from is read again.
@@ -371,33 +372,14 @@ def reinit_vm(
             # Initialization phase (the skip-and-degrade policy at the
             # write step). So the next banner the operator sees is
             # Initialization.
-            from agentworks.git_credentials import (
-                credential_redactions,
-                credential_requests,
-            )
+            from agentworks.git_credentials import credential_requests
 
             credential_ops = credential_requests(cred_nodes, scoped_ctx)
-            git_redactions = credential_redactions(cred_nodes, resolver.values)
 
             # The operation log every request of this reinit records into.
             from agentworks.execution.oplog import OperationLogFile
 
-            # This operation log's redaction set includes credentials and every
-            # resolved setup input before any incremental initialization log write.
-            logger = OperationLogFile(
-                name,
-                "vm-reinit",
-                redactions=tuple(
-                    dict.fromkeys(
-                        (
-                            *git_redactions,
-                            *(resolver.values.values() if setup_inputs else ()),
-                            *declared_vm_files.redactions(resolver.values),
-                            *declared_admin_files.redactions(resolver.values),
-                        )
-                    )
-                ),
-            )
+            logger = OperationLogFile(name, "vm-reinit", redactions=tuple(resolver.values.values()))
             home = managed_home(vm.admin_username)
 
             # try/finally ensures the operation log is closed exactly once,

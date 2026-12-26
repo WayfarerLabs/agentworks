@@ -56,7 +56,7 @@ def sanitize_setup_diagnostic(text: str, *, redactions: Iterable[str] = ()) -> s
 
 
 def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = ()) -> None:
-    """Keep guest-derived error text safe without changing its type or identity."""
+    """Keep the text of ``error`` and its domain causes safe to show, without changing its type or identity."""
     values = tuple(redactions)
     seen: set[int] = set()
     current: BaseException | None = error

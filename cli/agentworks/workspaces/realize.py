@@ -145,9 +145,7 @@ def realize_workspace(
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the
     # rollback section, making the log misleading.
-    with operation_log(
-        vm.name, "workspace-create", redactions=tuple((setup_values or {}).values()) if setup_inputs else ()
-    ) as log:
+    with operation_log(vm.name, "workspace-create", redactions=tuple((setup_values or {}).values())) as log:
         try:
             output.info(f"Creating workspace '{name}' on VM '{vm.name}' (template: {template.name})...")
             workspace_path = create_vm_workspace(vm, config, name, template, logger=log)
@@ -229,7 +227,7 @@ def realize_workspace(
         except Exception as e:
             _safe_cleanup()
             raise ExternalError(
-                f"creating workspace: {e}",
+                f"creating workspace: {type(e).__name__}: {e}",
                 entity_kind="workspace",
                 entity_name=name,
                 hint=f"Operation log: {log.display_path}",
