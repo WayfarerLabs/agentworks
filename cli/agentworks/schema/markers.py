@@ -6,9 +6,9 @@ things a field can mean about another Resource are said with
 
 .. code-block:: python
 
-    token: Annotated[str, SecretRef(usage="the auth token",
-                                    default_template="git-token-{owner_name}")]
-    template: Annotated[str, ResourceRef(kind="vm-template", usage="the base image")]
+    token: Annotated[NonEmptyStr, SecretRef(usage="the auth token",
+                                         default_template="git-token-{owner_name}")]
+    template: Annotated[NonEmptyStr, ResourceRef(kind="vm-template", usage="the base image")]
 
 One authored marker feeds every consumer: reference extraction reads it
 off ``model_fields``, the boundary fill

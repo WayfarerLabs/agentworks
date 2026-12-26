@@ -8,8 +8,8 @@ server:
 - :func:`repair`, ``agw vm recover``'s one script: rewrite the admin's
   ``authorized_keys`` as reinit does, restart a broken sshd, install python3 when agw-launch's
   interpreter does not run, start ``tailscaled`` if it is not running and
-  wait for its state to settle, and join Tailscale only when the node needs
-  a login.
+  wait for its state to settle, and join Tailscale, keeping the node's route
+  setting and name, only when it needs a login.
 - :func:`rekey`, ``vm rekey``'s logout and rejoin with a new auth key.
 
 ``vm delete``'s logout is ``tailscale_join.log_out``, the one logout.
@@ -57,6 +57,12 @@ BACKEND_STATE_FRAGMENT = (
     """tailscale status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["BackendState"])'"""
 )
 """The command that prints the node's ``BackendState``: ``Running``, or ``NeedsLogin`` once the node is gone."""
+
+NODE_SETTINGS_FRAGMENT = (
+    """tailscale debug prefs | python3 -c 'import json, sys; prefs = json.load(sys.stdin); """
+    """print(str(prefs["RouteAll"]).lower(), prefs["Hostname"])'"""
+)
+"""The command that prints whether the node accepts subnet routes, then the name it asks for, blank for the OS name."""
 
 SETTLING_STATE_READS = 15
 SETTLING_STATE_INTERVAL_SECONDS = 2
@@ -135,7 +141,11 @@ done
 case "$state" in
     Running) ;;
     NeedsLogin)
-        {join}
+        # An expired login keeps the node's settings, and "tailscale up"
+        # refuses a join that leaves out one that is not at its default. These
+        # are the two Agentworks sets; a logged-out node reads the defaults.
+        settings=$({node_settings}) || {{ echo "Tailscale's settings could not be read" >&2; exit 1; }}
+        {join} --accept-routes="${{settings%% *}}" --hostname="${{settings#* }}"
         echo {joined}
         ;;
     *) echo "Tailscale is in state '$state', which recovery does not repair" >&2; exit 1 ;;
@@ -197,6 +207,7 @@ def repair(
         authorized_keys=shlex.quote(authorized_keys),
         python=shlex.quote(ssh_process.DEFAULT_PYTHON),
         backend_state=BACKEND_STATE_FRAGMENT,
+        node_settings=NODE_SETTINGS_FRAGMENT,
         state_reads=SETTLING_STATE_READS,
         state_interval=SETTLING_STATE_INTERVAL_SECONDS,
         join=JOIN_FRAGMENT,
