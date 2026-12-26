@@ -92,7 +92,7 @@ def test_every_agent_template_field_round_trips() -> None:
         "mise_packages": ["node@22"],
         "mise_lockfile": "git::git@github.com:me/dotfiles.git//mise.lock",
         "mise_allow_unlocked": True,
-        "mise_install_before": "30d",
+        "mise_minimum_release_age": "30d",
         "mise_prune_on_reinit": False,
     }
 
@@ -111,7 +111,7 @@ def test_the_mise_check_runs_against_the_resolved_default_but_stores_none() -> N
     """The decoder validated with ``"7d"`` and STORED ``None``, and the
     asymmetry is load-bearing: the stored ``None`` is what lets a child
     inherit its parent's value."""
-    assert decode("agent-template", "claude", {}).mise_install_before is None
+    assert decode("agent-template", "claude", {}).mise_minimum_release_age is None
 
 
 def test_a_bad_mise_package_says_what_the_syntax_is() -> None:
