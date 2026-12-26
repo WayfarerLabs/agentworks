@@ -193,11 +193,11 @@ How long an emitted value lasts:
 - A running session keeps the env it launched with.
 
 Agentworks refuses an emitted name it manages itself (`AGENTWORKS_*`) and an emitted value that
-equals a secret the operation resolved. It cannot recognize a credential a tool generated, so a
-feature's author is responsible for emitting none: treat emitted env as visible to everything that
-runs in the scope. Emitted env does not change which secrets an operation resolves: a secret you
-authored is still resolved, and may still prompt, when an emitted value of the same name at an inner
-scope is the one used.
+equals one of the secrets you gave the feature. It cannot recognize a credential a tool generated,
+so a feature's author is responsible for emitting none: treat emitted env as visible to everything
+that runs in the scope. Emitted env does not change which secrets an operation resolves: a secret
+you authored is still resolved, and may still prompt, when an emitted value of the same name at an
+inner scope is the one used.
 
 If an owner's feature setup record cannot be read (it is damaged, or a newer release wrote it),
 sessions, exec, shells and panes that would receive that owner's env refuse with an error naming the
@@ -223,8 +223,9 @@ delivered.
   emission is fixed when the workspace is created, so removing a workspace activation afterwards
   does not remove its hint.
 - `agw artifact show` lists an emitted hint with the feature that produced it, as `feature/NAME`.
-- Agentworks refuses a hint whose name or whole text equals a secret the operation resolved. It does
-  not otherwise scan hint text, so a feature's author is responsible for emitting no credential.
+- Agentworks refuses a hint whose name or whole text equals one of the secrets you gave the feature.
+  It does not otherwise scan hint text, so a feature's author is responsible for emitting no
+  credential.
 
 ## Repair and removal
 

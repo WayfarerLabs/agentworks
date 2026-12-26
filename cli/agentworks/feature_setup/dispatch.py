@@ -32,6 +32,7 @@ from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, Feature
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
+    Redactor,
     SetupFailure,
     SetupInfrastructureFailure,
     collect_setup_failure,
@@ -226,7 +227,7 @@ def run_feature_setup(
                     emission = feature.user_init(call)
                 else:
                     emission = feature.workspace_init(cast("WorkspaceFeatureInvocation", call))
-                emitted = accepted_emission(emission, invocation.redactor)
+                emitted = accepted_emission(emission, Redactor(call.secrets.values()))
             except SetupInfrastructureFailure as error:
                 raise error.original from None
             except RECOVERABLE_SETUP_ERRORS as error:

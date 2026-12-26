@@ -27,16 +27,18 @@ class AcceptedEmission:
     hints: dict[str, str]
 
 
-def accepted_emission(emission: object, redactor: Redactor) -> AcceptedEmission:
+def accepted_emission(emission: object, own_secrets: Redactor) -> AcceptedEmission:
     """What a facet returned, once every entry is one core can store and deliver.
 
     Boundary: a value returned by a feature, which may be a plugin's. An
     env name must be a shell name outside the names core manages, an env
     entry must fit a request, and neither an env name nor an env value may
-    be a secret the operation resolved or its log redacts. That last check
-    is exact equality: it catches a secret handed straight back and cannot
-    see a credential the feature's tool minted, which stays the author's
-    contract. A hint has an artifact name and bounded, non-blank text, and
+    be one of ``own_secrets``, the values this activation was given. That
+    last check is exact equality: it catches a secret handed straight back
+    and cannot see a credential the feature's tool minted, which stays the
+    author's contract. The operation's other secrets are not compared: an
+    operator may keep as a secret something a feature legitimately emits,
+    such as a tenant ID. A hint has an artifact name and bounded, non-blank text, and
     one emission holds a bounded number of them. A hint whose name or whole
     text equals such a secret is refused the same way. Hint text is not
     otherwise scanned: matching inside prose would refuse legitimate text,
@@ -44,10 +46,10 @@ def accepted_emission(emission: object, redactor: Redactor) -> AcceptedEmission:
     """
     if not isinstance(emission, FeatureEmission):
         raise StateError(f"feature returned invalid result type '{type(emission).__name__}' from its facet operation")
-    return AcceptedEmission(_accepted_env(emission.env, redactor), _accepted_hints(emission.hints, redactor))
+    return AcceptedEmission(_accepted_env(emission.env, own_secrets), _accepted_hints(emission.hints, own_secrets))
 
 
-def _accepted_hints(hints: object, redactor: Redactor) -> dict[str, str]:
+def _accepted_hints(hints: object, own_secrets: Redactor) -> dict[str, str]:
     if not isinstance(hints, Mapping) or not all(
         isinstance(name, str) and isinstance(text, str) for name, text in hints.items()
     ):
@@ -56,16 +58,16 @@ def _accepted_hints(hints: object, redactor: Redactor) -> dict[str, str]:
         raise StateError(f"feature emitted more than {MAX_EMITTED_HINTS} hints")
     accepted: dict[str, str] = {}
     for name, text in hints.items():
-        if redactor.holds(name):
+        if own_secrets.holds(name):
             raise StateError(
-                "feature emitted a hint under a name that is a secret this operation resolved",
+                "feature emitted a hint under a name that is one of its own secrets",
                 hint="Emitted hints are stored and delivered to agents. A feature never hands a secret back.",
             )
         if not is_artifact_name(name):
             raise StateError("feature emitted a hint whose name is not a valid artifact name")
-        if redactor.holds(text):
+        if own_secrets.holds(text):
             raise StateError(
-                f"feature emitted hint '{name}' whose text is a secret this operation resolved",
+                f"feature emitted hint '{name}' whose text is one of its own secrets",
                 hint="Emitted hints are stored and delivered to agents. A feature never hands a secret back.",
             )
         try:
@@ -83,7 +85,7 @@ def _accepted_hints(hints: object, redactor: Redactor) -> dict[str, str]:
     return accepted
 
 
-def _accepted_env(env: object, redactor: Redactor) -> dict[str, str]:
+def _accepted_env(env: object, own_secrets: Redactor) -> dict[str, str]:
     if not isinstance(env, Mapping) or not all(
         isinstance(name, str) and isinstance(value, str) for name, value in env.items()
     ):
@@ -91,14 +93,14 @@ def _accepted_env(env: object, redactor: Redactor) -> dict[str, str]:
     for name, value in env.items():
         if name.startswith("AGENTWORKS_") or name in LAUNCH_IDENTITY_ENV:
             raise StateError(f"feature emitted env '{name}', a name Agentworks manages")
-        if redactor.holds(name):
+        if own_secrets.holds(name):
             raise StateError(
-                "feature emitted env under a name that is a secret this operation resolved",
+                "feature emitted env under a name that is one of its own secrets",
                 hint="Emitted env is stored and displayed. A feature never hands a secret back.",
             )
-        if redactor.holds(value):
+        if own_secrets.holds(value):
             raise StateError(
-                f"feature emitted env '{name}' with the value of a secret this operation resolved",
+                f"feature emitted env '{name}' with the value of one of its own secrets",
                 hint="Emitted env is stored and displayed. A feature never hands a secret back.",
             )
     try:
