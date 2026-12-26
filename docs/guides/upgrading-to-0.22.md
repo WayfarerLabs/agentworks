@@ -14,6 +14,20 @@ remain, remove the workspaces' `.tmuxinator.yml` files and the admin's
 `~/.config/tmuxinator/ws-<name>-console.yml` links yourself.
 [Named consoles](../../cli/command-reference.md#named-consoles) replace them.
 
+## Replace `{{session_name}}` and `{{workspace_name}}`
+
+These placeholders, deprecated since 0.20, are no longer substituted. They now stay in the text as
+written, without an error, so a command or variable that still uses one receives the literal braces
+instead of the name.
+
+**Who is affected:** session templates and stored session specs that use either placeholder in the
+Shell integration's `command` or `resume_command`, or in a plaintext `env` value.
+
+**What to do:** write `${agw:session_name}` and `${agw:workspace_name}` instead. `agw doctor` lists
+every session template and existing session that still uses an old placeholder. Correct them before
+you next start or restart those sessions. To correct a session's own stored spec, pass the complete
+new one: `agw session restart NAME --spec JSON`.
+
 ## `agw vm backup` on Windows includes instance specs
 
 Backing up a VM from native Windows no longer fails when the VM, or any of its workspaces, agents or
