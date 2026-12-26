@@ -290,7 +290,7 @@ def create_workspace(
         setup_inputs.register(resolver, registry)
     from agentworks.declared_files.prepare import prepare_files
 
-    # A workspace's files hold no secret, so they join neither the prompt nor the log's redactions.
+    # A workspace's files hold no secret, so they do not join the prompt.
     declared_files = prepare_files(workspace_files_plan)
 
     scope = _workspace_scope(db, vm, ws_name)

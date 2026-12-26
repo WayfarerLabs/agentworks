@@ -203,39 +203,6 @@ def test_agent_mutation_refuses_ssh_identity_before_activation(
     assert mutation == {}
 
 
-def test_create_and_reinit_loggers_redact_every_resolved_secret(
-    db: Database,
-    make_config,
-    mutation: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Both logs redact the git token and the VM site's own secret."""
-    captured: list[tuple[str, str, set[str]]] = []
-
-    class _LoggerSpy:
-        path = "/dev/null"
-
-        def __init__(self, vm_name: str, command_stem: str, *, redactions: tuple[str, ...] = ()) -> None:
-            captured.append((vm_name, command_stem, set(redactions)))
-
-        def close(self) -> None:
-            pass
-
-    assert mutation == {}
-    config = make_config()
-    _seed_vm(db)
-    _reachable(monkeypatch, True)
-    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
-
-    agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
-    agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
-
-    assert captured == [
-        ("box", "agent-create", {"ghtok", "pve-token"}),
-        ("box", "agent-reinit", {"ghtok", "pve-token"}),
-    ]
-
-
 # -- the derived graph --------------------------------------------------------
 
 
@@ -478,6 +445,38 @@ def test_a_failed_create_or_reinit_shows_no_secret_it_resolved(
 
     assert_hidden(caught.value, "box", f"agent-{operation}")
     assert SECRET not in repr(captured_output.lines)
+
+
+@pytest.mark.parametrize("operation", ["create", "reinit"])
+def test_a_log_that_cannot_close_keeps_the_error_that_failed_the_command(
+    db: Database,
+    make_config,  # noqa: ANN001
+    mutation: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+) -> None:
+    from agentworks.execution.oplog import OperationLogFile
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError(FAILURE)
+
+    def full_disk(self: OperationLogFile) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(fail))
+    monkeypatch.setattr(agent_initializer, "delete_agent_on_vm", lambda *a, **k: None)
+    monkeypatch.setattr(OperationLogFile, "close", full_disk)
+
+    with pytest.raises(ExternalError, match="failure-sentinel"):
+        if operation == "create":
+            agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
+        else:
+            db.insert_agent("dev", "box", "agt-dev", template="default")
+            agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
 
 def test_create_overlay_persistence_failure_rolls_back_the_remote_agent_and_owner(

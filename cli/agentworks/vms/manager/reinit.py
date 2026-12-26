@@ -26,7 +26,7 @@ from agentworks.linux_users import managed_home
 from agentworks.recheck import require_unchanged, vm_fields
 from agentworks.vms import contract
 
-from ._helpers import _require_vm
+from ._helpers import _require_vm, operation_log
 from .boundary import _warn_legacy_release
 
 if TYPE_CHECKING:
@@ -376,16 +376,11 @@ def reinit_vm(
 
             credential_ops = credential_requests(cred_nodes, scoped_ctx)
 
-            # The operation log every request of this reinit records into.
-            from agentworks.execution.oplog import OperationLogFile
-
-            logger = OperationLogFile(name, "vm-reinit", redactions=tuple(resolver.values.values()))
             home = managed_home(vm.admin_username)
 
-            # try/finally ensures the operation log is closed exactly once,
-            # AFTER any warning output. Matches the pattern used by agent
-            # create / reinit and workspace create / rehome.
-            try:
+            # Every request of this reinit records into this log, which closes
+            # exactly once, after any warning output.
+            with operation_log(name, "vm-reinit", redactions=tuple(resolver.values.values())) as logger:
                 try:
                     # The base checks come first, over agentworks.execution: release
                     # drift refuses before any other finding is shown, and a failure
@@ -432,8 +427,6 @@ def reinit_vm(
                 except Exception:
                     output.warn(f"Log: {logger.display_path}")
                     raise
-            finally:
-                logger.close()
 
         # The aliases name the configured key, which the initialization just installed and may be a new one.
         from agentworks.ssh_config import sync_ssh_config_or_warn

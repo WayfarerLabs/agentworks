@@ -40,13 +40,12 @@ def reinit_one(
 ) -> None:
     """Preserve ordinary consent, source policy, setup, final refresh and recovery."""
     from agentworks.declared_files.prepare import prepare_files
-    from agentworks.execution.oplog import OperationLogFile
     from agentworks.git_credentials import announce_git_credentials
     from agentworks.orchestration.activation import activation_gate, gate_secret_resolver
     from agentworks.orchestration.readiness import preflight_all
     from agentworks.secrets.resolver import Resolver
     from agentworks.ssh_config import sync_ssh_config
-    from agentworks.vms.manager import require_vm_ssh_boundary
+    from agentworks.vms.manager import operation_log, require_vm_ssh_boundary
 
     require_exact_tty_interaction_policy(interaction)
     candidate = prepare_candidate(db, config, name=name, update_template=update_template, spec=spec)
@@ -84,8 +83,7 @@ def reinit_one(
         with setup.vm_node.locked(candidate.request) as held:
             validate_setup(db, config, setup)
             with redacted_errors(values.values(), entity_kind="agent"), output.section("Agent Initialization"):
-                log = OperationLogFile(candidate.vm.name, "agent-reinit", redactions=tuple(values.values()))
-                try:
+                with operation_log(candidate.vm.name, "agent-reinit", redactions=tuple(values.values())) as log:
                     result = execute_setup(
                         db,
                         config,
@@ -95,8 +93,6 @@ def reinit_one(
                         held=held,
                         log=log,
                     )
-                finally:
-                    log.close()
                 sync_ssh_config(config, db)
             raise_setup_failures(list(result.failures))
             validate_completion(db, config, setup, result)

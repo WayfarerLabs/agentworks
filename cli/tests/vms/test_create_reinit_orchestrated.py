@@ -1197,10 +1197,12 @@ def test_reinit_runs_initialization_through_the_gate(
     logger_redactions: list[tuple[str, ...]] = []
 
     class _LoggerSpy:
-        path = "/dev/null"
+        display_path = "vm.log"
         warnings: list[str] = []
 
-        def __init__(self, vm_name: str, command_stem: str, *, redactions: tuple[str, ...] = ()) -> None:
+        def __init__(
+            self, vm_name: str, command_stem: str, *, redactions: tuple[str, ...] = (), path: None = None
+        ) -> None:
             logger_redactions.append(redactions)
 
         def step(self, name: str) -> None:
