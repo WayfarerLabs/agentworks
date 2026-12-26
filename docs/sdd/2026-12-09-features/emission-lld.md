@@ -312,8 +312,8 @@ not carry; they are not built here.
 - Emitting leaves harness evidence `current` for the owner, its descendants and a session.
 - An authored secret shadowed by an inner emitted literal is still resolved, and composition
   succeeds after that emission is removed.
-- An env value equal to a resolved secret, a reserved name, and an oversized value are each refused
-  and nothing is stored.
+- An env value equal to one of the activation's own secrets, a reserved name, and an oversized value
+  are each refused and nothing is stored.
 - A hint emitted at the user facet on agent create is in the persisted capture, is delivered by a
   shell integration at that user, and is routed to the session when no integration is active there.
 - Retiring the activation removes the env and the hint at the next owning operation.
