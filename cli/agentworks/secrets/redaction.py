@@ -22,7 +22,8 @@ def secret_redaction_forms(value: str) -> tuple[str, ...]:
     as a command substitution or a message that quotes it leaves it, and a
     value with a character bash will not print raw also as bash's ``$'...'``
     spelling of it (``printf %q``, ``declare -p``), in the C locale and in a
-    UTF-8 one.
+    UTF-8 one. Each spelling with undecodable bytes is also matched as captured
+    guest output shows it, with replacement characters in their place.
     """
     if not value:
         return ()
@@ -40,11 +41,13 @@ def secret_redaction_forms(value: str) -> tuple[str, ...]:
         for utf8 in (False, True)
         if (spelling := _bash_ansi_c_quote(text, utf8=utf8)) is not None
     )
-    return tuple(
-        dict.fromkeys(
-            (*forms, *represented, *(form[1:-1] for form in represented), *single_quote_interiors, *extra, *ansi_c)
-        )
-    )
+    spellings = (*forms, *represented, *(form[1:-1] for form in represented), *single_quote_interiors, *extra, *ansi_c)
+    return tuple(dict.fromkeys((*spellings, *(_replace_decoded(spelling) for spelling in spellings))))
+
+
+def _replace_decoded(text: str) -> str:
+    """``text`` as captured guest output shows it, each undecodable byte replaced (``errors="replace"``)."""
+    return b"".join(map(_utf8, text)).decode("utf-8", "replace")
 
 
 def _bash_ansi_c_quote(text: str, *, utf8: bool) -> str | None:

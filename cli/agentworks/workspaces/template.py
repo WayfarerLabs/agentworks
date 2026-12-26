@@ -57,7 +57,7 @@ class WorkspaceTemplate(DeclaredResource):
 
     inherits: list[
         Annotated[
-            str,
+            NonEmptyStr,
             ResourceRef(
                 kind="workspace-template",
                 usage="a parent template",

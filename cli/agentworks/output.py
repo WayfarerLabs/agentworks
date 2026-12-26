@@ -67,9 +67,9 @@ import sys
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum, auto
-from threading import RLock
+from threading import Event, RLock
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
 from agentworks._output_phase import DotLine, DotPhase
@@ -176,7 +176,7 @@ class Role(Enum):
 
     The handler maps role + section level to concrete indentation and
     decoration (the free functions never pre-render either). ERROR is
-    emitted by :func:`error` (only from the CLI entry-point catch).
+    emitted by :func:`error`.
     STATUS is realized for inline status-token styling via
     :func:`style_status` (e.g. the ``[ok]``/``[warn]`` labels in `agw
     doctor`); it has no public whole-line ``emit`` free function of its
@@ -188,7 +188,7 @@ class Role(Enum):
     DETAIL = auto()  # detail(): de-emphasized / secondary body
     NOTICE = auto()  # notice(): mandatory operation notice, stderr
     WARNING = auto()  # warn(): non-fatal warning, stderr
-    ERROR = auto()  # error(): failed terminal outcome, stderr (entry catch)
+    ERROR = auto()  # error(): failed terminal outcome, stderr
     HEADER = auto()  # section() header
     RESULT = auto()  # result(): terminal outcome line, always level 0
     STATUS = auto()  # realized via style_status(); no whole-line emit yet
@@ -248,11 +248,17 @@ def style_status(text: str, style: StatusStyle) -> str:
 
 @dataclass(frozen=True)
 class Target:
-    """Display identity frozen from the complete, ordered batch selection."""
+    """Display identity frozen from the complete, ordered batch selection.
+
+    A batch's coordinator and workers share one object per target, so
+    ``warned`` is set by any warning shown under this identity and the
+    target's summary line can say so.
+    """
 
     ordinal: int
     total: int
     label: str
+    warned: Event = field(default_factory=Event, compare=False, repr=False)
 
     @property
     def prefix(self) -> str:
@@ -733,7 +739,10 @@ def detail(message: str) -> None:
 
 
 def warn(message: str) -> None:
-    """Emit a non-fatal warning."""
+    """Emit a non-fatal warning, noting it on the target it is about."""
+    identity = _target.get()
+    if identity is not None:
+        identity.warned.set()
     if not presentation_suppressed():
         _emit(Role.WARNING, message, _current_level())
 
@@ -760,8 +769,8 @@ def error(message: str) -> None:
     Always renders at level 0 on stderr. The handler owns the ``Error:``
     prefix (colored red on a TTY), so callers pass the message text
     without it, exactly mirroring how :func:`warn` owns ``Warning:``.
-    Emitted only from the CLI entry-point catch (``cli/_entry.py``),
-    which is the sole ``ERROR``-role site.
+    Emitted from the CLI entry-point catch (``cli/_entry.py``) and, for a
+    batch, once per failed or blocked target in its summary.
     """
     _emit(Role.ERROR, message, 0)
 

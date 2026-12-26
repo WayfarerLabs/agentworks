@@ -151,20 +151,25 @@ def _fits_tree(entity: Entity) -> bool:
 
 @dataclass(frozen=True)
 class LockRequest:
-    """The whole lock set one acquisition takes, on one VM.
+    """The whole lock set one acquisition takes: one VM and database-scoped workspace names.
 
     Every entity in ``exclusive`` is held exclusive; every other entity in
     ``shared``, and every ancestor of either, is held shared. The fields are
     tuples rather than sets because entity equality ignores parents: two
     entities with one key but different parents are two reads that disagree,
-    which the request refuses before it builds its keyed map.
+    which the request refuses before it builds its keyed map. Workspace
+    creation names are exclusive claims outside that tree, never implied by
+    a VM hold, and are acquired before the entities in sorted name order.
     """
 
     exclusive: tuple[Entity, ...] = ()
     shared: tuple[Entity, ...] = ()
+    workspace_names: tuple[str, ...] = ()
+    """Database-scoped names held exclusive, independently of the VM entity tree."""
     _modes: Mapping[Entity, LockMode] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "workspace_names", tuple(sorted(set(self.workspace_names))))
         given = (*self.exclusive, *self.shared)
         if not given:
             raise ValueError("a lock request names no entity")

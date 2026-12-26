@@ -304,7 +304,7 @@ def test_pending_owners_check_fresh_applied_setup_before_launch(
         db.close()
 
 
-@pytest.mark.parametrize("failure_type", [RuntimeError, KeyboardInterrupt])
+@pytest.mark.parametrize("failure_type", [StateError, KeyboardInterrupt])
 def test_optional_setup_failure_does_not_disable_core_failure_unwind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config, failure_type
 ) -> None:
