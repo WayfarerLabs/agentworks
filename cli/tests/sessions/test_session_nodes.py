@@ -693,6 +693,7 @@ def test_reverse_realization_order_reproduces_rollback_order(db: Database, monke
     (reverse of workspace-then-agent creation), so the agent's
     workspace-group membership is cleaned before the group goes away."""
     from agentworks.agents import manager as agents_manager
+    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.orchestration.unwind import RealizationLog
     from agentworks.workspaces import manager as workspaces_manager
     from agentworks.workspaces.nodes import pending_workspace_node
@@ -711,7 +712,7 @@ def test_reverse_realization_order_reproduces_rollback_order(db: Database, monke
     vm = _vm_node(db)
     workspace = pending_workspace_node(db, _stub_config(), "ws1", vm, None, interaction=TtyInteractionPolicy.REFUSE)
     agent = _pending_agent(db, vm)
-    log = RealizationLog()
+    log = RealizationLog(Redactor())
     log.mark_realized(workspace)  # creation order: workspace, then agent
     log.mark_realized(agent)
     log.unwind()

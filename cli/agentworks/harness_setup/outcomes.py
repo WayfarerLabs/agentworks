@@ -64,6 +64,9 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
         current.args = (sanitize_setup_diagnostic(str(current), redactions=values),)
         if current.hint:
             current.hint = sanitize_setup_diagnostic(current.hint, redactions=values)
+        # A traceback prints an exception's notes under its message.
+        if notes := getattr(current, "__notes__", None):
+            current.__notes__ = [sanitize_setup_diagnostic(str(note), redactions=values) for note in notes]
         # Provider exception attributes can embed SSH argv and resolved values.
         # Keep safe domain causes, but do not expose raw provider chains in logs
         # or --debug output after sanitizing only their outer message.

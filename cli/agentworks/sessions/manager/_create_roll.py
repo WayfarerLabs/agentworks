@@ -14,7 +14,7 @@ from agentworks import output
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent, require_implemented_start
 from agentworks.db import DesiredRuntimeState, SessionMode
 from agentworks.errors import AgentworksError, ExternalError, NotFoundError, ValidationError
-from agentworks.harness_setup.outcomes import describe_setup_failures
+from agentworks.harness_setup.outcomes import Redactor, describe_setup_failures
 from agentworks.harness_setup.readiness import RequiredSetupMissingError
 from agentworks.sessions.manager._lifecycle import _redacted_launch_errors
 
@@ -546,7 +546,7 @@ def _roll_forward(
     # session's own partial state is cleaned by its node's teardown in the
     # slice, and a COMPLETED session (tmux up) is deliberately never
     # rolled back.
-    log = RealizationLog()
+    log = RealizationLog(Redactor(secret_values.values()))
     retain_dependencies = False
 
     def retain_session() -> None:
