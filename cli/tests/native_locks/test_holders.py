@@ -23,6 +23,7 @@ from agentworks.native_locks import _sets as sets_module
 
 from ._lock_support import (
     VM,
+    acquire_after_kill,
     exited_pid,
     fake_record,
     holder_process,
@@ -205,16 +206,7 @@ def test_a_killed_holder_frees_every_entity_and_its_record_goes(database: Path) 
         assert len(records(database)) == 1
         process.kill()
         process.wait(timeout=15)
-    # Windows may release a terminated process's locks after a short delay.
-    deadline = time.monotonic() + 5
-    while True:
-        try:
-            with native_locks(database, everything):
-                break
-        except NativeLockBusyError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.05)
+    acquire_after_kill(database, everything)
     with native_locks(database, EXCLUSIVE_W):
         _refusal(database, EXCLUSIVE_W)
         assert len(records(database)) == 1
