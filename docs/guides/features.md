@@ -170,8 +170,8 @@ What that protects, and what it does not:
   the feature runs. A tool may also copy what it is given.
 - If your workstation or the connection is lost while the feature runs, if you close the terminal or
   kill the command, or if the removal fails, the directory stays until the VM restarts, readable by
-  that user. Deleting an agent removes what is left of its own. A failed removal warns with the
-  path, so you can delete it yourself.
+  that user. Deleting an agent removes what is left of its own, and stops, keeping the agent, if it
+  cannot. A failed removal after a run warns with the path, so you can delete it yourself.
 - `text` is ordinary configuration, shown wherever the owner's declaration is shown. Use `secret`
   for a credential.
 

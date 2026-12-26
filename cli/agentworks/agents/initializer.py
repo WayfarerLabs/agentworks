@@ -575,7 +575,8 @@ def delete_agent_on_vm(
     Runs as root on the admin's access. Any failure raises its typed error,
     with a hint naming the tool and where its output is, and leaves the
     account for a rerun: a process still alive :data:`ACCOUNT_STOP_SECONDS`
-    after the signal refuses the removal before ``userdel`` runs, and a
+    after the signal, or a private-files directory that was not removed,
+    refuses the removal before ``userdel`` runs, and a
     ``userdel -r`` status outside :data:`USERDEL_REMOVED_STATUSES` raises
     ``CommandFailed``. When the account was already gone but its home is
     not (an earlier ``userdel -r`` that removed the account and failed on
@@ -590,18 +591,32 @@ def delete_agent_on_vm(
     # tmux sockets under the per-agent socket dir removed next.
     admin.run(Command(("pkill", "-u", linux_user), elevated=True)).require_completed(vm.name)
     # Remove the per-agent tmux socket directory (created by
-    # ``ensure_agent_socket_dir`` at create time) and the directory features'
-    # private files go in, which holds whatever an interrupted run left. Both
-    # live on tmpfs under /run, belong to the agent uid, and would otherwise
-    # linger until reboot, for a later account given that uid to read. Done
-    # BEFORE userdel and best-effort (its status is not read) so that a
-    # userdel failure (e.g. exit 12, home or mail-spool cleanup) cannot skip
-    # it and re-orphan them under the freed uid. They are separate from the
-    # home directory userdel removes, and the sockets are already dead from
-    # the pkill above, so this ordering is safe.
-    runtime_dirs = (agent_socket_dir(linux_user), user_private_files_dir(linux_user))
-    admin.run(Command(("rm", "-rf", "--", *runtime_dirs), elevated=True)).require_completed(vm.name)
+    # ``ensure_agent_socket_dir`` at create time). It lives on tmpfs
+    # under /run, is owned by the agent uid, and would otherwise linger
+    # until reboot. Done BEFORE userdel and best-effort (its status is
+    # not read) so that a userdel failure (e.g. exit 12, home or
+    # mail-spool cleanup) cannot skip it and re-orphan the dir under the
+    # freed uid. The dir is separate from the home directory userdel
+    # removes, and the sockets are already dead from the pkill above, so
+    # this ordering is safe.
+    admin.run(Command(("rm", "-rf", "--", agent_socket_dir(linux_user)), elevated=True)).require_completed(vm.name)
     _await_account_stopped(admin, vm.name, linux_user, agent_name=agent_name)
+    # Remove the directory features' private files go in, which holds whatever
+    # an interrupted run left, secrets among it. It is on tmpfs under /run, not
+    # in the home userdel removes, and belongs to the agent uid, so a later
+    # account given that uid could read it. Unlike the socket directory's, this
+    # removal is checked: the account stays until the directory is gone.
+    private_files = user_private_files_dir(linux_user)
+    request = Command(("rm", "-rf", "--", private_files), elevated=True)
+    result = admin.run(request)
+    status = result.require_completed(vm.name)
+    if status != 0:
+        error = CommandFailed(vm.name, status, result, streams_logged=request.log_streams)
+        error.add_hint(
+            f"The Linux user '{linux_user}' was kept, because {private_files}, which can hold features' private "
+            f"files, was not removed; run 'agw vm logs {vm.name}' for the output."
+        )
+        raise error
     # Remove the user and their home directory
     request = Command(("userdel", "-r", linux_user), elevated=True)
     result = admin.run(request)
