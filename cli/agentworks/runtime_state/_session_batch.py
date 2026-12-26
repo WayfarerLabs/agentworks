@@ -243,16 +243,17 @@ def run_parallel_session_batch(
                 diagnostics.append(
                     (
                         coordinator_error.index,
-                        f"Session '{target.name}' coordinator {coordinator_error.phase}: {coordinator_reason}",
+                        f"session '{target.name}' coordinator {coordinator_error.phase}: {coordinator_reason}",
                     )
                 )
             finally:
                 projection.clear()
         results = tuple(restore_advice(db, target, result) for target, result in zip(targets, results, strict=True))
-        render(results)
+        # Before the summary, whose line for a target says whether anything warned about it.
         for index, diagnostic in diagnostics:
             with output.target_output(f"session:{targets[index].name}"):
                 output.warn(diagnostic)
+        render(results)
         if reporter_diagnostic is not None:
             output.warn(reporter_diagnostic)
         reporting_failed = bool(diagnostics) or reporter_diagnostic is not None
