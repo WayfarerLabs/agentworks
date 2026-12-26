@@ -252,7 +252,7 @@ feature: stop selecting the command, remove the `azure-cli` package, and reinit.
   trailing newline therefore works, and the feature does nothing special.
 - After a successful login the secret is in `~/.azure/service_principal_entries.json`, written by
   `az`, readable by that user and so by that agent's sessions. The guide states this next to the
-  example, and says the forwarded interactive login is the method that avoids it.
+  example.
 
 ## Interaction with `azdo`
 
