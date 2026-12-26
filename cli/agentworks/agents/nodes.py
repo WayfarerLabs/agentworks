@@ -232,11 +232,10 @@ class PendingAgentNode:
         except UserAbort:
             raise
         except Exception as exc:
-            # The teardown contract: name the artifact left standing.
+            # The teardown contract: name the artifact left standing, before the error.
             raise StateError(
-                f"the ephemeral agent '{self._name}' could not be "
-                f"deleted and is left standing: {exc}. Recover with "
-                f"'agw agent delete --force {self._name}'.",
+                f"the ephemeral agent '{self._name}' is left standing. Recover with "
+                f"'agw agent delete --force {self._name}'. Deleting it failed: {exc}",
                 entity_kind="agent",
                 entity_name=self._name,
             ) from exc

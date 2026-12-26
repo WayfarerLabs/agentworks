@@ -13,6 +13,7 @@ import pytest
 from agentworks.capabilities.base import OperationScope, RunContext, ScopeLevel
 from agentworks.capabilities.harness_integration import HarnessIntegration, HarnessLaunchIntent, HarnessStart
 from agentworks.errors import ConfigError, StateError
+from agentworks.harness_setup.outcomes import Redactor
 from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.nodes import pending_session_node
@@ -501,20 +502,23 @@ def test_pending_agent_teardown_is_todays_rollback_body(db: Database, monkeypatc
     assert call["vm_node"] is vm
 
 
-def test_pending_agent_teardown_failure_names_the_artifact(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pending_agent_teardown_failure_names_the_artifact_and_its_removal(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unwind warning bounds the message, so both come before a long error."""
     from agentworks.agents import manager as agents_manager
 
     def _boom(*a: object, **k: object) -> None:
-        raise RuntimeError("ssh down")
+        raise RuntimeError("ssh down " * 1000)
 
     monkeypatch.setattr(agents_manager, "delete_agent", _boom)
     vm = _vm_node(db)
     agent = _pending_agent(db, vm)
     with pytest.raises(StateError) as exc:
         agent.teardown()
-    assert "ephemeral agent 'dev'" in str(exc.value)
-    assert "left standing" in str(exc.value)
-    assert "agw agent delete --force dev" in str(exc.value)
+    shown = Redactor().sanitize(str(exc.value))
+    assert "agent 'dev'" in shown
+    assert "agw agent delete --force dev" in shown
 
 
 def test_pending_workspace_teardown_is_todays_rollback_body(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -579,7 +583,7 @@ def test_pending_session_teardown_is_todays_rollback_body(db: Database, monkeypa
     session = _session(db, agent=agent, vm=vm)
     _seed_session_partial_state(db)
 
-    session.teardown()
+    session.teardown(Redactor())
 
     assert db.get_session("s1") is None
     assert not db.has_any_grant("dev", "ws1")
@@ -603,7 +607,7 @@ def test_pending_session_teardown_keeps_group_with_other_grants(db: Database, mo
     _seed_session_partial_state(db)
     db.insert_agent_grant("dev", "ws1", "explicit")
 
-    session.teardown()
+    session.teardown(Redactor())
 
     assert db.get_session("s1") is None
     assert db.has_any_grant("dev", "ws1")  # the explicit grant remains
@@ -634,14 +638,14 @@ def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fai
     session = _session(db, agent=agent, vm=vm)
     _seed_session_partial_state(db)
 
-    session.teardown()
+    session.teardown(Redactor())
 
     assert db.get_session("s1") is not None
     assert db.has_any_grant("dev", "ws1")
     assert removed == []
     assert len(captured_output.warnings) == 1
 
-    session.teardown()
+    session.teardown(Redactor())
 
     assert db.get_session("s1") is None
     assert not db.has_any_grant("dev", "ws1")
@@ -661,7 +665,7 @@ def test_pending_session_teardown_admin_mode_deletes_only_the_row(
     db._conn.commit()
     db.insert_session("s1", "ws1", "claude", SessionMode.ADMIN)
 
-    session.teardown()
+    session.teardown(Redactor())
 
     assert db.get_session("s1") is None
 
@@ -677,15 +681,16 @@ def test_pending_session_teardown_warns_and_never_raises(
     monkeypatch.setattr(
         _Db,
         "delete_session",
-        lambda self, name: (_ for _ in ()).throw(RuntimeError("db locked")),
+        lambda self, name: (_ for _ in ()).throw(RuntimeError("db locked for teardown-secret")),
     )
     session = _session(db, agent=None, admin=True)
 
-    session.teardown()  # no raise
+    session.teardown(Redactor(["teardown-secret"]))  # no raise
 
     (warning,) = [w for w in captured_output.warnings if "rollback" in w]
     assert "failed to delete session row 's1'" in warning
     assert "db locked" in warning
+    assert "teardown-secret" not in warning
 
 
 def test_reverse_realization_order_reproduces_rollback_order(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -693,7 +698,6 @@ def test_reverse_realization_order_reproduces_rollback_order(db: Database, monke
     (reverse of workspace-then-agent creation), so the agent's
     workspace-group membership is cleaned before the group goes away."""
     from agentworks.agents import manager as agents_manager
-    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.orchestration.unwind import RealizationLog
     from agentworks.workspaces import manager as workspaces_manager
     from agentworks.workspaces.nodes import pending_workspace_node

@@ -491,7 +491,7 @@ def _start_session_slice(
                         )
                         retain_unknown_runtime = True
                 if not retain_unknown_runtime:
-                    session_node.teardown()
+                    session_node.teardown(Redactor(secret_values.values()))
             if retain_unknown_runtime:
                 on_session_retained()
                 output.warn(f"Session '{name}' and its dependencies were retained for runtime recovery.")
