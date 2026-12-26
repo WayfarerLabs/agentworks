@@ -555,6 +555,24 @@ def test_a_hint_the_session_template_declares_beats_one_a_feature_emits(db: Data
     assert hints["other"].origin.producer == "feature/double"
 
 
+@pytest.mark.parametrize("operation", ["create_session", "restart_session"])
+def test_an_artifact_source_that_cannot_be_read_refuses_the_launch_before_any_feature_runs(
+    db: Database, launch: Any, tmp_path: Path, operation: str
+) -> None:
+    missing = {"declare": {"hints": {"note": {"source": str(tmp_path / "missing.md")}}}}
+    config = launch.config({"double": {}}, artifacts=missing)
+    options: dict[str, Any] = {"workspace": "ws1", "admin": True}
+    if operation == "restart_session":
+        launch.running_session()
+        options = {"yes": True}
+
+    with pytest.raises(AgentworksError):
+        getattr(session_manager, operation)(db, config, name="s1", interaction=TtyInteractionPolicy.REFUSE, **options)
+
+    assert operations() == []
+    assert "kill" not in launch.events and "tmux_create" not in launch.events
+
+
 def test_two_session_features_emitting_one_name_warn_at_the_launch(db: Database, launch: Any, captured_output) -> None:
     config = launch.config({"double": {"emit_env": {"SHARED": "first"}}, "second": {"emit_env": {"SHARED": "second"}}})
 

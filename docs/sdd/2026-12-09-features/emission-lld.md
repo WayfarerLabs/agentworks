@@ -115,8 +115,8 @@ shows which feature's value is in use.
 
 ### Composition
 
-`compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one literal map per
-scope (`EmittedEnv` in `env/merge.py`: `vm`, `workspace`, and `user` for the admin or the agent). It
+`compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one map per scope
+(`EmittedEnv` in `env/merge.py`: `vm`, `workspace`, and `user` for the admin or the agent). It
 merges authored entries as today, then decides each name's winner by the ladder above. An emitted
 winner is used as is: emitted values are never interpolated, so there is nothing to escape, and they
 are never in the session table, so legacy `{{session_name}}` rewriting (`env/render.py:43-50`)
@@ -182,7 +182,8 @@ launch.
 A feature may hand on a secret it was given, by name. `FeatureEmission.env` then maps a name to
 either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses (`env/entry.py`).
 
-- **Acceptance.** The secret must be one of the activation's own (`Feature.secret_names()`): a
+- **Acceptance.** The secret must be one that a config field outside the private `env` and `files`
+  names (`Feature.shareable_secret_names()`), so what an operator declares private stays private: a
   feature hands on only what the operator gave it. A workspace facet may not name one: nothing runs
   it again, so retiring that secret would stop every session there with no repair. A string equal to
   one of the activation's own secrets is still refused, and the error now says to name the secret
@@ -206,8 +207,8 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
 - **Setup.** An owner's prepare collects the secrets its ancestors' emission names, and never its
   own previous emission's. Resolution is all or nothing and comes first, so collecting those would
   let a retired secret block the one command that replaces the record. A failed feature therefore
-  keeps only those of its emitted secret names its current activation still names, whose values the
-  operation has resolved. Two consequences:
+  keeps only those of its emitted secret names that its current config still names outside the
+  private `env` and `files`, whose values the operation has resolved. Two consequences:
   - `vm reinit` prepares the VM and its admin together, and the VM's record is one the command is
     about to replace. So the admin's plan collects nothing from it. The admin composes with what the
     VM's features emit in the same run, whose secrets the VM's plan has already registered.
@@ -219,9 +220,10 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
   current emission, and call `require_targets_resolved` before they change the VM. Without that, a
   `vm reinit` that finished during a secret prompt would be noticed only once the account existed.
 - **A secret no longer declared** resolves by name through the configured sources, under the secret
-  kind's rule for undeclared names, and fails as an unresolvable secret does. Every collection site
-  passes `allow_transient_auto_declare` for emitted names, the setup inputs' included
-  (`harness_setup/inputs.py:83`).
+  kind's rule for undeclared names, and fails as an unresolvable secret does.
+  `compute_needed_secrets` always accepts emitted names, so no collection site passes a flag for
+  them. The prompt and the failure name the emitting owner, the variable and the reinit that
+  replaces the entry.
 - **Inspection.** `agw env show` shows the emitting feature and redacts the value, as for an
   authored secret.
 
@@ -293,9 +295,9 @@ ones this run's feature engine returned.
 
 ### Session facet
 
-`prepare_session_artifacts` captures the session's declared artifacts, then joins ancestor routes
-(`artifacts/session.py:83-84`). Hints emitted by session features are added to that capture between
-the two steps, so routing, the session context, staging and the stored capture all see them.
+A launch captures the session's declared artifacts before its features run.
+`prepare_session_artifacts` then adds the hints those features emitted to that capture and joins
+ancestor routes, so routing, the session context, staging and the stored capture all see them.
 
 ### Other artifact types
 

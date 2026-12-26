@@ -48,9 +48,9 @@ status comes from the closing marker, and a failure quotes only the error text a
 Operator-authored values are passed as `--option=value`.
 
 1. **Probe.** `command -v az` in the user's login and interactive shell
-   (`command_checks.check_required_commands`). Absent: a `StateError` whose hint names the plugin's
-   `az-cli` install command and `agw vm reinit`. A probe cannot tell an install command that was
-   never selected from one that failed, so the hint covers both.
+   (`command_checks.check_required_commands`). Absent: a `StateError` whose hint says to activate
+   `azure` on the VM's template and run `agw vm reinit`. A probe cannot tell a VM facet that was
+   never activated from one that failed, so the hint covers both.
 2. **Sign in**, with the secret as the request's standard input and stream logging off for the
    request. A principal with no subscription signs in at tenant level.
 
@@ -143,7 +143,8 @@ az login --service-principal --username=<client> --tenant=<tenant> \
 ```
 
 `--certificate` arrived in `az` 2.66.0; 2.67.0 stopped accepting a certificate through `--password`.
-An older `az` fails on the unknown argument, and the guide names the minimum.
+An older `az` refuses the unknown argument, and the failure quotes that. The guide names the
+minimum.
 
 **Emitted env**, all literals: `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
 `AZURE_CLIENT_CERTIFICATE_PATH`, the names the Azure SDKs' environment credential reads. Sessions

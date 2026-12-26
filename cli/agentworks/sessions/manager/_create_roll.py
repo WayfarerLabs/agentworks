@@ -263,6 +263,7 @@ def _start_session_slice(
                 stage_session_artifacts,
                 validate_session_application,
             )
+            from agentworks.artifacts.state import capture_owner
 
             session_env = _mgr._resolve_session_env(
                 registry,
@@ -276,6 +277,7 @@ def _start_session_slice(
                 agent_name=resolved_agent_name,
                 linux_user=linux_user,
             )
+            declared_artifacts = capture_owner(registry, "session", name, "session", template.artifacts)
             # Before anything of the session exists: a feature that refuses the launch leaves no
             # row, grant or runtime, and the create unwinds as it does for any core failure here.
             launch = _mgr._run_session_features(
@@ -305,6 +307,7 @@ def _start_session_slice(
                 agent_name=resolved_agent_name,
                 access=agent_access or admin_access,
                 environment=session_env,
+                declared=declared_artifacts,
                 emitted_hints=launch.hints,
                 # The start stages sanitize probe diagnostics with everything the operation log redacts.
                 redactions=logger.redactions,

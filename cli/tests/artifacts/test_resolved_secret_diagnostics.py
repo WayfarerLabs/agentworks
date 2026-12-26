@@ -48,9 +48,6 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
     ancestor = OwnedArtifactFile(path=path, sha256="a" * 64, origins=("b" * 64,))
     group = ArtifactGroup(ArtifactOwner("session", "session", "fixture"))
     monkeypatch.setattr(
-        "agentworks.artifacts.session.capture_owner", lambda *a, **k: CapturedArtifacts("c" * 64, group)
-    )
-    monkeypatch.setattr(
         "agentworks.artifacts.routing.session_artifacts",
         lambda *a, **k: RoutingResult(
             ArtifactInputs(local=group), ancestor_files=(ancestor,) if delivery == "ancestor" else ()
@@ -73,6 +70,7 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
         environment={"TOKEN": secret},
         secret_target=SecretTarget(vm={}),
         linux_user="worker",
+        declared=CapturedArtifacts("c" * 64, group),
         emitted_hints=(),
         redactions=(secret,),
     )
@@ -185,10 +183,6 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
 
     environment, undeclared, logged = (f"{label}-{uuid4().hex}" for label in ("environment", "undeclared", "logged"))
     monkeypatch.setattr(
-        "agentworks.artifacts.session.capture_owner",
-        lambda *a, **k: CapturedArtifacts("c" * 64, ArtifactGroup(ArtifactOwner("session", "session", "fixture"))),
-    )
-    monkeypatch.setattr(
         "agentworks.artifacts.routing.session_artifacts", lambda *a, **k: RoutingResult(ArtifactInputs())
     )
     monkeypatch.setattr("agentworks.artifacts.session.read_native_setup", lambda *a: Mock(records=()))
@@ -204,6 +198,7 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
         environment={"OWNER_VALUE": environment},
         secret_target=SecretTarget(vm={}),
         linux_user="worker",
+        declared=CapturedArtifacts("c" * 64, ArtifactGroup(ArtifactOwner("session", "session", "fixture"))),
         emitted_hints=(),
         redactions=(environment, undeclared, logged),
     )

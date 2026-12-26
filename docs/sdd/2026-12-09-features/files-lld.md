@@ -20,19 +20,21 @@ class Feature(Capability):
 Keys and entries are those of the owner's own `files` block (`declared_files/entry.py`): absolute
 paths at the VM and home-relative for the admin and agents. The method reads only the activation's
 config, so it answers before any lock, secret or connection, and the same config always gives the
-same files. Core enforces this for the private `env`, which no record holds: it calls the method on
-a feature bound to the config without `env`, so a comparison with the recorded config sees every
-input. Only the `vm` and `user` facets may keep files. A session has no `files` block. A workspace
-has one, but no operation runs its features again: `agw workspace repair` would write a changed file
-without running the facet, or remove a dropped one while the emission that points at it lives on. An
-activation of either facet whose feature returns files is refused where it is bound.
+same files. Core enforces this for the private `env` and `files`, which no record holds: it calls
+the method on a feature bound to the config without them, so a comparison with the recorded config
+sees every input, and a change confined to them cannot change the files. Only the `vm` and `user`
+facets may keep files. A session has no `files` block. A workspace has one, but no operation runs
+its features again: `agw workspace repair` would write a changed file without running the facet, or
+remove a dropped one while the emission that points at it lives on. An activation of either facet
+whose feature returns files is refused where it is bound.
 
 Core checks what the method returns, since the feature may be a plugin's:
 
 - the table validates as the owner's own table type (`VMFiles` or `AccountFiles`), so reserved paths
   and modes apply unchanged;
-- a `secret` entry names a secret the config without `env` references, so a feature hands on only
-  what the operator gave it to keep, and a private env secret is never at rest (R4).
+- a `secret` entry names a secret the config without its private inputs references, so a feature
+  hands on only what the operator gave it to keep, and a private input's secret is never at rest
+  (R4).
 
 A violation, or any exception the method raises, is an error naming the feature and quoting no
 config value, raised where the activation is bound, before any change.
