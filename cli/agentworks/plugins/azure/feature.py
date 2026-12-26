@@ -207,30 +207,25 @@ class AzureFeature(Feature):
             if prior is not None and prior.client_id != auth.client_id:
                 _sign_out(invocation, prior.client_id)
         except (AgentworksError, KeyboardInterrupt) as error:
-            same_client = prior is not None and prior.client_id == auth.client_id
-            refused = not signed_in and isinstance(error, _AzRefused)
-            if prior is not None and attempted and not same_client and not refused:
-                # ``az`` lists one account per subscription and has one default, so the new sign-in can
-                # have taken either from the earlier one, and signing it out again gives neither back.
-                invocation.report_incomplete(
-                    f"Until setup succeeds, the earlier Azure CLI sign-in of user '{invocation.username}' as "
-                    f"'{prior.client_id}' may no longer work, whatever a '{HINT_NAME}' hint its sessions still "
-                    "receive says"
-                )
-            elif prior is not None and not (signed_in and same_client and prior.tenant == auth.tenant):
-                # Otherwise a sign-in that succeeded took the place of an earlier one for the same client and tenant.
+            if not attempted:
                 _report_lost_certificate(invocation, prior, auth)
-            if attempted and not same_client:
-                # The record keeps the earlier config, so whatever this attempt signed in must not
-                # outlive it, a sign-in whose outcome is unknown included.
-                _undo_sign_in(invocation, auth.client_id)
-            elif attempted:
+            elif prior is not None and prior.client_id == auth.client_id:
                 # The same client stays signed in, perhaps with another default subscription
                 # than its config names, or than a hint the record keeps describes.
                 invocation.report_incomplete(
                     f"Until setup succeeds, the Azure CLI's sign-in for user '{invocation.username}' may differ "
                     f"from its configuration and from any '{HINT_NAME}' hint its sessions still receive"
                 )
+                if not (signed_in and prior.tenant == auth.tenant):
+                    _report_lost_certificate(invocation, prior, auth)
+            else:
+                if not signed_in and isinstance(error, _AzRefused):
+                    _report_lost_certificate(invocation, prior, auth)
+                elif prior is not None:
+                    _report_displaced_sign_in(invocation, prior, auth, cut_off=not signed_in)
+                # The record keeps the earlier config, so whatever this attempt signed in must not
+                # outlive it, a sign-in whose outcome is unknown included.
+                _undo_sign_in(invocation, auth.client_id)
             raise
         return FeatureEmission(env=_emitted_env(invocation, auth), hints={HINT_NAME: _hint(config)})
 
@@ -325,7 +320,29 @@ def _certificate_path(invocation: UserFeatureInvocation) -> str:
     return f"{invocation.home.rstrip('/')}/{CERTIFICATE_FILE}"
 
 
-def _report_lost_certificate(invocation: UserFeatureInvocation, prior: AzureCliAuth, auth: AzureCliAuth) -> None:
+def _report_displaced_sign_in(
+    invocation: UserFeatureInvocation, prior: AzureCliAuth, auth: AzureCliAuth, *, cut_off: bool
+) -> None:
+    """Say what a failed change to another client leaves uncertain, once ``az`` may have signed that client in.
+
+    ``az`` lists one account per subscription and has one default. The new
+    sign-in can have taken either from the ``prior`` one, and signing it out
+    again gives neither back. With ``cut_off`` this side stopped waiting for
+    the sign-in, which can still finish on the VM after it is signed out.
+    """
+    invocation.report_incomplete(
+        f"Until setup succeeds, the earlier Azure CLI sign-in of user '{invocation.username}' as "
+        f"'{prior.client_id}' may no longer work, whatever a '{HINT_NAME}' hint its sessions still receive says"
+    )
+    if cut_off:
+        invocation.report_incomplete(
+            f"The Azure CLI sign-in of user '{invocation.username}' as '{auth.client_id}' was cut off and may still "
+            "finish on the VM, leaving its credential there. Complete a reinit with this configuration before "
+            "changing or removing it"
+        )
+
+
+def _report_lost_certificate(invocation: UserFeatureInvocation, prior: AzureCliAuth | None, auth: AzureCliAuth) -> None:
     """Say that the ``prior`` sign-in gets no new token when the certificate file it reads was replaced or removed.
 
     The files step ran before this init. Under another secret, or without the
