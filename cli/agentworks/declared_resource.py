@@ -58,6 +58,10 @@ from agentworks.schema import AgwModel, marker_of
 from agentworks.source_location import SourceLocation, synthesized
 
 if TYPE_CHECKING:
+    from pydantic import GetJsonSchemaHandler
+    from pydantic.json_schema import JsonSchemaValue
+    from pydantic_core import CoreSchema
+
     from agentworks.resources.graph import FinalizeContext
     from agentworks.resources.reference import ResourceReference
 
@@ -180,6 +184,24 @@ class DeclaredResource(EnvelopeMetadata):
 
     _former_names_used: tuple[str, ...] = PrivateAttr(default=())
 
+    @classmethod
+    def accepted_names(cls) -> frozenset[str]:
+        """Every name a declaration of this kind may use for a field, former ones included."""
+        return frozenset(cls.model_fields) | frozenset(cls.RENAMED_FIELDS)
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler) -> JsonSchemaValue:
+        """Offer each former name beside its field, marked deprecated.
+
+        The validator that accepts one is invisible to emission, and emitted
+        schema may not reject what the loader accepts (``manifests.emit``).
+        """
+        json_schema = super().__get_pydantic_json_schema__(core_schema, handler)
+        properties = handler.resolve_ref_schema(json_schema).get("properties", {})
+        for former, name in cls.RENAMED_FIELDS.items():
+            properties[former] = {**properties[name], "deprecated": True}
+        return json_schema
+
     @model_validator(mode="wrap")
     @classmethod
     def _accept_former_names(cls, data: Any, handler: ModelWrapValidatorHandler[Self]) -> Self:
@@ -198,7 +220,7 @@ class DeclaredResource(EnvelopeMetadata):
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
-        """Refuse an owner-templated default on an INHERITING kind's row.
+        """Refuse a rename to no field, and an owner-templated default on an INHERITING kind's row.
 
         The boundary fill (:func:`~agentworks.schema.filled_defaults`)
         fills any field whose marker declares a ``default_template`` and
@@ -220,6 +242,11 @@ class DeclaredResource(EnvelopeMetadata):
         that GAINS inheritance inherits the rule with it.
         """
         super().__pydantic_init_subclass__(**kwargs)
+        for former, name in cls.RENAMED_FIELDS.items():
+            if former in cls.model_fields or name not in cls.model_fields:
+                raise StateError(
+                    f"{cls.__name__} renames {former} to {name}, which must be its field in place of {former}"
+                )
         if "inherits" not in cls.model_fields:
             return
         offenders = sorted(

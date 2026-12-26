@@ -781,13 +781,13 @@ def _decode_stored_vm_component(raw: JsonObject) -> InstanceOverlay[VMTemplate] 
 def _unknown_vm_component_fields(raw: JsonObject) -> tuple[str, ...]:
     from agentworks.vms.template import VMTemplate
 
-    return tuple(sorted(set(raw) - set(VMTemplate.model_fields) - OVERLAY_EXCLUDED_FIELDS))
+    return tuple(sorted(set(raw) - VMTemplate.accepted_names() - OVERLAY_EXCLUDED_FIELDS))
 
 
 def _unknown_admin_component_fields(raw: JsonObject) -> tuple[str, ...]:
     from agentworks.vms.admin import AdminConfig
 
-    return tuple(sorted(set(raw) - set(AdminConfig.model_fields) - OVERLAY_EXCLUDED_FIELDS))
+    return tuple(sorted(set(raw) - AdminConfig.accepted_names() - OVERLAY_EXCLUDED_FIELDS))
 
 
 def _unsupported_stored_overlay(record: DesiredOverlayRecord, detail: str) -> UnsupportedStoredOverlayError:
