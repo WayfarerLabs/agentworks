@@ -361,19 +361,22 @@ def test_default_handler_style_status_never_colorizes() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "warned", "role"),
+    ("status", "cleanup_errors", "roles"),
     [
-        ("success", False, output.Role.RESULT),
-        ("success", True, output.Role.WARNING),
-        ("failed", False, output.Role.ERROR),
-        ("blocked", False, output.Role.ERROR),
-        ("skipped", False, output.Role.WARNING),
-        ("canceled", False, output.Role.WARNING),
+        ("success", (), [output.Role.RESULT]),
+        ("success", ("left a file",), [output.Role.WARNING, output.Role.WARNING]),
+        ("failed", (), [output.Role.ERROR]),
+        ("blocked", (), [output.Role.ERROR]),
+        ("skipped", (), [output.Role.WARNING]),
+        ("canceled", (), [output.Role.WARNING]),
     ],
 )
 def test_a_batch_targets_summary_line_has_the_role_of_its_outcome(
-    captured_output: CapturedOutput, status: output.TargetStatus, warned: bool, role: output.Role
+    captured_output: CapturedOutput,
+    status: output.TargetStatus,
+    cleanup_errors: tuple[str, ...],
+    roles: list[output.Role],
 ) -> None:
-    output.summarize_target("agent:a", "agent 'a'", status, "; no log", warned=warned)
+    output.summarize_target("agent", "a", status, "; no log", cleanup_errors=cleanup_errors)
 
-    assert [line.role for line in captured_output.emissions] == [role]
+    assert [line.role for line in captured_output.emissions] == roles

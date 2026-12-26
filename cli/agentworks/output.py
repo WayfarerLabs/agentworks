@@ -564,14 +564,16 @@ type TargetStatus = Literal["success", "failed", "blocked", "skipped", "canceled
 """How one target of a batch ended."""
 
 
-def summarize_target(label: str, subject: str, status: TargetStatus, detail: str, *, warned: bool = False) -> None:
-    """Emit a batch target's one summary line, in the role its outcome calls for.
+def summarize_target(
+    kind: str, name: str, status: TargetStatus, detail: str, *, cleanup_errors: tuple[str, ...] = ()
+) -> None:
+    """Emit a batch target's one summary line, in the role its outcome calls for, then its cleanup errors.
 
-    A success counts as one with warnings when ``warned`` or when anything
-    warned under the target's identity while the batch ran.
+    A success counts as one with warnings when its cleanup failed or when
+    anything warned under the target's identity while the batch ran.
     """
-    selected = selected_target(label)
-    warned = warned or (selected is not None and selected.warned.is_set())
+    selected = selected_target(f"{kind}:{name}")
+    warned = bool(cleanup_errors) or (selected is not None and selected.warned.is_set())
     if status in ("failed", "blocked"):
         emit = error
     elif status != "success" or warned:
@@ -580,7 +582,9 @@ def summarize_target(label: str, subject: str, status: TargetStatus, detail: str
         emit = result
     shown = "success with warnings" if status == "success" and warned else status
     with target(selected):
-        emit(f"{subject}: {shown}{detail}")
+        emit(f"{kind} '{name}': {shown}{detail}")
+        for diagnostic in cleanup_errors:
+            warn(f"{kind} '{name}' cleanup: {diagnostic}")
 
 
 @dataclass(frozen=True)

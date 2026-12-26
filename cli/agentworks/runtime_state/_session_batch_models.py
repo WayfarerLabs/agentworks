@@ -133,17 +133,15 @@ def render(results: tuple[SessionBatchResult, ...]) -> None:
     from agentworks.intent_restore import restore_wording
 
     for result in results:
-        label, subject = f"session:{result.name}", f"session '{result.name}'"
         detail = f": {result.reason}" if result.reason else ""
         if result.parent_off:
             detail += "; parent VM inactive, guest uninspected; recorded runtime evidence retained"
         if result.restore_intent is not None:
             detail += f"; {restore_wording(result.restore_intent)}"
         log = f"log {result.log_path}" if result.log_path else f"no log: {result.missing_log}"
-        output.summarize_target(label, subject, result.status, f"{detail}; {log}", warned=bool(result.cleanup_errors))
-        with output.target_output(label):
-            for diagnostic in result.cleanup_errors:
-                output.warn(f"Session '{result.name}' cleanup: {diagnostic}")
+        output.summarize_target(
+            "session", result.name, result.status, f"{detail}; {log}", cleanup_errors=result.cleanup_errors
+        )
 
 
 def require_success(results: tuple[SessionBatchResult, ...]) -> None:
