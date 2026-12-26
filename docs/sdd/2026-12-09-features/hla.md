@@ -20,7 +20,7 @@ flowchart LR
     feat -- "emitted env, hints" --> harness["Harness integrations"]
   end
   subgraph launch["Session create, start, restart"]
-    sessionEnv["Session env"] --> sessionFeatures["Feature session facets"]
+    sessionEnv["Session env, artifact capture"] --> sessionFeatures["Feature session facets"]
     sessionFeatures -- "emitted env, hints" --> start["Harness start"]
   end
 ```
@@ -119,8 +119,8 @@ What R4 promises, and how:
 
 - **Not part of the scope.** Private env exists only in the invocation object of its own activation.
   Scope env is composed from scope tables and emission, never from activation config.
-- **Secret values are not persisted.** The applied record stores the activation's config without
-  `env`. Nothing else stores resolved values.
+- **Secret values are not persisted.** The applied record stores the activation's config without its
+  private `env` and `files`. Nothing else stores resolved values.
 - **Secret values are not logged.** Env travels inside each request (ADR 0026) and the operation log
   records env names only (`execution/oplog.py:296`). Every value the operation resolved is in the
   log's redaction set, fixed when the log is built (`harness_setup/lifecycle.py:238`), so guest
@@ -235,12 +235,12 @@ init that fails undoes what that attempt added.
 
 - **State.** A new closed key, `AppliedStateKey.FEATURE_SETUP`, with records keyed by
   `(component, feature)` holding: completion; pending retirement; current incomplete reasons; the
-  config that last completed, without `env`; and the env and hints the facet last emitted (payload
-  versions 2 and 3). No destination identity and no declaration hash: their readers in the harness
-  engine are artifact cleanup and staleness (`harness_setup/dispatch.py:268`, `readiness.py:69`),
-  and features have neither. A separate key, not a discriminator on harness records, because five of
-  the harness record's twelve fields are artifact evidence and a feature sharing a name with an
-  integration must not collide.
+  config that last completed, without its private `env` and `files`; and the env and hints the facet
+  last emitted (payload versions 2 and 3; version 4 lets an env entry name a secret). No destination
+  identity and no declaration hash: their readers in the harness engine are artifact cleanup and
+  staleness (`harness_setup/dispatch.py:268`, `readiness.py:69`), and features have neither. A
+  separate key, not a discriminator on harness records, because five of the harness record's twelve
+  fields are artifact evidence and a feature sharing a name with an integration must not collide.
 - **Inputs.** Built before the command's secret boundary, like `SetupInputs`: effective activations,
   the scope's env target and the reference footprint. With neither activations nor prior records for
   a component, nothing is prepared and no secret is resolved.
@@ -290,11 +290,12 @@ effect it describes is usually still there, and the record shows incomplete;
 ## Session facet
 
 A session's activated features run at create, start and restart, after the session env is composed
-and before artifact preparation and the harness `start`, as the session's user. Failure refuses the
-launch and, on start and restart, leaves the running session untouched. The facet keeps no applied
-record and has no retirement, which holds because its contract forbids lasting effects that need
-cleanup. Its emission lasts for that launch. [`session-facet-lld.md`](session-facet-lld.md) covers
-ordering, concurrency and what "session env" contains at that point.
+and its declared artifacts are captured, and before artifact routing and the harness `start`, as the
+session's user. Failure refuses the launch and, on start and restart, leaves the running session
+untouched. The facet keeps no applied record and has no retirement, which holds because its contract
+forbids lasting effects that need cleanup. Its emission lasts for that launch.
+[`session-facet-lld.md`](session-facet-lld.md) covers ordering, concurrency and what "session env"
+contains at that point.
 
 ## Coupling between one feature's facets
 
@@ -303,8 +304,8 @@ the single-kind model buys (R6). A downstream facet that needs an upstream one p
 on the VM, as integrations probe for their commands. A probe cannot tell "not activated" from
 "failed", so the gap message names both repairs. A typed read of the same feature's upstream applied
 record (the analogue of `check_setup`) is not built: no feature needs it yet, and deciding staleness
-drags in template re-resolution (`harness_setup/readiness.py:106`). No shipped feature exercises a
-vm-to-user pair in this effort; the test double does.
+drags in template re-resolution (`harness_setup/readiness.py:106`). `feature/azure` is such a pair:
+its VM facet installs `az`, and its user facet looks for it.
 
 ## Two retirement shapes, one rule
 
