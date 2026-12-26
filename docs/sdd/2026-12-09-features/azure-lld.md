@@ -218,6 +218,16 @@ The installer is downloaded in full over HTTPS, failing on an HTTP error or an e
 any of it runs. A pipe from `curl` to `bash` succeeds when the download fails, because an empty
 script exits zero.
 
+It is not checked against a checksum: Microsoft changes the script without notice, so a pinned one
+would break installs. `apt` checks the packages it installs against Microsoft's key.
+
+**The alternative** was core's own apt support: declare Microsoft's source and key, then install
+`azure-cli`, so that no downloaded script runs as root. It would make Agentworks own what the script
+decides, mainly which Debian release to use where Microsoft publishes nothing for the VM's own, as
+for `trixie` in December 2026. Core's source and key steps also belong to VM initialization and only
+warn when they fail, where the feature needs an error. The script is Microsoft's supported route and
+the `az-cli` install command already uses it, so the feature uses it too.
+
 **Environment.** The installer gets the proxy variables of the VM's env and of the activation's
 private `env`, and nothing else from either. A root process that runs other people's code has no use
 for the VM's secrets, and a scope's `PATH` or `HOME` must not decide what root runs. Core's own
