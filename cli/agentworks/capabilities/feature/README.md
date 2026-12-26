@@ -249,8 +249,10 @@ names the feature as what declared them. The contract:
 A changed config replaces its files before the init runs, so what the feature last emitted may name
 an identity or a path that is gone. For an activation that keeps files, before or after the change,
 a reinit therefore withdraws the previous emission before its first change, and only success
-restores it. A dropped activation's emission ends at the same point. With an unchanged config, a
-rotated secret included, a failure keeps the emission as it does for any feature.
+restores it. A dropped activation's emission ends at the same point. New sessions then get neither
+its env nor its hints from core, though a copy of a hint that a harness integration placed stays
+until harness setup next runs. With an unchanged config, a rotated secret included, a failure keeps
+the emission as it does for any feature.
 
 ## Output That Can Carry a Credential
 

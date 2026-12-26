@@ -242,8 +242,10 @@ What a failed reinit leaves depends on what changed:
   Setup reports that they may be out of date.
 - **The config changed, and the old or the new method is `client-certificate`.** The hint and
   environment are withdrawn as the reinit starts, before the certificate file is replaced or
-  removed, and return when a reinit succeeds. An earlier identity whose certificate file was
-  replaced or removed can get no new tokens until then, which setup also reports.
+  removed, and return when a reinit succeeds. If that reinit stops before it reaches the harness
+  integrations, a copy of the hint that one of them placed on the VM stays until the next reinit. An
+  earlier identity whose certificate file was replaced or removed can get no new tokens until then,
+  which setup also reports.
 - **The config changed between two client secrets.** The earlier identity stays signed in, and its
   hint is kept.
 
