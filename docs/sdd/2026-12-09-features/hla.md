@@ -250,11 +250,12 @@ init that fails undoes what that attempt added.
   is persisted state: it is validated against the facet model before a retire reads it, and a record
   that no longer validates stays pending with a reason. A feature whose plugin is disabled at
   retirement stays pending with a warning, as an integration does
-  (`harness_setup/dispatch.py:220-230`). A retirement that cannot run (plugin disabled, or stored
-  config no longer valid) stays pending and warns; it does not fail the command. A retire operation
+  (`harness_setup/dispatch.py:220-230`). A retirement that cannot run (plugin disabled, stored
+  config no longer valid, or a feature that no longer has a retire operation for the facet) stays
+  pending and warns; it does not fail the command. The last case is a later version of the feature
+  that dropped the facet, while what an earlier version set up is still there. A retire operation
   that runs and raises is a collected failure like a failed init: it fails the command (R7) and
-  stays pending. A dropped activation whose feature no longer has a retire operation for the facet
-  owns nothing there to undo, and its record is removed without running anything.
+  stays pending.
 
 This loop is a deliberate, smaller copy of the harness loop's rules, not a shared skeleton:
 bind-before-mutate, a provisional record per entry, retire in prior order, and buffered records on a
