@@ -314,7 +314,8 @@ other users of the VM may rely on it; the feature stops updating it. Two cases d
   happens when the feature's plugin is disabled, when its recorded config no longer fits the
   feature, or when a later version of the feature can no longer undo what an earlier one set up.
   Enable the plugin, reactivate the feature with a current config and then remove it, or run the
-  reinit once with a release whose feature still can.
+  reinit once with a release whose feature still can. An older release may refuse a state database
+  that a newer one has upgraded; then recreate the VM or agent to clear what the feature left.
 - A retirement that runs and fails does fail the command, and stays pending until a later run
   succeeds.
 
