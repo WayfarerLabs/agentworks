@@ -42,7 +42,7 @@ from agentworks.errors import (
 )
 from agentworks.execution import trust
 from agentworks.execution.errors import TrustMissing, VMNotReady
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
+from agentworks.harness_setup.outcomes import Redactor, SetupFailure, raise_setup_failures
 from agentworks.naming import validate_vm_name
 
 if TYPE_CHECKING:
@@ -458,7 +458,7 @@ def create_vm(
                     desired_runtime_state=DesiredRuntimeState.RUNNING,
                 )
                 overlay_outcome = persist_vm_creation_overlays(db, vm_name, desired_overlays)
-            log = RealizationLog()
+            log = RealizationLog(Redactor(resolver.values.values()))
             log.mark_realized(pending_vm)
 
             # Reset the host-key store file now that the name is ours, so a

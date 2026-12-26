@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.harness_integration import HarnessIntegration
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow
+    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.orchestration.node import Node
     from agentworks.resources.reference import ResourceReference
     from agentworks.vms.nodes import LiveVMNode
@@ -246,7 +247,7 @@ class PendingSessionNode:
             )
         self._realized = True
 
-    def teardown(self) -> None:
+    def clean_partial_state(self, redactor: Redactor) -> None:
         """Clean up the session's PARTIAL realization artifacts: the
         agent's workspace-group membership (when no other grant
         remains), then the DB row and the implicit workspace grant.
@@ -260,16 +261,17 @@ class PendingSessionNode:
         never torn down at all: session create's completed-session
         window is deliberately non-rollbackable, matching the
         imperative shape, so this method is only ever driven against
-        partial state.
+        partial state. ``redactor`` covers the command's resolved
+        secrets, which an error a warning quotes may hold.
         """
         from agentworks import output
 
-        if self._agent is not None and not self._remove_last_membership(self._agent):
+        if self._agent is not None and not self._remove_last_membership(self._agent, redactor):
             return
         try:
             self._db.delete_session(self._name)
         except Exception as e:
-            output.warn(f"rollback: failed to delete session row '{self._name}': {e}")
+            output.warn(f"rollback: failed to delete session row '{self._name}': {redactor.sanitize(str(e))}")
         if self._agent is None:
             return
         try:
@@ -277,10 +279,10 @@ class PendingSessionNode:
         except Exception as e:
             output.warn(
                 f"rollback: failed to revoke implicit grant for agent "
-                f"'{self._agent.name}' on workspace '{self._workspace.name}': {e}"
+                f"'{self._agent.name}' on workspace '{self._workspace.name}': {redactor.sanitize(str(e))}"
             )
 
-    def _remove_last_membership(self, agent: AgentNode) -> bool:
+    def _remove_last_membership(self, agent: AgentNode, redactor: Redactor) -> bool:
         """Remove the agent's workspace-group membership when this session's grant is its last there.
 
         Returns whether the rows may go: a removal that failed keeps the
@@ -307,7 +309,8 @@ class PendingSessionNode:
             )
         except Exception as e:
             output.warn(
-                f"rollback: failed to remove agent '{agent_name}' from workspace '{workspace_name}' group: {e}. "
+                f"rollback: failed to remove agent '{agent_name}' from workspace '{workspace_name}' group: "
+                f"{redactor.sanitize(str(e))}. "
                 f"Session '{self._name}' and its grant are kept; remove them with 'agw session delete {self._name}'."
             )
             return False
