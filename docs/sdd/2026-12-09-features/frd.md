@@ -219,6 +219,20 @@ emitted env that names a secret (R8), which nothing shipped uses yet.]
 the VM facet's, as the operator suggested on 2026-12-10: `az` is shared by every user of the VM, and
 an agent's own setup cannot install system software.]
 
+Two later answers, to questions about the finished work:
+
+- **Whether the `az-cli` install command should stay** once the feature installs `az`. Picked "Keep
+  it (Recommended)" (message 21).
+- **Whether features should keep handing on env and hints as the result of a run**, as built, or
+  derive them from config, as the complexity review of this document proposed. Picked "Keep it as
+  built (Recommended)" (message 23), adding:
+
+  > And to be clear, as built allows for all options, right? A feature could have simple "pass
+  > through" config as well as more dynamic usages?
+
+  [Yes: a facet may return values straight from its config, values it worked out while it ran, or
+  both.] The operator confirmed: "Great! Keep it." (message 25).
+
 ## Assumptions
 
 Stated to the operator in Agention thread #549 and accepted on 2026-12-25, assumption 2 as the
