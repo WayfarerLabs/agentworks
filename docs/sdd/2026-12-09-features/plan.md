@@ -19,6 +19,8 @@ private review and CI are clean:
 8. **Files a feature keeps at its scope, with the Azure client certificate** that needs them.
 9. **Private files.**
 10. **Emitted env that names a secret.**
+11. **The Azure CLI's install**, in the Azure feature's VM facet, by the operator's ruling of
+    2026-12-25.
 
 Each PR's docs describe exactly what that PR makes true.
 
@@ -179,6 +181,19 @@ success, failure and interruption.
 Done when a secret the test double emits by name reaches a later session, exec and setup with its
 current value, a rotation needs no reinit, and no record or output holds the value.
 
+## PR 11: The Azure CLI's install
+
+Design: [`azure-lld.md`](azure-lld.md), "The VM facet".
+
+- [ ] `vm_init` installs, updates or checks `az`; `vm_retire` stops managing it
+- [ ] The user facet checks the version the certificate method needs, and its hint for a missing
+      `az` names the VM facet
+- [ ] Tests per the design; guides, the plugin's topic and sample config
+- [ ] Draft PR opened, review dispositions recorded in its description
+
+Done when a VM whose template activates `azure` has a current `az` after create and after every
+reinit, and an `az` something else installed is never changed.
+
 ## Closeout
 
 - [ ] Follow-ons filed: typed upstream evidence; managed identity and federated-token Azure login;
@@ -188,4 +203,4 @@ current value, a rotation needs no reinit, and no record or output holds the val
 
 ## Open questions
 
-Carried in the FRD's "Assumptions awaiting the operator". None blocks PR 1 to PR 6.
+None. The operator accepted the requirements and their assumptions on 2026-12-25.

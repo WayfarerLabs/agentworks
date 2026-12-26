@@ -112,6 +112,7 @@ class Guest:
     az: FakeAz
     access: RecordingVMAccess
     incomplete: list[str] = field(default_factory=list)
+    secret: str = _SECRET
 
     def _common(self, db: Any) -> dict[str, Any]:
         return {
@@ -128,7 +129,7 @@ class Guest:
     def init(self, db: Any, config: dict[str, Any], *, prior: dict[str, Any] | None = None) -> FeatureEmission:
         invocation = UserFeatureInvocation(
             **self._common(db),
-            secrets={"sp-secret": _SECRET},
+            secrets={"sp-secret": self.secret},
             prior_config=None if prior is None else AzureUserConfig.model_validate(prior),
         )
         return AzureFeature("dev", config, facet="user", owner_kind="agent").user_init(invocation)
@@ -197,6 +198,13 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
         assert _SECRET not in script.source and _SECRET not in script.env.values()
         assert script.env == {"SCOPE": "scope-value"}
     assert guest.az.active == (_CLIENT, _TENANT)
+
+
+def test_a_secret_read_from_bytes_that_are_not_utf8_is_sent_as_those_bytes(db, guest) -> None:
+    data = b"key\xff\xfe"
+    guest.secret = data.decode("utf-8", "surrogateescape")
+    guest.init(db, _config())
+    assert guest.az.scripts[0].stdin == Bytes(data)
 
 
 def test_shell_startup_output_does_not_reach_what_az_printed(db, guest) -> None:
