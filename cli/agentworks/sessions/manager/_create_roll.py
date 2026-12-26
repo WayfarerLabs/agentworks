@@ -151,7 +151,7 @@ def _start_session_slice(
     """The session's own realizing slice: the grant, the DB row, the tmux
     launch, and the completion bookkeeping.
 
-    The inner ``except`` runs the session node's partial-state teardown
+    The inner ``except`` runs the session node's partial-state cleanup
     (rollback level 1); a completed session is then flipped and never
     rolled back. The terminal result line and the post-start bookkeeping
     render at column 0, outside the ``Starting Session`` section.
@@ -305,7 +305,7 @@ def _start_session_slice(
             # membership, implicit-grant row, session row, restricted-config
             # write, tmux session) runs inside this block so a KI /
             # exception anywhere here triggers the session node's
-            # partial-state teardown.
+            # partial-state cleanup.
             if resolved_agent_name is not None:
                 # Auto-grant implicit workspace access if the agent has no
                 # existing grant on this workspace.
@@ -474,7 +474,7 @@ def _start_session_slice(
                     except AgentworksError:
                         retain_unknown_runtime = True
             # Session-internal cleanup only (DB row, grant, group
-            # membership: the node's partial-state teardown). The
+            # membership: the node's partial-state cleanup). The
             # realized ephemerals are unwound by the outer handlers,
             # whose warn prints one clean reason line before the
             # rollback's delete messages start landing.
@@ -543,8 +543,8 @@ def _roll_forward(
     # Realize the pending nodes in dependency order, recording each
     # completed realization; on later core failure the log unwinds them in
     # reverse (agent before workspace, today's proven rollback order). The
-    # session's own partial state is cleaned by its node's teardown in the
-    # slice, and a COMPLETED session (tmux up) is deliberately never
+    # session's own partial state is cleaned by its node in the slice
+    # (``clean_partial_state``), and a COMPLETED session (tmux up) is deliberately never
     # rolled back.
     log = RealizationLog(Redactor(secret_values.values()))
     retain_dependencies = False

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, ExternalError
+from agentworks.harness_setup.outcomes import Redactor, setup_completion_suffix
 from agentworks.path_rendering import format_host_path
 
 if TYPE_CHECKING:
@@ -137,7 +138,6 @@ def realize_workspace(
             )
 
     from agentworks.harness_setup.lifecycle import require_prepared_setup
-    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.workspaces.locks import workspace_create_request
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)
@@ -243,8 +243,6 @@ def realize_workspace(
             # (per-agent failures warn, they do not abort); the invariant,
             # ordering rationale, and KI handling live with the helper.
             materialize_grant_all_agents(db, config, vm, name, logger=log)
-
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
 
     setup_suffix = setup_completion_suffix(native_setup)
     output.info(f"Workspace '{name}' created{setup_suffix}")

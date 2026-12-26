@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, ExternalError
+from agentworks.harness_setup.outcomes import Redactor, setup_completion_suffix
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -116,7 +117,7 @@ def realize_agent(
         try:
             delete_agent_on_vm(vm, config, linux_user, agent_name=name, logger=log)
         except Exception as cleanup_err:
-            reason = Redactor((*credential_redactions, *values.values())).sanitize(str(cleanup_err))
+            reason = Redactor(values.values()).sanitize(str(cleanup_err))
             output.warn(
                 f"rollback during agent create failed: {reason}. "
                 f"VM may have residual user/files for '{linux_user}'. "
@@ -124,7 +125,6 @@ def realize_agent(
             )
 
     from agentworks.harness_setup.lifecycle import require_prepared_setup
-    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.native_locks import LockRequest, account_entity
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
@@ -262,8 +262,6 @@ def realize_agent(
         from agentworks.ssh_config import sync_ssh_config
 
         sync_ssh_config(config, db)
-
-        from agentworks.harness_setup.outcomes import setup_completion_suffix
 
         setup_suffix = setup_completion_suffix(native_setup)
         output.info(f"Agent '{name}' created on VM '{vm.name}' (user: {agent.linux_user}){setup_suffix}")

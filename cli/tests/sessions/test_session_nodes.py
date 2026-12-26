@@ -563,7 +563,7 @@ def _seed_session_partial_state(db: Database, *, with_grant: bool = True) -> Non
     )
 
 
-def test_pending_session_teardown_is_todays_rollback_body(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pending_session_cleanup_is_todays_rollback_body(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     """The session's partial-state cleaner: delete the row, revoke the
     implicit grant, and (no other grant remaining) remove the agent
     from the workspace group, exactly the imperative session-internal
@@ -588,7 +588,7 @@ def test_pending_session_teardown_is_todays_rollback_body(db: Database, monkeypa
     assert removed == [("agt-dev", "ws1")]
 
 
-def test_pending_session_teardown_keeps_group_with_other_grants(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pending_session_cleanup_keeps_group_with_other_grants(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit grant survives the implicit revoke, so the group
     membership stays (it backs the remaining grant)."""
     from agentworks.agents import grants as agents_grants
@@ -612,7 +612,7 @@ def test_pending_session_teardown_keeps_group_with_other_grants(db: Database, mo
     assert removed == []
 
 
-def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fails(
+def test_pending_session_cleanup_keeps_its_rows_when_the_membership_removal_fails(
     db: Database, monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
 ) -> None:
     """The membership goes before the rows: a removal that fails keeps the
@@ -653,7 +653,7 @@ def test_pending_session_teardown_keeps_its_rows_when_the_membership_removal_fai
     assert removed == ["ws1"]
 
 
-def test_pending_session_teardown_admin_mode_deletes_only_the_row(
+def test_pending_session_cleanup_admin_mode_deletes_only_the_row(
     db: Database,
 ) -> None:
     from agentworks.db import SessionMode
@@ -671,27 +671,30 @@ def test_pending_session_teardown_admin_mode_deletes_only_the_row(
     assert db.get_session("s1") is None
 
 
-def test_pending_session_teardown_warns_and_never_raises(
+def test_pending_session_cleanup_warns_and_never_raises(
     db: Database, monkeypatch: pytest.MonkeyPatch, captured_output
 ) -> None:
     """The cleaner runs inside an exception path on PARTIAL state, so a
-    failing step warns and the teardown continues; raising would mask
+    failing step warns and the cleanup continues; raising would mask
     the original error."""
-    from agentworks.db import Database as _Db
+    from agentworks.agents import grants as agents_grants
 
-    monkeypatch.setattr(
-        _Db,
-        "delete_session",
-        lambda self, name: (_ for _ in ()).throw(RuntimeError("db locked for teardown-secret")),
-    )
-    session = _session(db, agent=None, admin=True)
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("db locked for cleanup-secret")
 
-    session.clean_partial_state(Redactor(["teardown-secret"]))  # no raise
+    monkeypatch.setattr(agents_grants, "remove_from_workspace_group", lambda *args, **kwargs: None)
+    monkeypatch.setattr(db, "delete_session", fail)
+    monkeypatch.setattr(db, "delete_agent_grant", fail)
+    vm = _vm_node(db)
+    session = _session(db, agent=_pending_agent(db, vm), vm=vm)
+    _seed_session_partial_state(db)
 
-    (warning,) = [w for w in captured_output.warnings if "rollback" in w]
-    assert "failed to delete session row 's1'" in warning
-    assert "db locked" in warning
-    assert "teardown-secret" not in warning
+    session.clean_partial_state(Redactor(["cleanup-secret"]))  # no raise
+
+    row, grant = captured_output.warnings
+    assert "'s1'" in row and "'dev'" in grant
+    for warning in (row, grant):
+        assert "db locked" in warning and "cleanup-secret" not in warning
 
 
 def test_reverse_realization_order_reproduces_rollback_order(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:

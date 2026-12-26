@@ -74,8 +74,9 @@ def test_failed_teardown_warns_and_never_masks(
     tear down, and unwind returns so the caller's original error
     propagates unmasked."""
     events: list[str] = []
+    failure = StateError("db locked for unwind-secret " * 1000, hint="remove-it, unwind-secret")
     a = _N("vm/box", events)
-    b = _N("agent/dev", events, fail_teardown=StateError("db locked for unwind-secret " * 1000, hint="remove-it"))
+    b = _N("agent/dev", events, fail_teardown=failure)
     c = _N("session/s1", events)
     log = RealizationLog(Redactor(["unwind-secret"]))
     for node in (a, b, c):

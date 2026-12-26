@@ -515,7 +515,7 @@ def create_session(
             # Realize the ephemerals then the session's own slice, unwinding
             # the realized ephemerals on core failures. Required setup retains
             # completed owners for repair. The two-level rollback
-            # (session-slice teardown, then ephemeral unwind) and the emit
+            # (session-slice cleanup, then ephemeral unwind) and the emit
             # order live in _roll_forward. The operation log opens once its
             # redactions are known.
             setup_failures: list[SetupFailure] = []

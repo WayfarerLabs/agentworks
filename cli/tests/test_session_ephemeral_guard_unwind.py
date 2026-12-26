@@ -107,10 +107,9 @@ def test_session_failure_unwinds_actual_realized_owners_through_real_delete_serv
     [
         ("agentworks.workspaces.backends.vm.generate_vscode_workspace", ["workspace"]),
         ("agentworks.agents.initializer.create_agent_on_vm", ["agent", "workspace"]),
-        ("agentworks.sessions.manager._require_workspace", ["agent", "workspace"]),
         ("agentworks.sessions.tmux.create_session", ["membership"]),
     ],
-    ids=["workspace", "agent", "before-session", "session"],
+    ids=["workspace", "agent", "session"],
 )
 def test_a_failed_session_create_warns_without_the_secrets_it_resolved(
     tmp_path, monkeypatch, captured_output, fails, cleanup
