@@ -25,7 +25,13 @@ from agentworks.errors import ConfigError, StateError
 from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
 from agentworks.harness_setup.state import read_native_setup, replace_setup_record, write_native_setup
-from agentworks.owner_setup.outcomes import RECOVERABLE_SETUP_ERRORS, SetupFailure
+from agentworks.owner_setup.outcomes import (
+    RECOVERABLE_SETUP_ERRORS,
+    SetupFailure,
+    SetupInfrastructureFailure,
+    collect_setup_failure,
+    setup_repair_hint,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -51,14 +57,6 @@ def setup_request(invocation: SetupInvocation) -> LockRequest:
     if isinstance(invocation, WorkspaceSetupInvocation):
         return LockRequest(exclusive=(workspace_entity(vm, invocation.workspace_name),))
     return LockRequest(exclusive=(vm_entity(vm),))
-
-
-class _SetupInfrastructureFailure(Exception):
-    """Keep callback infrastructure failures outside the facet recovery boundary."""
-
-    def __init__(self, original: Exception) -> None:
-        self.original = original
-        super().__init__()
 
 
 def run_setup(
@@ -93,11 +91,7 @@ def run_setup(
     if not isinstance(invocation, expected[inputs.facet]):
         raise StateError("native setup invocation does not match its facet")
     facet = cast('Literal["vm", "user", "workspace"]', inputs.facet)
-    remediation = (
-        f"Inspect workspace '{inputs.name}' before deciding whether to recreate it; no workspace reinit is available."
-        if inputs.component == "workspace"
-        else f"Run 'agw {'agent' if inputs.component == 'agent' else 'vm'} reinit {inputs.name}'."
-    )
+    remediation = setup_repair_hint(inputs.component, inputs.name)
 
     held.require(setup_request(invocation), database_path=db.path)
     # Validate and bind the complete activation map before its first mutation.
@@ -160,7 +154,7 @@ def run_setup(
         try:
             persist(value)
         except Exception as error:
-            raise _SetupInfrastructureFailure(error) from error
+            raise SetupInfrastructureFailure(error) from error
 
     for name in (*desired, *(name for name in prior if name not in desired)):
         previous = prior.get(name)
@@ -255,7 +249,7 @@ def run_setup(
             try:
                 reason = invocation.redactor.sanitize(reason) or "Integration reported incomplete setup."
             except Exception as error:
-                raise _SetupInfrastructureFailure(error) from error
+                raise SetupInfrastructureFailure(error) from error
             if reason not in current.incomplete_reasons:
                 current = current.model_copy(update={"incomplete_reasons": (*current.incomplete_reasons, reason)})
                 state = replace_setup_record(state, current)
@@ -267,7 +261,7 @@ def run_setup(
                     f"Resolve the reported conflict before retrying. {remediation}"
                 )
             except Exception as error:
-                raise _SetupInfrastructureFailure(error) from error
+                raise SetupInfrastructureFailure(error) from error
 
         scoped_secrets = {ref.name: invocation.secrets[ref.name] for ref in integration.config_secret_refs()}
         retained_origins = (
@@ -325,23 +319,35 @@ def run_setup(
                     shared_paths=application.shared_paths,
                     reserved=call.reserved,
                 )
-        except _SetupInfrastructureFailure as error:
+        except SetupInfrastructureFailure as error:
             raise error.original from None
         except RECOVERABLE_SETUP_ERRORS as error:
-            reason = invocation.redactor.sanitize(str(error)).strip() or type(error).__name__
-            hint = invocation.redactor.sanitize(f"{error.hint} {remediation}" if error.hint else remediation)
-            current = current.model_copy(
-                update={
-                    "complete": False,
-                    "pending_cleanup": block is None,
-                    "incomplete_reasons": (*current.incomplete_reasons, reason),
-                }
+
+            def record_failure(reason: str, *, retiring: bool = block is None) -> None:
+                nonlocal current, state
+                current = current.model_copy(
+                    update={
+                        "complete": False,
+                        "pending_cleanup": retiring,
+                        "incomplete_reasons": (*current.incomplete_reasons, reason),
+                    }
+                )
+                state = replace_setup_record(state, current)
+                persist(state)
+
+            collect_setup_failure(
+                failures,
+                error,
+                owner_kind=inputs.kind,
+                owner_name=inputs.name,
+                facet=facet,
+                kind="harness-integration",
+                entry=name,
+                repair=remediation,
+                redactor=invocation.redactor,
+                record=record_failure,
+                log_warning=log_warning,
             )
-            state = replace_setup_record(state, current)
-            persist(state)
-            failures.append(SetupFailure(inputs.kind, inputs.name, facet, name, reason, hint))
-            if log_warning is not None:
-                log_warning(f"Setup failed for {inputs.kind}/{inputs.name} facet={facet} integration={name}: {reason}")
             continue
         owned = publication.files
         artifact_inputs = tuple(item.identity for item in artifacts.items())

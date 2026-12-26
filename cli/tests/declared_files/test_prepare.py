@@ -1,4 +1,4 @@
-"""Preparation before the lock: the plan, its captured sources, its secrets and its redactions.
+"""Preparation before the lock: the plan, its captured sources and its secrets.
 
 Building a plan takes only a resolved declaration, so it resolves, prompts
 for and requests nothing; capture reads only the workstation.
@@ -100,7 +100,7 @@ def test_a_secret_read_from_bytes_that_are_not_utf8_gives_those_bytes() -> None:
     assert contents == {"token": data}
 
 
-def test_secrets_register_by_name_once_and_redactions_hold_their_values_alone() -> None:
+def test_secrets_register_by_name_once() -> None:
     plan = _agent_plan(
         {".kube/config": {"secret": "kubeconfig"}, ".kube/copy": {"secret": "kubeconfig"}, "token": {"secret": "tok"}}
     )
@@ -113,12 +113,6 @@ def test_secrets_register_by_name_once_and_redactions_hold_their_values_alone() 
     plan.register_secrets(cast("Resolver", _Resolver()))
 
     assert registered == ["kubeconfig", "tok"]
-    assert set(
-        PreparedFiles(plan, {}).redactions({"kubeconfig": "kube-value", "tok": "tok-value", "env-only": "other"})
-    ) == {
-        "kube-value",
-        "tok-value",
-    }
 
 
 def test_each_source_is_captured_once_however_many_keys_declare_it(

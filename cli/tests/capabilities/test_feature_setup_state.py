@@ -1,0 +1,78 @@
+"""The feature setup slice: its owners, its codec, and what a stored record may hold."""
+
+from __future__ import annotations
+
+import pytest
+from pydantic import ValidationError
+
+from agentworks.db import AppliedStateKey, VersionedPayload
+from agentworks.errors import StateError
+from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.state import (
+    UnsupportedFeatureSetupVersionError,
+    encode_feature_setup,
+    read_feature_setup,
+    write_feature_setup,
+)
+
+
+def _state(*components: str) -> FeatureSetupState:
+    return FeatureSetupState(
+        records=tuple(
+            FeatureRecord(component=component, feature="double", config={"label": component}, complete=True)  # type: ignore[arg-type]
+            for component in components
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "components"), [("vm", ("vm", "admin")), ("agent", ("agent",)), ("workspace", ("workspace",))]
+)
+def test_each_owner_round_trips_its_own_components(db, kind, components) -> None:
+    assert read_feature_setup(db, kind, "owner") == FeatureSetupState()
+    write_feature_setup(db, kind, "owner", _state(*components), operation="fixture")
+    assert read_feature_setup(db, kind, "owner") == _state(*components)
+
+
+@pytest.mark.parametrize(("kind", "component"), [("vm", "agent"), ("agent", "admin"), ("workspace", "vm")])
+def test_a_component_of_another_owner_is_refused_on_write_and_on_read(db, kind, component) -> None:
+    with pytest.raises(StateError):
+        write_feature_setup(db, kind, "owner", _state(component), operation="fixture")
+    db.instance_state.replace_applied_slices(
+        kind, "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: encode_feature_setup(_state(component))}
+    )
+    with pytest.raises(StateError):
+        read_feature_setup(db, kind, "owner")
+
+
+def test_a_session_owns_no_feature_setup_slice(db) -> None:
+    with pytest.raises((StateError, ValueError, TypeError)):
+        write_feature_setup(db, "session", "s", FeatureSetupState(), operation="fixture")
+
+
+def test_a_newer_payload_is_retained_and_refused(db) -> None:
+    newer = VersionedPayload(99, {"records": []})
+    db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: newer})
+    with pytest.raises(UnsupportedFeatureSetupVersionError):
+        read_feature_setup(db, "agent", "owner")
+    (stored,) = db.instance_state.get_applied_slices("agent", "owner")
+    assert stored.payload == newer
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"complete": True, "pending_retirement": True},
+        {"complete": True, "incomplete_reasons": ("left over",)},
+        {"config": {"env": {"A": "x"}}},
+    ],
+)
+def test_contradictory_or_private_evidence_cannot_be_recorded(fields) -> None:
+    with pytest.raises(ValidationError):
+        FeatureRecord(**{"component": "agent", "feature": "double", "config": {}, **fields})
+
+
+def test_one_component_holds_a_feature_once() -> None:
+    record = FeatureRecord(component="agent", feature="double", config={})
+    with pytest.raises(ValidationError):
+        FeatureSetupState(records=(record, record))

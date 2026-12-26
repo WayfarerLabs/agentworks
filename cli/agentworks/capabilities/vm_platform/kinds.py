@@ -3,8 +3,8 @@ kind, plus the kind's ``CapabilityKindDescriptor``.
 
 Lives in the ``capabilities.vm_platform`` package next to the platform
 implementations, mirroring ``capabilities.harness_integration.kinds`` and
-``capabilities.git_credential.kinds``, so all four capability-kind
-strategies sit beside their capability code;
+``capabilities.git_credential.kinds``, so every capability-kind
+strategy sits beside its capability code;
 ``agentworks.resources.kinds.__init__`` imports this module so the kind
 self-registers into ``KIND_REGISTRY`` at load.
 

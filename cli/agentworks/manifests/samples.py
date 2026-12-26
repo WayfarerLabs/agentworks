@@ -245,7 +245,7 @@ def _validated_kinds(kind: str | None, all_kinds: bool) -> tuple[str, ...]:
         handler = KIND_REGISTRY.get(kind)
         if handler is not None and handler.category == "capability":
             # Capability kinds (harness-integration, secret-backend,
-            # vm-platform, git-credential-provider) are code-backed and
+            # vm-platform, git-credential-provider, feature) are code-backed and
             # carry no manifest of their own, so there is nothing to
             # sample. `resource kinds` lists them alongside the declarable
             # kinds, so a curious operator will ask for one here: name the

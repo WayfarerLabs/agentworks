@@ -88,7 +88,7 @@ def prose_of(subject: object) -> TopicProse | None:
     """``subject``'s prose, or ``None`` when it declares none.
 
     Reads the attribute rather than requiring a declaration, because the
-    four capability kinds' implementation contracts are not uniform: three
+    capability kinds' implementation contracts are not uniform: four
     are ABCs that inherit ``Capability.prose`` (defaulting to ``None``),
     while a secret backend satisfies a Protocol and derives from nothing,
     so there is no base to carry the default for it.

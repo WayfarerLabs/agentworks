@@ -313,5 +313,5 @@ implementation writes to, its five lifecycle stages (`dependencies` / `validate`
 `preflight`, `runup`, `ops`), and the self-versus-context rule for reading config and secrets. The
 two docs form a clean pair with no overlap: when you are extending or debugging how commands
 compose, resolve, and unwind, you are in this document; when you are writing a new `vm-platform`,
-`harness-integration`, `git-credential-provider`, or `secret-backend`, you are in the capability
-doc, which points back here for how the framework drives what you write.
+`harness-integration`, `git-credential-provider`, `secret-backend`, or `feature`, you are in the
+capability doc, which points back here for how the framework drives what you write.

@@ -42,6 +42,7 @@ class AppliedStateKey(StrEnum):
     HARNESS_NATIVE_SETUP = "harness-native-setup"
     ARTIFACT_INPUTS = "artifact-inputs"
     FILES = "files"
+    FEATURE_SETUP = "feature-setup"
 
 
 class InstanceRecordDiagnostic(StrEnum):
@@ -70,6 +71,7 @@ _APPLIED_KEYS_BY_KIND: dict[InstanceKind, frozenset[AppliedStateKey]] = {
             AppliedStateKey.HARNESS_NATIVE_SETUP,
             AppliedStateKey.ARTIFACT_INPUTS,
             AppliedStateKey.FILES,
+            AppliedStateKey.FEATURE_SETUP,
         }
     ),
     "workspace": frozenset(
@@ -77,6 +79,7 @@ _APPLIED_KEYS_BY_KIND: dict[InstanceKind, frozenset[AppliedStateKey]] = {
             AppliedStateKey.HARNESS_NATIVE_SETUP,
             AppliedStateKey.ARTIFACT_INPUTS,
             AppliedStateKey.FILES,
+            AppliedStateKey.FEATURE_SETUP,
         }
     ),
     "agent": frozenset(
@@ -84,6 +87,7 @@ _APPLIED_KEYS_BY_KIND: dict[InstanceKind, frozenset[AppliedStateKey]] = {
             AppliedStateKey.HARNESS_NATIVE_SETUP,
             AppliedStateKey.ARTIFACT_INPUTS,
             AppliedStateKey.FILES,
+            AppliedStateKey.FEATURE_SETUP,
         }
     ),
     "session": frozenset({AppliedStateKey.HARNESS_NATIVE_SETUP, AppliedStateKey.ARTIFACT_INPUTS}),

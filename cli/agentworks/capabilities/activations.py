@@ -17,6 +17,7 @@ from agentworks.value_provenance import longest_prefix_value
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from typing import Protocol
 
     from pydantic import BaseModel
 
@@ -24,6 +25,70 @@ if TYPE_CHECKING:
     from agentworks.resources.inheritance import LayerContribution, LayerSource
     from agentworks.source_location import SourceLocation
     from agentworks.value_provenance import ProvenancePath
+
+
+if TYPE_CHECKING:
+
+    class ActivationHost(Protocol):
+        """An effective setup template: a VM, admin, agent or workspace declaration."""
+
+        @property
+        def features(self) -> Mapping[str, CapabilityConfig | None]: ...
+
+        @property
+        def harness_integrations(self) -> Mapping[str, CapabilityConfig | None]: ...
+
+
+def setup_activation_fields() -> tuple[ActivationField, ActivationField]:
+    """The activation fields every setup template host carries, in the order core runs them."""
+    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+
+    return (FEATURE_ACTIVATIONS, HARNESS_INTEGRATION_ACTIVATIONS)
+
+
+def host_activations(host: ActivationHost) -> tuple[tuple[ActivationField, dict[str, CapabilityConfig]], ...]:
+    """Each activation field of ``host`` with its enabled entries; a null entry disables an activation."""
+    features, harness_integrations = setup_activation_fields()
+    return (
+        (features, {name: config for name, config in host.features.items() if config is not None}),
+        (
+            harness_integrations,
+            {name: config for name, config in host.harness_integrations.items() if config is not None},
+        ),
+    )
+
+
+def host_activation_references(
+    host: ActivationHost,
+    *,
+    facet: Facet,
+    source: tuple[str, str],
+    provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
+) -> tuple[ResourceReference, ...]:
+    """The references of every activation ``host`` carries, over all its activation fields."""
+    return tuple(
+        reference
+        for field, activations in host_activations(host)
+        for reference in activation_references(
+            activations, field=field, facet=facet, source=source, provenance=provenance
+        )
+    )
+
+
+def validate_host_activations(
+    host: ActivationHost,
+    *,
+    facet: Facet,
+    source: tuple[str, str],
+    provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
+    location: SourceLocation | None = None,
+) -> None:
+    """Validate every activation ``host`` carries, over all its activation fields."""
+    for field, activations in host_activations(host):
+        validate_activations(
+            activations, field=field, facet=facet, source=source, provenance=provenance, location=location
+        )
 
 
 def merge_activation_layer(

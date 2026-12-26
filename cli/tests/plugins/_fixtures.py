@@ -12,7 +12,7 @@ required operation implemented, each raising ``NotImplementedError``,
 because the framework tests seat and publish impls, never run them. Fixtures
 in the other plugin test modules derive from these and add only what their
 test actually needs (a permissive ``validate``, a host-support verdict, a
-throwing constructor). The four ``Fixture*`` impls here are the ready-made
+throwing constructor). The ``Fixture*`` impls here are the ready-made
 one-of-each set ``fixture_plugin`` seats.
 """
 
@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from pydantic import BaseModel, create_model
 
 from agentworks.capabilities.descriptor import descriptor_for
+from agentworks.capabilities.feature import Feature
 from agentworks.capabilities.git_credential.base import (
     CredentialPayload,
     GitCredentialProvider,
@@ -147,6 +148,12 @@ class ConformingHarnessIntegration(HarnessIntegration):
         raise NotImplementedError
 
 
+class ConformingFeature(Feature):
+    """A concrete ``Feature`` implementing no facet. Subclasses add ``name`` / ``description``."""
+
+    contract_version = 1
+
+
 class ConformingGitCredentialProvider(GitCredentialProvider):
     """A concrete ``GitCredentialProvider``. Subclasses add ``name`` /
     ``description``."""
@@ -225,6 +232,11 @@ class FixtureBackend(ConformingSecretBackend):
     description = "Fixture secret backend"
 
 
+class FixtureFeature(ConformingFeature):
+    name = "fixture-feature"
+    description = "Fixture feature"
+
+
 def fixture_plugin(name: str = "fixture") -> Plugin:
     """A plugin seating one impl of every capability kind."""
     return Plugin(
@@ -235,6 +247,7 @@ def fixture_plugin(name: str = "fixture") -> Plugin:
             "harness-integration": (FixtureHarnessIntegration,),
             "git-credential-provider": (FixtureProvider,),
             "secret-backend": (FixtureBackend,),
+            "feature": (FixtureFeature,),
         },
     )
 
@@ -251,5 +264,6 @@ def conforming_impl(kind: str, name: str, description: str = "a conforming fixtu
         "harness-integration": ConformingHarnessIntegration,
         "git-credential-provider": ConformingGitCredentialProvider,
         "secret-backend": ConformingSecretBackend,
+        "feature": ConformingFeature,
     }[kind]
     return type(name.replace("-", "_"), (base,), {"name": name, "description": description})
