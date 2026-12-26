@@ -109,9 +109,8 @@ example `request_environment({"TOOL_KEY_FILE": invocation.private_files["key"]})
 
 As for private env, the applied record stores the activation's config without `files`, a secret's
 value is resolved only by operations that run the facet, and every resolved value is in the log's
-redaction set. A secret whose value cannot be encoded as UTF-8 fails that activation alone, naming
-the file and keeping no reference to the codec's error, which holds the value. A `text` that cannot
-be is refused when its config is validated.
+redaction set. A secret read from bytes that are not valid UTF-8 gives those bytes, as in a declared
+file. A `text` that cannot be encoded is refused when its config is validated.
 
 ### Placement
 
