@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.errors import StateError
@@ -50,6 +50,32 @@ def test_a_session_owns_no_feature_setup_slice(db) -> None:
         write_feature_setup(db, "session", "s", FeatureSetupState(), operation="fixture")
 
 
+def test_a_record_written_before_emission_reads_as_one_that_emitted_nothing(db) -> None:
+    record: dict[str, JsonValue] = {"component": "agent", "feature": "double", "complete": True, "config": {}}
+    older = VersionedPayload(1, {"records": [record]})
+    db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: older})
+    state = read_feature_setup(db, "agent", "owner")
+    assert state.records[0].emitted_env == {} and state.emitted_env("agent") == {}
+    # The next write stores the current version, which an older release refuses instead of misreading.
+    write_feature_setup(db, "agent", "owner", state, operation="fixture")
+    (stored,) = db.instance_state.get_applied_slices("agent", "owner")
+    assert stored.payload.payload_version > older.payload_version
+
+
+def test_emitted_env_round_trips_and_a_later_record_wins_a_shared_name(db) -> None:
+    records = tuple(
+        FeatureRecord(component="agent", feature=feature, config={}, complete=True, emitted_env=env)
+        for feature, env in (("first", {"SHARED": "one", "A": "a"}), ("second", {"SHARED": "two"}))
+    )
+    write_feature_setup(db, "agent", "owner", FeatureSetupState(records=records), operation="fixture")
+    state = read_feature_setup(db, "agent", "owner")
+    assert state.emitted_env("agent") == {"SHARED": "two", "A": "a"}
+    assert {name: record.feature for name, record in state.emitters("agent").items()} == {
+        "SHARED": "second",
+        "A": "first",
+    }
+
+
 def test_a_newer_payload_is_retained_and_refused(db) -> None:
     newer = VersionedPayload(99, {"records": []})
     db.instance_state.replace_applied_slices("agent", "owner", "fixture", {AppliedStateKey.FEATURE_SETUP: newer})
@@ -65,6 +91,8 @@ def test_a_newer_payload_is_retained_and_refused(db) -> None:
         {"complete": True, "pending_retirement": True},
         {"complete": True, "incomplete_reasons": ("left over",)},
         {"config": {"env": {"A": "x"}}},
+        {"pending_retirement": True, "emitted_env": {"A": "x"}},
+        {"emitted_env": {"NOT A NAME": "x"}},
     ],
 )
 def test_contradictory_or_private_evidence_cannot_be_recorded(fields) -> None:

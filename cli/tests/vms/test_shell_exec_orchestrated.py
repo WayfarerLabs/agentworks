@@ -320,6 +320,70 @@ def test_exec_reachable_vm_is_one_boundary_burst(
     assert request.env.get("API_KEY") == "env-val"
 
 
+def test_exec_composes_emitted_env_and_still_resolves_an_authored_secret_it_shadows(
+    db: Database,
+    make_config,  # noqa: ANN001
+    resolve_counter: list[list[str]],
+    vm_access_recorder: AccessRecorder,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+    from agentworks.feature_setup.state import write_feature_setup
+
+    config = make_config(manifests=[VM_ENV_TEMPLATE])
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+
+    def emitting(**by_component: dict[str, str]) -> FeatureSetupState:
+        return FeatureSetupState(
+            records=tuple(
+                FeatureRecord(component=component, feature="double", config={}, complete=True, emitted_env=env)  # type: ignore[arg-type]
+                for component, env in by_component.items()
+            )
+        )
+
+    def exec_env() -> dict[str, str]:
+        assert vm_manager.exec_vm(db, config, "box", ["true"], interaction=TtyInteractionPolicy.REFUSE) == 0
+        return dict(vm_access_recorder.requests("stream")[-1].env)
+
+    # The VM authors API_KEY as a secret. The VM's own emission sits below it; the admin's is an inner scope.
+    write_feature_setup(db, "vm", "box", emitting(vm={"API_KEY": "vm-emitted", "FROM_VM": "one"}), operation="fixture")
+    env = exec_env()
+    assert env["API_KEY"] == "env-val" and env["FROM_VM"] == "one"
+
+    write_feature_setup(db, "vm", "box", emitting(admin={"API_KEY": "admin-emitted"}), operation="fixture")
+    assert exec_env()["API_KEY"] == "admin-emitted"
+    # The target stays authored, so the shadowed secret was resolved all the same.
+    assert "vm-env-secret" in resolve_counter[-1]
+
+    # With the emission gone the authored secret is the value again.
+    write_feature_setup(db, "vm", "box", FeatureSetupState(), operation="fixture")
+    assert exec_env()["API_KEY"] == "env-val"
+
+
+@pytest.mark.parametrize("payload", [VersionedPayload(99, {"records": []}), VersionedPayload(2, {"records": 7})])
+def test_exec_refuses_a_feature_setup_record_it_cannot_read_and_names_its_owner(
+    db: Database,
+    make_config,  # noqa: ANN001
+    vm_access_recorder: AccessRecorder,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: VersionedPayload,
+) -> None:
+    from agentworks.db import AppliedStateKey
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    db.instance_state.replace_applied_slices("vm", "box", "fixture", {AppliedStateKey.FEATURE_SETUP: payload})
+
+    with pytest.raises(StateError) as refused:
+        vm_manager.exec_vm(db, config, "box", ["true"], interaction=TtyInteractionPolicy.REFUSE)
+
+    assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", "box") and refused.value.hint
+    assert vm_access_recorder.requests("stream") == []
+
+
 def test_exec_resolves_a_stored_overlay_only_secret_through_the_runtime_boundary(
     db: Database,
     make_config,  # noqa: ANN001

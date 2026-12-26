@@ -281,15 +281,18 @@ def _resolve_pane_env(
     identity. ``AGENTWORKS_AGENT`` reaches the pane via the agent's
     per-user profile fragment (static identity), not via the pane's environment.
 
-    Returns ``{}`` when the session's row is missing fields that the env
-    resolution needs (e.g. workspace lookup fails); the caller proceeds
-    without env injection rather than raising mid-pane-split.
+    Returns ``{}`` when the session's workspace or agent row is gone; the
+    caller proceeds without env injection rather than raising
+    mid-pane-split. A feature setup record this release cannot read does
+    raise, naming its owner: a pane does not open without env the owner's
+    setup relies on.
 
     As a composition root it also warns once per request for each
     composed scope whose declared files differ from its record.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
     from agentworks.env import ResourceContext, compose_env
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
     from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
 
@@ -320,7 +323,14 @@ def _resolve_pane_env(
         from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
 
         admin_tmpl = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
-        env = compose_env(values=values, ctx=ctx, vm=vm_tmpl.env, workspace=ws_tmpl.env, admin=admin_tmpl.env)
+        env = compose_env(
+            values=values,
+            ctx=ctx,
+            vm=vm_tmpl.env,
+            workspace=ws_tmpl.env,
+            admin=admin_tmpl.env,
+            emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=None),
+        )
         warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files, "admin": admin_tmpl.files})
         warn_if_workspace_pending(db, registry, workspace)
         return env
@@ -336,7 +346,14 @@ def _resolve_pane_env(
     if agent is None:
         return {}
     agent_tmpl = _resolve_agent_template(db, registry, agent.name, agent.template)
-    env = compose_env(values=values, ctx=ctx, vm=vm_tmpl.env, workspace=ws_tmpl.env, agent=agent_tmpl.env)
+    env = compose_env(
+        values=values,
+        ctx=ctx,
+        vm=vm_tmpl.env,
+        workspace=ws_tmpl.env,
+        agent=agent_tmpl.env,
+        emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=agent.name),
+    )
     warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files})
     warn_if_workspace_pending(db, registry, workspace)
     warn_if_pending(db, "agent", agent.name, {"agent": agent_tmpl.files})
@@ -353,6 +370,7 @@ def _resolve_admin_env(
     """Compose the VM/admin environment for a standalone admin shell, warning of pending VM and admin files."""
     from agentworks.declared_files.inspection import warn_if_pending
     from agentworks.env import ResourceContext, compose_env
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
     from agentworks.vms.sites import site_platform_name
     from agentworks.vms.templates import resolve_live_template as resolve_vm
@@ -369,6 +387,7 @@ def _resolve_admin_env(
         ),
         vm=vm_template.env,
         admin=admin_template.env,
+        emitted=emitted_env(db, vm=vm.name, agent=None),
     )
     warn_if_pending(db, "vm", vm.name, {"vm": vm_template.files, "admin": admin_template.files})
     return env
