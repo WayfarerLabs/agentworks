@@ -166,11 +166,10 @@ class PendingWorkspaceNode:
         except Exception as exc:
             # The teardown contract: name the artifact left standing.
             raise StateError(
-                f"the ephemeral workspace '{self._name}' could not be "
-                f"deleted and is left standing: {exc}. Recover with "
-                f"'agw workspace delete --force {self._name}'.",
+                f"the ephemeral workspace '{self._name}' could not be deleted and is left standing: {exc}",
                 entity_kind="workspace",
                 entity_name=self._name,
+                hint=f"Delete it with 'agw workspace delete --force {self._name}'.",
             ) from exc
 
 

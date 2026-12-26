@@ -9,7 +9,7 @@ import pytest
 from agentworks.errors import StateError
 from agentworks.native_locks import LockMode, LockRequest, _sets, native_locks, probe_locks, prompt_notice, vm_entity
 
-from ._lock_support import holder_process
+from ._lock_support import acquire_after_kill, holder_process
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -98,5 +98,4 @@ def test_process_exit_releases_name_without_record_cleanup(database: Path) -> No
     with holder_process(database, mode=LockMode.EXCLUSIVE, vm="one", workspace_names=("new",)) as process:
         process.kill()
         process.wait(timeout=15)
-        with native_locks(database, _request("two", "new")):
-            pass
+        acquire_after_kill(database, _request("two", "new"))
