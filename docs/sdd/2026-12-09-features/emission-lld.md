@@ -22,11 +22,12 @@ Core validates an emission at the boundary where it arrives from feature code, b
   included. This is an exact comparison through a new, explicit `Redactor` method, and it catches
   one mistake: handing back a secret the feature was given. The operation's other secrets are not
   compared, because an operator may keep as a secret something a feature legitimately emits, such as
-  a tenant ID. It cannot see a token the tool minted, and hint text is not scanned, because
-  substring matching against prose refuses legitimate text (a tenant ID an operator happens to keep
-  as a secret). That emitted values and hints carry no credential is the author's contract, stated
-  in the feature README and review-enforced.
-- Hint names are valid artifact entry names; hint text is bounded (16 KiB).
+  a tenant ID. It cannot see a token the tool minted. A hint is held to the same equality: one whose
+  name or whose whole text equals such a secret is refused. Hint text is otherwise not scanned,
+  because substring matching against prose refuses legitimate text. That emitted values and hints
+  carry no credential is the author's contract, stated in the feature README and review-enforced.
+- Hint names are valid artifact entry names; hint text is non-blank UTF-8 without NUL, bounded (16
+  KiB), and stored with its line endings normalized as a declared hint's text is captured.
 
 A violation fails that feature's entry like any other recoverable facet failure and stores nothing.
 
@@ -40,9 +41,9 @@ kind's change makes it unconditional.
 The feature's applied record carries `emitted_env` and `emitted_hints`. Each field arrives with the
 change that consumes it, defaulted, so a record written before then still decodes; until core
 consumes a part of an emission, it refuses a non-empty one loudly instead of dropping it. The
-payload version rises with each field (`emitted_env` is version 2), and every earlier version stays
-readable, so a release from before the field refuses the newer record as unsupported instead of
-misreading it.
+payload version rises with each field (`emitted_env` is version 2, `emitted_hints` version 3), and
+every earlier version stays readable, so a release from before the field refuses the newer record as
+unsupported instead of misreading it.
 
 - **Success** replaces the record's emission with what the facet returned, including when the facet
   reported an entry incomplete and still returned.
@@ -114,8 +115,8 @@ shows which feature's value is in use.
 
 ### Composition
 
-`compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one literal map per
-scope (`EmittedEnv` in `env/merge.py`: `vm`, `workspace`, and `user` for the admin or the agent). It
+`compose_env` (`env/compose.py:38`) gains the emitted layers as a parameter: one map per scope
+(`EmittedEnv` in `env/merge.py`: `vm`, `workspace`, and `user` for the admin or the agent). It
 merges authored entries as today, then decides each name's winner by the ladder above. An emitted
 winner is used as is: emitted values are never interpolated, so there is nothing to escape, and they
 are never in the session table, so legacy `{{session_name}}` rewriting (`env/render.py:43-50`)
@@ -181,7 +182,8 @@ launch.
 A feature may hand on a secret it was given, by name. `FeatureEmission.env` then maps a name to
 either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses (`env/entry.py`).
 
-- **Acceptance.** The secret must be one of the activation's own (`Feature.secret_names()`): a
+- **Acceptance.** The secret must be one that a config field outside the private `env` and `files`
+  names (`Feature.shareable_secret_names()`), so what an operator declares private stays private: a
   feature hands on only what the operator gave it. A workspace facet may not name one: nothing runs
   it again, so retiring that secret would stop every session there with no repair. A string equal to
   one of the activation's own secrets is still refused, and the error now says to name the secret
@@ -205,8 +207,8 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
 - **Setup.** An owner's prepare collects the secrets its ancestors' emission names, and never its
   own previous emission's. Resolution is all or nothing and comes first, so collecting those would
   let a retired secret block the one command that replaces the record. A failed feature therefore
-  keeps only those of its emitted secret names its current activation still names, whose values the
-  operation has resolved. Two consequences:
+  keeps only those of its emitted secret names that its current config still names outside the
+  private `env` and `files`, whose values the operation has resolved. Two consequences:
   - `vm reinit` prepares the VM and its admin together, and the VM's record is one the command is
     about to replace. So the admin's plan collects nothing from it. The admin composes with what the
     VM's features emit in the same run, whose secrets the VM's plan has already registered.
@@ -218,9 +220,10 @@ either a string or a `SecretEnvEntry`, the secret arm a scope's `env` block uses
   current emission, and call `require_targets_resolved` before they change the VM. Without that, a
   `vm reinit` that finished during a secret prompt would be noticed only once the account existed.
 - **A secret no longer declared** resolves by name through the configured sources, under the secret
-  kind's rule for undeclared names, and fails as an unresolvable secret does. Every collection site
-  passes `allow_transient_auto_declare` for emitted names, the setup inputs' included
-  (`harness_setup/inputs.py:83`).
+  kind's rule for undeclared names, and fails as an unresolvable secret does.
+  `compute_needed_secrets` always accepts emitted names, so no collection site passes a flag for
+  them. The prompt and the failure name the emitting owner, the variable and the reinit that
+  replaces the entry.
 - **Inspection.** `agw env show` shows the emitting feature and redacts the value, as for an
   authored secret.
 
@@ -250,27 +253,51 @@ descendants and sessions resolve routes to them from the persisted capture
 Hints come from the owner's feature records after this run, so a feature that failed contributes its
 kept hint, consistent with env.
 
+As built: `feature_setup/hints.py` (`capture_with_emitted_hints`) builds the extended capture in
+`owner_setup/lifecycle.py` `_apply`, between the two engines. `AppliedSetup.capture` carries it
+back, and `persist_buffered_setup` writes that one. The extended capture is checked against the
+capture codec before harness setup runs; one that cannot be persisted aborts the operation with an
+error naming the owner. Nothing new is read from persisted state to build it: the records are the
+ones this run's feature engine returned.
+
 ### Consequences handled
 
-- **An owner with only features.** `_needed` (`harness_setup/lifecycle.py:64`) returns true when the
-  owner has feature activations or records; otherwise a feature-only owner gets no capture and its
-  hints route nowhere.
+- **An owner with only features.** `_needed` (`harness_setup/lifecycle.py:64`, now `_plan` in
+  `owner_setup/lifecycle.py`) returns true when the owner has feature activations or records;
+  otherwise a feature-only owner gets no capture and its hints route nowhere. Consequence: such an
+  owner keeps a capture, empty once its last activation is retired, and so keeps preparing a harness
+  part with nothing in it, as an owner whose last declared artifact was removed does.
 - **Freshness.** `declaration_digest` (`artifacts/state.py:63`) hashes declared specs only and stays
   that way. Every owning operation recaptures and features run in every owning operation, so
   emission is rebuilt each time.
 - **Name collisions.** A declared hint of the same name wins. Declared replacements are computed
   inside capture (`artifacts/capture.py:120-128`), before emission exists, so the append step has
   its own code: it drops the emitted entry and attaches a replacement record to the declared one.
+  That replacement is silent: it is the operator deliberately overriding the feature. Between two
+  features of one owner emitting the same name, the later in declaration order wins and keeps a
+  replacement record of the earlier, and the operation warns when their texts differ, because that
+  is an accidental collision that drops one feature's hint. A replaced emission is labeled by its
+  producer wherever a replacement is printed (`ArtifactOrigin.declaration_label`).
+- **Stable text.** A hint's text is part of its identity, so a hint whose text changes between runs
+  makes descendants that delivered the old text read stale, as a changed declared hint does. The
+  author contract therefore requires text derived from config, not from per-run output.
+- **Bounds.** One emission holds at most 64 hints (`MAX_EMITTED_HINTS`), refused at acceptance so
+  that too many fails only that feature's entry. The join still checks the whole capture against the
+  codec and fails the operation, naming the owner, if it cannot be persisted. A stored record's
+  hints are held to the same count, non-blank text and 16 KiB on decode, so a damaged record reads
+  as malformed evidence pointing at `agw doctor`.
 - **Retirement.** A hint that stops being emitted is absent from the next capture and is retired by
   the receiving integrations as a removed declaration is.
 - **Inspection.** `agw artifact show` labels an entry by producer. Without that, an emitted entry
-  prints as a direct declaration, or as a removed one (`artifacts/inspection.py:331`, `:456`).
+  prints as a direct declaration, or as a removed one (`artifacts/inspection.py:331`, `:456`). An
+  emitted entry prints as `feature/<name>/<entry>` with the state `emitted`, and the JSON projection
+  carries `producer` on every artifact.
 
 ### Session facet
 
-`prepare_session_artifacts` captures the session's declared artifacts, then joins ancestor routes
-(`artifacts/session.py:83-84`). Hints emitted by session features are added to that capture between
-the two steps, so routing, the session context, staging and the stored capture all see them.
+A launch captures the session's declared artifacts before its features run.
+`prepare_session_artifacts` then adds the hints those features emitted to that capture and joins
+ancestor routes, so routing, the session context, staging and the stored capture all see them.
 
 ### Other artifact types
 

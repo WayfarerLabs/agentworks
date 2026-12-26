@@ -19,20 +19,28 @@ class Feature(Capability):
 
 Keys and entries are those of the owner's own `files` block (`declared_files/entry.py`): absolute
 paths at the VM and home-relative for the admin and agents. The method reads only the activation's
-bound config, so it answers before any lock, secret or connection, and the same config always gives
-the same files. Only the `vm` and `user` facets may keep files. A session has no `files` block. A
-workspace has one, but no operation runs its features again: `agw workspace repair` would write a
-changed file without running the facet, or remove a dropped one while the emission that points at it
-lives on. An activation of either facet whose feature returns files is refused where it is bound.
+config, so it answers before any lock, secret or connection, and the same config always gives the
+same files. Core enforces this for the private `env` and `files`, which no record holds: it calls
+the method on a feature bound to the config without them, so a comparison with the recorded config
+sees every input, and a change confined to them cannot change the files. Only the `vm` and `user`
+facets may keep files. A session has no `files` block. A workspace has one, but no operation runs
+its features again: `agw workspace repair` would write a changed file without running the facet, or
+remove a dropped one while the emission that points at it lives on. An activation of either facet
+whose feature returns files is refused where it is bound.
 
 Core checks what the method returns, since the feature may be a plugin's:
 
 - the table validates as the owner's own table type (`VMFiles` or `AccountFiles`), so reserved paths
   and modes apply unchanged;
-- a `secret` entry names one of the activation's own secrets, so a feature hands on only what the
-  operator gave it.
+- a `secret` entry names a secret the config without its private inputs references, so a feature
+  hands on only what the operator gave it to keep, and a private input's secret is never at rest
+  (R4).
 
-A violation is an error naming the feature, raised where the activation is bound, before any change.
+A violation, or any exception the method raises, is an error naming the feature and quoting no
+config value, raised where the activation is bound, before any change.
+
+A refusal by the files step or for nesting names the feature that keeps the file, with a remedy the
+operator has: move what is at the path, or remove the activation.
 
 ### Joining the owner's declared files
 
@@ -56,7 +64,8 @@ record already holds. It names the feature here, and the template for an authore
 
 **A feature that cannot be bound.** Setup refuses it before any change, as it does now. Describe and
 the warnings treat that component's files as unverifiable, as they do a declaration that does not
-resolve, and never as removals.
+resolve, and never as removals. Describe adds a `feature-unavailable` issue naming the feature and
+its declaration slot, since the declaration itself resolved and nothing else says why.
 
 ### Order and lifetime
 
@@ -76,13 +85,16 @@ Two consequences the author contract states:
 - The rule that a failed init undoes what it added does not cover scope files, which core owns.
 
 **Emission after a failure.** A failed feature normally keeps what it last emitted. For a feature
-that keeps scope files that is wrong once its config has changed: the new files are already in
-place, so the old emission may describe an identity or a path that is gone. So when the feature
-returns any scope files, now or for its recorded config, and its config differs from the recorded
-one, core drops its emission before the attempt and only success restores it. With an unchanged
-config, a rotated secret included, the emission is kept as usual. If setup aborts between the files
-step and the features, the record still holds the old emission until the operator's next reinit; the
-abort is already a failed command that names that repair.
+that keeps scope files that is wrong once its config has changed: the files step replaces its files
+before the facet runs, so the old emission may describe an identity or a path that is gone. An
+operation can also stop between the two. So a reinit decides it before the files step, under its
+held lock and before its first change (`owner_setup.lifecycle.withdraw_outdated_emissions`). A
+recorded feature's emission is cleared and its record marked incomplete when its activation was
+dropped, or when it returns any scope files, now or for its recorded config, and its config differs
+from the recorded one. Only success restores it. With an unchanged config, a rotated secret
+included, the emission is kept as usual. A refusal by the files step itself, which changes nothing,
+also leaves the emission withdrawn until the next successful reinit: the record claims less than is
+true, never more.
 
 ## Private files
 
@@ -99,7 +111,8 @@ example `request_environment({"TOOL_KEY_FILE": invocation.private_files["key"]})
 
 As for private env, the applied record stores the activation's config without `files`, a secret's
 value is resolved only by operations that run the facet, and every resolved value is in the log's
-redaction set.
+redaction set. A secret read from bytes that are not valid UTF-8 gives those bytes, as in a declared
+file. A `text` that cannot be encoded is refused when its config is validated.
 
 ### Placement
 
@@ -120,8 +133,15 @@ later agent given the freed uid would otherwise own whatever an interrupted run 
 Core writes the files just before the facet's operation and removes the whole directory after it
 with one `rm -rf` of that exact path, on success, failure and interruption. An activation with no
 private files makes no request at all. If removal fails, core warns, naming the directory. If the
-workstation or the connection is lost mid-run, the directory survives until the VM restarts,
-readable only by that user; the guide says so.
+workstation or the connection is lost mid-run, or the command is killed or its terminal closed
+(SIGTERM, SIGHUP, which core does not handle), the directory survives until the VM restarts or the
+agent is deleted, readable only by that user; the guide says so.
+
+The user creates the run's directory in a request of its own, inside the block that removes it, and
+each write then refuses a missing parent. The guest file program waits up to 30 seconds for the
+VM-wide file lock after it has read its input, and `rm` takes no lock, so an interrupted write can
+run after the removal. Were a write to create its parents, it would bring the directory back with
+the secret in it. An interrupted directory request can at most leave an empty directory.
 
 A retire operation receives no private files, as it receives no private env.
 
