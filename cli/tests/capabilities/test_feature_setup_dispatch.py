@@ -609,8 +609,9 @@ def test_a_retirement_that_cannot_run_stays_pending_without_failing(
         # A registry whose feature row is disabled, as a plugin the operator turned off leaves it.
         registry = _registry(disabled=True)
     elif obstacle == "no-retire":
-        # A later version of the feature that dropped the retire operation.
-        monkeypatch.setattr(DoubleFeature, "user_retire", Feature.user_retire)
+        # A later version of the feature that dropped its user facet.
+        for operation in ("user_init", "user_retire"):
+            monkeypatch.setattr(DoubleFeature, operation, getattr(Feature, operation))
     else:
         stored = read_feature_setup(case.db, "agent", "owner").records[0]
         write_feature_setup(

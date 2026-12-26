@@ -96,6 +96,11 @@ included, the emission is kept as usual. A refusal by the files step itself, whi
 also leaves the emission withdrawn until the next successful reinit: the record claims less than is
 true, never more.
 
+A withdrawn hint is also in the owner's stored capture, which only harness setup replaces. The
+record decides: routing leaves out a stored hint its feature's record no longer emits
+(`emission-lld.md`, **Joining the owner's inputs**). A copy that an active integration placed on the
+VM stays until harness setup next runs, since withdrawal changes no file there.
+
 ## Private files
 
 ### Contract
