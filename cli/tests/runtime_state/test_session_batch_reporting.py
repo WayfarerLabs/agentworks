@@ -316,7 +316,12 @@ def test_coordinator_fault_preserves_frozen_stop_receipt_and_attempts_peers(
     monkeypatch.setattr(stopping, "notify", notify)
     monkeypatch.setattr(stopping, "release", release)
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", teardown)
-    monkeypatch.setattr(batch, "render", lambda results: rendered.extend(results))
+
+    def render(results):
+        rendered.extend(results)
+        render_session_results(results)
+
+    monkeypatch.setattr(batch, "render", render)
     with pytest.raises(StateError):
         manager.stop_sessions(db, make_config(), names=["one", "two"], jobs=1, yes=True, interaction=REFUSE)
     assert attempted == ["one", "two"] and cleanup == ["one", "two"]
@@ -329,6 +334,9 @@ def test_coordinator_fault_preserves_frozen_stop_receipt_and_attempts_peers(
     assert all("pve-token" not in message for _, _, message in captured_output.lines)
     [diagnostic] = [line for line in captured_output.emissions if "callback-sentinel" in line.message]
     assert diagnostic.target == output.Target(1, 2, "session:one") and diagnostic.batch
+    summary = [line for line in captured_output.emissions if line.target == diagnostic.target][-1]
+    assert summary.role is (output.Role.ERROR if failure else output.Role.WARNING)
+    assert summary is not diagnostic
 
 
 @pytest.mark.parametrize("phase", ["admit", "submit", "complete", "release"])
@@ -422,9 +430,9 @@ def test_only_the_sessions_that_failed_or_warned_are_summarized_as_such(
             db, make_config(), names=["fails", "fine", "warns"], jobs=3, yes=True, interaction=REFUSE
         )
 
-    last = {line.target.label: line.role for line in captured_output.emissions if line.target is not None}
-    assert last == {
-        "session:fails": output.Role.ERROR,
-        "session:fine": output.Role.RESULT,
-        "session:warns": output.Role.WARNING,
-    }
+    summaries = [line for line in captured_output.emissions if line.target is not None][-3:]
+    assert [(line.target and line.target.label, line.role) for line in summaries] == [
+        ("session:fails", output.Role.ERROR),
+        ("session:fine", output.Role.RESULT),
+        ("session:warns", output.Role.WARNING),
+    ]

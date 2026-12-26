@@ -70,7 +70,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from threading import Event, RLock
-from typing import IO, TYPE_CHECKING, Any, Literal, Protocol
+from typing import IO, TYPE_CHECKING, Any, Protocol
 
 from agentworks._output_phase import DotLine, DotPhase
 
@@ -558,33 +558,6 @@ def selected_target(label: str) -> Target | None:
 def target_output(label: str) -> contextlib.AbstractContextManager[None]:
     """Attribute output to a selected label; outside a batch leave it unindexed."""
     return target(selected_target(label))
-
-
-type TargetStatus = Literal["success", "failed", "blocked", "skipped", "canceled"]
-"""How one target of a batch ended."""
-
-
-def summarize_target(
-    kind: str, name: str, status: TargetStatus, detail: str, *, cleanup_errors: tuple[str, ...] = ()
-) -> None:
-    """Emit a batch target's one summary line, in the role its outcome calls for, then its cleanup errors.
-
-    A success counts as one with warnings when its cleanup failed or when
-    anything warned under the target's identity while the batch ran.
-    """
-    selected = selected_target(f"{kind}:{name}")
-    warned = bool(cleanup_errors) or (selected is not None and selected.warned.is_set())
-    if status in ("failed", "blocked"):
-        emit = error
-    elif status != "success" or warned:
-        emit = warn
-    else:
-        emit = result
-    shown = "success with warnings" if status == "success" and warned else status
-    with target(selected):
-        emit(f"{kind} '{name}': {shown}{detail}")
-        for diagnostic in cleanup_errors:
-            warn(f"{kind} '{name}' cleanup: {diagnostic}")
 
 
 @dataclass(frozen=True)

@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
-from agentworks import output
 from agentworks.db import DatabaseDriverError
 from agentworks.errors import AgentworksError, StateError
 from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+from agentworks.orchestration.batch import TargetStatus, summarize_target
 from agentworks.recheck import require_request_unchanged, require_unchanged, session_fields, vm_fields
 
 if TYPE_CHECKING:
@@ -42,7 +42,7 @@ class SessionTarget:
 @dataclass(frozen=True)
 class SessionBatchResult:
     name: str
-    status: output.TargetStatus
+    status: TargetStatus
     reason: str | None = None
     log_path: str | None = None
     missing_log: str | None = "target did not reach logged execution"
@@ -55,7 +55,7 @@ def failed(
     target: SessionTarget,
     error: BaseException | str,
     *,
-    status: output.TargetStatus = "failed",
+    status: TargetStatus = "failed",
     redactions: tuple[str, ...] = (),
     db: Database | None = None,
 ) -> SessionBatchResult:
@@ -139,7 +139,7 @@ def render(results: tuple[SessionBatchResult, ...]) -> None:
         if result.restore_intent is not None:
             detail += f"; {restore_wording(result.restore_intent)}"
         log = f"log {result.log_path}" if result.log_path else f"no log: {result.missing_log}"
-        output.summarize_target(
+        summarize_target(
             "session", result.name, result.status, f"{detail}; {log}", cleanup_errors=result.cleanup_errors
         )
 

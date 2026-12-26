@@ -228,6 +228,9 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     if coordinator_phase is not None:
         [diagnostic] = diagnostics
         assert diagnostic.target == output.Target(1, 2, "agent:first") and diagnostic.batch
+        summary = [line for line in captured_output.emissions if line.target == diagnostic.target][-1]
+        assert summary.role is (output.Role.ERROR if primary_failure or blocked else output.Role.WARNING)
+        assert summary is not diagnostic
     else:
         assert not diagnostics
     assert caught.value.__context__ is None and caught.value.__cause__ is None

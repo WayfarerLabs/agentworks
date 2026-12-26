@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from agentworks import output
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.native_locks import NativeLockBusyError
+from agentworks.orchestration.batch import TargetStatus, summarize_target
 from agentworks.recheck import agent_fields, require_unchanged, vm_fields
 
 if TYPE_CHECKING:
@@ -54,7 +54,7 @@ class AgentTarget:
 @dataclass(frozen=True)
 class AgentBatchResult:
     name: str
-    status: output.TargetStatus
+    status: TargetStatus
     reason: str = ""
     log_path: str | None = None
     cleanup_errors: tuple[str, ...] = ()
@@ -126,9 +126,7 @@ def render(results: tuple[AgentBatchResult, ...]) -> None:
     for result in results:
         reason = f": {result.reason}" if result.reason else ""
         log = f"log {result.log_path}" if result.log_path else "no log: target did not reach logged execution"
-        output.summarize_target(
-            "agent", result.name, result.status, f"{reason}; {log}", cleanup_errors=result.cleanup_errors
-        )
+        summarize_target("agent", result.name, result.status, f"{reason}; {log}", cleanup_errors=result.cleanup_errors)
 
 
 def require_success(results: tuple[AgentBatchResult, ...]) -> None:
