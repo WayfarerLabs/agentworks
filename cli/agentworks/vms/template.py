@@ -133,7 +133,7 @@ class VMTemplate(DeclaredResource):
 
     inherits: list[
         Annotated[
-            str,
+            NonEmptyStr,
             ResourceRef(
                 kind="vm-template",
                 usage="a parent template",
@@ -167,14 +167,15 @@ class VMTemplate(DeclaredResource):
     apt: list[str] | None = Field(default=None, examples=[["zsh", "ripgrep"]])
     """Apt packages installed directly, without an ``apt-package`` row."""
 
-    apt_packages: list[Annotated[str, ResourceRef(kind="apt-package", usage="an apt package")]] | None = None
+    apt_packages: list[Annotated[NonEmptyStr, ResourceRef(kind="apt-package", usage="an apt package")]] | None = None
     """Names of ``apt-package`` resources installed during VM init."""
 
     snap: list[str] | None = Field(default=None, examples=[["go"]])
     """Snap packages installed during VM init."""
 
     system_install_commands: (
-        list[Annotated[str, ResourceRef(kind="system-install-command", usage="a system install command")]] | None
+        list[Annotated[NonEmptyStr, ResourceRef(kind="system-install-command", usage="a system install command")]]
+        | None
     ) = None
     """Names of ``system-install-command`` resources run during VM init."""
 

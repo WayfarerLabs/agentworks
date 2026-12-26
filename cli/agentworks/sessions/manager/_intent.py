@@ -79,8 +79,8 @@ def session_create_request(config: Config, plan: SessionPlan) -> LockRequest:
     leave the new session's grant without a membership, which
     ``workspace repair`` restores and a restart of the session then picks
     up. A new workspace adds what workspace create takes (the workspace and
-    its tree), and a new agent its account, each exclusive and locked by
-    name before its row exists.
+    its tree, plus its database-scoped creation name), and a new agent its
+    account, each exclusive and locked by name before its row exists.
     """
     from agentworks.agents.manager import derive_linux_user
     from agentworks.native_locks import LockRequest, account_entity, session_entity, workspace_entity
@@ -98,9 +98,12 @@ def session_create_request(config: Config, plan: SessionPlan) -> LockRequest:
     exclusive: list[Entity] = [session_entity(plan.name, workspace=workspace, account=account)]
     if plan.new_agent:
         exclusive.append(account)
+    workspace_names: tuple[str, ...] = ()
     if plan.new_workspace:
-        exclusive.extend(workspace_create_request(config, vm, plan.workspace_name).exclusive)
-    return LockRequest(exclusive=tuple(exclusive))
+        created = workspace_create_request(config, vm, plan.workspace_name)
+        exclusive.extend(created.exclusive)
+        workspace_names = created.workspace_names
+    return LockRequest(exclusive=tuple(exclusive), workspace_names=workspace_names)
 
 
 def session_delete_request(db: Database, session: SessionRow) -> LockRequest:

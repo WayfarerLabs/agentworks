@@ -300,15 +300,17 @@ some of their work is imperative too; reshaping that contract is reported as a f
 
 ## `feature/azure`
 
-Published by the existing opt-in `azure` plugin, implementing the user facet. Typed config names the
-tenant, the client and one credential, each a secret reference: a client certificate or a client
-secret. An optional subscription sets the default. A certificate is a file the feature keeps at the
-user's scope, because `az` stores its path and rereads it for every token, and the feature emits the
-env by which other Azure tools find the same identity. A client secret goes to `az` on standard
-input, never on a command line or in a remote environment, and is not handed on. Apply signs in,
-verifies the recorded identity, and emits a hint describing the login. Retire signs the recorded
-client out. Every request whose output could contain credential material runs with stream logging
-off. See [`azure-lld.md`](azure-lld.md).
+Published by the existing opt-in `azure` plugin, implementing the user and VM facets. The user facet
+signs in. Typed config names the tenant, the client and one credential, each a secret reference: a
+client certificate or a client secret. An optional subscription sets the default. A certificate is a
+file the feature keeps at the user's scope, because `az` stores its path and rereads it for every
+token, and the feature emits the env by which other Azure tools find the same identity. A client
+secret goes to `az` on standard input, never on a command line or in a remote environment, and is
+not handed on. Apply signs in, verifies the recorded identity, and emits a hint describing the
+login. Retire signs the recorded client out. Every request whose output could contain credential
+material runs with stream logging off. The VM facet provides the CLI itself: it installs `az` when
+the VM has none, updates an install of its own at every VM reinit, and only checks the version of
+any other. See [`azure-lld.md`](azure-lld.md).
 
 ## Inspection and collateral
 

@@ -1,5 +1,19 @@
 # Upgrading to 0.22
 
+## Remove `tmuxinator` from workspace templates and specs
+
+The workspace `tmuxinator` field, which has had no effect since 0.20, is gone. Any value is now
+refused as an unknown field, `null` included.
+
+**What to do:** delete the field from your `workspace-template` manifests, and from any inline JSON
+you pass to `--spec` or `--workspace-spec`. Settings already stored for existing workspaces are
+cleaned automatically when the state database migrates.
+
+`agw vm reinit` also stops cleaning up the project files that releases before 0.20 generated. If any
+remain, remove the workspaces' `.tmuxinator.yml` files and the admin's
+`~/.config/tmuxinator/ws-<name>-console.yml` links yourself.
+[Named consoles](../../cli/command-reference.md#named-consoles) replace them.
+
 ## `agw vm backup` on Windows includes instance specs
 
 Backing up a VM from native Windows no longer fails when the VM, or any of its workspaces, agents or
@@ -74,6 +88,62 @@ running session has to be set again.
 An agent `agw session attach` opened by an earlier release has the same problem if its connection
 drops or its terminal is closed. Leave it by detaching, which is safe, and attach again with 0.22.
 
+## VMs accept Tailscale subnet routes and use their bare name
+
+**Subnet routes.** `agw vm create`, `agw vm reinit` and `agw vm rekey` now make the VM accept the
+subnet routes approved on your tailnet, including ones approved later. Earlier releases left that
+setting alone. The commands do not check whether a route overlaps a network the VM already uses, so
+an overlapping route can redirect the VM's traffic. They warn, and list the routes currently
+reported to the VM.
+
+**What to do:** if a VM should not use those routes, pass `--no-accept-routes`. It is not saved, so
+pass it on every later reinit and rekey of that VM too.
+
+**Node names.** `agw vm create` and `agw vm rekey` now ask Tailscale for the bare VM name. Earlier
+releases put your system slug in front of it, if you set one. An existing VM keeps its name until
+its next rekey; a reinit does not change it.
+
+**What to do:** after a rekey, update anything that reaches the VM by its old MagicDNS name. To keep
+the old name, pass your system slug as `--hostname-prefix`; any other `PREFIX` gives `PREFIX-NAME`.
+It is not saved either. If another device already holds the name, Tailscale assigns a different one
+and the command warns.
+
+## Reinitialize VMs that use `mise_packages` before creating or reinitializing agents
+
+Agentworks now writes mise's `minimum_release_age` setting instead of `install_before`, which mise
+has deprecated and warns about in every shell. Templates do not change: the field is still
+`mise_install_before`.
+
+**A mise older than 2026.4.22 ignores the new setting.** It then installs the newest matching
+release of a tool whose version is not pinned exactly, however recent that release is.
+
+**Who is affected:** admins and agents whose template sets `mise_packages`.
+
+**What to do:** run `agw vm reinit` for each of their VMs, which also upgrades mise. Do it before
+you create or reinitialize an agent there. Then run `agw agent reinit` for the existing agents,
+which stops the warning in their shells.
+
+Agentworks does not rewrite a mise configuration that comes from your dotfiles, or one left behind
+by a template that no longer sets `mise_packages`. Rename the setting there yourself.
+
+## Codex `writable_dirs` replaces `writable_roots` from Codex's own configuration
+
+Agentworks now passes a session's `writable_dirs` to Codex as its
+`sandbox_workspace_write.writable_roots` setting instead of as `--add-dir` flags. Recent Codex
+releases refuse to resume a conversation when `--add-dir` is present, so those sessions could not be
+restarted once they had a conversation to resume.
+
+**Who is affected:** Codex sessions that set `writable_dirs`, where any of these is also true:
+
+- **The user's Codex configuration, such as `~/.codex/config.toml` or a Codex profile, sets
+  `writable_roots`.** Those directories are no longer writable in the session. Add them to
+  `writable_dirs`.
+- **The user's Codex configuration sets `default_permissions`.** Codex then ignores `writable_dirs`,
+  without a warning. Grant the directories in that Codex permissions profile instead.
+- **`extra_args` sets `sandbox_workspace_write.writable_roots`,** for example to work around the
+  resume failure. That value replaces `writable_dirs`. Move its directories to `writable_dirs` and
+  remove it.
+
 ## 1Password values arrive exactly as `op` writes them
 
 - **Carriage returns are kept.** Earlier releases turned them into line feeds. This affects
@@ -146,3 +216,19 @@ To duplicate an existing working tree:
   broken links and special files such as sockets.
 
 Workspaces already made by copying are unchanged and need no action.
+
+## Bash completions need Bash 4 and bash-completion
+
+The generated Bash completions now need Bash 4.0 or newer with the standard bash-completion library
+loaded. In any other Bash, including the 3.2 that macOS ships, loading them prints guidance, returns
+a failure status and defines nothing. `agw` itself still works there, and Zsh and PowerShell
+completions have no new requirement.
+
+**What to do:** use Bash 4.0 or newer and load bash-completion in `.bashrc` before the Agentworks
+completions, or use Zsh. On macOS, install both; with Homebrew they are `bash` and
+`bash-completion@2`. Then run `agw completion install --shell bash` to replace the script that an
+earlier release installed.
+
+If a startup file that uses `set -e` loads the completions, use a conditional `eval`, not `source`,
+so that a refusal does not end the shell. [Shell Completion](../../cli/README.md#shell-completion)
+shows the line.

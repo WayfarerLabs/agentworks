@@ -35,7 +35,7 @@ def test_write_mise_config_renders_settings_and_tools_at_0644(tmp_path: Path) ->
 
     config = tmp_path / ".config" / "mise" / "config.toml"
     assert tomllib.loads(config.read_text()) == {
-        "settings": {"install_before": "7d"},
+        "settings": {"minimum_release_age": "7d"},
         "tools": {"terraform": "1.14.5", "aqua:npryce/adr-tools": "3.0.0"},
     }
     assert stat.S_IMODE(config.stat().st_mode) == 0o644

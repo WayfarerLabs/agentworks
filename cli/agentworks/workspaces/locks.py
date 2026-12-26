@@ -72,12 +72,14 @@ def workspace_create_request(config: Config, vm: VMRow, name: str) -> LockReques
     """Creating workspace ``name`` on ``vm``: the workspace and its tree at the default path, exclusive.
 
     The workspace is locked by name before its row exists, so two creates
-    of one name refuse each other.
+    of one name refuse each other even when targeting different VMs. The
+    database-scoped name claim is separate from the VM directory and tree locks.
     """
     from agentworks.workspaces.backends.vm import default_workspace_path
 
     return LockRequest(
-        exclusive=(workspace_entity(vm.name, name), tree_entity(vm.name, default_workspace_path(config, name)))
+        exclusive=(workspace_entity(vm.name, name), tree_entity(vm.name, default_workspace_path(config, name))),
+        workspace_names=(name,),
     )
 
 

@@ -53,6 +53,11 @@ def entity_lock_path(database_path: Path, entity: Entity) -> Path:
     return _vm_directory(database_path, entity.vm) / f"{entity.kind}-{_short_digest(entity.name)}"
 
 
+def workspace_name_lock_path(database_path: Path, name: str) -> Path:
+    """A workspace creation name in this database, independent of its target VM."""
+    return _lock_directory(database_path) / f"workspace-name-{_short_digest(name)}"
+
+
 def holders_directory(database_path: Path, vm: str) -> Path:
     """The directory of ``vm``'s holder records; it may not exist yet."""
     return _vm_directory(database_path, vm) / "holders"

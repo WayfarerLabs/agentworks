@@ -117,13 +117,13 @@ class AdminConfig(DeclaredResource):
     def _shell_basename(cls, value: object) -> object:
         return account_shell_basename(value)
 
-    git_credentials: list[Annotated[str, ResourceRef(kind="git-credential", usage="the git credential")]] = Field(
-        default_factory=list
+    git_credentials: list[Annotated[NonEmptyStr, ResourceRef(kind="git-credential", usage="the git credential")]] = (
+        Field(default_factory=list)
     )
     """Names of ``git-credential`` resources installed for the admin user."""
 
     user_install_commands: list[
-        Annotated[str, ResourceRef(kind="user-install-command", usage="a user install command")]
+        Annotated[NonEmptyStr, ResourceRef(kind="user-install-command", usage="a user install command")]
     ] = Field(default_factory=list)
     """Names of ``user-install-command`` resources run during admin init."""
 
