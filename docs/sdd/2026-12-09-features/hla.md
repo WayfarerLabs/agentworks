@@ -171,8 +171,8 @@ secret's value:
   activation's config. Core joins them to the owner's declared files, so the files step places,
   records, rotates and removes them like any other (R13). Only the vm and user facets may, since
   nothing runs a workspace's features again.
-- **Env, after the facet succeeds.** The emission below. An entry is a literal, or the name of one
-  of the activation's own secrets.
+- **Env, after the facet succeeds.** The emission below. An entry is a literal, or the name of a
+  secret that the activation's config names outside its private inputs.
 
 The two differ in timing because their uses do. A file must exist when the facet runs, since the
 tool it configures records the path; env matters only to later processes, and is best advertised
@@ -198,8 +198,9 @@ precedence rules are in [`emission-lld.md`](emission-lld.md); the load-bearing d
 
 - **Emission is stored, and holds no secret's value.** It is in the feature's applied record,
   because a session launched next week must still receive it. An env entry is a literal or names one
-  of the activation's own secrets; a literal equal to one of those secrets is refused. Beyond that,
-  carrying no credential in a literal is the author's contract.
+  of the secrets the activation's config names outside its private inputs; a literal equal to one of
+  the activation's own secrets is refused. Beyond that, carrying no credential in a literal is the
+  author's contract.
 - **Emission never counts as a declaration.** Declaration hashes and placeholder validation describe
   what the operator wrote, so they read authored env only, and emitting never makes an owner look
   stale. Secret collection is the one place that reads both, since an emitted secret name must be
@@ -234,12 +235,12 @@ init that fails undoes what that attempt added.
 
 - **State.** A new closed key, `AppliedStateKey.FEATURE_SETUP`, with records keyed by
   `(component, feature)` holding: completion; pending retirement; current incomplete reasons; the
-  config that last completed, without `env`. What the facet emitted joins the record with the change
-  that consumes emission. No destination identity and no declaration hash: their readers in the
-  harness engine are artifact cleanup and staleness (`harness_setup/dispatch.py:268`,
-  `readiness.py:69`), and features have neither. A separate key, not a discriminator on harness
-  records, because five of the harness record's twelve fields are artifact evidence and a feature
-  sharing a name with an integration must not collide.
+  config that last completed, without `env`; and the env and hints the facet last emitted (payload
+  versions 2 and 3). No destination identity and no declaration hash: their readers in the harness
+  engine are artifact cleanup and staleness (`harness_setup/dispatch.py:268`, `readiness.py:69`),
+  and features have neither. A separate key, not a discriminator on harness records, because five of
+  the harness record's twelve fields are artifact evidence and a feature sharing a name with an
+  integration must not collide.
 - **Inputs.** Built before the command's secret boundary, like `SetupInputs`: effective activations,
   the scope's env target and the reference footprint. With neither activations nor prior records for
   a component, nothing is prepared and no secret is resolved.
