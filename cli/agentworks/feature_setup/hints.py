@@ -100,7 +100,7 @@ def without_withdrawn_hints(capture: CapturedArtifacts, records: Iterable[Featur
     hints = {
         name: item
         for name, item in capture.inputs.hints.items()
-        if not item.origin.producer.startswith("feature/") or (item.origin.producer, name, item.content.text) in emitted
+        if item.origin.producer == "core" or (item.origin.producer, name, item.content.text) in emitted
     }
     return replace(capture, inputs=replace(capture.inputs, hints=hints))
 

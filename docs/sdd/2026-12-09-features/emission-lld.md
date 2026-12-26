@@ -265,7 +265,8 @@ the records. So a read of the stored capture for routing or inspection (`artifac
 `_stored_capture`) leaves out an emitted hint unless its feature's record still emits that name with
 that text. The stored capture itself keeps it: harness setup uses it to tell which placed files are
 the owner's own to remove. A session's capture is read as stored, since a session keeps no feature
-records.
+records. The capture holds only the winner of two features' hints of one name, so withdrawing the
+winner leaves that name out until the next reinit.
 
 ### Consequences handled
 
