@@ -123,7 +123,12 @@ class ArtifactOrigin:
 
     @property
     def declaration_label(self) -> str:
-        """Describe the authoring origin independently of content acquisition."""
+        """Describe the authoring origin independently of content acquisition.
+
+        An entry core did not capture from a declaration names its producer.
+        """
+        if self.producer != "core":
+            return f"emission by {self.producer}"
         return f"bundle '{self.bundle}'" if self.bundle else "direct declaration"
 
 

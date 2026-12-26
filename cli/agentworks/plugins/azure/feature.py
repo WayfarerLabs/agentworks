@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from agentworks.capabilities.feature.setup import UserFeatureInvocation, UserFeatureRetirement
 
 _DEADLINE = 120
+HINT_NAME = "azure-cli"
+"""The hint the user facet emits, telling the user's agent that ``az`` is signed in."""
 _MARKER_PREFIX = "agentworks-az:"
 _Guid = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")]
 _INSTALL_HINT = (
@@ -77,7 +79,7 @@ class AzureFeature(Feature):
         return AzureUserConfig if facet == "user" else FeatureFacetConfig
 
     def user_init(self, invocation: UserFeatureInvocation) -> FeatureEmission:
-        """Sign in, select the subscription, verify the identity, then sign a replaced client out.
+        """Sign in, select the subscription, verify the identity, sign a replaced client out, emit the hint.
 
         A failure after the sign-in succeeded signs the new client out again,
         unless the recorded config already had that client signed in.
@@ -113,8 +115,15 @@ class AzureFeature(Feature):
             # outlive it; a sign-in whose outcome is unknown is probed like any other.
             if not _same(prior_client, auth.client_id):
                 _undo_sign_in(invocation, auth.client_id)
+            elif prior_client is not None:
+                # The same client stays signed in, perhaps with another default subscription
+                # than the hint the record keeps describes.
+                invocation.report_incomplete(
+                    f"Until setup succeeds, the Azure CLI's sign-in for user '{invocation.username}' may differ "
+                    f"from what the '{HINT_NAME}' hint tells its sessions"
+                )
             raise
-        return FeatureEmission()
+        return FeatureEmission(hints={HINT_NAME: _hint(config)})
 
     def user_retire(self, invocation: UserFeatureRetirement) -> None:
         """Sign the recorded service principal out, when the Azure CLI still holds it."""
@@ -128,6 +137,18 @@ class AzureFeature(Feature):
             )
             return
         _sign_out(invocation, prior.auth.client_id)
+
+
+def _hint(config: AzureUserConfig) -> str:
+    """What an agent running as this user should know about the sign-in. Identifiers only, never the secret."""
+    auth = config.auth
+    subscription = "" if config.subscription is None else f", with default subscription {config.subscription}"
+    return (
+        f"The Azure CLI (`az`) is already signed in for this user as service principal {auth.client_id} "
+        f"in tenant {auth.tenant}{subscription}. Run `az` commands directly. Do not run `az login` or sign "
+        "in yourself. The operator's reinit of this user repeats the sign-in. If `az` reports that the "
+        "sign-in is missing or expired, tell the operator instead of signing in.\n"
+    )
 
 
 def _same(value: object, expected: str) -> bool:

@@ -17,8 +17,9 @@ manifest for a Key Vault source. Sources select the vault and authentication; ea
 source name to its lookup.
 
 The `azure` feature signs the Azure CLI in for an agent or a VM's admin as a service principal, at
-that user's create and reinit. Agentworks keeps the client secret out of every environment, its own
-state and its logs, but the Azure CLI then stores that secret in plaintext in the user's
+that user's create and reinit, and tells that user's sessions so through an `azure-cli` hint.
+Agentworks keeps the client secret out of every environment, its own state and its logs, but the
+Azure CLI then stores that secret in plaintext in the user's
 `~/.azure/service_principal_entries.json`, which the agent's sessions can read. Activate it only
 when the operator's instruction covers giving that user the service principal's access; otherwise
 describe this effect and leave the template unchanged. `agw guide show concept-features` covers
