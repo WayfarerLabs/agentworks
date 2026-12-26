@@ -82,8 +82,12 @@ def test_gcp_is_seated_by_vendor_bundle() -> None:
     from agentworks.capabilities.vm_platform import VM_PLATFORM_REGISTRY
     from agentworks.plugins import SYSTEM_PLUGINS
     from agentworks.plugins.gcp.platform import GCEPlatform
+    from agentworks.plugins.gcp.secrets import GcpSecretManagerBackend
 
-    assert SYSTEM_PLUGINS["gcp"].capabilities == {"vm-platform": (GCEPlatform,)}
+    assert SYSTEM_PLUGINS["gcp"].capabilities == {
+        "vm-platform": (GCEPlatform,),
+        "secret-backend": (GcpSecretManagerBackend,),
+    }
     assert SYSTEM_PLUGINS["gcp"].manifests == "agentworks.plugins.gcp"
     assert VM_PLATFORM_REGISTRY["gcp-gce"] is GCEPlatform
     assert GCEPlatform.contract_version == 2

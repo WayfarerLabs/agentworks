@@ -810,15 +810,16 @@ use.
 **Which plugins you need follows from what your resources reference.** Enable `apt` for its shipped
 apt source and package rows; `install-command` for its shipped user install-command rows;
 `onepassword` if a declared secret source selects the `onepassword` backend; `proxmox` if a
-`vm-site` uses the `proxmox` platform; `gcp` if you use `gcp-gce` or a template installs the
-`gcloud-cli` apt package; `aws` if you use `aws-ec2`; `azure` if you use the `azure-vm` platform,
-the `azdo` (Azure DevOps) git-credential provider, the `azure-keyvault` secret backend, or the
-`az-cli` install-command; and `claude` if a `session-template` uses the `claude-code` integration or
-a template installs the `claude` CLI. Until you do, a resource that references one is not-ready (or
-refused at use) with an "enable plugin `<name>`" hint, never a silent failure. The default local
-path (the `lima` / `wsl2` platforms, the `shell` harness integration, the `env-var` / `prompt`
-secret backends, and the `github` git-credential provider) needs no `[plugins]` entry at all.
-`agw doctor` lists every installed plugin and whether it is enabled.
+`vm-site` uses the `proxmox` platform; `gcp` if you use `gcp-gce`, a secret source selects
+`gcp-secret-manager`, or a template installs the `gcloud-cli` apt package; `aws` if you use
+`aws-ec2`; `azure` if you use the `azure-vm` platform, the `azdo` (Azure DevOps) git-credential
+provider, the `azure-keyvault` secret backend, or the `az-cli` install-command; and `claude` if a
+`session-template` uses the `claude-code` integration or a template installs the `claude` CLI. Until
+you do, a resource that references one is not-ready (or refused at use) with an "enable plugin
+`<name>`" hint, never a silent failure. The default local path (the `lima` / `wsl2` platforms, the
+`shell` harness integration, the `env-var` / `prompt` secret backends, and the `github`
+git-credential provider) needs no `[plugins]` entry at all. `agw doctor` lists every installed
+plugin and whether it is enabled.
 
 ## Secrets: configured sources and implementation backends
 
@@ -864,6 +865,13 @@ require operator action. Set it to `none` only if app authentication is acceptab
 zero-impact preview. Supported service-account and Connect environment facts are recognized as
 unattended. This field affects preview only; actual resolution always attempts the bounded provider
 read.
+
+Google Secret Manager sources require the `gcp` plugin. Use
+`agw resource explain secret-backend/gcp-secret-manager` for the installed fields and
+[Google Secret Manager setup](../../cli/agentworks/secrets/README.md#configuring-google-secret-manager)
+for direct/version and labels-only lookups. Label selection records the selected `Secret.name`
+resource in a secret file's `last_selected_identifier`, historical evidence of the last application
+rather than a check of what matches now.
 
 ### The words the surfaces use
 

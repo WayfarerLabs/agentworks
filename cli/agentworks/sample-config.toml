@@ -112,9 +112,9 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # DevOps git-credential provider, the Azure Key Vault secret backend, and the
 # `az-cli` install-command), `aws`
 # (the EC2 VM platform), and `gcp`
-# (the Google Compute Engine VM platform and optional guest `gcloud-cli` apt
-# package). Core still owns runners and executors, plus snap, mise, npm, and
-# dotfiles. Harness integrations own native marketplace/plugin setup and
+# (the Google Compute Engine VM platform, Google Secret Manager secret backend,
+# and optional guest `gcloud-cli` apt package). Core still owns runners and
+# executors, plus snap, mise, npm, and dotfiles. Harness integrations own native marketplace/plugin setup and
 # declared MCP registrations. Artifact bundles, direct declarations and per-scope
 # activation belong in resource manifests; enabling a plugin alone does not
 # register MCP servers. To select native Antigravity plugins, set
@@ -206,6 +206,12 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `spec.backend.name: azure-keyvault`, and add that source's name to the chain.
 # `agw resource explain secret-backend/azure-keyvault` documents its source
 # fields; `agw guide show concept-azure` links to Azure setup guidance.
+# For Google Secret Manager, enable `gcp`, declare a source selecting
+# `spec.backend.name: gcp-secret-manager` with `project` and optional `location`,
+# and add the source's name to the chain. A bare secret name reads latest; a
+# name/version table pins a version or alias. A labels-only table selects the
+# newest matching secret item and requires list permission as well as access.
+# `agw resource explain secret-backend/gcp-secret-manager` documents the fields.
 
 #[secret_config]
 #sources = ["env-var", "work-op", "prompt"]     # example; default is ["env-var", "prompt"].
