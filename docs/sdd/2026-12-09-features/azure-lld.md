@@ -87,9 +87,13 @@ The undo cannot give the earlier identity back. `az` lists one account per subsc
 sign-in on the same subscription replaces the earlier client's entry, and one on another
 subscription takes the default, which `az logout` does not return. So once the new sign-in may have
 succeeded, a failure is also reported as incomplete, saying the earlier sign-in may no longer work
-whatever a kept hint says. A sign-in that `az` refused changes none of that. Trying the new identity
-in a temporary `AZURE_CONFIG_DIR` first would keep the earlier one through every failure, but it
-doubles each sign-in and puts the credential in a second place to clean up.
+whatever a kept hint says. A sign-in that `az` refused leaves the earlier one as that attempt found
+it, so nothing is said then, even when an attempt before it had displaced the earlier one. A sign-in
+that was cut off (an interruption, a cancellation or a deadline) can still finish on the VM after
+the undo, so that is reported too, with the remedy: complete a reinit with the new config before
+changing or dropping it. Trying the new identity in a temporary `AZURE_CONFIG_DIR` first would keep
+the earlier one through every failure, but it doubles each sign-in and puts the credential in a
+second place to clean up.
 
 If verification fails after `az account set` activated another account, the facet fails with that
 other account active, and its previously emitted hint may be stale until the owner is repaired; the
@@ -300,7 +304,7 @@ Against a stand-in `az` on the transport test double:
   login leaves the old one; a later failure or an interruption signs the new one out and reports the
   old one).
 - The emitted hint names the identity and carries no secret.
-- Retirement signs out the prior client, succeeds when it is already signed out, and stays pending
+- Retirement signs out the prior client, signs out a client `az` no longer lists, and stays pending
   when `az` is missing or the prior config no longer validates.
 - The VM facet: each of the cases in its step list, that an `az` only the admin has does not count,
   that an install which is not its own gets no elevated request at all, that the marker precedes the

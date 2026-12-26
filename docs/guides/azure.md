@@ -189,7 +189,10 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
 
 If any step from the sign-in on fails, or you interrupt it, the feature signs the new client out
 again before it reports the failure, unless the earlier config named the same client. If that
-sign-out fails too, setup says so.
+sign-out fails too, setup says so. A sign-in that was cut off, by Ctrl-C or a lost connection, can
+still finish on the VM afterwards and store the new credential. When you were changing from one
+service principal to another, setup says so: complete a reinit with the new configuration before you
+change or remove it.
 
 Signing in again on every reinit is deliberate, so a rotated secret is picked up. It has two costs:
 a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without
@@ -206,9 +209,9 @@ What a failed reinit leaves depends on what changed:
   earlier identity whose certificate file was replaced or removed can get no new tokens until then,
   which setup also reports.
 - **The config changed between two client secrets.** The hint is kept. If the new sign-in was
-  refused, the earlier identity stays signed in. If a later step failed, such as selecting a
-  subscription, `az` may no longer work as the earlier identity until a reinit succeeds, which setup
-  also reports.
+  refused, the earlier identity stays as it was before that reinit. If a later step failed, such as
+  selecting a subscription, `az` may no longer work as the earlier identity until a reinit succeeds,
+  which setup also reports.
 
 Removing the activation signs the recorded service principal out at the user's next reinit and
 removes the hint, the environment and the certificate file. If `az` is missing then, the removal
