@@ -31,6 +31,9 @@ if TYPE_CHECKING:
     from tests.conftest import CapturedOutput
 
 
+_PRIVATE_FILES_REMOVAL = ("rm", "-rf", "--", user_private_files_dir("agt-a1"))
+
+
 @pytest.fixture(autouse=True)
 def _quick_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     from tests.conftest import stub_vm_ssh_identity
@@ -51,6 +54,7 @@ class _AccountGuest:
         self.alive_polls: int | None = 0
         """How many ``pgrep`` checks still find a process; ``None`` is a process that never ends."""
         self.userdel_veto: int | None = None
+        self.private_files_stay = False
         self.commands: list[tuple[str, ...]] = []
 
     def answer(self, call: Call) -> Result | None:
@@ -68,6 +72,8 @@ class _AccountGuest:
                 if self.alive_polls:
                     self.alive_polls -= 1
                 return guest_result(0)
+            return guest_result(1)
+        if self.private_files_stay and argv == _PRIVATE_FILES_REMOVAL:
             return guest_result(1)
         if argv[0] == "userdel":
             if not self.account:
@@ -171,6 +177,26 @@ def test_a_failed_userdel_raises_keeps_the_row_and_a_rerun_retries(
     assert db.get_agent("a1") is None
 
 
+def test_private_files_that_are_not_removed_keep_the_account_and_the_row_and_a_rerun_retries(
+    db: Database, config: Any, guest: _AccountGuest
+) -> None:
+    """They can hold a secret an interrupted run left, which a later account given the uid could read."""
+    guest.private_files_stay = True
+
+    with pytest.raises(CommandFailed):
+        _delete(db, config)
+
+    assert not guest.ran("userdel")
+    assert guest.account and guest.home and guest.spool
+    assert db.get_agent("a1") is not None
+
+    guest.private_files_stay = False
+    _delete(db, config)
+
+    assert not guest.account
+    assert db.get_agent("a1") is None
+
+
 def test_agent_create_rollback_still_warns_when_the_removal_fails(
     db: Database,
     make_config,  # noqa: ANN001
@@ -199,5 +225,5 @@ def test_agent_create_rollback_still_warns_when_the_removal_fails(
     assert captured_output.warnings
     assert db.get_agent("a1") is None
     # What an interrupted feature left for this account goes before the account does.
-    removal = guest.commands.index(("rm", "-rf", "--", user_private_files_dir("agt-a1")))
+    removal = guest.commands.index(_PRIVATE_FILES_REMOVAL)
     assert removal < guest.commands.index(("userdel", "-r", "agt-a1"))

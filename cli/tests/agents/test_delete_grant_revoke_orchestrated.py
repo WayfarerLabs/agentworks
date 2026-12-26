@@ -679,18 +679,6 @@ def test_delete_runtime_dirs_removal_runs_even_when_userdel_fails(
     assert requests == [PKILL, SOCKET_DIR_REMOVAL, PGREP, PRIVATE_FILES_REMOVAL, USERDEL]
 
 
-def test_delete_keeps_the_account_when_its_private_files_are_not_removed(
-    db: Database,
-    make_config,  # noqa: ANN001
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output: CapturedOutput,
-) -> None:
-    """The directory can hold a secret an interrupted run left, which a later account given the uid could read."""
-    requests = _delete_on_recorder(db, make_config, monkeypatch, PRIVATE_FILES_REMOVAL, Result(Completed(1)))
-
-    assert requests == [PKILL, SOCKET_DIR_REMOVAL, PGREP, PRIVATE_FILES_REMOVAL]
-
-
 def test_delete_nested_platform_path_reuses_the_callers_composition(
     db: Database,
     make_config,  # noqa: ANN001
