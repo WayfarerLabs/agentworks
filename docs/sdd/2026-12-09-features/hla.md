@@ -253,9 +253,9 @@ init that fails undoes what that attempt added.
   (`harness_setup/dispatch.py:220-230`). A retirement that cannot run (plugin disabled, stored
   config no longer valid, or a feature that no longer has a retire operation for the facet) stays
   pending and warns; it does not fail the command. The last case is a later version of the feature
-  that dropped the facet: what an earlier version set up is still there, so its record is never
-  removed on the ground that the code to undo it is gone. A retire operation that runs and raises is
-  a collected failure like a failed init: it fails the command (R7) and stays pending.
+  that dropped the facet, while what an earlier version set up is still there. A retire operation
+  that runs and raises is a collected failure like a failed init: it fails the command (R7) and
+  stays pending.
 
 This loop is a deliberate, smaller copy of the harness loop's rules, not a shared skeleton:
 bind-before-mutate, a provisional record per entry, retire in prior order, and buffered records on a

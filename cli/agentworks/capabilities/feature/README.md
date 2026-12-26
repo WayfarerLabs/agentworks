@@ -91,10 +91,10 @@ class Example(Feature):
   facet is implemented.** The base methods refuse, and activating a facet whose method is not
   overridden is an error the operator sees before any mutation.
 - **`vm_init` and `user_init` each require the matching `vm_retire` or `user_retire`.** Registration
-  refuses a feature that overrides one without the other. Core calls the retire operation when an
-  owner drops an activation that previously ran. A facet that leaves nothing behind says so with a
-  retire operation that does nothing. There is no workspace retirement, because workspace setup runs
-  only at creation.
+  refuses a feature that overrides the init without its retire. Core calls the retire operation when
+  an owner drops an activation that previously ran. A facet that leaves nothing behind says so with
+  a retire operation that does nothing. There is no workspace retirement, because workspace setup
+  runs only at creation.
 - **`config_for(facet)` returns the facet's config model**, `FeatureFacetConfig` by default. Every
   model a feature offers extends `FeatureFacetConfig`; registration refuses one that does not.
   Offering config says nothing about support: the method override does.
@@ -332,8 +332,9 @@ fails the command once that independent work is done. Any other exception aborts
 A retirement that cannot run stays pending and is retried by the owner's next setup operation: its
 plugin is disabled, its stored config no longer validates against the facet's model, or the feature
 no longer has the retire operation. So when a feature drops a facet, keep that facet's retire
-operation for the VMs an earlier version set up. A pending retirement warns and does not fail the
-command. A retire operation that raises fails like an init operation, and stays pending.
+operation and config model for the VMs an earlier version set up. A pending retirement warns and
+does not fail the command. A retire operation that raises fails like an init operation, and stays
+pending.
 
 ## Applied State
 
