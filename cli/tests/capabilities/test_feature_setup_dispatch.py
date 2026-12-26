@@ -395,7 +395,7 @@ def test_a_shared_name_is_warned_of_even_when_the_operation_then_aborts(
     "emission",
     [
         {"emit_env": {"TOKEN": "token-private"}},
-        {"emit_env": {"SECRET_AS_NAME": "value"}},
+        {"env": {"PRIVATE": {"secret": "name-secret"}}, "emit_env": {"SECRET_AS_NAME": "value"}},
         {"emit_env": {"AGENTWORKS_VM": "forged"}},
         {"emit_env": {"_AGW_RUN_ID": "forged"}},
         {"emit_env": {"NOT A NAME": "value"}},
@@ -412,6 +412,12 @@ def test_an_emission_core_cannot_accept_fails_its_entry_and_stores_nothing(case:
     assert not first.complete and first.emitted_env == {"NAME": "kept"}
     assert second.complete
     assert [(failure.kind, failure.entry) for failure in case.failures] == [("feature", "double")]
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_a_value_the_operator_also_keeps_as_another_secret_is_accepted(case: Case) -> None:
+    case.run(_activations(double={"token": "token-secret", "emit_env": {"NAME": "scope-private"}}))
+    assert case.records()[0].emitted_env == {"NAME": "scope-private"}
 
 
 @pytest.mark.parametrize("env", [{"NAME": 1}, {1: "value"}, ["NAME"]])
