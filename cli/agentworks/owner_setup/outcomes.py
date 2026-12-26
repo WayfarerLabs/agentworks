@@ -66,6 +66,9 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
         current.args = (sanitize_setup_diagnostic(str(current), redactions=values),)
         if current.hint:
             current.hint = sanitize_setup_diagnostic(current.hint, redactions=values)
+        # A traceback prints an exception's notes under its message.
+        if notes := getattr(current, "__notes__", None):
+            current.__notes__ = [sanitize_setup_diagnostic(str(note), redactions=values) for note in notes]
         # Provider exception attributes can embed SSH argv and resolved values.
         # Keep safe domain causes, but do not expose raw provider chains in logs
         # or --debug output after sanitizing only their outer message.
@@ -79,11 +82,12 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
 
 
 class Redactor:
-    """Sanitizes guest text against a fixed set of secret values that are not part of its interface.
+    """Sanitizes text against a fixed set of secret values that are not part of its interface.
 
     Core builds one from every secret an operation resolved or its log
-    registered and gives it to integrations, which sanitize the guest text
-    an error or warning quotes without receiving those values themselves.
+    registered. It sanitizes the errors its own warnings quote, and gives one
+    to integrations, which sanitize the guest text an error or warning
+    quotes without receiving those values themselves.
     Integrations are trusted Python, so this scopes what core delivers; it
     is not an isolation boundary. :meth:`including` returns a new one rather
     than changing this one. Equality is identity, so a dataclass that holds
