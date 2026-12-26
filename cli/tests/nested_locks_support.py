@@ -29,14 +29,18 @@ def run_setup_held(db: Database, *args: Any, **kwargs: Any) -> NativeSetupState:
         return run_setup(db, *args, held=held, **kwargs)
 
 
-def holding_vm(db: Database, vm_name: str) -> AbstractContextManager[NativeLockSet]:
+def holding_vm(
+    db: Database, vm_name: str, *, new_workspace: str | None = None
+) -> AbstractContextManager[NativeLockSet]:
     """The VM exclusive, covering nested requests within its VM tree.
 
-    Database-wide workspace name claims must be acquired explicitly.
+    Creating a workspace also claims its name across the database's VMs,
+    which the VM does not cover: name it as ``new_workspace``.
     """
-    from agentworks.native_locks.rows import vm_exclusive
+    from agentworks.native_locks import LockRequest, vm_entity
 
-    return native_locks(db.path, vm_exclusive(vm_name))
+    names = () if new_workspace is None else (new_workspace,)
+    return native_locks(db.path, LockRequest(exclusive=(vm_entity(vm_name),), workspace_names=names))
 
 
 def run_feature_setup_held(db: Database, *args: Any, **kwargs: Any) -> FeatureSetupState:
