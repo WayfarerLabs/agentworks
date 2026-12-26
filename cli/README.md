@@ -169,9 +169,11 @@ Domain errors (SSH timeouts, validation failures, missing resources, etc.) surfa
 line: `Error: <message>`. Truly unexpected failures (internal bugs, OS-level errors, third-party
 library failures) also get a clean single-line message, plus the full traceback appended to
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
-the traceback to stderr instead. Debug mode also restores the Azure VM provider's credential-chain
-log lines, which are otherwise suppressed so a credential failure renders once as the typed error.
-Key Vault lookup diagnostics stay suppressed even in debug mode to keep provider values private.
+the traceback to stderr instead. An unexpected failure while `session create` starts its session is
+the exception: its redacted traceback goes only to the operation log that the hint names. Debug mode
+also restores the Azure VM provider's credential-chain log lines, which are otherwise suppressed so
+a credential failure renders once as the typed error. Key Vault lookup diagnostics stay suppressed
+even in debug mode to keep provider values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),
@@ -397,13 +399,13 @@ precedence order. Agentworks synthesizes these defaults when the setting is abse
 
 Actual resolution makes one bounded, source-first pass. Each source receives every unresolved
 candidate in the batch. Ordinary missing values and sources blocked by TTY access fall through;
-invalid mappings, authentication errors, provider rejection, transport errors, and timeouts are hard
-failures for that secret and do not fall through. Values remain inside the resolution path and are
-never part of inspection results. Commands resolve their statically planned secrets before mutation.
-A complete batch that is already terminal stops before opening another provider source; other
-skipped names report the core-only `batch-doomed-before-interaction` reason. Static viability never
-predicts from TTY access; the backend receives that exact fact and decides whether it is limiting.
-Explicit partial reveal continues independent names.
+invalid mappings, authentication errors, denied permissions, provider rejection, transport errors,
+and timeouts are hard failures for that secret and do not fall through. Values remain inside the
+resolution path and are never part of inspection results. Commands resolve their statically planned
+secrets before mutation. A complete batch that is already terminal stops before opening another
+provider source; other skipped names report the core-only `batch-doomed-before-interaction` reason.
+Static viability never predicts from TTY access; the backend receives that exact fact and decides
+whether it is limiting. Explicit partial reveal continues independent names.
 
 Preflight uses the same provider-aware preview contract as the inspection commands, fixed at no
 operator impact. It may read a provider and safely discard a value, but it cannot prompt or perform

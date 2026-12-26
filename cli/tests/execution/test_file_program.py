@@ -601,8 +601,14 @@ def test_a_failure_after_the_rename_still_reports_the_write_done(guest: Guest) -
 def test_a_termination_during_a_write_exits_nonzero_and_leaves_no_temporary_file(guest: Guest) -> None:
     destination = guest.tree / "file"
     marker = guest.root / "writing"
+    # Return to Python regularly even if SIGTERM arrives just before a sleep starts.
     patch = (
-        f"import os, time\ndef fsync(fd):\n    open({str(marker)!r}, 'w').close()\n    time.sleep(30)\nos.fsync = fsync"
+        "import os, time\n"
+        "def fsync(fd):\n"
+        f"    open({str(marker)!r}, 'w').close()\n"
+        "    while True:\n"
+        "        time.sleep(0.02)\n"
+        "os.fsync = fsync"
     )
     process = guest.start(
         "write_if",
@@ -619,14 +625,23 @@ def test_a_termination_during_a_write_exits_nonzero_and_leaves_no_temporary_file
         stdin=b"after",
         patch=patch,
     )
-    deadline = time.monotonic() + 20
-    while not marker.exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    process.send_signal(signal.SIGTERM)
+    try:
+        deadline = time.monotonic() + 20
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert marker.exists()
+        process.send_signal(signal.SIGTERM)
 
-    assert process.wait(timeout=20) == 128 + signal.SIGTERM
-    assert not destination.exists()
-    assert temporaries(guest.tree) == []
+        assert process.wait(timeout=20) == 128 + signal.SIGTERM
+        assert not destination.exists()
+        assert temporaries(guest.tree) == []
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=20)
+        for stream in (process.stdout, process.stderr):
+            assert stream is not None
+            stream.close()
 
 
 def test_a_killed_write_s_temporary_file_does_not_stop_the_next_write(guest: Guest) -> None:

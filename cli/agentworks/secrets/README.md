@@ -183,13 +183,30 @@ backend_mappings:
 A tag lookup lists the vault's secret metadata and reads the latest version of the newest secret
 that carries every given tag with exactly that value (matching is exact, case included), is enabled,
 and is inside its activation and expiry window. Certificate-backed (managed) secrets are included.
-`tags` cannot be combined with `name` or `version`. Two matching secrets created at the same time
-are refused as a rejected lookup rather than guessed between. Only the absence of any match is
-ordinary absence; a denied or not-found listing, or a not-found read of the selected secret, is a
-rejected lookup. The static mapping shows the selector; a definitive preview (`agw secret describe`,
-`agw secret verify`, and `agw doctor`) also names the secret it selected. Listing needs metadata
-permission on the vault (`secrets/readMetadata` under Azure RBAC, or `list` under an access policy)
-in addition to read.
+`tags` cannot be combined with `name` or `version`. The static mapping shows the selector; a
+definitive preview (`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the
+secret it selected.
+
+The newest secret is the one whose latest version was created most recently. Key Vault dates each
+version separately, so adding a version to an old secret makes it the newest, ahead of a secret
+whose name appeared later. Rotate by creating a new name, or by adding versions to one name, but do
+not mix the two under the same tags. Two matching secrets whose latest versions were created at the
+same time are refused as a rejected lookup rather than guessed between.
+
+Only the absence of any match is ordinary absence. A not-found listing, or a not-found read of the
+selected secret, is a rejected lookup.
+
+Grant the source's identity these permissions on the vault:
+
+| Lookup    | Azure RBAC data action                                   | Access policy              |
+| --------- | -------------------------------------------------------- | -------------------------- |
+| by `name` | `secrets/getSecret`                                      | `get`                      |
+| by `tags` | `secrets/getSecret` and `secrets/readMetadata` (listing) | `get` and `list` (listing) |
+
+The built-in Key Vault Secrets User role includes both data actions. Key Vault Reader includes only
+the listing one, so on its own it cannot read a value. When Key Vault reports that the identity
+lacks a permission, the lookup fails as `permission-denied`. Other refusals, such as a disabled
+secret or a vault firewall, fail as `lookup-rejected`.
 
 For a declared secret file, `agw vm describe` and `agw agent describe` show the secret the last
 application read as `last_selected_identifier` (see the
@@ -303,13 +320,15 @@ still disables prompt.
 
 ## Value handling
 
-Resolved values live only in the private operation batch and scoped delivery cache. NUL is rejected
-before resolution succeeds. Carriage returns and line feeds are otherwise opaque value content. Each
-secret declaration can set `encoding: base64` in its manifest `spec` to encode the successful source
-value once for every consumer. The default delivers it unchanged. Encoding uses UTF-8 with
-`surrogateescape` to preserve escaped OS bytes, standard base64 padding, and no wrapping, trimming,
-or added newline. Unsupported lone surrogates fail with a value-free diagnostic; encoding never
-bypasses the NUL refusal. Gate and operation caches retain the delivered value.
+Resolved values live only in the private operation batch and scoped delivery cache. A value is
+encoded as UTF-8 with `surrogateescape`, so one read from bytes that are not valid UTF-8, as an
+environment variable's can be, reaches the environment or a declared file as those same bytes. A
+value that cannot be encoded this way fails as `malformed-value`, with a value-free diagnostic. NUL
+is also rejected before resolution succeeds. Carriage returns and line feeds are otherwise opaque
+value content. Each secret declaration can set `encoding: base64` in its manifest `spec` to encode
+the successful source value once for every consumer. The default delivers it unchanged. The base64
+text has standard padding and no wrapping, trimming, or added newline, and encoding never bypasses
+the NUL refusal. Gate and operation caches retain the delivered value.
 
 Each consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale
 input require one logical line, while environment injection, which travels in the request, and
@@ -319,13 +338,14 @@ not suitability for every sink.
 Operation logs and guest diagnostics redact each secret an operation registers with them as a whole:
 the delivered value (encoded when configured), its shell-quoted and Python `repr` spellings, the
 value without leading or trailing line breaks, and bash's `$'...'` spelling (`printf %q`,
-`declare -p`) in the C locale and in the guest's `C.UTF-8`. In `C.UTF-8` bash prints a printable
-non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction approximates as
-Python's `str.isprintable` plus space, format and private-use characters; a code point one side's
-Unicode tables assign and the other's do not can still be spelled differently. One line of a
-multi-line secret shown on its own is not redacted: matching each line would also redact common
-lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary derived
-values printed by workloads.
+`declare -p`) in the C locale and in the guest's `C.UTF-8`. Undecodable bytes are also matched as
+the replacement characters captured guest output shows in their place. In `C.UTF-8` bash prints a
+printable non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction
+approximates as Python's `str.isprintable` plus space, format and private-use characters; a code
+point one side's Unicode tables assign and the other's do not can still be spelled differently. One
+line of a multi-line secret shown on its own is not redacted: matching each line would also redact
+common lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary
+derived values printed by workloads.
 
 Factory construction and context entry perform no provider or broker work. Cleanup always runs;
 cleanup failure emits fixed source-only warning text and never masks the primary result or

@@ -891,9 +891,9 @@ happens up front, before the command starts changing anything. The walk consider
 its source is **present, enabled, ready, active, and a candidate** for the secret.
 
 A **not-ready** active source is blocked and resolution continues with the next candidate. Ordinary
-missing also falls through. Invalid mapping, rejected lookup, authentication, connectivity, timeout,
-malformed value, and other provider failures hard-stop that secret. A chain with no candidate is
-blocked/no-candidate rather than reported as missing.
+missing also falls through. Invalid mapping, rejected lookup, denied permission, authentication,
+connectivity, timeout, malformed value, and other provider failures hard-stop that secret. A chain
+with no candidate is blocked/no-candidate rather than reported as missing.
 
 Readiness is offline and distinct from provider-aware preview. Preview performs every provider step
 allowed by its operator-impact ceiling, discards any fetched value inside the backend, and reports

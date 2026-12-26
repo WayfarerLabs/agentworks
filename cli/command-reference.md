@@ -695,15 +695,15 @@ line-oriented credential, header, or stdin consumer accepts the value.
 
 Actual resolution is separate. It performs one bounded source-first pass, preserves multiline
 strings, rejects NUL, falls through ordinary missing and blocked sources, and hard-stops a secret on
-invalid mapping, authentication, provider rejection, transport, timeout, or malformed-value
-failures. A complete batch that is already terminal stops before another provider source and gives
-other skipped names the core-only `batch-doomed-before-interaction` reason; explicit partial reveal
-continues independent names. For truly unattended operation, configure `env-var` or a provider
-authentication mode known to be unattended, such as supported 1Password service-account or Connect
-credentials. The static JSON v1 resolution-category vocabulary remains `attemptable`,
-`refused-interaction`, and `unavailable`; `refused-interaction` is retained for compatibility even
-when the current TTY-only path does not emit it. Do not rely on `--non-interactive` as a general
-provider-work prohibition.
+invalid mapping, authentication, denied permission, provider rejection, transport, timeout, or
+malformed-value failures. A complete batch that is already terminal stops before another provider
+source and gives other skipped names the core-only `batch-doomed-before-interaction` reason;
+explicit partial reveal continues independent names. For truly unattended operation, configure
+`env-var` or a provider authentication mode known to be unattended, such as supported 1Password
+service-account or Connect credentials. The static JSON v1 resolution-category vocabulary remains
+`attemptable`, `refused-interaction`, and `unavailable`; `refused-interaction` is retained for
+compatibility even when the current TTY-only path does not emit it. Do not rely on
+`--non-interactive` as a general provider-work prohibition.
 
 ### Desired runtime state and reconciliation
 
@@ -995,7 +995,8 @@ resolves up front, with the site's secrets. In one run it:
    repaired even where the channel goes through it, as Lima's persistent connection can; installs
    `python3` when it is missing or lacks its standard library; starts `tailscaled` if it is not
    running and waits up to about 30 seconds for its state to settle; and rejoins Tailscale only when
-   the node needs a login. A missing Tailscale is reported, not installed.
+   the node needs a login, keeping the route setting and name the node still holds. A missing
+   Tailscale is reported, not installed.
 3. Reads the VM's tailnet address and records it, then rebuilds the SSH config, whose aliases name
    that address and your configured key. After a rejoin, an address that cannot be read logs the
    node out again, as create does.
@@ -1402,11 +1403,13 @@ subset and do not prompt, look up sources, activate parents, or migrate state.
 
 Once target dispatch begins, every selected branch is attempted regardless of peer failures unless
 the operator interrupts. Progress names its target; the ordered final summary reports each outcome
-and its actual operation-log path, or why no log exists. The command succeeds only if every target
-succeeds. Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before
-releasing its resources. Completed native setup checkpoints and uncertain guest effects retain their
-ordinary retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup
-success does not claim that a harness process is running.
+and its actual operation-log path, or why no log exists. A failed or blocked target's line is an
+error; a skipped or canceled target's, and that of one that succeeded with warnings, is a warning.
+Both go to stderr. The command succeeds only if every target succeeds, with or without warnings.
+Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before releasing
+its resources. Completed native setup checkpoints and uncertain guest effects retain their ordinary
+retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup success does
+not claim that a harness process is running.
 
 ```console
 agw agent reinit build review --jobs 2 --yes
@@ -1821,7 +1824,10 @@ via `--workspace <ws>`). Use these when you just need a terminal without the con
 - **Nesting protection**: the console commands refuse to run inside an existing tmux session to
   avoid prefix key conflicts. Pass `--allow-nesting` to override.
 - **Console lifecycle**: consoles are independent of sessions. Killing or detaching a console does
-  not affect running sessions. `console restart` rebuilds from scratch.
+  not affect running sessions. `console restart` rebuilds from scratch. A running console keeps the
+  session windows it was built with, so a change that a new release makes to them reaches it only
+  through `console restart`. Before closing a console started by a release earlier than 0.22, see
+  [the 0.22 upgrade guide](../docs/guides/upgrading-to-0.22.md#restart-running-consoles-that-show-agent-sessions).
 - **Dropped connections restore your terminal**: an attach reconfigures your local terminal
   (alternate screen, mouse reporting, bracketed paste), and tmux only undoes that on a clean detach.
   When the connection dies instead (laptop suspends, lid closes, Wi-Fi drops), agentworks restores

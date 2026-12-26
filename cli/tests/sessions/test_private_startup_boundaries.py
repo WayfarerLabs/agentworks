@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shlex
 import time
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -207,3 +208,23 @@ def test_multiline_ansi_secret_is_redacted_whole_before_caps_and_outer_handler(o
     lines = tmux._trim_captured_output("header\r\n" + rendered + "\r\nfooter", redactions=(secret,)).splitlines()
     assert len(lines) == 3 and lines[0] == "header" and lines[-1] == "footer"
     assert marker not in "".join(lines)
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, StateError])
+def test_an_error_of_any_type_leaves_a_launch_without_its_secrets(error_type):
+    secret = "launch-" + uuid4().hex
+
+    def integration_start() -> None:
+        try:
+            raise ValueError(f"provider said {secret}")
+        except ValueError as error:
+            raise error_type(f"cannot start with {secret}") from error
+
+    with pytest.raises(StateError) as caught, _redacted_launch_errors((secret,)):
+        integration_start()
+
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert secret not in rendered
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+    # The frames that show where it was raised stay.
+    assert "in integration_start" in rendered

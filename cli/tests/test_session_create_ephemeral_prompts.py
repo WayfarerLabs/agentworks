@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentworks import output
-from agentworks.errors import ValidationError
+from agentworks.errors import StateError, ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.conftest import _StubSessionTemplate, stub_session_template
 
@@ -188,7 +188,7 @@ def test_workspace_prompt_picks_create_new(tmp_path: Path, monkeypatch: pytest.M
 
     monkeypatch.setattr("agentworks.workspaces.realize.realize_workspace", _ws_spy)
 
-    with pytest.raises(RuntimeError, match="stop after workspace realize"):
+    with pytest.raises(StateError, match="stop after workspace realize"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -284,7 +284,7 @@ def test_mode_prompt_picks_create_new(tmp_path: Path, monkeypatch: pytest.Monkey
 
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", _ag_spy)
 
-    with pytest.raises(RuntimeError, match="stop after agent realize"):
+    with pytest.raises(StateError, match="stop after agent realize"):
         create_session(
             db,
             config,  # type: ignore[arg-type]

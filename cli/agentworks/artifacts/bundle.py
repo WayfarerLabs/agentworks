@@ -8,7 +8,7 @@ from pydantic import Field
 
 from agentworks.artifacts.declarations import ArtifactDefinitions
 from agentworks.declared_resource import DeclaredResource
-from agentworks.schema import ResourceRef
+from agentworks.schema import NonEmptyStr, ResourceRef
 from agentworks.schema.reference import RefRelationship
 
 if TYPE_CHECKING:
@@ -24,7 +24,8 @@ class ArtifactBundle(DeclaredResource, ArtifactDefinitions):
 
     inherits: list[
         Annotated[
-            str, ResourceRef(kind="artifact-bundle", usage="a parent bundle", relationship=RefRelationship.INHERITS)
+            NonEmptyStr,
+            ResourceRef(kind="artifact-bundle", usage="a parent bundle", relationship=RefRelationship.INHERITS),
         ]
     ] = Field(default_factory=list)
     """Parent bundles composed in order, nearest last."""

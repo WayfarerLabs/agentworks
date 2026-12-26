@@ -9,7 +9,8 @@ field it relied on differs.
 
 The lock set itself is re-checked the same way: the command builds its
 request again from what it reads under the set and refuses if any entity
-or mode differs (:func:`require_request_unchanged`), so a session, member
+or mode or database name claim differs (:func:`require_request_unchanged`),
+so a session, member
 or workspace that came or went since the command read its rows is never
 acted on without its lock.
 
@@ -60,7 +61,10 @@ def require_request_unchanged(entity_kind: str, entity_name: str, read: LockRequ
 
 
 def _keys(request: LockRequest) -> tuple[tuple[str, object], ...]:
-    return tuple((entity.key, mode) for entity, mode in request.modes().items())
+    return (
+        *((entity.key, mode) for entity, mode in request.modes().items()),
+        *((f"workspace-name/{name}", "exclusive") for name in request.workspace_names),
+    )
 
 
 def vm_fields(row: VMRow | None) -> Fields:

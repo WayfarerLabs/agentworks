@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import json
 import math
-import unicodedata
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, assert_never, cast
 
-from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
+from agentworks.terminal import escape_terminal_unsafe
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -91,25 +90,9 @@ def encode_json_envelope(command: MachineOutputCommand, data: JsonObject) -> byt
         "data": data,
     }
     encoded = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    return _escape_terminal_unsafe_characters(encoded).encode("utf-8") + b"\n"
-
-
-def _escape_terminal_unsafe_characters(document: str) -> str:
-    """Escape unsafe Unicode without changing the value parsed from JSON.
-
-    The first ``json.dumps`` has already escaped JSON's C0 syntax controls.
-    This pass covers the wider terminal boundary and, critically, lone
-    surrogates that Python strings can carry but UTF-8 cannot encode. Asking
-    JSON for each character's ASCII spelling handles astral characters and
-    surrogate pairs without duplicating its escape rules. Ordinary Unicode
-    remains readable UTF-8.
-    """
-    return "".join(
-        json.dumps(character, ensure_ascii=True)[1:-1]
-        if unicodedata.category(character) in TERMINAL_UNSAFE_CATEGORIES
-        else character
-        for character in document
-    )
+    # json.dumps has already escaped JSON's C0 syntax controls. This covers the
+    # wider terminal boundary and the lone surrogates UTF-8 cannot encode.
+    return escape_terminal_unsafe(encoded).encode("utf-8") + b"\n"
 
 
 def write_json_envelope(command: MachineOutputCommand, data: JsonObject, stream: BinaryIO) -> None:

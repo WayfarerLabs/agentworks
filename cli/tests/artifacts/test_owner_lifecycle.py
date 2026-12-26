@@ -25,10 +25,12 @@ from agentworks.errors import ExternalError, StateError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.lifecycle import prepare_vm_setup
 from agentworks.harness_setup.state import read_native_setup
+from agentworks.native_locks import native_locks
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import ResolvedVMTemplate
+from agentworks.workspaces.locks import workspace_create_request
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.conftest import _StubRegistry
@@ -252,14 +254,19 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
 
     assert inputs is not None and inputs.artifact_snapshot is not None
     assert not read_captures(owner.db, component, "new")
+    locks = (
+        holding_vm(owner.db, owner.vm.name)
+        if component == "agent"
+        else native_locks(owner.db.path, workspace_create_request(owner.config, owner.vm, "new"))
+    )
     if fail_commit:
-        with holding_vm(owner.db, owner.vm.name) as held, pytest.raises((StateError, ExternalError)):
+        with locks as held, pytest.raises((StateError, ExternalError)):
             realize()
         assert not read_captures(owner.db, component, "new")
         assert not read_native_setup(owner.db, component, "new").records
         assert (owner.db.get_agent("new") if component == "agent" else owner.db.get_workspace("new")) is None
     else:
-        with holding_vm(owner.db, owner.vm.name) as held:
+        with locks as held:
             realize()
         snapshot = read_captures(owner.db, component, "new")[component]
         assert snapshot == inputs.artifact_snapshot
