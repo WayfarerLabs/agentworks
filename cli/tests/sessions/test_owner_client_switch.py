@@ -4,7 +4,7 @@ Each builder's command runs in a real shell, started in a scratch directory,
 with a fake ``sudo`` and a fake ``runuser`` in place of ``tmux.RUNUSER_PATH``
 that record, in order, the directory they were started in and their
 arguments. A caller on the admin's own shell elevates its whole line with
-``sudo -n /bin/sh -c`` so root runs the socket guard; a request the admin's
+``sudo -n`` so root runs the socket guard; a request the admin's
 access sends elevated is already root. Either way root then runs ``runuser``
 itself: no switch goes through a second ``sudo``, and a switched client
 never starts in the caller's directory.
@@ -15,6 +15,8 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,7 +32,6 @@ from tests.vm_access_support import Admin, RecordingVMAccess
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 OWNER = "agt-owner"
 SOCKET = f"/run/agentworks/agent-tmux-sockets/{OWNER}/s1.sock"
@@ -78,7 +79,10 @@ CASES: dict[str, tuple[Callable[[], str | tuple[str, str]], list[list[str]]]] = 
         lambda: tmux.as_socket_owner_from_admin(
             tmux.tmux_cmd("has-session -t '=s1'", SOCKET), socket_path=SOCKET, owner=OWNER
         ),
-        [ADMIN_ELEVATES, [*SWITCH, "/bin/sh", "-c", f"tmux -S {SOCKET} has-session -t '=s1'"]],
+        [
+            ["sudo", "-n", "/usr/bin/setsid", "--wait", "/usr/bin/timeout", "10", "/bin/sh", "-c"],
+            [*SWITCH, "/bin/sh", "-c", f"tmux -S {SOCKET} has-session -t '=s1'"],
+        ],
     ),
     "interactive attach": (
         _attach_program,
@@ -122,8 +126,13 @@ def test_switched_clients_run_as_the_owner_from_the_root_directory(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     audit = tmp_path / "audit"
-    # The admin's elevation runs its line; anything else through sudo is recorded and fails.
-    _recorder(bin_dir / "sudo", "sudo", then='[ "$1 $2 $3" = "-n /bin/sh -c" ] || exit 97; shift; exec "$@"')
+    # The admin's elevation runs its line, without the setsid and timeout a macOS workstation lacks; anything else
+    # through sudo is recorded and fails.
+    _recorder(
+        bin_dir / "sudo",
+        "sudo",
+        then='shift; [ "$1" != /usr/bin/setsid ] || shift 4; [ "$1 $2" = "/bin/sh -c" ] || exit 97; exec "$@"',
+    )
     runuser = tmp_path / "runuser"
     _recorder(runuser, "runuser", then="exit 0")
     monkeypatch.setattr(tmux, "RUNUSER_PATH", str(runuser))
@@ -151,11 +160,45 @@ def test_switched_clients_run_as_the_owner_from_the_root_directory(
 
     records = [line.split("\x1f") for line in audit.read_text().split("\x1e")[:-1]]
     # The elevation's own argument, the whole guarded line, is left out.
-    calls = [[name, *(args[:3] if name == "sudo" else args)] for name, _directory, *args in records]
+    calls = [[name, *(args[:-1] if name == "sudo" else args)] for name, _directory, *args in records]
     assert calls == expected
-    assert [directory for name, directory, *_args in records if name == "runuser"] == ["/"] * (
-        len(expected) - expected.count(ADMIN_ELEVATES)
+    assert [directory for name, directory, *_args in records if name == "runuser"] == ["/"] * sum(
+        call[0] == "runuser" for call in expected
     )
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not Path("/usr/bin/setsid").exists(), reason="needs util-linux's setsid")
+def test_a_console_windows_check_runs_without_the_panes_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check has no terminal, unlike the pane's own shell, and its status comes back."""
+    report = tmp_path / "report"
+    opens_terminal = f"if (: </dev/tty) 2>/dev/null; then echo tty; else echo none; fi >> {report}"
+    sudo, runuser = tmp_path / "sudo", tmp_path / "runuser"
+    # Its command leads a process group, as under a sudo with a terminal of its own, so setsid forks.
+    sudo.write_text('#!/bin/bash\nset -m\nshift\n"$@"\n')
+    runuser.write_text(f"#!/bin/sh\n{opens_terminal}\nexit 1\n")
+    for stub in (sudo, runuser):
+        stub.chmod(0o755)
+    monkeypatch.setattr(tmux, "RUNUSER_PATH", str(runuser))
+    check = tmux.as_socket_owner_from_admin("true", socket_path=str(tmp_path / "s1.sock"), owner=OWNER)
+    controller, terminal = os.openpty()
+    try:
+        pane = subprocess.run(
+            ["/usr/bin/setsid", "--ctty", "--wait", "/bin/sh", "-c"]
+            + [f"{opens_terminal}; {check} </dev/null >/dev/null 2>&1"],
+            stdin=terminal,
+            capture_output=True,
+            check=False,
+            env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+            timeout=10,
+        )
+    finally:
+        os.close(controller)
+        os.close(terminal)
+
+    assert report.read_text().split() == ["tty", "none"]
+    assert pane.returncode == 1
 
 
 def test_a_server_the_caller_owns_runs_its_command_without_a_switch() -> None:
@@ -163,3 +206,30 @@ def test_a_server_the_caller_owns_runs_its_command_without_a_switch() -> None:
 
     assert owner_switch(source) is None
     assert source.endswith("; tmux -S x list-sessions; printf done")
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not Path("/usr/bin/setsid").exists(), reason="needs util-linux's setsid")
+def test_a_console_windows_check_ends_when_the_server_does_not_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check fails rather than holding its window, and its client does not outlive it."""
+    sudo, runuser = tmp_path / "sudo", tmp_path / "runuser"
+    sudo.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+    runuser.write_text("#!/bin/sh\nexec sleep 60\n")
+    for stub in (sudo, runuser):
+        stub.chmod(0o755)
+    monkeypatch.setattr(tmux, "RUNUSER_PATH", str(runuser))
+    monkeypatch.setattr(tmux, "_DETACHED_LINE_SECONDS", 1)
+    check = tmux.as_socket_owner_from_admin("true", socket_path=str(tmp_path / "s1.sock"), owner=OWNER)
+
+    # The client holds the captured streams, so this also times out if the client outlives the check.
+    done = subprocess.run(
+        ["/bin/sh", "-c", check],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        timeout=10,
+    )
+
+    assert done.returncode not in (0, tmux.SOCKET_GUARD_REFUSED)

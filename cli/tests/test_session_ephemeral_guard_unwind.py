@@ -12,10 +12,11 @@ import pytest
 from agentworks.agents.nodes import AgentTemplateNode, PendingAgentNode, pending_agent_node
 from agentworks.agents.templates import ResolvedAgentTemplate
 from agentworks.db import Database
-from agentworks.errors import StateError, UserAbort
+from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.native_locks import NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import vm_exclusive
 from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.secrets.resolver import Resolver
 from agentworks.sessions.manager import create_session
 from agentworks.vms.nodes import LiveVMNode, VMSiteNode
 from agentworks.workspaces.nodes import PendingWorkspaceNode, pending_workspace_node
@@ -35,10 +36,8 @@ def stub_registry(monkeypatch):
     stub_build_registry(monkeypatch)
 
 
-@pytest.mark.parametrize("failure", [StateError("launch failed"), UserAbort("cancelled launch"), KeyboardInterrupt()])
-def test_session_failure_unwinds_actual_realized_owners_through_real_delete_services(tmp_path, monkeypatch, failure):
-    events: list[str] = []
-    db = _create_stubs(tmp_path, monkeypatch, events)
+def _stub_ephemerals(tmp_path, monkeypatch) -> SimpleNamespace:
+    """Let a new agent and workspace be created without a guest; returns the config."""
     config = SimpleNamespace(
         session=SimpleNamespace(history_limit=1),
         paths=SimpleNamespace(vm_workspaces="/srv", vscode_workspaces=tmp_path / "vscode"),
@@ -53,6 +52,14 @@ def test_session_failure_unwinds_actual_realized_owners_through_real_delete_serv
     monkeypatch.setattr(
         "agentworks.workspaces.backends.vm.generate_vscode_workspace", lambda *a, **k: tmp_path / "s1.code-workspace"
     )
+    return config
+
+
+@pytest.mark.parametrize("failure", [StateError("launch failed"), UserAbort("cancelled launch"), KeyboardInterrupt()])
+def test_session_failure_unwinds_actual_realized_owners_through_real_delete_services(tmp_path, monkeypatch, failure):
+    events: list[str] = []
+    db = _create_stubs(tmp_path, monkeypatch, events)
+    config = _stub_ephemerals(tmp_path, monkeypatch)
     removed: list[str] = []
 
     def remote_remove(kind: str) -> Callable[..., None]:
@@ -93,6 +100,57 @@ def test_session_failure_unwinds_actual_realized_owners_through_real_delete_serv
             pass
     finally:
         db.close()
+
+
+@pytest.mark.parametrize(
+    ("fails", "cleanup"),
+    [
+        ("agentworks.workspaces.backends.vm.generate_vscode_workspace", ["workspace"]),
+        ("agentworks.agents.initializer.create_agent_on_vm", ["agent", "workspace"]),
+        ("agentworks.sessions.tmux.create_session", ["membership"]),
+    ],
+    ids=["workspace", "agent", "session"],
+)
+def test_a_failed_session_create_warns_without_the_secrets_it_resolved(
+    tmp_path, monkeypatch, captured_output, fails, cleanup
+):
+    """Every cleanup that fails quotes its error, wherever the create itself stopped.
+
+    A membership that stays keeps the session, which then blocks deleting its agent and workspace.
+    """
+    db = _create_stubs(tmp_path, monkeypatch, [])
+    config = _stub_ephemerals(tmp_path, monkeypatch)
+    monkeypatch.setattr(Resolver, "values", {"probe": "resolved-secret"})
+    attempted: list[str] = []
+
+    def failing(step: str) -> Callable[..., None]:
+        def fail(*args, **kwargs) -> None:
+            attempted.append(step)
+            raise RuntimeError(f"{step}-sentinel resolved-secret")
+
+        return fail
+
+    monkeypatch.setattr(fails, failing("create"))
+    monkeypatch.setattr("agentworks.agents.initializer.delete_agent_on_vm", failing("agent"))
+    monkeypatch.setattr("agentworks.workspaces.backends.vm.delete_vm_workspace", failing("workspace"))
+    monkeypatch.setattr("agentworks.agents.grants.remove_from_workspace_group", failing("membership"))
+    try:
+        with pytest.raises(AgentworksError):
+            create_session(
+                db,
+                config,
+                name="s1",
+                new_workspace=True,
+                new_agent=True,
+                vm_name="vm1",
+                interaction=TtyInteractionPolicy.REFUSE,
+            )
+    finally:
+        db.close()
+    assert attempted == ["create", *cleanup]
+    warned = [step for line in captured_output.warnings for step in cleanup if f"{step}-sentinel" in line]
+    assert warned == cleanup
+    assert "resolved-secret" not in repr(captured_output.lines)
 
 
 def _pending(
