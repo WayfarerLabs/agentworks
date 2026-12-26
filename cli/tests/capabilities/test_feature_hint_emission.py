@@ -16,7 +16,8 @@ from agentworks.artifacts.model import ArtifactGroup, ArtifactOwner
 from agentworks.artifacts.routing import session_artifacts
 from agentworks.artifacts.state import capture_owner, read_captures
 from agentworks.errors import StateError
-from agentworks.feature_setup.hints import capture_with_emitted_hints
+from agentworks.feature_setup.hints import capture_with_emitted_hints, without_withdrawn_hints
+from agentworks.feature_setup.model import FeatureRecord
 from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.state import read_native_setup
 from agentworks.owner_setup.lifecycle import (
@@ -96,6 +97,16 @@ def test_a_capture_the_codec_refuses_fails_naming_the_owner(registry) -> None:
     # The admin component's well-formed hint joins the VM's admin capture like any other owner's.
     joined = capture_with_emitted_hints(declared, (_record("double", note="ok"),))
     assert joined.inputs.hints["note"].origin.owner == declared.inputs.owner
+
+
+def test_a_captured_hint_counts_only_with_the_text_its_features_record_emits(registry) -> None:
+    """A feature that succeeds before the operation stops has a new text in its record and the old one captured."""
+    declared = capture_owner(registry, "agent", "worker", "agent", _DECLARED)
+    captured = capture_with_emitted_hints(declared, (_record("double", note="old", same="text"),))
+    record = FeatureRecord(
+        component="agent", feature="double", config={}, complete=True, emitted_hints={"note": "new", "same": "text"}
+    )
+    assert set(without_withdrawn_hints(captured, (record,)).inputs.hints) == {"shared", "same"}
 
 
 def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, registry, vm, native, parent):
