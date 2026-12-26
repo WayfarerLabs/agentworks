@@ -188,9 +188,10 @@ against that feature, carries on with the owner's other features and its harness
 fails the command once that independent work is done. Any other exception aborts the operation.
 
 A retirement that cannot run stays pending and is retried by the owner's next setup operation: its
-plugin is disabled, or its stored config no longer validates against the facet's model. A pending
-retirement warns and does not fail the command. A retire operation that raises fails like an init
-operation, and stays pending.
+plugin is disabled, its stored config no longer validates against the facet's model, or the feature
+no longer has the retire operation. So when a feature drops a facet, keep that facet's retire
+operation for the VMs an earlier version set up. A pending retirement warns and does not fail the
+command. A retire operation that raises fails like an init operation, and stays pending.
 
 ## Applied State
 
