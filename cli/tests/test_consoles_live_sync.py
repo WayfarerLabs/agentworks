@@ -133,13 +133,14 @@ def test_an_agent_sessions_window_reaches_its_server_only_as_the_agent(
     assert "tmux" not in words  # Every tmux client is inside an elevated line.
     elevated = []
     for start in (index for index, word in enumerate(words) if word == "sudo"):
-        assert words[start : start + 4] == ["sudo", "-n", "/bin/sh", "-c"]
-        elevated.append(words[start + 4])
-    assert {socket_guard(line) for line in elevated} == {(socket, "bot-user")}
-    # Probes switch plainly; the attach, an interactive client, onto a relay terminal of its own.
-    assert {(owner_probe_line(line), owner_switch(line)) for line in elevated} == {
-        (f"tmux -S {socket} has-session -t '=s'", ("bot-user", False)),
-        (f"tmux -S {socket} attach -t '=s'", ("bot-user", True)),
+        shell = words.index("/bin/sh", start)
+        assert words[shell + 1] == "-c"
+        elevated.append((tuple(words[start:shell]), words[shell + 2]))
+    assert {socket_guard(line) for _prefix, line in elevated} == {(socket, "bot-user")}
+    # Probes run in a session with no terminal; the attach, an interactive client, on a relay terminal of its own.
+    assert {(prefix, owner_probe_line(line), owner_switch(line)) for prefix, line in elevated} == {
+        (("sudo", "-n", "/usr/bin/setsid", "--wait"), f"tmux -S {socket} has-session -t '=s'", ("bot-user", False)),
+        (("sudo", "-n"), f"tmux -S {socket} attach -t '=s'", ("bot-user", True)),
     }
 
 
