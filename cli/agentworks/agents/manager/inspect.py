@@ -313,7 +313,7 @@ def _agent_instance_state(
                 instance_name=agent.name,
             )
         ),
-        files=lambda resolved: resolved.files,
+        registry=registry,
     )
 
 

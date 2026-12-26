@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         VMFeatureRetirement,
         WorkspaceFeatureInvocation,
     )
+    from agentworks.declared_files.entry import FileEntry
     from agentworks.resources.reference import ResourceReference
 
 FeatureFacet = Literal["vm", "user", "workspace", "session"]
@@ -119,6 +120,20 @@ class Feature(Capability):
             entity_kind=owner_kind,
             entity_name=owner_name,
         )
+
+    def scope_files(self) -> Mapping[str, FileEntry]:
+        """Files this activation keeps at its owner's scope, derived from its config alone.
+
+        For what must outlast the facet's run, such as a certificate a tool
+        reads again on every use. Keys and entries are those of the owner's
+        own ``files`` block, and core joins them to it: each file is in place
+        before the facet's init runs, and is removed before its retire runs.
+        Only the vm and user facets may keep files. The same config always
+        returns the same files, and a ``secret`` entry names a secret that
+        config references. Core calls this on the config without its private
+        ``env``, whose values are never kept at rest.
+        """
+        return {}
 
     def secret_names(self) -> tuple[str, ...]:
         """The secrets this activation's config references, those of its private env among them."""

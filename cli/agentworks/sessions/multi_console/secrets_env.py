@@ -331,7 +331,7 @@ def _resolve_pane_env(
             admin=admin_tmpl.env,
             emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=None),
         )
-        warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files, "admin": admin_tmpl.files})
+        warn_if_pending(db, registry, "vm", vm.name, {"vm": vm_tmpl, "admin": admin_tmpl})
         warn_if_workspace_pending(db, registry, workspace)
         return env
 
@@ -354,9 +354,9 @@ def _resolve_pane_env(
         agent=agent_tmpl.env,
         emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=agent.name),
     )
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files})
+    warn_if_pending(db, registry, "vm", vm.name, {"vm": vm_tmpl})
     warn_if_workspace_pending(db, registry, workspace)
-    warn_if_pending(db, "agent", agent.name, {"agent": agent_tmpl.files})
+    warn_if_pending(db, registry, "agent", agent.name, {"agent": agent_tmpl})
     return env
 
 
@@ -389,7 +389,7 @@ def _resolve_admin_env(
         admin=admin_template.env,
         emitted=emitted_env(db, vm=vm.name, agent=None),
     )
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_template.files, "admin": admin_template.files})
+    warn_if_pending(db, registry, "vm", vm.name, {"vm": vm_template, "admin": admin_template})
     return env
 
 

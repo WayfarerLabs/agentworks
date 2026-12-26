@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, cast
 from unittest.mock import MagicMock, Mock
 
@@ -15,10 +16,16 @@ from agentworks.artifacts.model import ArtifactGroup, ArtifactOwner
 from agentworks.artifacts.routing import session_artifacts
 from agentworks.artifacts.state import capture_owner, read_captures
 from agentworks.errors import StateError
-from agentworks.feature_setup.hints import capture_with_emitted_hints
+from agentworks.feature_setup.hints import capture_with_emitted_hints, without_withdrawn_hints
+from agentworks.feature_setup.model import FeatureRecord
 from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.state import read_native_setup
-from agentworks.owner_setup.lifecycle import apply_agent_setup, prepare_agent_setup, prepare_workspace_setup
+from agentworks.owner_setup.lifecycle import (
+    apply_agent_setup,
+    prepare_agent_setup,
+    prepare_workspace_setup,
+    withdraw_outdated_emissions,
+)
 from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
@@ -90,6 +97,16 @@ def test_a_capture_the_codec_refuses_fails_naming_the_owner(registry) -> None:
     # The admin component's well-formed hint joins the VM's admin capture like any other owner's.
     joined = capture_with_emitted_hints(declared, (_record("double", note="ok"),))
     assert joined.inputs.hints["note"].origin.owner == declared.inputs.owner
+
+
+def test_a_captured_hint_counts_only_with_the_text_its_features_record_emits(registry) -> None:
+    """A feature that succeeds before the operation stops has a new text in its record and the old one captured."""
+    declared = capture_owner(registry, "agent", "worker", "agent", _DECLARED)
+    captured = capture_with_emitted_hints(declared, (_record("double", note="old", same="text"),))
+    record = FeatureRecord(
+        component="agent", feature="double", config={}, complete=True, emitted_hints={"note": "new", "same": "text"}
+    )
+    assert set(without_withdrawn_hints(captured, (record,)).inputs.hints) == {"shared", "same"}
 
 
 def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, registry, vm, native, parent):
@@ -217,6 +234,47 @@ def test_an_agent_with_only_a_feature_routes_its_hint_to_a_session_and_inspectio
     (artifact,) = owner.artifacts
     assert (artifact.entry, artifact.producer, artifact.declared) == ("note", "feature/double", False)
     assert owner.capture_status == "current"
+
+
+def test_a_withdrawn_hint_is_not_routed_and_others_still_are(db, registry, vm, native, parent, monkeypatch):
+    """A reinit that stops after withdrawing leaves the hint in the capture, and no session receives it."""
+    template = ResolvedAgentTemplate(
+        "default",
+        features=_features(double={"emit_hints": {"note": "emitted"}}, second={"emit_hints": {"other": "kept"}}),
+        artifacts=_DECLARED,
+    )
+    assert _create(db, registry, vm, template) == []
+    db._conn.execute(
+        "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group) VALUES ('project', ?, '/w', 'ws')",
+        (vm.name,),
+    )
+    db._conn.commit()
+    monkeypatch.setattr("agentworks.workspaces.templates.resolve_live_template", lambda *a: ResolvedTemplate("default"))
+    monkeypatch.setattr("agentworks.agents.templates.resolve_live_template", lambda *a: template)
+
+    def routed() -> set[str]:
+        result = session_artifacts(
+            db,
+            registry,
+            vm,
+            db.get_workspace("project"),
+            "agent",
+            "shell",
+            ArtifactGroup(ArtifactOwner("session", "session", "s1")),
+        )
+        return {item.content.name for item in result.inputs.items()}
+
+    assert routed() == {"shared", "note", "other"}
+    template = replace(template, features=_features(second={"emit_hints": {"other": "kept"}}))
+    plan = prepare_agent_setup(db, registry, vm=vm, name="agent", template=template)
+    assert plan is not None
+    withdraw_outdated_emissions(db, registry, (plan,), operation="agent-reinit")
+
+    assert routed() == {"shared", "other"}
+    # The capture keeps it, as the evidence that a file placed for it is this owner's to remove.
+    assert set(_captured_hints(db)) == {"shared", "note", "other"}
+    assert _reinit(db, registry, vm, template) == []
+    assert routed() == set(_captured_hints(db)) == {"shared", "other"}
 
 
 def test_a_hint_follows_its_features_record_through_failure_and_retirement(db, registry, vm, native, parent):

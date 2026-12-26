@@ -141,17 +141,17 @@ reaches that launch, and a failing facet leaves no new runtime.
 
 Designs: [`files-lld.md`](files-lld.md), [`azure-lld.md`](azure-lld.md).
 
-- [ ] `Feature.scope_files()` for the vm and user facets, checked where an activation is bound;
+- [x] `Feature.scope_files()` for the vm and user facets, checked where an activation is bound;
       refused for a workspace and a session
-- [ ] A failed attempt with a changed config drops the previous emission of a feature that keeps
+- [x] A failed attempt with a changed config drops the previous emission of a feature that keeps
       files
-- [ ] One effective files table per component, read by the files plan, describe and the pending
+- [x] One effective files table per component, read by the files plan, describe and the pending
       warnings, with the feature as an entry's declaring layer
-- [ ] `feature/azure`: `client-certificate` and `client-secret` methods; the certificate file; the
+- [x] `feature/azure`: `client-certificate` and `client-secret` methods; the certificate file; the
       emitted env; the hint
-- [ ] Tests per the designs
-- [ ] Describe lists each declared file's declaring layer
-- [ ] Guide, feature README, ADR 0029, amendments to ADR 0028 and 0013, and sample config
+- [x] Tests per the designs
+- [x] Describe lists each declared file's declaring layer
+- [x] Guide, feature README, ADR 0029, amendments to ADR 0028 and 0013, and sample config
 - [ ] Draft PR opened, review dispositions recorded in its description
 
 Done when an agent template activating `azure` with a certificate has the file in place before

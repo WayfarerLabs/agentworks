@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
 import pytest
 from pydantic import BaseModel, Field
 
 from agentworks.capabilities.feature import Feature, FeatureEmission, FeatureFacetConfig
+from agentworks.declared_files.entry import FileEntry
 from agentworks.errors import ExternalError
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import NonEmptyStr, SecretRef
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from agentworks.capabilities.descriptor import Facet
     from agentworks.capabilities.facet_invocation import FacetInvocation
@@ -41,6 +42,8 @@ class DoubleConfig(FeatureFacetConfig):
     incomplete: str | None = None
     emit_env: dict[str, str] = Field(default_factory=dict)
     emit_hints: dict[str, str] = Field(default_factory=dict)
+    keep: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    """Files to keep at the owner's scope, as raw ``files`` entries, whatever secret they name."""
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,9 @@ class DoubleFeature(Feature):
     @classmethod
     def config_for(cls, facet: Facet | None = None) -> type[BaseModel] | None:
         return DoubleConfig
+
+    def scope_files(self) -> Mapping[str, FileEntry]:
+        return {key: FileEntry.model_validate(entry) for key, entry in self._config_as(DoubleConfig).keep.items()}
 
     def _record(self, operation: str, invocation: FacetInvocation) -> None:
         DoubleFeature.observed.append(Observed(self.name, operation, (self.owner_kind, self.owner_name), invocation))

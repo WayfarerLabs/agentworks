@@ -169,7 +169,7 @@ def _build_session_graph(
         )
         workspace_tmpl = layered_workspace.value
         # Declared files that cannot all be applied refuse before anything prompts or resolves.
-        workspace_files_plan = files_plan("workspace", layered_workspace)
+        workspace_files_plan = files_plan(registry, "workspace", workspace_name, layered_workspace)
         if workspace_overlay is not None:
             from agentworks.instance_specs import ensure_effective_references_enabled
             from agentworks.workspaces.template import effective_references as workspace_effective_references
@@ -228,7 +228,7 @@ def _build_session_graph(
         )
         agent_tmpl = layered_agent.value
         # Declared files that cannot all be applied refuse before anything prompts or resolves.
-        agent_files_plan = files_plan("agent", layered_agent)
+        agent_files_plan = files_plan(registry, "agent", agent_name, layered_agent)
         if agent_overlay is not None:
             from agentworks.agents.template import effective_references as agent_effective_references
             from agentworks.instance_specs import ensure_effective_references_enabled

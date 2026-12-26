@@ -34,7 +34,7 @@ spec:
   features:
     azure:
       auth:
-        method: service-principal
+        method: client-secret
         tenant: 00000000-0000-0000-0000-000000000000
         client_id: 11111111-1111-1111-1111-111111111111
         client_secret: azure-agent-sp
@@ -131,6 +131,34 @@ What it cannot do:
 A plaintext value in a private `env` block is ordinary configuration. It is stored and shown
 wherever the owner's declaration is shown.
 
+## Files a feature keeps
+
+Some of what a feature is given must stay after it runs: the Azure CLI, for example, stores the path
+of a client certificate and reads the file again whenever it needs a token. A `vm` or `user` feature
+can keep such files at its owner's scope. They come from the feature's config, so you name the
+secret once, on the feature, and `agw resource explain feature/NAME` says what is kept and where.
+
+From then on they are declared files like those in the template's own `files` map:
+
+- They are written before the feature runs, at create and at every reinit, so a rotated secret
+  reaches the file at the owner's next reinit.
+- `agw vm describe` and `agw agent describe` list them with the feature that declared them, and
+  compare them with what was last applied. A command that uses the owner warns while a change to
+  them is pending.
+- Removing the activation removes them at the owner's next reinit, before the feature undoes the
+  rest of its setup. A file that was edited or replaced on the VM since Agentworks wrote it is left
+  in place with one warning, and is no longer tracked, so remove it yourself.
+- An entry you author for the same path in the template's `files` replaces the feature's. Two
+  features that keep a file at one path are refused, as are paths that nest.
+
+A kept file that holds a secret rests on the VM for as long as the activation does, readable by its
+owner and so by every session that runs as that user. It is never in a session's environment, and
+Agentworks' records and output name the secret, never its value.
+
+If a feature's plugin is disabled or its config is no longer valid, describe shows the owner's files
+as `unverifiable`, those you authored included, and names the feature in a `feature-unavailable`
+issue. Nothing is removed.
+
 ## Emitted environment
 
 A facet can hand env back to its own scope: a `vm` facet to the VM, a `user` facet to that admin or
@@ -156,7 +184,9 @@ How long an emitted value lasts:
 
 - Each successful run of the facet replaces what it emitted before.
 - A failed run keeps the last emitted value until the owner is repaired. If the facet failed after
-  changing something, that value may be out of date.
+  changing something, that value may be out of date. The exception is a feature that
+  [keeps files](#files-a-feature-keeps): when its config changed, a reinit replaces its files first,
+  so what it emitted before is withdrawn as that reinit starts, until a run succeeds.
 - Removing the activation removes its env at the owner's next create or reinit, even if the
   retirement itself stays pending.
 - A workspace facet runs once, so its env is fixed when the workspace is created.
@@ -187,9 +217,9 @@ delivered.
 
 - A hint you declare on the same owner under the same name replaces the emitted one. Between two
   features, the one declared later wins, and the operation warns when their texts differ.
-- A hint has the lifetime of emitted env: each successful run replaces it, a failed run keeps the
-  last one until the owner is repaired, and removing a `vm` or `user` activation removes it at the
-  owner's next create or reinit. Sessions pick up the change at their next launch. A workspace's
+- A hint has the lifetime of emitted env: each successful run replaces it, a failed run keeps or
+  withdraws the last one by the same rule, and removing a `vm` or `user` activation removes it at
+  the owner's next create or reinit. Sessions pick up the change at their next launch. A workspace's
   emission is fixed when the workspace is created, so removing a workspace activation afterwards
   does not remove its hint.
 - `agw artifact show` lists an emitted hint with the feature that produced it, as `feature/NAME`.

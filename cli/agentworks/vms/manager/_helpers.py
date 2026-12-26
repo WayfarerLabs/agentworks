@@ -110,7 +110,7 @@ def _resolve_vm_admin_env_scopes(
     )
     from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
 
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_template.files, "admin": admin_template.files})
+    warn_if_pending(db, registry, "vm", vm.name, {"vm": vm_template, "admin": admin_template})
     if ws is not None:
         warn_if_workspace_pending(db, registry, ws)
     return scopes

@@ -12,9 +12,10 @@ Nothing here connects to a VM.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
+from agentworks.declared_files.features import scope_files_table
 from agentworks.errors import ConfigError
 from agentworks.package_sources import PackageCapture
 from agentworks.path_predicates import conflicts
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from agentworks.db import Database, WorkspaceRow
-    from agentworks.declared_files.entry import FileEntry
+    from agentworks.declared_files.features import DeclaresFiles
     from agentworks.declared_files.record import FilesComponent
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -52,13 +53,6 @@ FILE_LABELS: dict[FilesComponent, str] = {
     "workspace": "workspace file",
 }
 """How a message names one of a component's files, which also names its scope."""
-
-
-class DeclaresFiles(Protocol):
-    """A resolved declaration with a ``files`` table: a VM, admin, agent or workspace template."""
-
-    @property
-    def files(self) -> Mapping[str, FileEntry]: ...
 
 
 @dataclass(frozen=True)
@@ -154,19 +148,26 @@ class PreparedFiles:
         return result
 
 
-def files_plan(component: FilesComponent, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:
-    """Plan ``component``'s declared files from its resolved template and that resolution's provenance.
+def files_plan(
+    registry: Registry, component: FilesComponent, owner_name: str, resolution: LayeredResolution[DeclaresFiles]
+) -> FilesPlan:
+    """Plan ``component``'s effective files (:func:`scope_files_table`) from its resolved template and provenance.
 
-    Each key's declaring layer is the last layer that contributed it. Refuses
-    a merged table holding a key and another beneath it, such as a
-    template's ``tool`` and an instance's ``tool/settings``, since one path
-    cannot be both a file and a directory: a ``ConfigError`` naming both keys
+    An authored key's declaring layer is the last layer that contributed it,
+    and a feature's is the feature. Refuses what the table refuses, and a
+    table holding a key and another beneath it, such as a template's ``tool``
+    and an instance's ``tool/settings``, since one path cannot be both a file
+    and a directory: a ``ConfigError`` naming both keys
     and the layers that declared them, raised before anything is resolved,
     prompted for, captured or requested.
     """
     files = {
-        key: PlannedFile(declared_mode(component, entry), _declarer(resolution, key), entry.root)
-        for key, entry in resolution.value.files.items()
+        key: PlannedFile(
+            declared_mode(component, file.entry),
+            _declarer(resolution, key) if file.feature is None else ("feature", file.feature),
+            file.entry.root,
+        )
+        for key, file in scope_files_table(registry, component, owner_name, resolution.value).items()
     }
     keys = sorted(files)
     for index, key in enumerate(keys):
@@ -176,7 +177,7 @@ def files_plan(component: FilesComponent, resolution: LayeredResolution[Declares
             raise ConfigError(
                 f"{label} {key!r}, declared by {_layer(files[key])}, and {label} {beneath!r}, declared by "
                 f"{_layer(files[beneath])}, nest: one path cannot be both a file and a directory",
-                hint="Remove or rename one of the two keys.",
+                hint=_nesting_hint(files[key], files[beneath]),
             )
     return FilesPlan(component, files)
 
@@ -191,7 +192,10 @@ def workspace_files_plan(db: Database, registry: Registry, workspace: WorkspaceR
     from agentworks.workspaces.templates import resolve_strict_template_with_provenance
 
     return files_plan(
-        "workspace", resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template)
+        registry,
+        "workspace",
+        workspace.name,
+        resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template),
     )
 
 
@@ -241,6 +245,18 @@ def _declarer(resolution: LayeredResolution[DeclaresFiles], key: str) -> tuple[s
     if not sources:
         raise AssertionError("a resolved template records the provenance of each of its fields")
     return sources[-1].resource_kind, sources[-1].name
+
+
+def _nesting_hint(*nesting: PlannedFile) -> str:
+    """The remedy for two files that nest, whose key the operator can change only where they authored it."""
+    features = [name for kind, name in (planned.declared_by for planned in nesting) if kind == "feature"]
+    match features:
+        case []:
+            return "Remove or rename one of the two keys."
+        case [feature]:
+            return f"Remove or rename the key you declared, or remove the activation of feature '{feature}'."
+        case _:
+            return f"Remove the activation of {' or '.join(repr(name) for name in dict.fromkeys(features))}."
 
 
 def _layer(planned: PlannedFile) -> str:

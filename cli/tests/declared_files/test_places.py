@@ -10,6 +10,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -28,7 +29,7 @@ from agentworks.declared_files.places import (
     vm_place,
     workspace_place,
 )
-from agentworks.declared_files.prepare import PreparedFiles
+from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
 from agentworks.errors import ConfigError, ConnectivityError, StateError, ValidationError
 from agentworks.execution.requests import Bytes, Command
@@ -48,7 +49,6 @@ if TYPE_CHECKING:
 
     from agentworks.db import Database, VMRow
     from agentworks.declared_files.places import FilesPlace
-    from agentworks.declared_files.prepare import FilesPlan
     from agentworks.declared_files.record import ComponentFiles
     from tests.conftest import CapturedOutput
 
@@ -414,3 +414,34 @@ def test_workspace_files_git_ignores_are_written_in_the_workspace_group_silently
     assert {(write["mode"], write["group"], write["parent_mode"]) for write in writes} == {
         (0o660, WORKSPACE_GID, 0o2770)
     }
+
+
+# -- Refusing a file a feature keeps --------------------------------------------------------
+
+
+@pytest.mark.parametrize("state", ["link", "directory", "denied", None], ids=lambda state: state or "dotfiles-checkout")
+def test_a_refused_feature_file_names_its_feature_in_the_refusal_and_the_remedy(state: str | None) -> None:
+    guest = ModeledGuest()
+    key = "dots/kept"
+    if state is not None:
+        guest.states[f"/home/agt-a1/{key}"] = {"kind": state}
+    declared = plan("agent", {key: {"text": "x\n"}})
+    kept = FilesPlan(
+        "agent", {name: replace(file, declared_by=("feature", "double")) for name, file in declared.files.items()}
+    )
+    place = account_place("agent", "agt-a1", dotfiles_destination="~/dots" if state is None else None)
+
+    with pytest.raises(DeclaredFileRefused) as refused:
+        _apply(guest, place, kept)
+
+    assert "double" in str(refused.value) and "double" in (refused.value.hint or "")
+
+
+def test_an_agent_checkout_sharing_a_vm_file_a_feature_keeps_names_the_feature(db: Database, vm: VMRow) -> None:
+    kept = replace(_record(b"x\n"), declared_by=("feature", "double"))
+    write_files(db, "vm", "box", "vm", {"/srv/agent-dots": kept}, operation="vm-reinit")
+
+    with pytest.raises(ConfigError) as refused:
+        check_agent_dotfiles_destination(db, "box", destination="/srv/agent-dots", home="/home/agt-a1")
+
+    assert "double" in str(refused.value)

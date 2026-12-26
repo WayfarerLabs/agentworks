@@ -646,8 +646,12 @@ spec:
 - Workspace files are not excluded from Git, unlike workspace artifacts. A written file the
   workspace's clone does not ignore draws a warning naming it.
 
+- An activated [feature](../docs/guides/features.md#files-a-feature-keeps) can keep files at the VM,
+  the admin or an agent too. They follow these rules, and an entry of your own at the same path
+  replaces the feature's.
+
 `agw vm describe`, `agw agent describe` and `agw workspace describe` compare each scope's declared
-files with what was last applied.
+files with what was last applied, and list what declared each one.
 
 ### System Plugins
 

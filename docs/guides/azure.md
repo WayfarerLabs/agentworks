@@ -127,16 +127,35 @@ spec:
   features:
     azure:
       auth:
-        method: service-principal
+        method: client-secret
         tenant: 00000000-0000-0000-0000-000000000000
         client_id: 11111111-1111-1111-1111-111111111111
         client_secret: azure-agent-sp
       subscription: 22222222-2222-2222-2222-222222222222
 ```
 
-`auth.method` is `service-principal`, the one method. `tenant` and `client_id` are the tenant ID and
-the service principal's application (client) ID. `client_secret` names a declared secret that holds
-the client secret. `subscription` is optional: a subscription ID or name to make the default.
+`tenant` and `client_id` are the tenant ID and the service principal's application (client) ID.
+`subscription` is optional: a subscription ID or name to make the default. `auth.method` names the
+credential:
+
+- `client-secret` takes `client_secret`, a declared secret that holds the client secret.
+- `client-certificate` takes `certificate`, a declared secret that holds a PEM with the certificate
+  and its unencrypted private key. It needs `az` 2.66.0 or later.
+
+```yaml
+auth:
+  method: client-certificate
+  tenant: 00000000-0000-0000-0000-000000000000
+  client_id: 11111111-1111-1111-1111-111111111111
+  certificate: azure-agent-cert
+```
+
+The Azure CLI stores a certificate's path, not its content, and reads the file again whenever it
+needs a token. So with `client-certificate` the PEM stays at `~/.config/agentworks/azure/client.pem`
+in that user's home, mode 0600, for as long as the feature is active. It is one of the user's
+[declared files](features.md#files-a-feature-keeps): it is written before each sign-in, takes a
+rotated value at the next reinit, and is removed with the activation.
+
 `agw resource explain feature/azure` documents the fields.
 
 At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm create` and
@@ -144,47 +163,72 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
 
 1. Checks that `az` is on the user's path. If it is not, setup for this feature fails with a hint to
    add `az-cli` to the VM's template and run `agw vm reinit`.
-2. Signs in as the service principal. The client secret is sent on the sign-in command's standard
-   input. It is in no command line and no environment, and that command's output is kept out of the
-   operation log. A service principal with no subscription signs in at tenant level.
+2. Signs in as the service principal. A client secret is sent on the sign-in command's standard
+   input, so it is in no command line and no environment; a certificate is named by its path. The
+   command's output is kept out of the operation log. A service principal with no subscription signs
+   in at tenant level.
 3. Selects `subscription` as the default, when one is configured.
 4. Verifies with `az account show` that the active account is that service principal in that tenant.
    Setup fails, naming the account it found, if selecting the subscription activated a different
    signed-in account. No access token is requested or printed.
 5. Signs out the client an earlier config of this activation named, when the client changed. This
-   happens only after the new sign-in verified. The Azure CLI signs out by client, so changing only
-   the tenant of the same client leaves the old tenant's entry in place.
-
-6. Emits a hint named `azure-cli` for the user's agent. It names the service principal, the tenant
+   happens only after the new sign-in verified, and it removes the credential the Azure CLI stored
+   for that client. The Azure CLI signs out by client, so changing only the tenant of the same
+   client leaves the old tenant's entry in place.
+6. With `client-certificate`, emits `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and
+   `AZURE_CLIENT_CERTIFICATE_PATH` to the user's environment. These are the names the Azure SDKs'
+   environment credential reads, so tools built on an SDK find the same identity in that user's
+   sessions and shells. `client-secret` emits no environment: the SDKs would need the secret itself,
+   which would then be in every session.
+7. Emits a hint named `azure-cli` for the user's agent. It names the service principal, the tenant
    and the configured default subscription. It tells the agent to run `az` directly, not to sign in
    itself, and to tell the operator if `az` reports the sign-in missing or expired, since a reinit
    of the user is what repeats it. It reaches that user's sessions through whichever harness
    integration they use, and it holds identifiers only. A hint you declare on the same template
    under that name replaces it.
 
-If any step from the sign-in on fails, the feature signs the new client out again before it reports
-the failure, unless the earlier config named the same client. If that sign-out fails too, setup says
-so.
+If any step from the sign-in on fails, or you interrupt it, the feature signs the new client out
+again before it reports the failure, unless the earlier config named the same client. If that
+sign-out fails too, setup says so. A sign-in that was cut off, by Ctrl-C or a lost connection, can
+still finish on the VM afterwards and store the new credential. When you were changing from one
+service principal to another, setup says so: complete a reinit with the new configuration before you
+change or remove it.
 
 Signing in again on every reinit is deliberate, so a rotated secret is picked up. It has two costs:
 a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without
 `subscription` configured a new sign-in resets a default subscription someone changed by hand.
 
-A reinit that fails keeps the hint from the last successful run, which can then describe a sign-in
-the failure changed. Setup reports that, and the record keeps the note until a reinit succeeds.
+What a failed reinit leaves depends on what changed:
+
+- **The config did not change.** The hint and environment from the last successful run are kept.
+  Setup reports that they may be out of date.
+- **The config changed, and the old or the new method is `client-certificate`.** The hint and
+  environment are withdrawn as the reinit starts, before the certificate file is replaced or
+  removed, and return when a reinit succeeds. If that reinit stops before it reaches the harness
+  integrations, a copy of the hint that one of them placed on the VM stays until the next reinit. An
+  earlier identity whose certificate file was replaced or removed can get no new tokens until then,
+  which setup also reports.
+- **The config changed between two client secrets.** The hint is kept. If the new sign-in was
+  refused, the earlier identity stays as it was before that reinit. If a later step failed, such as
+  selecting a subscription, `az` may no longer work as the earlier identity until a reinit succeeds,
+  which setup also reports.
 
 Removing the activation signs the recorded service principal out at the user's next reinit and
-removes the hint. If `az` is missing then, the removal stays pending and the secret `az` stored
-stays on the VM until `az` is back or the user is deleted.
+removes the hint, the environment and the certificate file. If `az` is missing then, the removal
+stays pending and what `az` stored, a client secret included, stays on the VM until `az` is back or
+the user is deleted. The certificate file does not wait for `az`. It is removed unless it was edited
+or replaced on the VM since Agentworks wrote it. In that case it is left in place with one warning
+and is no longer tracked, so remove it yourself.
 
 ### What this protects, and what it does not
 
-Agentworks keeps the client secret out of the VM's, the user's and every session's environment, out
-of its own state, and out of its logs. It does not keep the secret off the VM. After a successful
-sign-in the Azure CLI stores a service principal's secret in plaintext in
-`~/.azure/service_principal_entries.json` in that user's home. For an agent that file is readable by
+Agentworks keeps the client secret or certificate out of the VM's, the user's and every session's
+environment, out of its own state, and out of its logs. It does not keep the credential off the VM.
+After a successful sign-in the Azure CLI stores a client secret in plaintext in
+`~/.azure/service_principal_entries.json` in that user's home, and a certificate's PEM, private key
+included, stays in `~/.config/agentworks/azure/client.pem`. For an agent those files are readable by
 the agent, and so by every session that runs as it. Give the service principal only the access you
-would give the agent itself, and rotate its secret as you would any credential an agent can read.
+would give the agent itself, and rotate its credential as you would any that an agent can read.
 
 ### Effect on Azure DevOps git credentials
 
