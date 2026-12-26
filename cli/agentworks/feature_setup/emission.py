@@ -20,7 +20,6 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
     from agentworks.env.merge import EmittedValue
-    from agentworks.owner_setup.outcomes import Redactor
 
 
 @dataclass(frozen=True)
@@ -31,7 +30,7 @@ class AcceptedEmission:
     hints: dict[str, str]
 
 
-def accepted_emission(emission: object, own_secrets: Redactor, *, nameable: Collection[str]) -> AcceptedEmission:
+def accepted_emission(emission: object, own_secrets: Collection[str], *, nameable: Collection[str]) -> AcceptedEmission:
     """What a facet returned, once every entry is one core can store and deliver.
 
     Boundary: a value returned by a feature, which may be a plugin's. An
@@ -57,7 +56,7 @@ def accepted_emission(emission: object, own_secrets: Redactor, *, nameable: Coll
     )
 
 
-def _accepted_hints(hints: object, own_secrets: Redactor) -> dict[str, str]:
+def _accepted_hints(hints: object, own_secrets: Collection[str]) -> dict[str, str]:
     if not isinstance(hints, Mapping) or not all(
         isinstance(name, str) and isinstance(text, str) for name, text in hints.items()
     ):
@@ -66,14 +65,14 @@ def _accepted_hints(hints: object, own_secrets: Redactor) -> dict[str, str]:
         raise StateError(f"feature emitted more than {MAX_EMITTED_HINTS} hints")
     accepted: dict[str, str] = {}
     for name, text in hints.items():
-        if own_secrets.holds(name):
+        if name in own_secrets:
             raise StateError(
                 "feature emitted a hint under a name that is one of its own secrets",
                 hint="Emitted hints are stored and delivered to agents. A feature never hands a secret back.",
             )
         if not is_artifact_name(name):
             raise StateError("feature emitted a hint whose name is not a valid artifact name")
-        if own_secrets.holds(text):
+        if text in own_secrets:
             raise StateError(
                 f"feature emitted hint '{name}' whose text is one of its own secrets",
                 hint="Emitted hints are stored and delivered to agents. A feature never hands a secret back.",
@@ -93,7 +92,7 @@ def _accepted_hints(hints: object, own_secrets: Redactor) -> dict[str, str]:
     return accepted
 
 
-def _accepted_env(env: object, own_secrets: Redactor, nameable: Collection[str]) -> dict[str, EmittedValue]:
+def _accepted_env(env: object, own_secrets: Collection[str], nameable: Collection[str]) -> dict[str, EmittedValue]:
     if not isinstance(env, Mapping) or not all(
         isinstance(name, str) and isinstance(value, (str, SecretEnvEntry)) for name, value in env.items()
     ):
@@ -101,7 +100,7 @@ def _accepted_env(env: object, own_secrets: Redactor, nameable: Collection[str])
     for name, value in env.items():
         if name.startswith("AGENTWORKS_") or name in LAUNCH_IDENTITY_ENV:
             raise StateError(f"feature emitted env '{name}', a name Agentworks manages")
-        if own_secrets.holds(name):
+        if name in own_secrets:
             raise StateError(
                 "feature emitted env under a name that is one of its own secrets",
                 hint="Emitted env is stored and displayed. A feature never hands a secret back.",
@@ -117,7 +116,7 @@ def _accepted_env(env: object, own_secrets: Redactor, nameable: Collection[str])
                         "A workspace facet may name none, since nothing runs it again."
                     ),
                 )
-        elif own_secrets.holds(value):
+        elif value in own_secrets:
             raise StateError(
                 f"feature emitted env '{name}' with the value of one of its own secrets",
                 hint="Emitted env is stored and displayed. Emit the secret's name (SecretEnvEntry), not its value.",

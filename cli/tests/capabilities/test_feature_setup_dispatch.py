@@ -507,16 +507,16 @@ def test_a_value_the_operator_also_keeps_as_another_secret_is_accepted(case: Cas
 @pytest.mark.parametrize("env", [{"NAME": 1}, {1: "value"}, ["NAME"]])
 def test_an_emission_that_is_not_text_by_name_is_refused(env: Any) -> None:
     with pytest.raises(StateError):
-        accepted_emission(FeatureEmission(env=env), Redactor(), nameable=())
+        accepted_emission(FeatureEmission(env=env), (), nameable=())
     with pytest.raises(StateError):
-        accepted_emission(FeatureEmission(hints=env), Redactor(), nameable=())
+        accepted_emission(FeatureEmission(hints=env), (), nameable=())
 
 
 @pytest.mark.parametrize("name", ["NOT A NAME", "AGENTWORKS_VM", min(LAUNCH_IDENTITY_ENV), "SECRET_AS_NAME"])
 def test_an_entry_that_names_a_secret_is_held_to_the_same_env_names(name: str) -> None:
     emission = FeatureEmission(env={name: SecretEnvEntry(secret="token-secret")})
     with pytest.raises(StateError):
-        accepted_emission(emission, Redactor(_VALUES.values()), nameable=("token-secret",))
+        accepted_emission(emission, _VALUES.values(), nameable=("token-secret",))
 
 
 @pytest.mark.parametrize("component", ["agent"])
