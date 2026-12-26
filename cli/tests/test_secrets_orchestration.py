@@ -14,23 +14,25 @@ Pins:
 from __future__ import annotations
 
 from textwrap import dedent
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from agentworks.bootstrap import build_registry
 from agentworks.config import load_config
-from agentworks.env import EnvEntry
+from agentworks.env import EnvEntry, SecretEnvEntry
 from agentworks.env.merge import EmittedEnv
-from agentworks.errors import StateError, ValidationError
+from agentworks.errors import StateConflictError, StateError, ValidationError
 from agentworks.secrets import (
     SecretTarget,
     compute_needed_secrets,
+    require_targets_resolved,
     resolve_for_command,
 )
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolve import ResolutionBatch
 from tests.conftest import ManifestDoc, write_manifests
+from tests.secret_target_support import authored_target
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -100,7 +102,7 @@ def test_unions_single_target_env_chain(
     config = load_config(cfg, warn_issues=False)
     vm_env = {"API_KEY": EnvEntry({"secret": "api-key"})}
 
-    decls = compute_needed_secrets([SecretTarget(vm=vm_env)], build_registry(config))
+    decls = compute_needed_secrets([authored_target(vm=vm_env)], build_registry(config))
     assert [d.name for d in decls] == ["api-key"]
 
 
@@ -119,7 +121,7 @@ def test_unknown_reference_raises_instead_of_dropping(tmp_path: Path) -> None:
 
     with pytest.raises(StateError, match="ghost-secret"):
         compute_needed_secrets(
-            [SecretTarget(vm=vm_env, label="test-target")],
+            [authored_target(vm=vm_env, label="test-target")],
             build_registry(config),
         )
 
@@ -132,7 +134,7 @@ def test_runtime_target_can_transiently_auto_declare_overlay_only_secret(
     cfg = _write_config(tmp_path, settings='[secret_config]\nsources = ["env-var"]')
     config = load_config(cfg, warn_issues=False)
     registry = build_registry(config)
-    target = SecretTarget(vm={"TOKEN": EnvEntry({"secret": "overlay-only"})})
+    target = authored_target(vm={"TOKEN": EnvEntry({"secret": "overlay-only"})})
 
     values = resolve_for_command(
         [target],
@@ -161,13 +163,13 @@ def test_unions_across_multiple_targets_dedup_by_name(tmp_path: Path) -> None:
     )
     config = load_config(cfg, warn_issues=False)
 
-    t_a = SecretTarget(
+    t_a = authored_target(
         vm={
             "KEY1": EnvEntry({"secret": "shared"}),
             "KEY2": EnvEntry({"secret": "unique-a"}),
         }
     )
-    t_b = SecretTarget(
+    t_b = authored_target(
         vm={
             "KEY3": EnvEntry({"secret": "shared"}),
         }
@@ -200,7 +202,7 @@ def test_walks_all_scopes_in_target(tmp_path: Path) -> None:
     )
     config = load_config(cfg, warn_issues=False)
 
-    target = SecretTarget(
+    target = authored_target(
         vm={"V": EnvEntry({"secret": "vm-secret"})},
         workspace={"W": EnvEntry({"secret": "ws-secret"})},
         admin={"A": EnvEntry({"secret": "admin-secret"})},
@@ -243,8 +245,8 @@ def test_secret_references_invariant_under_value_substitution(
         "GREETING": EnvEntry({"value": "hello mysession"}),
     }
     registry = build_registry(config)
-    pre = compute_needed_secrets([SecretTarget(vm=pre_subst)], registry)
-    post = compute_needed_secrets([SecretTarget(vm=post_subst)], registry)
+    pre = compute_needed_secrets([authored_target(vm=pre_subst)], registry)
+    post = compute_needed_secrets([authored_target(vm=post_subst)], registry)
     assert [d.name for d in pre] == [d.name for d in post] == ["api"]
 
 
@@ -257,7 +259,7 @@ def test_admin_and_agent_in_same_target_raises(tmp_path: Path) -> None:
     cfg = _write_config(tmp_path)
     config = load_config(cfg, warn_issues=False)
 
-    target = SecretTarget(
+    target = authored_target(
         vm={},
         admin={"A": EnvEntry({"value": "x"})},
         agent={"B": EnvEntry({"value": "y"})},
@@ -283,8 +285,8 @@ def test_cross_target_first_encounter_ordering(tmp_path: Path) -> None:
     )
     config = load_config(cfg, warn_issues=False)
 
-    target_b = SecretTarget(vm={"B": EnvEntry({"secret": "b-secret"})})
-    target_a = SecretTarget(vm={"A": EnvEntry({"secret": "a-secret"})})
+    target_b = authored_target(vm={"B": EnvEntry({"secret": "b-secret"})})
+    target_a = authored_target(vm={"A": EnvEntry({"secret": "a-secret"})})
 
     decls = compute_needed_secrets([target_b, target_a], build_registry(config))
     # b-secret encountered first (target_b is first in the list), so
@@ -310,7 +312,7 @@ def test_resolve_for_command_returns_resolved_values(
         manifests=[ManifestDoc("secret", "api-key", {"encoding": "base64" if encoded else None}, description="api")],
     )
     config = load_config(cfg, warn_issues=False)
-    target = SecretTarget(vm={"K": EnvEntry({"secret": "api-key"})})
+    target = authored_target(vm={"K": EnvEntry({"secret": "api-key"})})
     resolved = resolve_for_command([target], config, build_registry(config), interaction=TtyInteractionPolicy.REFUSE)
     assert resolved == {"api-key": "ZnJvbS1lbnY=" if encoded else "from-env"}
 
@@ -344,7 +346,7 @@ def test_resolve_for_command_rejects_non_enum_policy_before_any_source_work(
     monkeypatch.setattr("agentworks.secrets.resolve.active_sources", _boom)
     monkeypatch.setattr("agentworks.secrets.resolve.resolve_batch", _boom)
 
-    target = SecretTarget(vm={"K": EnvEntry({"secret": "api-key"})})
+    target = authored_target(vm={"K": EnvEntry({"secret": "api-key"})})
     with pytest.raises(StateError):
         resolve_for_command([target], config, registry, interaction="refuse")  # type: ignore[arg-type]
 
@@ -376,7 +378,7 @@ def test_a_multiline_secret_and_plaintext_compose_into_the_environment_exactly(
     )
     config = load_config(cfg, warn_issues=False)
     vm_env = {"API_KEY": EnvEntry({"secret": "api-key"}), "NOTE": EnvEntry({"value": value})}
-    target = SecretTarget(vm=vm_env)
+    target = authored_target(vm=vm_env)
     target.validate_context({})
 
     values = resolve_for_command([target], config, build_registry(config), interaction=TtyInteractionPolicy.REFUSE)
@@ -409,7 +411,7 @@ def test_resolved_values_are_plain_data(
     )
     config = load_config(cfg, warn_issues=False)
     registry = build_registry(config)
-    target = SecretTarget(vm={"K": EnvEntry({"secret": "api-key"})})
+    target = authored_target(vm={"K": EnvEntry({"secret": "api-key"})})
     values = resolve_for_command([target], config, registry, interaction=TtyInteractionPolicy.REFUSE)
     assert values == {"api-key": "first"}
 
@@ -448,7 +450,7 @@ def test_resolve_for_command_skips_loop_when_no_secrets(
     resolve_for_command([], config, registry, interaction=TtyInteractionPolicy.REFUSE)
     assert called["count"] == 0
 
-    plaintext_target = SecretTarget(vm={"K": EnvEntry({"value": "plain"})})
+    plaintext_target = authored_target(vm={"K": EnvEntry({"value": "plain"})})
     resolve_for_command([plaintext_target], config, registry, interaction=TtyInteractionPolicy.REFUSE)
     assert called["count"] == 0
 
@@ -458,8 +460,8 @@ def test_label_excluded_from_equality() -> None:
     different labels are equal. Hashing is not supported (env fields
     are mutable dicts), so set-based dedup is not part of the contract."""
     env = {"K": EnvEntry({"value": "v"})}
-    a = SecretTarget(vm=env, label="provisioning")
-    b = SecretTarget(vm=env, label="session-create")
+    a = authored_target(vm=env, label="provisioning")
+    b = authored_target(vm=env, label="session-create")
     assert a == b
 
 
@@ -467,13 +469,13 @@ def test_secret_target_is_not_hashable() -> None:
     """The dataclass is frozen but its env fields are mutable dicts.
     Hash attempts must fail loudly rather than half-work. Pinned so a
     future hashing change is a deliberate decision, not silent drift."""
-    target = SecretTarget(vm={"K": EnvEntry({"value": "v"})})
+    target = authored_target(vm={"K": EnvEntry({"value": "v"})})
     with pytest.raises(TypeError):
         hash(target)
 
 
 def test_label_round_trips() -> None:
-    target = SecretTarget(
+    target = authored_target(
         vm={"K": EnvEntry({"value": "v"})},
         label="agent-bootstrap",
     )
@@ -488,7 +490,7 @@ def test_identity_collisions_do_not_validate_collect_or_resolve(
 
     config = load_config(_write_config(tmp_path), warn_issues=False)
     registry = build_registry(config)
-    target = SecretTarget(
+    target = authored_target(
         vm={
             "AGENTWORKS_WORKSPACE": entry,
             "AGENTWORKS_WORKSPACE_DIR": entry,
@@ -515,10 +517,10 @@ def test_absent_identity_context_does_not_discard_authored_entries(tmp_path: Pat
     from agentworks.interpolation import context_values
 
     config = load_config(_write_config(tmp_path), warn_issues=False)
-    target = SecretTarget(vm={key: EnvEntry("${agw:agent_name}")})
+    target = authored_target(vm={key: EnvEntry("${agw:agent_name}")})
     with pytest.raises(ValidationError):
         target.validate_context(context_values(vm_name="vm", user="admin"))
-    target = SecretTarget(vm={key: EnvEntry({"secret": "still-needed"})})
+    target = authored_target(vm={key: EnvEntry({"secret": "still-needed"})})
     needed = compute_needed_secrets([target], build_registry(config), allow_transient_auto_declare=True)
     assert [decl.name for decl in needed] == ["still-needed"]
 
@@ -526,7 +528,7 @@ def test_absent_identity_context_does_not_discard_authored_entries(tmp_path: Pat
 def test_session_legacy_context_validation_needs_no_secret_values_and_preserves_field_identity() -> None:
     from agentworks.interpolation import context_values
 
-    target = SecretTarget(
+    target = authored_target(
         vm={"VM_LITERAL": EnvEntry("{{workspace_name}}")},
         session={
             "SESSION_LABEL": EnvEntry("{{workspace_name}}"),
@@ -551,7 +553,7 @@ def test_session_validation_execution_and_shell_share_one_legacy_warning(warning
     ctx = ResourceContext(
         vm_name="box", platform="lima", site="local", user="operator", workspace_name="project", session_name="work"
     )
-    target = SecretTarget(
+    target = authored_target(
         vm={"VM_LITERAL": EnvEntry("{{session_name}}")},
         session={
             "LABEL": EnvEntry("{{session_name}}/{{workspace_name}}"),
@@ -590,8 +592,42 @@ def test_session_validation_execution_and_shell_share_one_legacy_warning(warning
 def test_empty_session_scope_does_not_enable_legacy_lower_scope_validation(warnings: list[str]) -> None:
     from agentworks.interpolation import context_values
 
-    target = SecretTarget(vm={"VM_LITERAL": EnvEntry("{{workspace_name}}")}, session={})
+    target = authored_target(vm={"VM_LITERAL": EnvEntry("{{workspace_name}}")}, session={})
 
     target.validate_context(context_values(vm_name="box", user="operator", session_name="work"))
 
     assert warnings == []
+
+
+def test_an_emitted_secret_name_joins_what_a_target_needs_and_nothing_it_declares(tmp_path: Path) -> None:
+    registry = build_registry(load_config(_write_config(tmp_path)))
+    authored: dict[str, Any] = {
+        "vm": {"HIDDEN": EnvEntry({"secret": "outer-authored"})},
+        "agent": {"MINE": EnvEntry("literal")},
+    }
+    target = SecretTarget(
+        **authored,
+        emitted=EmittedEnv(
+            vm={"FROM_VM": SecretEnvEntry(secret="retired"), "MINE": SecretEnvEntry(secret="loses-to-agent")},
+            user={"HIDDEN": "emitted literal", "FROM_VM": SecretEnvEntry(secret="inner")},
+            owners={"vm": ("vm", "box"), "user": ("agent", "dev")},
+        ),
+    )
+
+    # No name here is declared. The emitted one is accepted all the same, since its record may outlive a
+    # declaration; an authored one still needs the caller to allow it.
+    with pytest.raises(StateError):
+        compute_needed_secrets([target], registry)
+    needed = compute_needed_secrets([target], registry, allow_transient_auto_declare=True)
+    # An authored winner stays needed under the emission that shadows it.
+    assert [decl.name for decl in needed] == ["outer-authored", "inner"]
+    emitted_alone = SecretTarget(vm={}, emitted=target.emitted)
+    assert [decl.name for decl in compute_needed_secrets([emitted_alone], registry)] == ["inner", "loses-to-agent"]
+
+    # What the operator declared reads the same with and without emission.
+    assert target.effective_env() == authored_target(**authored).effective_env()
+
+    refusal: dict[str, str] = {"entity_kind": "session", "entity_name": "s1", "message": "changed"}
+    require_targets_resolved([target], {"outer-authored": "x", "inner": "y"}, **refusal)
+    with pytest.raises(StateConflictError):
+        require_targets_resolved([target], {"outer-authored": "x"}, **refusal)

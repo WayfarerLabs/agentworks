@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentworks.db import Database, ProvisioningStatus
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import AuthorizationError, NotFoundError, ValidationError
 from agentworks.execution.requests import LoginShell, Script, Shell
 from agentworks.secrets.policy import TtyInteractionPolicy
@@ -88,7 +89,7 @@ def _patch_vm_common(monkeypatch: pytest.MonkeyPatch) -> AccessRecorder:
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}, emitted=EmittedEnv()),
     )
     # A real, empty SecretTarget: the orchestrated roots register the
     # env target on the operation's REAL resolver, so a bare object()
@@ -108,7 +109,7 @@ def _patch_agent_common(monkeypatch: pytest.MonkeyPatch) -> AccessRecorder:
     monkeypatch.setattr(
         agent_manager,
         "_resolve_agent_direct_env_scopes",
-        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}),
+        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}, emitted=EmittedEnv()),
     )
     # A real, empty SecretTarget: the orchestrated roots register the
     # env target on the operation's REAL resolver, so a bare object()
@@ -513,7 +514,7 @@ def test_shell_vm_passes_workspace_scope_to_secret_target(
         ws: object = None,
     ) -> object:
         captured_scopes["ws"] = ws
-        return vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={})
+        return vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}, emitted=EmittedEnv())
 
     monkeypatch.setattr(vm_manager, "_resolve_vm_admin_env_scopes", _spy_scopes)
     monkeypatch.setattr(vm_manager, "_vm_secret_target", lambda *a, **k: empty_secret_target())

@@ -29,7 +29,6 @@ from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_vm_set
 from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.locks import workspace_create_request
@@ -38,6 +37,7 @@ from agentworks.workspaces.templates import ResolvedTemplate
 from tests.declared_files._apply_support import applying_no_files, no_files
 from tests.nested_locks_support import holding_vm
 from tests.owner_setup_support import harness_inputs, harness_plan
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import answer_destination_identity
 
 # Every access a command builds is the recording fake: these tests run no ssh.
@@ -199,7 +199,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         name,
         kind,
         {"shell": CapabilityConfig.model_validate({})},
-        SecretTarget(
+        authored_target(
             vm=_env(VM="parent"), agent=env if kind == "agent" else None, workspace=env if kind == "workspace" else None
         ),
     )
@@ -397,12 +397,11 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
             "a",
             "agent",
             {Harness.name: CapabilityConfig.model_validate({"token": "config-secret"})},
-            SecretTarget(vm={}, agent=_env(ENV_TOKEN={"secret": "env-secret"})),
+            authored_target(vm={}, agent=_env(ENV_TOKEN={"secret": "env-secret"})),
         )
         resolver = Resolver(MagicMock(), registry, interaction=TtyInteractionPolicy.REFUSE)
         try:
-            for secret_name in inputs.secret_names(registry):
-                resolver.register_name(secret_name)
+            resolver.register(inputs.secret_declarations(registry))
             assert tuple(resolver._decls) == ("env-secret", "config-secret")
             assert resolver._decls["env-secret"] is registry.lookup("secret", "env-secret")
             assert not resolver.resolved
@@ -575,7 +574,7 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
     from agentworks.secrets.resolver import Resolver
 
     scope = {key: entry, "CONFIG": EnvEntry("${agw:user_home_dir}/config")}
-    target = SecretTarget(
+    target = authored_target(
         vm=scope if component == "vm" else {},
         admin=scope if component == "admin" else None,
         agent=scope if component == "agent" else None,
@@ -598,8 +597,7 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
         session=SessionConfig(),
     )
     resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)
-    for secret_name in inputs.secret_names(registry):
-        resolver.register_name(secret_name)
+    resolver.register(inputs.secret_declarations(registry))
     resolver.resolve()
     assert resolver.values == {}
     assert inputs.environment(resolver.values, context, EmittedEnv()) == {
@@ -625,13 +623,13 @@ def test_setup_projection_preserves_winning_plaintext_and_validation():
     from agentworks.interpolation import runtime_values
 
     context = ResourceContext(vm_name="box", platform="lima", site="local", user="admin")
-    target = SecretTarget(vm={"CONFIG": EnvEntry("${agw:session_name}")})
+    target = authored_target(vm={"CONFIG": EnvEntry("${agw:session_name}")})
     inputs = SetupInputs("vm", "box", "vm", {}, target)
     with pytest.raises(ValidationError):
         inputs.environment_target.validate_context(runtime_values(context))
     with pytest.raises(ValidationError):
         inputs.environment({}, context, EmittedEnv())
-    inputs = SetupInputs("vm", "box", "vm", {}, SecretTarget(vm=target.vm, admin={"CONFIG": EnvEntry("winner")}))
+    inputs = SetupInputs("vm", "box", "vm", {}, authored_target(vm=target.vm, admin={"CONFIG": EnvEntry("winner")}))
     inputs.environment_target.validate_context(runtime_values(context))
     assert inputs.environment({}, context, EmittedEnv())["CONFIG"] == "winner"
 

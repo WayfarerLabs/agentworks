@@ -43,6 +43,7 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
 from agentworks.vms import manager as vm_manager
 from tests.conftest import seed_vm_trust
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import (
     WRITTEN_IDENTITY,
     AccessRecorder,
@@ -2471,7 +2472,7 @@ def test_create_refuses_a_rebinding_that_needs_a_secret_its_resolve_never_asked_
         """The agent's env chain: the rebound template references a secret."""
         rebound = existing_agent is not None and existing_agent.template == "secretive"
         env = {"TOKEN": EnvEntry.model_validate({"secret": "new-token"})} if rebound else {}
-        return SecretTarget(vm={}, agent=env)
+        return authored_target(vm={}, agent=env)
 
     monkeypatch.setattr(session_manager, "_session_secret_target_pre_create", target)
     resolve = _create._preflight_and_resolve

@@ -41,7 +41,7 @@ from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.linux_users import managed_home
 from agentworks.owner_setup.outcomes import AppliedSetup, Redactor
 from agentworks.package_sources import PackageCapture
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets.orchestration import SecretTarget, require_targets_resolved
 from agentworks.vms.sites import site_platform_name
 
 if TYPE_CHECKING:
@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
+    from agentworks.secrets.base import SecretDecl
     from agentworks.secrets.resolver import Resolver
     from agentworks.vms.admin import AdminConfig
     from agentworks.vms.templates import ResolvedVMTemplate
@@ -94,18 +95,36 @@ class OwnerSetupPlan:
     features: FeatureInputs | None
     harness: SetupInputs | None
 
-    def secret_names(self, registry: Registry) -> tuple[str, ...]:
-        """Validate both parts' authored inputs and collect their source-free footprint."""
-        names = [
-            *(() if self.features is None else self.features.secret_names(registry)),
-            *(() if self.harness is None else self.harness.secret_names(registry)),
-        ]
-        return tuple(dict.fromkeys(names))
+    def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
+        """Validate both parts' authored inputs and collect their source-free footprint, each secret once."""
+        found = (
+            *(() if self.features is None else self.features.secret_declarations(registry)),
+            *(() if self.harness is None else self.harness.secret_declarations(registry)),
+        )
+        by_name: dict[str, SecretDecl] = {}
+        for decl in found:
+            by_name.setdefault(decl.name, decl)
+        return tuple(by_name.values())
 
     def register(self, resolver: Resolver, registry: Registry) -> None:
         """Join the operation's eager resolution before mutation or log creation."""
-        for name in self.secret_names(registry):
-            resolver.register_name(name)
+        resolver.register(self.secret_declarations(registry))
+
+    def declared(self) -> OwnerSetupPlan:
+        """This plan without its ancestors' emission, for comparing what the operator declared.
+
+        Emission is no declaration, and setup composes with what the records
+        hold when it runs (:func:`require_setup_secrets_resolved`).
+        """
+
+        def authored(target: SecretTarget) -> SecretTarget:
+            return replace(target, emitted=EmittedEnv())
+
+        return replace(
+            self,
+            features=None if self.features is None else replace(self.features, target=authored(self.features.target)),
+            harness=None if self.harness is None else replace(self.harness, target=authored(self.harness.target)),
+        )
 
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
         """Check every authored plaintext env this plan renders before any secret resolves."""
@@ -187,6 +206,31 @@ def require_prepared_setup(
         )
 
 
+def require_setup_secrets_resolved(
+    db: Database, vm: VMRow, plan: OwnerSetupPlan | None, values: Mapping[str, str]
+) -> None:
+    """Under the held lock set and before the first change, refuse a plan whose env now needs an unresolved secret.
+
+    For an agent's or a workspace's plan. The VM's record may have been
+    rewritten since the plan was prepared, and setup composes with what it
+    holds now. The owner's own record does not count: its features replace
+    it, and can name only secrets the plan registered. This refreshes only
+    the emitted layer; the command's comparison of
+    :func:`agentworks.recheck.layer_inputs` guards the authored ones.
+    """
+    if plan is None:
+        return
+    # Every plan of these owners has a harness part, and both parts hold one target.
+    assert plan.harness is not None
+    require_targets_resolved(
+        [replace(plan.harness.environment_target, emitted=_vm_emitted(db, vm))],
+        values,
+        entity_kind=plan.kind,
+        entity_name=plan.name,
+        message=f"setup of {plan.kind} '{plan.name}' now needs a secret this command did not resolve",
+    )
+
+
 def withdraw_outdated_emissions(
     db: Database, registry: Registry, plans: tuple[OwnerSetupPlan, ...], *, operation: str
 ) -> None:
@@ -252,7 +296,7 @@ def prepare_vm_setup(
                 "vm",
                 features=template.features,
                 harness_integrations=template.harness_integrations,
-                target=lambda: SecretTarget(vm=template.env),
+                target=lambda: SecretTarget(vm=template.env, emitted=EmittedEnv()),
                 artifacts=template.artifacts,
                 operation=operation,
             ),
@@ -264,7 +308,9 @@ def prepare_vm_setup(
                 "admin",
                 features=admin.active_features,
                 harness_integrations=admin.active_harness_integrations,
-                target=lambda: SecretTarget(vm=template.env, admin=admin.env),
+                # The VM's recorded emission is not collected: this operation replaces it before the
+                # admin's setup reads it, and what it holds then names secrets the VM's plan registers.
+                target=lambda: SecretTarget(vm=template.env, admin=admin.env, emitted=EmittedEnv()),
                 artifacts=admin.artifacts,
                 operation=operation,
             ),
@@ -282,12 +328,18 @@ def prepare_vm_setup(
 def prepare_agent_setup(
     db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedAgentTemplate
 ) -> OwnerSetupPlan | None:
-    """Prepare this agent's VM + user chain, without admin or workspace env."""
+    """Prepare this agent's VM + user chain, without admin or workspace env.
+
+    Its secrets include those the VM's features emitted by name. The agent's
+    own record does not count: the operation is about to replace it, so a
+    secret it still names must not stop the operation. A VM record this
+    release cannot read is refused here, before the operation changes anything.
+    """
     from agentworks.vms.templates import resolve_live_template
 
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-        return SecretTarget(vm=ancestor.env, agent=template.env)
+        return SecretTarget(vm=ancestor.env, agent=template.env, emitted=_vm_emitted(db, vm))
 
     plan = _plan(
         db,
@@ -302,8 +354,6 @@ def prepare_agent_setup(
     )
     if plan is None:
         return None
-    # Refuse a VM record this release cannot read here, before the operation changes anything.
-    _vm_emitted(db, vm)
     from agentworks.agents.manager import derive_linux_user
     from agentworks.interpolation import context_values
 
@@ -322,12 +372,16 @@ def prepare_agent_setup(
 def prepare_workspace_setup(
     db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedTemplate, root: str | None = None
 ) -> OwnerSetupPlan | None:
-    """Prepare this project's VM + workspace chain, without either user env."""
+    """Prepare this project's VM + workspace chain, without either user env.
+
+    Its secrets include those the VM's features emitted by name. A VM record
+    this release cannot read is refused here, before anything is created.
+    """
     from agentworks.vms.templates import resolve_live_template
 
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-        return SecretTarget(vm=ancestor.env, workspace=template.env)
+        return SecretTarget(vm=ancestor.env, workspace=template.env, emitted=_vm_emitted(db, vm))
 
     plan = _plan(
         db,
@@ -342,8 +396,6 @@ def prepare_workspace_setup(
     )
     if plan is None:
         return None
-    # Refuse a VM record this release cannot read here, before the operation changes anything.
-    _vm_emitted(db, vm)
     from agentworks.interpolation import context_values
 
     plan.validate_context(
@@ -450,7 +502,7 @@ def _apply(
     if harness_inputs is not None:
         # A component without feature inputs has no feature records, so nothing emitted of its own.
         own = {} if feature_state is None else feature_state.emitted_env(plan.component)
-        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own)
+        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own, owner=(plan.kind, plan.name))
         harness_state = run_setup(
             db,
             registry,
@@ -482,7 +534,7 @@ def _apply(
 
 def _vm_emitted(db: Database, vm: VMRow) -> EmittedEnv:
     """What the VM's own features emitted, the layer outside every other owner on it."""
-    return EmittedEnv(vm=emitted_scope_env(db, "vm", vm.name, "vm"))
+    return EmittedEnv().with_scope("vm", emitted_scope_env(db, "vm", vm.name, "vm"), owner=("vm", vm.name))
 
 
 def _vm_feature(shared: _Execution) -> FeatureInvocation:

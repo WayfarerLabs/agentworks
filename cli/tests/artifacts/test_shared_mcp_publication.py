@@ -29,11 +29,11 @@ from agentworks.harness_setup.model import NativeClaim
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from tests.artifacts._fixtures import received
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.nested_locks_support import run_setup_held
 from tests.plugins._fixtures import ConformingHarnessIntegration
+from tests.secret_target_support import authored_target
 
 
 @pytest.mark.parametrize("facet", ["vm", "user", "session"])
@@ -123,7 +123,7 @@ def test_dispatch_excludes_shared_mcp_document_without_owning_or_changing_it(
         name="fixture",
         component="workspace",
         activations={"shared-mcp-fixture": CapabilityConfig.model_validate({})},
-        target=SecretTarget(vm={}),
+        target=authored_target(vm={}),
     )
     invocation = WorkspaceSetupInvocation(
         vm=vm,

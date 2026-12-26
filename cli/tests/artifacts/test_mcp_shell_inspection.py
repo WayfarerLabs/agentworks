@@ -28,11 +28,11 @@ from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupR
 from agentworks.harness_setup.state import write_native_setup
 from agentworks.origin import Origin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.template import VMTemplate
 from tests.artifacts._fixtures import received
 from tests.artifacts.test_native_delivery import context
 from tests.conftest import registry_with_shell
+from tests.secret_target_support import authored_target
 
 if TYPE_CHECKING:
     from agentworks.artifacts.state import CapturedArtifacts
@@ -163,7 +163,7 @@ def recorded_mcp(db: Database) -> tuple[Registry, CapturedArtifacts, SetupRecord
     db.insert_vm("vm", "local", "vm", template="vm")
     snapshot = capture_owner(registry, "vm", "vm", "vm", config)
     write_capture(db, "vm", "vm", "vm", snapshot, operation="fixture")
-    owner = SetupInputs("vm", "vm", "vm", template.harness_integrations, SecretTarget(vm={}), config)
+    owner = SetupInputs("vm", "vm", "vm", template.harness_integrations, authored_target(vm={}), config)
     record = SetupRecord(
         component="vm",
         integration="shell",

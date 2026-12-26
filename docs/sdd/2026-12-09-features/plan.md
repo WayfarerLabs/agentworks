@@ -171,13 +171,13 @@ success, failure and interruption.
 
 ## PR 10: Emitted env that names a secret
 
-- [ ] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
-- [ ] Secret collection reads emitted names at every composition site; a record that changed in
+- [x] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
+- [x] Secret collection reads emitted names at every composition site; a record that changed in
       between is a conflict, found before a setup command changes the VM; a retired secret never
       blocks its owner's reinit, the admin's part of `vm reinit` included
-- [ ] `agw env show` redacts and attributes it
-- [ ] Tests per the design; guide and README
-- [ ] Draft PR opened, review dispositions recorded in its description
+- [x] `agw env show` redacts and attributes it
+- [x] Tests per the design; guide and README
+- [x] Draft PR opened (#1099), review dispositions recorded in its description
 
 Done when a secret the test double emits by name reaches a later session, exec and setup with its
 current value, a rotation needs no reinit, and no record or output holds the value.

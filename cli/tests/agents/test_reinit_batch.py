@@ -18,6 +18,7 @@ from agentworks.db import Database, ProvisioningStatus, VersionedPayload, VMStat
 from agentworks.errors import NotFoundError, StateError, ValidationError
 from agentworks.orchestration.batch import dispatch as original_dispatch
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
+from agentworks.secrets.base import SecretDecl
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.conftest import ManifestDoc, isolate_home, seed_vm_trust, stub_vm_ssh_identity
 from tests.declared_files._apply_support import applying_no_files
@@ -661,7 +662,7 @@ def test_worker_refuses_changed_required_footprint_without_sources_or_setup(db, 
 
     def prepare(*args, **kwargs):
         setup = original(*args, **kwargs)
-        return replace(setup, secret_names=(*setup.secret_names, "unprepared-secret"))
+        return replace(setup, secrets=(*setup.secrets, SecretDecl(name="unprepared-secret", description="")))
 
     monkeypatch.setattr(_reinit_worker, "prepare_setup", prepare)
     monkeypatch.setattr(

@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
     from agentworks.env import EnvEntry
+    from agentworks.env.merge import EmittedEnv
     from agentworks.resources import Registry
     from agentworks.secrets import SecretTarget
 
@@ -123,12 +124,14 @@ class _AgentDirectEnvScopes(NamedTuple):
     The ``workspace`` field is ``None`` for shells / execs that don't
     pin a workspace context (``agent shell`` without ``--workspace``,
     ``agent exec`` today). When set, workspace-template env enters the
-    scope precedence ladder between vm and agent.
+    scope precedence ladder between vm and agent. ``emitted`` is what
+    features emitted at these scopes, read once for both consumers.
     """
 
     vm: dict[str, EnvEntry]
     workspace: dict[str, EnvEntry] | None
     agent: dict[str, EnvEntry]
+    emitted: EmittedEnv
 
 
 def _resolve_agent_direct_env_scopes(
@@ -159,6 +162,7 @@ def _resolve_agent_direct_env_scopes(
     composed scope whose declared files differ from its record.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
     from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
 
@@ -167,7 +171,12 @@ def _resolve_agent_direct_env_scopes(
     ws_env: dict[str, EnvEntry] | None = None
     if ws is not None:
         ws_env = _resolve_ws_template(db, registry, ws.name, ws.template).env
-    scopes = _AgentDirectEnvScopes(vm=vm_tmpl.env, workspace=ws_env, agent=agent_tmpl.env)
+    scopes = _AgentDirectEnvScopes(
+        vm=vm_tmpl.env,
+        workspace=ws_env,
+        agent=agent_tmpl.env,
+        emitted=emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=agent.name),
+    )
     from agentworks.interpolation import context_values
 
     _agent_direct_secret_target(scopes, label=f"agent={agent.name}").validate_context(
@@ -207,6 +216,7 @@ def _agent_direct_secret_target(
         vm=scopes.vm,
         workspace=scopes.workspace,
         agent=scopes.agent,
+        emitted=scopes.emitted,
         label=label,
     )
 

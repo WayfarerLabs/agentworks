@@ -137,7 +137,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
             root="/work/project",
         )
     assert plan is not None
-    assert set(plan.secret_names(registry)) == {"vm-secret", "token-secret", "feature-secret"}
+    assert {decl.name for decl in plan.secret_declarations(registry)} == {"vm-secret", "token-secret", "feature-secret"}
     failures: list[SetupFailure] = []
 
     def create() -> None:
@@ -421,7 +421,7 @@ def test_preparation_refuses_a_bad_activation_before_the_secret_boundary(
             template=ResolvedAgentTemplate("default", features=_features(double=config)),
         )
         assert plan is not None
-        plan.secret_names(registry)
+        plan.secret_declarations(registry)
     assert DoubleFeature.observed == []
 
 

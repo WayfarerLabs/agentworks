@@ -27,11 +27,11 @@ from agentworks.harness_setup.state import read_native_setup, replace_setup_reco
 from agentworks.origin import Origin
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.template import VMTemplate
 from agentworks.workspaces.template import WorkspaceTemplate
 from tests.artifacts._fixtures import group
+from tests.secret_target_support import authored_target
 
 
 @dataclass
@@ -110,7 +110,7 @@ def graph(db: Database, *, active: tuple[str, ...] = (), counts: dict[str, int] 
         registry.add(f"{component}-template" if component != "admin" else "admin-template", component, template, origin)
         kind = "vm" if component in ("vm", "admin") else component
         name = "vm" if component in ("vm", "admin") else component
-        target = SecretTarget(
+        target = authored_target(
             vm={},
             admin={} if component == "admin" else None,
             agent={} if component == "agent" else None,
@@ -331,7 +331,7 @@ def test_config_and_env_freshness_still_apply(db):
     fixture.save("agent")
     changed = replace(
         fixture.owners["agent"],
-        target=SecretTarget(vm={}, agent={"ENV_KEY_NEVER": EnvEntry.model_validate("operator-private-value")}),
+        target=authored_target(vm={}, agent={"ENV_KEY_NEVER": EnvEntry.model_validate("operator-private-value")}),
     )
     view = inspect_owner_artifacts(db, fixture.registry, changed, "shell")
     assert view.status == "stale"
@@ -340,7 +340,7 @@ def test_config_and_env_freshness_still_apply(db):
 
 def test_inactive_session_with_stale_capture_has_no_setup_obligation(db):
     fixture = graph(db)
-    owner = SetupInputs("session", "review", "session", {}, SecretTarget(vm={}, session={}))
+    owner = SetupInputs("session", "review", "session", {}, authored_target(vm={}, session={}))
     stale_capture = replace(fixture.captures["agent"], declaration="outdated")
     owner = replace(owner, artifact_snapshot=stale_capture)
     view = inspect_owner_artifacts(db, fixture.registry, owner, "shell")
@@ -457,7 +457,7 @@ def test_session_projection_shares_canonical_diamond_order(db):
         "session",
         "session",
         {"shell": CapabilityConfig.model_validate({})},
-        SecretTarget(vm={}, agent={}, workspace={}, session={}),
+        authored_target(vm={}, agent={}, workspace={}, session={}),
         artifacts=fixture.owners["agent"].artifacts,
     )
     assert inherited is not None
@@ -474,7 +474,7 @@ def test_session_projection_shares_canonical_diamond_order(db):
     assert result.status == "current"
     assert result.prepared == ArtifactInputs(local=local.inputs, deferred=inherited)
     changed = replace(
-        inputs, target=SecretTarget(vm={}, agent={}, workspace={}, session={"NEW": EnvEntry.model_validate("value")})
+        inputs, target=authored_target(vm={}, agent={}, workspace={}, session={"NEW": EnvEntry.model_validate("value")})
     )
     assert inspect_owner_artifacts(db, fixture.registry, changed, "shell", inherited=inherited).status == "stale"
 

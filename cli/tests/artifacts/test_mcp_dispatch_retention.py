@@ -28,11 +28,11 @@ from agentworks.harness_setup.state import write_native_setup
 from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from tests.artifacts._fixtures import group, received
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.nested_locks_support import run_setup_held
 from tests.plugins._fixtures import ConformingHarnessIntegration
+from tests.secret_target_support import authored_target
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux guest native files")
 
@@ -83,7 +83,7 @@ def test_ancestor_claim_sources_are_retained_without_retaining_removed_local_def
         name="fixture",
         component="agent",
         activations={"mcp-retention-fixture": CapabilityConfig.model_validate({})},
-        target=SecretTarget(vm={}),
+        target=authored_target(vm={}),
         artifact_snapshot=new_capture,
     )
     routing = RoutingResult(
@@ -201,7 +201,7 @@ def test_shared_name_keeps_ancestor_source_across_dispatch_retries_local_changes
             name="fixture",
             component="agent",
             activations={"mcp-retention-fixture": CapabilityConfig.model_validate({})},
-            target=SecretTarget(vm={}),
+            target=authored_target(vm={}),
             artifact_snapshot=capture,
         )
         failures: list[SetupFailure] = []

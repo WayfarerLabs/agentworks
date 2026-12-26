@@ -17,7 +17,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from agentworks.capabilities.base import Capability
 from agentworks.declared_files.entry import SecretFileEntry, TextFileEntry
 from agentworks.declared_files.paths import MAX_COMPONENT_BYTES, has_key_form
-from agentworks.env.entry import EnvTable
+from agentworks.env.entry import EnvTable, SecretEnvEntry
 from agentworks.errors import StateError, ValueFreeError
 from agentworks.schema import AgwModel, AgwRootModel, MergeStrategy, StructuralUnion
 
@@ -99,7 +99,11 @@ PRIVATE_FIELDS = frozenset(FeatureFacetConfig.model_fields)
 class FeatureEmission:
     """What a facet hands back to its own scope: env entries and hints, by name.
 
-    Values are literal and never secret. For a vm, user or workspace
+    An env entry is a literal, which is never a secret's value, or a
+    ``SecretEnvEntry`` naming one of :meth:`Feature.shareable_secret_names`,
+    a secret that a config field outside the private ``env`` and ``files``
+    names; a workspace facet may name none. The name is what is stored, and each
+    later use resolves the secret's current value. For a vm, user or workspace
     facet, core stores both parts in the owner's record: ``env`` is
     composed below the authored env of the same scope, for later features,
     harness integrations, sessions and shells, and ``hints`` join the
@@ -107,7 +111,7 @@ class FeatureEmission:
     one launch it ran before and is not stored.
     """
 
-    env: Mapping[str, str] = field(default_factory=dict)
+    env: Mapping[str, str | SecretEnvEntry] = field(default_factory=dict)
     hints: Mapping[str, str] = field(default_factory=dict)
 
 
@@ -174,6 +178,18 @@ class Feature(Capability):
     def secret_names(self) -> tuple[str, ...]:
         """The secrets this activation's config references, those of its private env and files among them."""
         return tuple(dict.fromkeys(reference.name for reference in self._secret_refs))
+
+    def shareable_secret_names(self) -> tuple[str, ...]:
+        """The secrets this activation may hand on to its scope: those a config field outside its private inputs names.
+
+        A secret named only in the private ``env`` or ``files`` is for the
+        facet's run alone, so no emission may name it.
+        """
+        from agentworks.schema import extract_references
+
+        shared = self.config.model_dump(mode="json", exclude=set(PRIVATE_FIELDS))
+        references = extract_references(type(self.config), shared)
+        return tuple(dict.fromkeys(reference.name for reference in references if reference.kind == "secret"))
 
     def config_secret_refs(self) -> tuple[ResourceReference, ...]:
         """This activation's secret references, sourced to its owner, for the node that holds it.

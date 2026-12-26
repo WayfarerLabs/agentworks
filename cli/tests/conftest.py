@@ -27,6 +27,7 @@ from agentworks.manifests.loader import RESOURCES_DIRNAME
 from agentworks.output import Role, StatusStyle, Target, _render_header
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityBlock
+from tests.secret_target_support import authored_target
 from tests.ssh_fixtures import write_test_ssh_keypair
 
 if TYPE_CHECKING:
@@ -964,9 +965,8 @@ def empty_secret_target(label: str = "test"):  # noqa: ANN201 - test helper
     or sentinel object no longer survives the seam; an empty target
     walks the same code with zero referenced secrets.
     """
-    from agentworks.secrets import SecretTarget
 
-    return SecretTarget(vm={}, label=label)
+    return authored_target(vm={}, label=label)
 
 
 def stub_session_resolvers(monkeypatch: pytest.MonkeyPatch) -> None:

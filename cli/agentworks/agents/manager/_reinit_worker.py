@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
 
     from ._reinit import ReinitSetup
     from ._reinit_batch_models import AgentWork
@@ -69,6 +70,10 @@ def execute_agent(work: AgentWork, *, database_path: Path, config: Config) -> Ag
     return replace(result, cleanup_errors=(*result.cleanup_errors, *cleanup_errors)) if cleanup_errors else result
 
 
+def _declared(plan: OwnerSetupPlan | None) -> OwnerSetupPlan | None:
+    return None if plan is None else plan.declared()
+
+
 def _execute_locked(
     work: AgentWork, *, db: Database, config: Config, setup: ReinitSetup, held: NativeLockSet
 ) -> AgentBatchResult:
@@ -86,8 +91,11 @@ def _execute_locked(
         require_request_unchanged("agent", target.name, target.request, candidate.request)
         require_unchanged("agent", target.name, target.template, candidate.template)
         require_unchanged("agent", target.name, target.layers, setup.layers)
-        require_unchanged("agent", target.name, target.plan, setup.plan)
-        require_unchanged("agent", target.name, frozenset(target.secret_names), frozenset(setup.secret_names))
+        # A VM reinit may rewrite what the VM's features emit meanwhile. That is no declaration, and setup
+        # composes with what it is now, so it refuses only when it needs a secret the batch did not resolve.
+        require_unchanged("agent", target.name, _declared(target.plan), _declared(setup.plan))
+        unresolved = frozenset(setup.secret_names) - frozenset(target.secret_names)
+        require_unchanged("agent", target.name, frozenset(), unresolved)
         context = vms.prepare_vm_runtime(
             db,
             config,

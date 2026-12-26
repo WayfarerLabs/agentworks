@@ -26,11 +26,11 @@ from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from tests.nested_locks_support import holding_vm, run_setup_held
 from tests.owner_setup_support import harness_plan
 from tests.plugins._fixtures import ConformingHarnessIntegration
 from tests.reachable_data_support import reachable_data
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 
@@ -42,7 +42,7 @@ def facet_case(db, monkeypatch, component):
         name="owner",
         component=component,
         activations={},
-        target=SecretTarget(vm={}),
+        target=authored_target(vm={}),
     )
     common = dict(
         vm=vm,
@@ -156,7 +156,7 @@ def setup_case(tmp_path, monkeypatch):
         name="agent",
         component="agent",
         activations={"first": CapabilityConfig.model_validate({}), "second": CapabilityConfig.model_validate({})},
-        target=SecretTarget(vm={}, agent={}),
+        target=authored_target(vm={}, agent={}),
     )
     invocation = UserSetupInvocation(
         vm=vm,
@@ -329,7 +329,7 @@ def test_applied_state_omits_env_values_but_detects_declaration_changes(setup_ca
     db, inputs, invocation, _, _ = setup_case
     inputs = replace(
         inputs,
-        target=SecretTarget(
+        target=authored_target(
             vm={}, agent={"LITERAL": EnvEntry("private-literal"), "TOKEN": EnvEntry({"secret": "token-name"})}
         ),
     )
@@ -340,7 +340,7 @@ def test_applied_state_omits_env_values_but_detects_declaration_changes(setup_ca
     assert "token-name" in encoded
     changed = replace(
         inputs,
-        target=SecretTarget(
+        target=authored_target(
             vm={}, agent={"LITERAL": EnvEntry("changed-literal"), "TOKEN": EnvEntry({"secret": "token-name"})}
         ),
     )

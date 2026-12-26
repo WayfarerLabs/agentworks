@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast
 
 from agentworks.capabilities.config import validate_own_config
@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
+    from agentworks.secrets.base import SecretDecl
     from agentworks.secrets.orchestration import SecretTarget
 
 COMPONENT_FACET: dict[FeatureComponent, FeatureFacet] = {
@@ -76,18 +77,18 @@ class FeatureInputs:
         for name, feature in self.bind(registry).items():
             render_plaintext(private_env(feature), values, field=self._private_env_field(name))
 
-    def secret_names(self, registry: Registry) -> tuple[str, ...]:
-        """The source-free footprint: the scope env's secrets, then each activation's own."""
+    def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
+        """The source-free footprint: the scope env's secrets, then each activation's own, which may repeat one."""
+        from agentworks.orchestration.secrets import secret_declarations
         from agentworks.secrets.orchestration import compute_needed_secrets
 
-        names = [decl.name for decl in compute_needed_secrets([setup_environment_target(self.target)], registry)]
-        for feature in self.bind(registry).values():
-            names.extend(feature.secret_names())
-        return tuple(dict.fromkeys(names))
+        scope = compute_needed_secrets([setup_environment_target(self.target)], registry)
+        own = [name for feature in self.bind(registry).values() for name in feature.secret_names()]
+        return (*scope, *secret_declarations(own, registry))
 
     def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
         """The scope env a facet operation of this component inherits, with what features ``emitted`` below it."""
-        return setup_environment(self.target, values, context, emitted)
+        return setup_environment(replace(self.target, emitted=emitted), values, context)
 
     def private_environment(
         self, name: str, feature: Feature, values: Mapping[str, str], context: ResourceContext

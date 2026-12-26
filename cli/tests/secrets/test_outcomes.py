@@ -97,7 +97,7 @@ def test_failed_resolution_maps_to_error_taxonomy(
         backend="onepassword",
     )
 
-    error = complete_resolution_error((outcome,))
+    error = complete_resolution_error((outcome,), {})
 
     assert type(error) is error_type
 

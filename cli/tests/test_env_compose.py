@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from agentworks.env import EnvEntry, ResourceContext, compose_env
-from agentworks.env.merge import EmittedEnv
-from agentworks.errors import ValidationError
+from agentworks.env import EnvEntry, ResourceContext, SecretEnvEntry, compose_env
+from agentworks.env.merge import EmittedEnv, EmittedScope
+from agentworks.errors import StateConflictError, ValidationError
 
 
 def _ctx(**overrides: object) -> ResourceContext:
@@ -299,3 +299,33 @@ def test_an_emitted_winner_is_literal_and_its_shadowed_secret_is_not_needed() ->
     assert out["KEY"] == "${agw:vm_name} {{session_name}}"
     assert out["BROKEN"] == "fine"
     assert out["AGENTWORKS_SESSION"] == "s1"
+
+
+def test_an_emitted_secret_name_takes_the_resolved_value_by_the_same_ladder() -> None:
+    named = SecretEnvEntry(secret="handed-on")
+    out = compose_env(
+        # A resolved value is used as it is, like an authored secret's.
+        values={"handed-on": "${agw:vm_name}"},
+        ctx=_ctx(),
+        vm={"OUTER": EnvEntry("vm")},
+        agent={"MINE": EnvEntry("agent")},
+        emitted=EmittedEnv(
+            vm={"FROM_VM": named, "OUTER": named},
+            user={"MINE": named, "OUTER": named},
+            owners={"vm": ("vm", "vm-1"), "user": ("agent", "a1")},
+        ),
+    )
+    assert (out["FROM_VM"], out["OUTER"], out["MINE"]) == ("${agw:vm_name}", "${agw:vm_name}", "agent")
+
+
+@pytest.mark.parametrize(
+    ("layer", "owner"), [("vm", ("vm", "vm-1")), ("workspace", ("workspace", "ws")), ("user", ("agent", "a1"))]
+)
+def test_an_emitted_secret_nobody_resolved_is_a_conflict_that_names_the_emitting_owner(
+    layer: EmittedScope, owner: tuple[str, str]
+) -> None:
+    emitted = EmittedEnv().with_scope(layer, {"TOKEN": SecretEnvEntry(secret="handed-on")}, owner=owner)
+    ctx = _ctx(workspace_name="ws", agent_name="a1")
+    with pytest.raises(StateConflictError) as refused:
+        compose_env(values={}, ctx=ctx, vm={}, workspace={}, agent={}, emitted=emitted)
+    assert (refused.value.entity_kind, refused.value.entity_name) == owner

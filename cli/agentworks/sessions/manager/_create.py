@@ -494,6 +494,7 @@ def create_session(
                 _guard_vm_status(current_vm)
             # The session's env composes from the rows as they are now; refuse a
             # binding that needs a secret the resolve above never asked for.
+            from agentworks.owner_setup.lifecycle import require_setup_secrets_resolved
             from agentworks.secrets import require_targets_resolved
 
             require_targets_resolved(
@@ -509,6 +510,10 @@ def create_session(
                 entity_name=plan.name,
                 message=f"session '{plan.name}' now needs a secret this command did not resolve",
             )
+            # Before either ephemeral is created, not once the first of them exists.
+            for pending in (graph.pending_workspace, graph.pending_agent):
+                if pending is not None:
+                    require_setup_secrets_resolved(db, vm, pending.setup_plan, secret_values)
 
             # ===== Dependency-ordered roll-forward (S11) ========================
             #

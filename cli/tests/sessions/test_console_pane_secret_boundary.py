@@ -24,6 +24,7 @@ from agentworks.sessions import multi_console as mc
 from tests._consoles_support import _seed_sessions, _seed_vm, _stub_build_registry, _StubConfig  # noqa: F401
 from tests._tmux_model import TmuxModel
 from tests.console_helpers import create_console_record
+from tests.secret_target_support import authored_target
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
     from tests.conftest import _FakeResult, _ScriptedGuest
 
 CON = "aw-console-con"
-PANE = SecretTarget(vm={}, label="console-pane:pin")
+PANE = authored_target(vm={}, label="console-pane:pin")
 
 
 class _Boundary:
@@ -149,10 +150,10 @@ def _restorable(db: Database, monkeypatch: pytest.MonkeyPatch) -> list[SecretTar
     db.update_console_shells("con", "b", [{"cwd": f"s{index}", "admin": False} for index in range(3)])
 
     def targets(*_args: object, member: ConsoleSessionRow, **_kwargs: object) -> list[SecretTarget]:
-        return [SecretTarget(vm={}, label=f"console-pane:{shell['cwd']}") for shell in member.shells]
+        return [authored_target(vm={}, label=f"console-pane:{shell['cwd']}") for shell in member.shells]
 
     monkeypatch.setattr(mc, "_member_secret_targets", targets)
-    return [SecretTarget(vm={}, label=f"console-pane:s{index}") for index in range(3)]
+    return [authored_target(vm={}, label=f"console-pane:s{index}") for index in range(3)]
 
 
 def _restore(db: Database) -> None:

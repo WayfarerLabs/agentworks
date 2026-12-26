@@ -25,7 +25,7 @@ from agentworks.harness_setup.readiness import (
 )
 from agentworks.harness_setup.state import write_native_setup
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, Call, RecordingVMAccess
 
 
@@ -77,7 +77,7 @@ def test_only_actual_user_current_applied_state_satisfies_evidence(tmp_path, mon
             name="one",
             component="agent",
             activations={"shell": CapabilityConfig.model_validate({})},
-            target=SecretTarget(vm={}, agent={}),
+            target=authored_target(vm={}, agent={}),
         )
         access = Mock()
         record = SetupRecord(
@@ -130,7 +130,7 @@ def test_incomplete_prerequisite_retains_recorded_upstream_repair(db):
         name="consumer-agent",
         component="agent",
         activations={"shell": CapabilityConfig()},
-        target=SecretTarget(vm={}, agent={}),
+        target=authored_target(vm={}, agent={}),
     )
     upstream = f"agw vm reinit {vm.name}"
     own = f"agw agent reinit {inputs.name}"

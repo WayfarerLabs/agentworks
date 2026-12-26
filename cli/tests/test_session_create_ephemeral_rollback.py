@@ -21,6 +21,7 @@ from agentworks.db import Database, InitStatus
 from agentworks.errors import StateError, ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
+from tests.secret_target_support import authored_target
 
 from ._session_ephemeral_support import (
     _install_session_prep_stubs,
@@ -209,7 +210,6 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
     """Pending setup joins the eager boundary and reaches the realizer unchanged."""
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.owner_setup.lifecycle import OwnerSetupPlan
-    from agentworks.secrets.orchestration import SecretTarget
     from agentworks.sessions.manager import create_session
     from tests.owner_setup_support import harness_plan
 
@@ -221,7 +221,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
     _install_session_prep_stubs(monkeypatch)
 
     prepared = {
-        kind: harness_plan(SetupInputs(kind, "s1", kind, {}, SecretTarget(vm={})))  # type: ignore[arg-type]
+        kind: harness_plan(SetupInputs(kind, "s1", kind, {}, authored_target(vm={})))  # type: ignore[arg-type]
         for kind in ("agent", "workspace")
     }
     for kind, inputs in prepared.items():

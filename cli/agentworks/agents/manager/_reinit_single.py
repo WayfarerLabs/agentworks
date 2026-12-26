@@ -58,8 +58,7 @@ def reinit_one(
         declared_files = prepare_files(candidate.files)
         resolver = Resolver(config, candidate.registry, interaction=interaction)
         resources.callback(resolver.close)
-        for secret in setup.secret_names:
-            resolver.register_name(secret)
+        resolver.register(setup.secrets)
         require_vm_ssh_boundary(db, config, candidate.vm)
         resources.enter_context(
             activation_gate(setup.vm_node, gate_secret_resolver(config, candidate.registry, resolver))

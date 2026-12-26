@@ -23,11 +23,14 @@ from agentworks.env.render import render_plaintext
 from agentworks.env.scopes import emitted_layers, emitters
 from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation import runtime_values
+from agentworks.secrets.base import HandedOnSecretDecl, SecretDecl
 from agentworks.secrets.outcomes import format_outcome
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config  # noqa: F401 - used in signatures
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
@@ -135,8 +138,14 @@ def show_env(
         sources = {}
         detail = ". ".join(part for part in (str(error).rstrip("."), error.hint) if part)
         output.warn(f"Env that features emitted is not shown: {detail.rstrip('.')}")
+    layers = emitted_layers(
+        sources,
+        vm=ctx.vm.name,
+        workspace=ctx.workspace.name if ctx.workspace else None,
+        agent=ctx.agent.name if ctx.agent else None,
+    )
     emitted = emitted_winners(
-        emitted_layers(sources),
+        layers,
         vm=vm_env,
         workspace=workspace_env,
         user=admin_env if agent_env is None else agent_env,
@@ -165,7 +174,18 @@ def show_env(
     values, errors = _reveal_values(
         config,
         registry,
-        user_env_merged,
+        [
+            *(
+                SecretDecl(name=entry.secret, description="")
+                for entry in user_env_merged.values()
+                if entry.secret is not None
+            ),
+            *(
+                HandedOnSecretDecl.for_entry(entry.secret, env_var=key, owner=layers.owners[layer])
+                for key, (layer, entry) in emitted.items()
+                if not isinstance(entry, str)
+            ),
+        ],
         reveal=reveal_secrets,
         interaction=interaction,
     )
@@ -189,9 +209,11 @@ def show_env(
             rows.append(
                 ResolvedEnvRow(
                     key=key,
-                    rendered_value=value,
+                    rendered_value=value
+                    if isinstance(value, str)
+                    else _render_secret(value.secret, values, errors, reveal_secrets),
                     scope=user_scope if layer == "user" else layer,
-                    is_secret=False,
+                    is_secret=not isinstance(value, str),
                     feature=sources[layer][key].feature,
                 )
             )
@@ -460,12 +482,12 @@ def _per_key_provenance(
 def _reveal_values(
     config: Config,
     registry: Registry,
-    merged: dict[str, EnvEntry],
+    candidates: Iterable[SecretDecl],
     *,
     reveal: bool,
     interaction: TtyInteractionPolicy,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Resolve every secret referenced by ``merged`` when revealing.
+    """Resolve every secret in ``candidates`` when revealing; its configured declaration, if any, replaces it.
 
     Returns ``(values, errors)`` keyed by secret name: ONE batched
     resolve for every referenced secret (deduped by name; several env
@@ -479,7 +501,6 @@ def _reveal_values(
     if not reveal:
         return {}, {}
     from agentworks.resources.access import secret_decls
-    from agentworks.secrets import SecretDecl
     from agentworks.secrets.outcomes import ResolutionStatus
     from agentworks.secrets.resolve import active_sources, resolve_partial_for_reveal
 
@@ -487,12 +508,11 @@ def _reveal_values(
     sources = active_sources(config, registry)
     needed: list[SecretDecl] = []
     seen: set[str] = set()
-    for entry in merged.values():
-        name = entry.secret
-        if name is None or name in seen:
+    for decl in candidates:
+        if decl.name in seen:
             continue
-        seen.add(name)
-        needed.append(decls.get(name) or SecretDecl(name=name, description=""))
+        seen.add(decl.name)
+        needed.append(decls.get(decl.name) or decl)
     if not needed:
         return {}, {}
 
