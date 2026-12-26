@@ -661,7 +661,7 @@ class LimaPlatform(VMPlatform):
         try:
             self._delete_instance(instance_name)
         except Exception as e:
-            output.warn(f"could not clean up the partial Lima instance '{instance_name}': {e}")
+            output.warn(f"could not clean up the partial Lima instance '{instance_name}'")
             output.warn(self._manual_removal_hint(instance_name))
             cause = "create was interrupted" if failure is None else f"create failed ({failure})"
             raise self._retained(vm_name, instance_name, f"{cause}, and removing the instance failed: {e}") from e

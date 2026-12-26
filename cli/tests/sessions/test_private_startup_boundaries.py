@@ -13,9 +13,9 @@ import pytest
 
 from agentworks.db import PID_STOPPED, Database, SessionStatus
 from agentworks.errors import AgentworksError, ExternalError, StateError
+from agentworks.harness_setup.outcomes import redacted_errors
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager, tmux
-from agentworks.sessions.manager._lifecycle import _redacted_launch_errors
 
 from ._runtime_assertions import assert_runtime_preserved
 from .test_create_start_restart_orchestrated import _restart_fixture
@@ -201,7 +201,7 @@ def test_multiline_ansi_secret_is_redacted_whole_before_caps_and_outer_handler(o
     def run(command, **kwargs):
         return SimpleNamespace(returncode=0, ok=True, stdout=captured if "capture-pane" in command else "", stderr="")
 
-    with pytest.raises(StateError) as caught, _redacted_launch_errors((secret,)):
+    with pytest.raises(StateError) as caught, redacted_errors((secret,), entity_kind="session"):
         tmux._raise_workload_died("s1", run_command=run, socket_path="/tmp/unneeded", redactions=(secret,))
     assert marker not in str(caught.value) and marker[:8] not in str(caught.value)
     assert "\x1b" not in str(caught.value)
@@ -222,7 +222,7 @@ def test_an_error_of_any_type_leaves_a_launch_without_its_secrets(error_type):
             failure.add_note(f"tried {secret}")
             raise failure from error
 
-    with pytest.raises(StateError) as caught, _redacted_launch_errors((secret,)):
+    with pytest.raises(StateError) as caught, redacted_errors((secret,), entity_kind="session"):
         integration_start()
 
     rendered = "".join(traceback.format_exception(caught.value))

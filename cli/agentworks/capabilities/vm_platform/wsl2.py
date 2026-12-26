@@ -1054,7 +1054,7 @@ class WSL2Platform(VMPlatform):
             remains, detail, cause = True, str(e), e
         if not remains:
             return
-        output.warn(f"could not clean up the partial WSL2 distro '{distro_name}': {detail}")
+        output.warn(f"could not clean up the partial WSL2 distro '{distro_name}'")
         output.warn(self._manual_removal_hint(distro_name))
         what = "create was interrupted" if failure is None else f"create failed ({failure})"
         raise self._retained(vm_name, distro_name, f"{what}, and removing the distro failed: {detail}") from cause
