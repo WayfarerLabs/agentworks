@@ -210,6 +210,11 @@ limits and defaults listed in message 16:
 >
 > And if we own the install, then we'd bump it on every reinit I think.
 
+[Message 16 listed the assumptions below and two limits: a feature keeps no files and hands on no
+secret by name at a workspace (Out of scope), and a failed certificate change leaves that user's
+`az` unable to get new tokens until it is fixed. The unused pieces are private files (R4) and
+emitted env that names a secret (R8), which nothing shipped uses yet.]
+
 [The lead's reading: yes. R10, assumption 2 and the scope below are revised for this. The install is
 the VM facet's, as the operator suggested on 2026-12-10: `az` is shared by every user of the VM, and
 an agent's own setup cannot install system software.]

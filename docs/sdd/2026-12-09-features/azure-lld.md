@@ -168,9 +168,11 @@ spec:
     azure: {}
 ```
 
-It takes no config of its own. It runs as the VM's admin at `vm create` and at every `vm reinit`,
-after the template's packages and install commands and before any user's setup, so one activation
-serves the admin and every agent.
+It adds no config of its own. It runs as the VM's admin at `vm create` and at every `vm reinit`,
+where the pipeline puts VM features: after core's own setup of the VM and of the admin, and before
+the admin's features and any agent's setup. So one activation serves every agent, and the admin's
+features and sessions. It is too late for the admin's own install commands and Git credential
+checks: one of those that calls `az` needs the `az-cli` install command, and the guide says so.
 
 **Why the VM facet.** `az` is one system package shared by every user of the VM, and only the admin
 can elevate. An agent's setup could not install it, and an agent reinit should not change software
@@ -182,7 +184,10 @@ own with an empty root-owned file, `/var/lib/agentworks/features/azure/az-instal
 
 `vm_init`, in order:
 
-1. Probe for `az`, as the user facet does, and for the marker.
+1. Look for `az` on the standard system `PATH`, and for the marker. Not in the admin's shell, as the
+   user facet does: an `az` in the admin's home or tool manager would count as the VM's, and every
+   agent would then find none. An `az` for every user that only a shell startup file makes visible
+   is not seen, and the feature installs its own beside it.
 2. **`az` present, no marker**: something else installed it, such as the `az-cli` install command, a
    VM image or a person. Read `az version --output=json` and require 2.66.0, the oldest the feature
    supports in every method. Older is a `StateError` that gives both versions and says to update
@@ -190,26 +195,42 @@ own with an empty root-owned file, `/var/lib/agentworks/features/azure/az-instal
 3. **Otherwise** (`az` absent, or the marker present): write the marker, then run Microsoft's
    installer, `https://aka.ms/InstallAzureCLIDeb`, as root. It adds Microsoft's apt repository for
    the VM's distribution and installs `azure-cli`, and running it again installs a newer release
-   when there is one. So one command serves both the install and the update. Then probe again, since
-   an installer that exits zero has not proved that users find `az`.
+   when there is one. So one command serves both the install and the update. Then look for `az`
+   again, since an installer that exits zero has not proved that there is one.
 
 The marker goes first so that an interrupted install is still known to be the feature's, and the
-next reinit finishes it. The cost is narrow: an `az` that a person installs by hand after the
-feature's own install failed is taken for the feature's.
+next reinit finishes it: `dpkg --configure -a` runs before the installer, since `apt` refuses to
+work after an interrupted run until that is done. The marker's cost is that the feature takes for
+its own an `az` that a person puts in place of the one it installed, or installs by hand after its
+own attempt failed. Deleting the marker hands the install back, and the guide says so.
 
-The installer is downloaded in full, failing on an HTTP error, before any of it runs. A pipe from
-`curl` to `bash` succeeds when the download fails, because an empty script exits zero.
+The installer is downloaded in full over HTTPS, failing on an HTTP error or an empty answer, before
+any of it runs. A pipe from `curl` to `bash` succeeds when the download fails, because an empty
+script exits zero.
+
+**Environment.** The installer gets the proxy variables of the VM's env and of the activation's
+private `env`, and nothing else from either. A root process that runs other people's code has no use
+for the VM's secrets, and a scope's `PATH` or `HOME` must not decide what root runs. Core's own
+package steps run without the scope's env too.
 
 **Failure.** Every failure is an ordinary failed facet: recorded, reported, and retried by the next
-`vm reinit`. A failed update says that the version already installed stays in use.
+`vm reinit`. It quotes the installer's last lines of output from both streams, since the installer
+reports its own refusals on standard output. It claims nothing about the version that was there
+before, which a package operation that stopped partway may have damaged. Nothing waits for apt's
+locks: a held one fails the installer, and apt's message names it.
 
-**`vm_retire`** removes the marker and nothing else. The CLI and its apt source stay, as every
-package Agentworks installs does, and from then on nothing updates it. Activating the feature again
-treats it as an install that is not its own.
+**`vm_retire`** does nothing. The CLI, its apt source and the marker stay, as every package
+Agentworks installs does, and nothing updates the CLI until the feature is activated again. The
+marker stays because it is still true, so a later activation resumes the updates.
+
+**What changes in the user facet.** When `az` is missing, its hint says to activate `azure` on the
+VM's template and run `agw vm reinit`. It checks no version: an `az` too old for a certificate
+refuses the argument, and the failure quotes that.
 
 **With the `az-cli` install command** selected as well, that command has already run, so the facet
 only checks the version. The guide says to select one of them: the command installs once, and the
-feature keeps its install current.
+feature keeps its install current. It also says how to move an existing VM from the command to the
+feature: stop selecting the command, remove the `azure-cli` package, and reinit.
 
 ## Secret handling
 
@@ -245,9 +266,11 @@ Against a stand-in `az` on the transport test double:
 - The emitted hint names the identity and carries no secret.
 - Retirement signs out the prior client, is a no-op when already signed out, and stays pending when
   `az` is missing or the prior config no longer validates.
-- The VM facet: each of the cases in its step list, that an install which is not its own gets no
-  elevated request at all, that the marker precedes the installer, a failed download, a failed
-  installer, an `az` still missing afterwards, and that retirement leaves the CLI.
+- The VM facet: each of the cases in its step list, that an `az` only the admin has does not count,
+  that an install which is not its own gets no elevated request at all, that the marker precedes the
+  installer, that no environment but the proxy variables reaches it, a failed download, a failed
+  installer, an `az` still missing afterwards, and that dropping the activation and restoring it
+  resumes updates.
 
 Live, by the integration tester: the VM facet's install, a reinit that updates an older release of
 its own, and an `az` it did not install; and, where an Azure test bed is authorized, service
