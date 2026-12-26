@@ -704,7 +704,7 @@ def _phase_b_setup(
 
         # Non-fatal: mise config (written before dotfiles so dotfiles can override)
         if vm_template.mise_enabled and admin.mise_packages:
-            _write_mise_config(files, admin.mise_packages, admin.mise_install_before, home, logger)
+            _write_mise_config(files, admin.mise_packages, admin.mise_minimum_release_age, home, logger)
 
         # Non-fatal: git safe.directory wildcard (disables ownership checks for the
         # multi-user workspace model where agents access repos owned by admin)

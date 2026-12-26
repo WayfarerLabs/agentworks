@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from agentworks.agents.template import AgentTemplate
     from agentworks.capabilities.descriptor import Facet
     from agentworks.db import Database, DesiredOverlayRecord
+    from agentworks.declared_resource import DeclaredResource
     from agentworks.resources.reference import ResourceReference
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
@@ -193,17 +194,22 @@ def _refused_activation_sources(declaration: BaseModel, *, facet: Facet, owner: 
 
 def parse_instance_spec(instance_kind: InstanceKind, value: str) -> InstanceOverlay[BaseModel]:
     """Parse an operator's strict inline JSON spec, reporting its deprecated settings."""
-    from agentworks import output
     from agentworks.declared_resource import DeclaredResource
 
     overlay = _decode_instance_spec(instance_kind, value)
     if isinstance(overlay.declaration, DeclaredResource):
-        for field, guidance in overlay.declaration.deprecated_fields().items():
-            output.deprecation(
-                f"{instance_kind} instance spec field {field} is deprecated: {guidance}",
-                key=f"instance-spec:{instance_kind}:{field}",
-            )
+        _report_deprecated_fields(instance_kind, overlay.declaration)
     return overlay
+
+
+def _report_deprecated_fields(label: str, declaration: DeclaredResource) -> None:
+    from agentworks import output
+
+    for field, guidance in declaration.deprecated_fields().items():
+        output.deprecation(
+            f"{label} instance spec field {field} is deprecated: {guidance}",
+            key=f"instance-spec:{label}:{field}",
+        )
 
 
 def _decode_instance_spec(instance_kind: InstanceKind, value: str) -> InstanceOverlay[BaseModel]:
@@ -245,12 +251,16 @@ def parse_vm_instance_specs(
 
 
 def parse_admin_instance_spec(value: str) -> AdminConfig | None:
-    """Parse a VM admin layer from strict inline JSON; ``None`` when it declares no field."""
+    """Parse a VM admin layer from strict inline JSON, reporting its deprecated settings.
+
+    ``None`` when it declares no field.
+    """
     raw_admin = _parse_json_object(value)
     _refuse_framework_fields("VM admin", raw_admin)
     from agentworks.vms import instance_overlay as vm_codec
 
     parsed_admin = vm_codec.decode_admin_overlay(raw_admin)
+    _report_deprecated_fields("VM admin", parsed_admin)
     return parsed_admin if vm_codec.encode_admin_overlay(parsed_admin) else None
 
 
@@ -776,13 +786,13 @@ def _decode_stored_vm_component(raw: JsonObject) -> InstanceOverlay[VMTemplate] 
 def _unknown_vm_component_fields(raw: JsonObject) -> tuple[str, ...]:
     from agentworks.vms.template import VMTemplate
 
-    return tuple(sorted(set(raw) - set(VMTemplate.model_fields) - OVERLAY_EXCLUDED_FIELDS))
+    return tuple(sorted(set(raw) - VMTemplate.accepted_names() - OVERLAY_EXCLUDED_FIELDS))
 
 
 def _unknown_admin_component_fields(raw: JsonObject) -> tuple[str, ...]:
     from agentworks.vms.admin import AdminConfig
 
-    return tuple(sorted(set(raw) - set(AdminConfig.model_fields) - OVERLAY_EXCLUDED_FIELDS))
+    return tuple(sorted(set(raw) - AdminConfig.accepted_names() - OVERLAY_EXCLUDED_FIELDS))
 
 
 def _unsupported_stored_overlay(record: DesiredOverlayRecord, detail: str) -> UnsupportedStoredOverlayError:
