@@ -15,6 +15,7 @@ from agentworks.env.render import render_plaintext
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import bind_feature, private_env, render_private_environment
+from agentworks.owner_setup.outcomes import Redactor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -113,7 +114,7 @@ def run_session_features(
             private_environment=render_private_environment(feature, values, context, field=_private_env_field(feature)),
         )
         try:
-            emitted = accepted_emission(feature.session_init(call), invocation.redactor)
+            emitted = accepted_emission(feature.session_init(call), Redactor(call.secrets.values()))
         except UserAbort:
             # The operator stopped it; no feature refused anything.
             raise
