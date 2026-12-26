@@ -18,18 +18,20 @@ Core validates an emission at the boundary where it arrives from feature code, b
   are not the reserved `_AGW_` names a launch refuses (`sessions/manager/_env.py:383-392`). Name and
   value pass the request envelope's own check (`execution/envelope.py:181-191`), so an emission that
   is stored can always be delivered.
-- No env value equals a secret the operation resolved. This is an exact comparison through a new,
-  explicit `Redactor` method, and it catches one mistake: handing a resolved secret straight back.
-  It cannot see a token the tool minted, and hint text is not scanned, because substring matching
-  against prose refuses legitimate text (a tenant ID an operator happens to keep as a secret). That
-  emitted values and hints carry no credential is the author's contract, stated in the feature
-  README and review-enforced.
+- No env value equals one of the activation's own secrets, those of its private `env` and `files`
+  included. This is an exact comparison through a new, explicit `Redactor` method, and it catches
+  one mistake: handing back a secret the feature was given. The operation's other secrets are not
+  compared, because an operator may keep as a secret something a feature legitimately emits, such as
+  a tenant ID. It cannot see a token the tool minted, and hint text is not scanned, because
+  substring matching against prose refuses legitimate text (a tenant ID an operator happens to keep
+  as a secret). That emitted values and hints carry no credential is the author's contract, stated
+  in the feature README and review-enforced.
 - Hint names are valid artifact entry names; hint text is bounded (16 KiB).
 
 A violation fails that feature's entry like any other recoverable facet failure and stores nothing.
 
-For the equality check to mean anything, the operation's redaction set must hold every resolved
-value whenever features are prepared. Today it is built only when harness inputs exist
+For a failure's text to be redacted, the operation's redaction set must hold every resolved value
+whenever features are prepared. Today it is built only when harness inputs exist
 (`agents/realize.py:126-128`, `workspaces/realize.py:137`, `vms/manager/reinit.py:378`); the feature
 kind's change makes it unconditional.
 

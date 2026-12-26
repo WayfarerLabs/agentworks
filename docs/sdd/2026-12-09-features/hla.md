@@ -193,8 +193,8 @@ precedence rules are in [`emission-lld.md`](emission-lld.md); the load-bearing d
 
 - **Emission is stored, and holds no secret's value.** It is in the feature's applied record,
   because a session launched next week must still receive it. An env entry is a literal or names one
-  of the activation's own secrets; a literal equal to a secret the operation resolved is refused.
-  Beyond that, carrying no credential in a literal is the author's contract.
+  of the activation's own secrets; a literal equal to one of those secrets is refused. Beyond that,
+  carrying no credential in a literal is the author's contract.
 - **Emission never counts as a declaration.** Declaration hashes and placeholder validation describe
   what the operator wrote, so they read authored env only, and emitting never makes an owner look
   stale. Secret collection is the one place that reads both, since an emitted secret name must be
@@ -298,16 +298,16 @@ some of their work is imperative too; reshaping that contract is reported as a f
 ## `feature/azure`
 
 Published by the existing opt-in `azure` plugin, implementing the user and VM facets. The user facet
-signs in. Typed config names the tenant, the client and one credential, each a secret reference: a
-client certificate or a client secret. An optional subscription sets the default. A certificate is a
-file the feature keeps at the user's scope, because `az` stores its path and rereads it for every
-token, and the feature emits the env by which other Azure tools find the same identity. A client
-secret goes to `az` on standard input, never on a command line or in a remote environment, and is
-not handed on. Apply signs in, verifies the recorded identity, and emits a hint describing the
-login. Retire signs the recorded client out. Every request whose output could contain credential
-material runs with stream logging off. The VM facet provides the CLI itself: it installs `az` when
-the VM has none, updates an install of its own at every VM reinit, and only checks the version of
-any other. See [`azure-lld.md`](azure-lld.md).
+signs in. Typed config gives the tenant and client IDs as plain values and names one credential as a
+secret reference: a client certificate or a client secret. An optional subscription sets the
+default. A certificate is a file the feature keeps at the user's scope, because `az` stores its path
+and rereads it for every token, and the feature emits the env by which other Azure tools find the
+same identity. A client secret goes to `az` on standard input, never on a command line or in a
+remote environment, and is not handed on. Apply signs in, verifies the recorded identity, and emits
+a hint describing the login. Retire signs the recorded client out. Every request whose output could
+contain credential material runs with stream logging off. The VM facet provides the CLI itself: it
+installs `az` when the VM has none, updates an install of its own at every VM reinit, and only
+checks the version of any other. See [`azure-lld.md`](azure-lld.md).
 
 ## Inspection and collateral
 
