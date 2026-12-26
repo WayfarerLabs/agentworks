@@ -90,6 +90,16 @@ def test_contents_take_text_from_the_plan_secrets_as_utf8_and_sources_verbatim()
     }
 
 
+def test_a_secret_read_from_bytes_that_are_not_utf8_gives_those_bytes() -> None:
+    data = b"key\xff\xfe\n"
+
+    contents = PreparedFiles(_agent_plan({"token": {"secret": "tok"}}), {}).contents(
+        {"tok": data.decode("utf-8", "surrogateescape")}
+    )
+
+    assert contents == {"token": data}
+
+
 def test_secrets_register_by_name_once() -> None:
     plan = _agent_plan(
         {".kube/config": {"secret": "kubeconfig"}, ".kube/copy": {"secret": "kubeconfig"}, "token": {"secret": "tok"}}

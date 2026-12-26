@@ -35,7 +35,7 @@ def stub_registry(monkeypatch):
     stub_build_registry(monkeypatch)
 
 
-@pytest.mark.parametrize("failure", [RuntimeError("launch failed"), UserAbort("cancelled launch"), KeyboardInterrupt()])
+@pytest.mark.parametrize("failure", [StateError("launch failed"), UserAbort("cancelled launch"), KeyboardInterrupt()])
 def test_session_failure_unwinds_actual_realized_owners_through_real_delete_services(tmp_path, monkeypatch, failure):
     events: list[str] = []
     db = _create_stubs(tmp_path, monkeypatch, events)

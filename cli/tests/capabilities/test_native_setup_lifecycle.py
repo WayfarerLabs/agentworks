@@ -31,6 +31,7 @@ from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
+from agentworks.workspaces.locks import workspace_create_request
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.declared_files._apply_support import applying_no_files, no_files
@@ -231,6 +232,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         monkeypatch.setattr(db, "insert_agent" if kind == "agent" else "insert_workspace", fail)
 
     failures: list[SetupFailure] = []
+    config = MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces"))
 
     def create() -> None:
         if kind == "agent":
@@ -252,7 +254,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         else:
             realize_workspace(
                 db,
-                MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces")),
+                config,
                 registry,
                 setup_failures=failures,
                 name=name,
@@ -266,7 +268,12 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
 
         raise_setup_failures(failures)
 
-    with holding_vm(db, vm.name) as held:
+    locks = (
+        holding_vm(db, vm.name)
+        if kind == "agent"
+        else native_locks(db.path, workspace_create_request(config, vm, name))
+    )
+    with locks as held:
         if fail_insert:
             with pytest.raises(ExternalError):
                 create()

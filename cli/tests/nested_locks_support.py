@@ -30,7 +30,10 @@ def run_setup_held(db: Database, *args: Any, **kwargs: Any) -> NativeSetupState:
 
 
 def holding_vm(db: Database, vm_name: str) -> AbstractContextManager[NativeLockSet]:
-    """The vm exclusive, which covers every nested operation on the VM, as a VM-wide command holds it."""
+    """The VM exclusive, covering nested requests within its VM tree.
+
+    Database-wide workspace name claims must be acquired explicitly.
+    """
     from agentworks.native_locks.rows import vm_exclusive
 
     return native_locks(db.path, vm_exclusive(vm_name))

@@ -8,6 +8,12 @@ Every native mutation locks what it changes. The rules:
   parent is its parent directory); below a workspace and an account
   together, each ``session``; and below the vm and its member sessions,
   each console. :class:`Entity` enforces each kind's parents.
+- **Workspace creation names.** A new workspace claims its name exclusive
+  across the state database, independently of its VM. The probe and final
+  set both include this claim, and the final set keeps it through the last
+  absence check, all writes and rollback. These claims precede the VM tree
+  locks in sorted name order. A VM exclusive does not cover them. Other
+  names and databases remain independent.
 - **Memberships have no entity.** Adding an agent to a workspace's group can
   create the group, so whatever may create it holds that workspace at least
   shared; joining an existing group without creating it needs no hold, and
@@ -34,8 +40,9 @@ Every native mutation locks what it changes. The rules:
   operation calls :meth:`NativeLockSet.require` with its own request rather
   than locking again, since a second open of a held file conflicts even
   within one process.
-- **One order, no waiting.** Every acquisition takes its entities in
-  ``(kind, name)`` order, kinds in :class:`EntityKind` declaration order, and
+- **One order, no waiting.** After workspace name claims, every acquisition
+  takes its entities in ``(kind, name)`` order, kinds in :class:`EntityKind`
+  declaration order, and
   fails at once at the first refusal, releasing what it took. Nothing waits,
   so nothing deadlocks, and two contending acquisitions never both fail.
 - **No upgrade.** Neither ``flock`` nor ``LockFileEx`` converts a held shared

@@ -199,9 +199,9 @@ def test_the_extension_key_is_ignored_by_conforming_validators() -> None:
     assert REF_SCHEMA_KEY.startswith("x-")
 
 
-# --- a secret name must refuse the empty string -----------------------
+# --- reference names must refuse the empty string ---------------------
 
-_SECRET = SecretRef(usage="a probe secret")
+_REFERENCES = (SecretRef(usage="a probe secret"), ResourceRef(kind="vm-template", usage="a probe template"))
 
 
 def _holding(annotation: object, default: object = ...) -> type[AgwModel]:
@@ -212,33 +212,43 @@ def _holding(annotation: object, default: object = ...) -> type[AgwModel]:
 @pytest.mark.parametrize(
     "model",
     [
-        pytest.param(_holding(Annotated[NonEmptyStr, _SECRET]), id="non-empty"),
-        pytest.param(_holding(Annotated[NonBlankStr, _SECRET]), id="non-blank"),
-        pytest.param(_holding(Annotated[str, Field(min_length=1), _SECRET]), id="field-min-length"),
-        pytest.param(_holding(Annotated[NonEmptyStr, _SECRET] | None, None), id="optional"),
-        pytest.param(_holding(Annotated[NonEmptyStr | None, _SECRET], None), id="lifted-optional"),
-        pytest.param(_holding(list[Annotated[NonEmptyStr, _SECRET]], []), id="element"),
-        pytest.param(_holding(dict[Annotated[NonEmptyStr, _SECRET], str], {}), id="mapping-key"),
+        pytest.param(model, id=f"{marker.kind}-{label}")
+        for marker in _REFERENCES
+        for label, model in (
+            ("non-empty", _holding(Annotated[NonEmptyStr, marker])),
+            ("non-blank", _holding(Annotated[NonBlankStr, marker])),
+            ("field-min-length", _holding(Annotated[str, Field(min_length=2), marker])),
+            ("optional", _holding(Annotated[NonEmptyStr, marker] | None, None)),
+            ("lifted-optional", _holding(Annotated[NonEmptyStr | None, marker], None)),
+            ("element", _holding(list[Annotated[NonEmptyStr, marker]], [])),
+            ("set-element", _holding(set[Annotated[NonEmptyStr, marker]], set())),
+            ("tuple-element", _holding(tuple[Annotated[NonEmptyStr, marker], ...], ())),
+            ("mapping-value", _holding(dict[str, Annotated[NonEmptyStr, marker]], {})),
+            ("mapping-key", _holding(dict[Annotated[NonEmptyStr, marker], str], {})),
+        )
     ],
 )
-def test_a_floored_secret_name_is_accepted(model: type[AgwModel]) -> None:
+def test_a_floored_reference_name_is_accepted(model: type[AgwModel]) -> None:
     assert reference_marker_error(model) is None
 
 
 @pytest.mark.parametrize(
     "model",
     [
-        pytest.param(_holding(Annotated[str, _SECRET]), id="plain"),
-        pytest.param(_holding(Annotated[str, _SECRET] | None, None), id="optional"),
-        pytest.param(_holding(Annotated[str | None, _SECRET], None), id="lifted-optional"),
-        pytest.param(_holding(list[Annotated[str, _SECRET]], []), id="element"),
-        pytest.param(_holding(dict[Annotated[str, _SECRET], str], {}), id="mapping-key"),
-        pytest.param(
-            _holding(list[Annotated[str, _SECRET]], Field(default_factory=list, min_length=1)), id="list-floor"
-        ),
+        pytest.param(model, id=f"{marker.kind}-{label}")
+        for marker in _REFERENCES
+        for label, model in (
+            ("plain", _holding(Annotated[str, marker])),
+            ("zero-floor", _holding(Annotated[str, Field(min_length=0), marker])),
+            ("optional", _holding(Annotated[str, marker] | None, None)),
+            ("lifted-optional", _holding(Annotated[str | None, marker], None)),
+            ("element", _holding(list[Annotated[str, marker]], [])),
+            ("mapping-value", _holding(dict[str, Annotated[str, marker]], {})),
+            ("mapping-key", _holding(dict[Annotated[str, marker], str], {})),
+            ("list-floor", _holding(list[Annotated[str, marker]], Field(default_factory=list, min_length=1))),
+        )
     ],
 )
-def test_a_secret_name_that_may_be_empty_is_refused(model: type[AgwModel]) -> None:
-    """The last case floors the LIST, which bounds how many names it holds,
-    not how long one name is, so it does not count."""
+def test_a_reference_name_that_may_be_empty_is_refused(model: type[AgwModel]) -> None:
+    """A collection's floor bounds its size, not the length of each name."""
     assert reference_marker_error(model) is not None

@@ -15,7 +15,7 @@ import pytest
 
 from agentworks.agents import grants as agent_grants
 from agentworks.agents import manager as agent_manager
-from agentworks.errors import ExternalError
+from agentworks.errors import ExternalError, StateError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from agentworks.workspaces import manager as workspace_manager
@@ -220,7 +220,7 @@ def test_session_create_realizes_its_new_workspace_at_the_address_the_gate_admit
     _readdressed_while_the_gate_probes(db, monkeypatch)
     reached = _record_vm(monkeypatch, "agentworks.workspaces.realize.realize_workspace")
 
-    with pytest.raises(_Stop):
+    with pytest.raises(StateError, match="_Stop"):
         session_manager.create_session(
             db,
             make_config(),
