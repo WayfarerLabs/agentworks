@@ -115,8 +115,7 @@ features in `instance_state`'s resolved declaration, where the `features` map al
   the harness integration's `prepare_context`, before the secret boundary.
 - `sessions/manager/_env.py` `_run_session_features` builds the invocation and is called from create
   and from start and restart at the points above. Emission is validated by the same
-  `accepted_emission` as owner emission, the secret equality check included, with the launch's
-  redactor.
+  `accepted_emission` as owner emission, the check against the activation's own secrets included.
 - An emitted env name replaces the composed value unless the session template's own `env` authors
   it. Emitted hints join the session's capture through the same join as an owner's
   (`feature_setup/hints.py`), with the feature as producer, before ancestor routes are joined.
