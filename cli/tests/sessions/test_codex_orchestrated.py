@@ -553,7 +553,8 @@ def test_substitution_preserves_workload_values_and_substitutes_extra_args(
     profiles = [argv[index + 1] for index, token in enumerate(argv) if token == "-p"]
     assert profiles == [literal, "profile-s1"]
     assert argv[argv.index("-m") + 1] == literal
-    assert argv[argv.index("--add-dir") + 1] == literal_directory
+    roots = next(token for token in argv if token.startswith("sandbox_workspace_write.writable_roots="))
+    assert tomllib.loads(roots)["sandbox_workspace_write"]["writable_roots"] == [literal_directory]
     for key in ("approvals_reviewer", "model_reasoning_effort", "web_search"):
         token = next(token for token in argv if token.startswith(f"{key}="))
         assert tomllib.loads(token)[key] == literal

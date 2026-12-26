@@ -117,6 +117,7 @@ class Guest:
     az: FakeAz
     access: RecordingVMAccess
     incomplete: list[str] = field(default_factory=list)
+    secret: str = _SECRET
 
     def _common(self, db: Any) -> dict[str, Any]:
         return {
@@ -133,7 +134,7 @@ class Guest:
     def init(self, db: Any, config: dict[str, Any], *, prior: dict[str, Any] | None = None) -> FeatureEmission:
         invocation = UserFeatureInvocation(
             **self._common(db),
-            secrets={"sp-secret": _SECRET, "sp-certificate": _SECRET, "other-certificate": _SECRET},
+            secrets={"sp-secret": self.secret, "sp-certificate": _SECRET, "other-certificate": _SECRET},
             prior_config=None if prior is None else AzureUserConfig.model_validate(prior),
         )
         return AzureFeature("dev", config, facet="user", owner_kind="agent").user_init(invocation)
@@ -229,6 +230,13 @@ def test_a_certificate_is_kept_as_a_file_and_signs_in_by_its_path_alone(db, gues
 
 def test_the_client_secret_method_keeps_no_file() -> None:
     assert AzureFeature("dev", _config(), facet="user", owner_kind="agent").scope_files() == {}
+
+
+def test_a_secret_read_from_bytes_that_are_not_utf8_is_sent_as_those_bytes(db, guest) -> None:
+    data = b"key\xff\xfe"
+    guest.secret = data.decode("utf-8", "surrogateescape")
+    guest.init(db, _config())
+    assert guest.az.scripts[0].stdin == Bytes(data)
 
 
 def test_shell_startup_output_does_not_reach_what_az_printed(db, guest) -> None:

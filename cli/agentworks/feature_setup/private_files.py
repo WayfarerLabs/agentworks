@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 from agentworks import output
 from agentworks.capabilities.feature.base import FeatureFacetConfig
 from agentworks.declared_files.entry import SecretFileEntry
-from agentworks.errors import StateError
 from agentworks.execution import cancellation
 from agentworks.execution.access import Agent
 from agentworks.execution.requests import Command
@@ -64,9 +63,12 @@ def private_files_on_vm(feature: Feature, call: FeatureInvocation, *, admin_file
     if not entries:
         yield {}
         return
-    # Encoded before the first request, so a value that cannot be is refused with nothing on the VM.
+    # A secret read from bytes that are not UTF-8 gives those bytes; resolution refused any other
+    # value that cannot be encoded, and config validation any such text.
     contents = {
-        name: _utf8(name, call.secrets[entry.secret] if isinstance(entry, SecretFileEntry) else entry.text)
+        name: call.secrets[entry.secret].encode("utf-8", "surrogateescape")
+        if isinstance(entry, SecretFileEntry)
+        else entry.text.encode()
         for name, entry in entries.items()
     }
     identity = call.access.identity
@@ -85,16 +87,6 @@ def private_files_on_vm(feature: Feature, call: FeatureInvocation, *, admin_file
         yield paths
     finally:
         _remove(call.files, directory, call.redactor)
-
-
-def _utf8(name: str, content: str) -> bytes:
-    """The bytes of the private file ``name``, or a ``StateError`` naming it when ``content`` has no UTF-8 encoding."""
-    try:
-        return content.encode()
-    except UnicodeEncodeError:
-        pass
-    # Raised here, not in the handler: the codec's error holds the whole content.
-    raise StateError(f"private file {name!r} cannot be written: its content cannot be encoded as UTF-8")
 
 
 def _remove(files: Files, directory: str, redactor: Redactor) -> None:

@@ -132,7 +132,9 @@ class PreparedFiles:
         """Each key's bytes: a ``text`` entry's own text and a secret's value as UTF-8, and a source's bytes verbatim.
 
         ``values`` are the operation's resolved secrets, which hold every name
-        the plan registered.
+        the plan registered. A value read from bytes that are not valid UTF-8
+        gives those same bytes (``surrogateescape``), and resolution has
+        already refused any value that cannot be encoded this way.
         """
         result: dict[str, bytes] = {}
         for key, planned in self.plan.files.items():
@@ -140,7 +142,7 @@ class PreparedFiles:
                 case TextFileEntry(text=text):
                     result[key] = text.encode()
                 case SecretFileEntry(secret=name):
-                    result[key] = values[name].encode()
+                    result[key] = values[name].encode("utf-8", "surrogateescape")
                 case SourceFileEntry(source=source):
                     result[key] = self.captured[source].data
         return result

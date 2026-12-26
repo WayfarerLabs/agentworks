@@ -187,7 +187,7 @@ class SessionTemplate(DeclaredResource):
 
     inherits: list[
         Annotated[
-            str,
+            NonEmptyStr,
             ResourceRef(
                 kind="session-template",
                 usage="a parent template",

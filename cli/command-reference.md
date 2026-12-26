@@ -961,7 +961,8 @@ resolves up front, with the site's secrets. In one run it:
    repaired even where the channel goes through it, as Lima's persistent connection can; installs
    `python3` when it is missing or lacks its standard library; starts `tailscaled` if it is not
    running and waits up to about 30 seconds for its state to settle; and rejoins Tailscale only when
-   the node needs a login. A missing Tailscale is reported, not installed.
+   the node needs a login, keeping the route setting and name the node still holds. A missing
+   Tailscale is reported, not installed.
 3. Reads the VM's tailnet address and records it, then rebuilds the SSH config, whose aliases name
    that address and your configured key. After a rejoin, an address that cannot be read logs the
    node out again, as create does.
@@ -1368,11 +1369,13 @@ subset and do not prompt, look up sources, activate parents, or migrate state.
 
 Once target dispatch begins, every selected branch is attempted regardless of peer failures unless
 the operator interrupts. Progress names its target; the ordered final summary reports each outcome
-and its actual operation-log path, or why no log exists. The command succeeds only if every target
-succeeds. Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before
-releasing its resources. Completed native setup checkpoints and uncertain guest effects retain their
-ordinary retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup
-success does not claim that a harness process is running.
+and its actual operation-log path, or why no log exists. A failed or blocked target's line is an
+error; a skipped or canceled target's, and that of one that succeeded with warnings, is a warning.
+Both go to stderr. The command succeeds only if every target succeeds, with or without warnings.
+Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before releasing
+its resources. Completed native setup checkpoints and uncertain guest effects retain their ordinary
+retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup success does
+not claim that a harness process is running.
 
 ```console
 agw agent reinit build review --jobs 2 --yes

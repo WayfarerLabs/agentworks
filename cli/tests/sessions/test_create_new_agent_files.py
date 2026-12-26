@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from agentworks.db import InitStatus, ProvisioningStatus
-from agentworks.errors import ConfigError
+from agentworks.errors import ConfigError, StateError
+from agentworks.execution import oplog
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.manager import create_session
 from agentworks.vms import manager as vm_manager
@@ -83,8 +84,10 @@ def _create(db: Database, config: Config, **options: Any) -> None:
 
 @pytest.mark.usefixtures("box")
 def test_the_new_agent_s_files_reach_its_realization_with_their_secrets(
-    db: Database, make_config: Callable[[], Config], monkeypatch: pytest.MonkeyPatch
+    db: Database, make_config: Callable[[], Config], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    log_dir = tmp_path / "logs"
+    monkeypatch.setattr(oplog, "LOG_DIR", log_dir)
     realized: list[dict[str, bytes]] = []
     selected: list[object] = []
     name_selected_identifiers(monkeypatch, {"tool-token": "tool--20261211"})
@@ -93,13 +96,19 @@ def test_the_new_agent_s_files_reach_its_realization_with_their_secrets(
         declared: PreparedFiles = kwargs["declared_files"]
         realized.append(declared.contents(kwargs["setup_values"]))
         selected.append(declared.selected_identifiers)
-        raise _Realized
+        raise _Realized(f"realizing with {SECRET}")
 
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", realize)
 
-    with pytest.raises(_Realized):
+    with pytest.raises(StateError, match="_Realized") as caught:
         _create(db, make_config())
 
+    assert SECRET not in str(caught.value)
+    # The error leads to the log that holds its traceback, which is redacted too.
+    (log,) = log_dir.glob("*session-create*")
+    assert log.name in (caught.value.hint or "")
+    text = log.read_text(encoding="utf-8")
+    assert "_Realized" in text and SECRET not in text
     assert realized == [{".config/tool/token": SECRET.encode(), ".config/tool/config": b"on\n"}]
     assert selected == [{"tool-token": "tool--20261211"}]
 

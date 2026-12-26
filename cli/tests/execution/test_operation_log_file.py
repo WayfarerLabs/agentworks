@@ -248,6 +248,24 @@ def test_record_redacts_a_secret_shown_without_its_line_breaks(
     assert "tok-abc-123" not in logger.path.read_text()
 
 
+@pytest.mark.parametrize("tail", [b"", b"\n"])
+def test_record_redacts_a_secret_that_is_not_utf8_in_a_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: bytes
+) -> None:
+    from agentworks.execution.requests import Command
+    from agentworks.execution.results import Completed, Result
+
+    monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path)
+    data = b"tok-\xff\xfe-abc\xe2" + tail
+    logger = OperationLogFile("vm1", "test-op", redactions=(data.decode("utf-8", "surrogateescape"),))
+
+    logger.record(Command(("tool",)), Result(Completed(1), b"", b"token " + data.strip() + b" rejected"))
+
+    text = logger.path.read_text(encoding="utf-8")
+    assert "tok-" not in text
+    assert "-abc" not in text
+
+
 def _utf8_locale_available() -> bool:
     import subprocess
 

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 from agentworks.db import Database, InitStatus
-from agentworks.errors import ValidationError
+from agentworks.errors import StateError, ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
 
 from ._session_ephemeral_support import (
@@ -468,7 +468,7 @@ def test_new_agent_with_explicit_agent_name(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", _spy)
 
-    with pytest.raises(RuntimeError, match="stop after agent realize"):
+    with pytest.raises(StateError, match="stop after agent realize"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -513,7 +513,7 @@ def test_ephemeral_agent_name_defaults_to_session_name(tmp_path: Path, monkeypat
     monkeypatch.setattr("agentworks.workspaces.realize.realize_workspace", _ws_spy)
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", _ag_spy)
 
-    with pytest.raises(RuntimeError, match="stop after"):
+    with pytest.raises(StateError, match="stop after"):
         create_session(
             db,
             config,  # type: ignore[arg-type]

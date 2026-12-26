@@ -34,7 +34,7 @@ from agentworks.capabilities.feature.setup import (
 )
 from agentworks.env.identity import ResourceContext
 from agentworks.env.merge import EmittedEnv
-from agentworks.errors import ExternalError, StateError, UserAbort
+from agentworks.errors import ExternalError, UserAbort
 from agentworks.execution import cancellation
 from agentworks.execution.access import Admin, Agent
 from agentworks.execution.file_program import EXIT_CONFLICT, EXIT_DENIED
@@ -376,21 +376,11 @@ def test_a_write_that_runs_after_the_removal_leaves_nothing(run: Run, file_lock_
     assert run.left_behind() == []
 
 
-@pytest.mark.parametrize("run", ["agent", "session"], indirect=True)
-def test_a_secret_with_no_utf8_encoding_fails_its_activation_without_its_value(run: Run) -> None:
-    config = {"files": {"blob": {"secret": "binary-secret"}}}
-    if run.component == "agent":
-        run(double=config, second=_FILES)
-        assert operations() == [("second", "user_init")]
-        (failure,) = run.failures
-        assert failure.entry == "double" and "'blob'" in failure.reason
-        assert "binary-private" not in f"{failure.reason} {failure.hint}"
-    else:
-        with pytest.raises(StateError) as raised:
-            run(double=config)
-        assert "'blob'" in str(raised.value) and "binary-private" not in str(raised.value)
-        assert raised.value.__cause__ is None and raised.value.__context__ is None
-        assert run.calls == []
+@pytest.mark.parametrize("run", ["agent"], indirect=True)
+def test_a_secret_read_from_bytes_that_are_not_utf8_gives_those_bytes(run: Run) -> None:
+    run(double={"files": {"blob": {"secret": "binary-secret"}}})
+    (seen,) = run.seen
+    assert seen["blob"].content == b"binary-private\xff"
 
 
 def test_text_with_no_utf8_encoding_is_refused_without_the_codecs_error() -> None:
