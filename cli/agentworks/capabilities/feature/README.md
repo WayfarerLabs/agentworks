@@ -251,8 +251,9 @@ an identity or a path that is gone. For an activation that keeps files, before o
 a reinit therefore withdraws the previous emission before its first change, and only success
 restores it. A dropped activation's emission ends at the same point. New sessions then get neither
 its env nor its hints from core, though a copy of a hint that a harness integration placed stays
-until harness setup next runs. With an unchanged config, a rotated secret included, a failure keeps
-the emission as it does for any feature.
+until a reinit of the feature's owner, and then of any other owner that placed it, reaches the
+integrations. With an unchanged config, a rotated secret included, a failure keeps the emission as
+it does for any feature.
 
 ## Output That Can Carry a Credential
 
