@@ -377,6 +377,17 @@ def test_an_emission_core_refuses_also_refuses_the_launch(db: Database, launch: 
     assert db.get_session("s1") is None and "tmux_create" not in launch.events
 
 
+def test_a_session_feature_may_emit_a_value_the_operator_also_keeps_as_another_secret(
+    db: Database, launch: Any
+) -> None:
+    # ``api-key`` is in the session's own env, and not among the feature's secrets.
+    config = launch.config({"double": {"token": "feature-token", "emit_env": {"SAME": "env-private"}}})
+    session_manager.create_session(
+        db, config, name="s1", workspace="ws1", admin=True, interaction=TtyInteractionPolicy.REFUSE
+    )
+    assert launch.pane_env["SAME"] == launch.pane_env["API_KEY"] == "env-private"
+
+
 def test_two_sessions_of_one_user_each_run_their_own_launch(db: Database, launch: Any) -> None:
     config = launch.config({"double": {"emit_env": {"FROM_FIRST": "one"}}})
 
