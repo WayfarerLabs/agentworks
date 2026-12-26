@@ -661,10 +661,11 @@ class LimaPlatform(VMPlatform):
         try:
             self._delete_instance(instance_name)
         except Exception as e:
-            output.warn(f"could not clean up the partial Lima instance '{instance_name}': {e}")
+            output.warn(f"could not clean up the partial Lima instance '{instance_name}'")
             output.warn(self._manual_removal_hint(instance_name))
             cause = "create was interrupted" if failure is None else f"create failed ({failure})"
-            raise self._retained(vm_name, instance_name, f"{cause}, and removing the instance failed: {e}") from e
+            # The removal's own reason goes first, since core cuts a long message short.
+            raise self._retained(vm_name, instance_name, f"removing the instance failed ({e}) after {cause}") from e
 
     def _rollback_create_on_interrupt(self, instance_name: str, *, vm_name: str) -> None:
         """Roll back the partially created instance after an operator

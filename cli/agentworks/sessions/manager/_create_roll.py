@@ -15,8 +15,7 @@ from agentworks.capabilities.harness_integration import HarnessLaunchIntent, req
 from agentworks.db import DesiredRuntimeState, SessionMode
 from agentworks.errors import AgentworksError, ExternalError, NotFoundError, ValidationError
 from agentworks.harness_setup.readiness import RequiredSetupMissingError
-from agentworks.owner_setup.outcomes import Redactor, describe_setup_failures
-from agentworks.sessions.manager._lifecycle import _redacted_launch_errors
+from agentworks.owner_setup.outcomes import Redactor, describe_setup_failures, redacted_errors
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -580,7 +579,9 @@ def _roll_forward(
         retain_dependencies = True
 
     try:
-        with _redacted_launch_errors(secret_values.values(), log=logger):
+        with redacted_errors(
+            secret_values.values(), entity_kind="session", hint=f"Operation log: {logger.display_path}"
+        ):
             _realize_ephemerals(
                 db,
                 config,
