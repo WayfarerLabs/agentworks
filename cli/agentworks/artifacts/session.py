@@ -17,7 +17,7 @@ from agentworks.artifacts.application import (
 from agentworks.artifacts.publication import publish_artifacts, validate_application
 from agentworks.artifacts.reporting import report_applied, report_deferrals
 from agentworks.artifacts.session_paths import session_publication_roots
-from agentworks.artifacts.state import CapturedArtifacts, capture_owner, write_capture
+from agentworks.artifacts.state import CapturedArtifacts, write_capture
 from agentworks.errors import StateError
 from agentworks.execution.files import guest_path
 from agentworks.execution.requests import Script, Shell
@@ -73,14 +73,17 @@ def prepare_session_artifacts(
     environment: dict[str, str],
     secret_target: SecretTarget,
     linux_user: str,
+    declared: CapturedArtifacts,
     emitted_hints: Sequence[tuple[str, Mapping[str, str]]],
     session_uuid: str | None = None,
     redactions: Iterable[str] = (),
 ) -> PreparedSessionArtifacts:
-    """Capture local inputs and report ancestor state before runtime teardown.
+    """Compose the launch's artifact inputs and report ancestor state before runtime teardown.
 
-    ``emitted_hints`` is what this launch's session features emitted, each
-    feature with its hints. They join the session's own capture before
+    ``declared`` is the capture of the session's own artifacts, taken before
+    its features ran, so a source that cannot be read refuses the launch
+    before any feature acts. ``emitted_hints`` is what those features
+    emitted, each feature with its hints. They join that capture before
     ancestor routes do, so routing, the session context, staging and the
     stored capture all hold them.
     """
@@ -88,9 +91,7 @@ def prepare_session_artifacts(
     from agentworks.feature_setup.hints import capture_with_emitted_hints
     from agentworks.harness_setup.readiness import _applicable_evidence
 
-    capture = capture_with_emitted_hints(
-        capture_owner(registry, "session", name, "session", template.artifacts), emitted_hints
-    )
+    capture = capture_with_emitted_hints(declared, emitted_hints)
     routed = session_artifacts(db, registry, vm, workspace, agent_name, template.harness_integration, capture.inputs)
     for facet in routed.active_facets:
         if facet == "session":

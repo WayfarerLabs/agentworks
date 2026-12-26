@@ -295,9 +295,9 @@ ones this run's feature engine returned.
 
 ### Session facet
 
-`prepare_session_artifacts` captures the session's declared artifacts, then joins ancestor routes
-(`artifacts/session.py:83-84`). Hints emitted by session features are added to that capture between
-the two steps, so routing, the session context, staging and the stored capture all see them.
+A launch captures the session's declared artifacts before its features run.
+`prepare_session_artifacts` then adds the hints those features emitted to that capture and joins
+ancestor routes, so routing, the session context, staging and the stored capture all see them.
 
 ### Other artifact types
 
