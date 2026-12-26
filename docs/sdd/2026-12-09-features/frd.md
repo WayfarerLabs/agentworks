@@ -1,7 +1,7 @@
 # Features
 
-- Status: draft requirements, written by the effort lead from the operator direction quoted below.
-  The operator owns this document; it is not accepted until the operator says so.
+- Status: accepted by the operator on 2026-12-25 (rulings below), who owns this document. R10 was
+  revised the same day for the ruling on installing `az`.
 - Date: 2026-12-09
 
 ## Scope
@@ -110,7 +110,10 @@ earlier rulings carry over unchanged:
   active, because `az` reads it again for every token, and the feature emits the env that lets other
   Azure tools run by that user find the same identity. It verifies the resulting login, reports a
   clear error when `az` is missing, emits a hint telling agents that the CLI is signed in and as
-  what, and signs the user out when the activation is removed.
+  what, and signs the user out when the activation is removed. Its VM facet provides `az`: it
+  installs the latest release when the VM has none and brings an install of its own up to date at
+  every VM reinit. An `az` that something else installed is used as it is, after a check that it is
+  new enough. The user facet works with either.
 - **R11. Honest security boundary.** Documentation states exactly what private inputs protect (other
   scopes, sessions and Agentworks state never receive a private secret) and what they do not:
   processes running as the same Linux user, that user's sessions among them, can observe the facet's
@@ -196,16 +199,33 @@ Answers in Agention thread #549, message 15, to the questions in message 14:
   the operator still doing every merge. Picked "Yes, mark them ready". This replaces the draft-only
   part of the 2026-12-10 delivery ruling.
 
-## Assumptions awaiting the operator
+## Operator rulings, 2026-12-25
 
-Stated to the operator in Agention thread #549. Work proceeds on each until answered.
+The answer in Agention thread #549, message 18, to whether the operator accepts R1 to R13 with the
+limits and defaults listed in message 16:
+
+> Accept all (including keeping the unused pieces) but should we install the az cli if not present?
+> That seems like the Agentworks thing to do, yeah? Maybe check the version if already installed vs
+> installing latest if not?
+>
+> And if we own the install, then we'd bump it on every reinit I think.
+
+[The lead's reading: yes. R10, assumption 2 and the scope below are revised for this. The install is
+the VM facet's, as the operator suggested on 2026-12-10: `az` is shared by every user of the VM, and
+an agent's own setup cannot install system software.]
+
+## Assumptions
+
+Stated to the operator in Agention thread #549 and accepted on 2026-12-25, assumption 2 as the
+ruling above changed it.
 
 1. `feature/azure` signs in as a service principal, with a certificate or a secret. A forwarded
    interactive login is a follow-on by the operator's ruling. Managed identity is not in the first
    version: no Agentworks-created VM is assigned an identity, so it could not be validated, and it
    is listed as a follow-on.
-2. `feature/azure` does not install `az`. The `azure` plugin already ships an `az-cli` install
-   command; the user facet checks for `az` and names that command when it is missing.
+2. `feature/azure` installs `az` through its VM facet, which the VM's template activates. The user
+   facet installs nothing: it checks for `az` and says how to get it when it is missing. The `azure`
+   plugin's `az-cli` install command stays, for a VM that wants the CLI without the feature.
 3. The service principal's tenant, client and credential are typed fields of the feature's config,
    the credential as a secret reference, not names read from env. The private env slot remains for
    tools that read their inputs from the environment.
@@ -225,8 +245,10 @@ Stated to the operator in Agention thread #549. Work proceeds on each until answ
 - Emitting artifact types other than hints in this effort; the mechanism is not limited to hints.
 - Dependencies between features, and ordering beyond declaration order.
 - Separately distributed feature plugins; features ship as built-ins or system plugins.
-- Installing the Azure CLI, the forwarded interactive login, managed identity and federated-token
-  login, and any Azure resource or role management.
+- The forwarded interactive login, managed identity and federated-token login, and any Azure
+  resource or role management.
+- Removing the Azure CLI when the VM's activation is dropped. Agentworks never removes system
+  packages, since other users of the VM may rely on them.
 - Retirement of workspace and session facets: a workspace has no reinit, and a session facet runs at
   every launch and owns nothing lasting.
 
