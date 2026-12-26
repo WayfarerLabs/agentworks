@@ -37,8 +37,9 @@ returns canned outcomes without ssh.
 - `test_to_file.py`: the `ToFile` sink: an existing path refused before dispatch, bytes unchanged,
   and the file kept only for `Completed(0)`. Marked `windows`, where binary mode is what keeps CR
   LF.
-- `test_reachability.py`: what `reachability.wait` polls, what it raises on the first attempt, and
-  the confirming probe, over the recording fake.
+- `test_reachability.py`: what `reachability.wait` polls, what it raises on the first attempt, the
+  confirming probe, and the time window that bounds it at any network-latency allowance, over the
+  recording fake and a fake clock.
 - `test_oplog.py`: the operation log record holds a request's shape and never its secrets.
 - `test_operation_log_file.py`: the operation log file's one redacting sink, its close and its
   sharing between threads, and finding a VM's logs by their exact name.

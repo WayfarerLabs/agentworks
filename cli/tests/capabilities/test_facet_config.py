@@ -21,7 +21,7 @@ from agentworks.manifests.reference import implementation_reference, kind_refere
 from agentworks.manifests.spec_model import spec_model
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.plugins.base import PluginError
-from agentworks.schema import AgwModel, CapabilityBlock, CapabilityConfig, RefOwner, SecretRef
+from agentworks.schema import AgwModel, CapabilityBlock, CapabilityConfig, NonEmptyStr, RefOwner, SecretRef
 from agentworks.sessions.template import SessionTemplate
 from tests.plugins._fixtures import ConformingHarnessIntegration
 
@@ -32,12 +32,12 @@ OWNER = RefOwner(kind="session-template", name="facet-test")
 
 
 class SessionConfig(AgwModel):
-    session_token: Annotated[str, SecretRef(usage="session token")] = "session-secret"
+    session_token: Annotated[NonEmptyStr, SecretRef(usage="session token")] = "session-secret"
     args: list[str] = Field(default_factory=list)
 
 
 class UserConfig(AgwModel):
-    user_token: Annotated[str, SecretRef(usage="user token")] = "user-secret"
+    user_token: Annotated[NonEmptyStr, SecretRef(usage="user token")] = "user-secret"
 
 
 class FacetHarness(ConformingHarnessIntegration):

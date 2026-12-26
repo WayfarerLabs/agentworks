@@ -29,7 +29,7 @@ from agentworks.machine_output import (
 )
 from agentworks.resources.render import format_origin_line, format_reference_entry
 from agentworks.secrets.kinds import SECRET_KIND_NAME
-from agentworks.secrets.preview import ResolutionPreview, preview_batch, preview_data, preview_hint
+from agentworks.secrets.preview import ResolutionPreview, preview_batch, preview_data, preview_hint, selected_suffix
 from agentworks.secrets.sources import SourceProvenance, source_provenance
 
 if TYPE_CHECKING:
@@ -393,7 +393,8 @@ class SecretDescription:
 
     ``references`` is the inbound declared-reference list. ``used_by`` is
     the stable session-oriented JSON v1 projection derived from the finalized
-    graph's published, value-free environment targets.
+    graph's published, value-free environment targets, which follow current
+    declarations rather than applied ``env`` records.
 
     ``name`` is retained by the independently rendered human and JSON
     describe surfaces, so construction rejects unsafe identity text even
@@ -473,8 +474,10 @@ def describe_secret(
     service-layer-is-the-authority rule). The ``hint`` attribute
     points operators at ``agw secret list``.
 
-    ``used_by`` comes from the finalized Registry graph and is empty when
-    no current session reaches the secret through its effective environment.
+    ``used_by`` comes from the finalized Registry graph, which follows
+    current declarations. It is empty when no live session's declarations
+    reach the secret, though a launch still uses one named only by an
+    applied ``env`` record, which ``agw env show`` lists.
     """
     from agentworks.errors import NotFoundError
 
@@ -600,7 +603,9 @@ def render_secret_description(desc: SecretDescription) -> None:
     output.info("")
     output.info("Used by (per current config):")
     if not desc.used_by:
-        output.detail("(no live sessions reach this secret)")
+        output.detail(
+            "(no live session's current declarations reach this secret; 'agw env show' lists what a launch uses)"
+        )
     else:
         grouped: dict[str, list[str]] = {}
         for ref in desc.used_by:
@@ -640,13 +645,15 @@ def render_secret_description(desc: SecretDescription) -> None:
         f"{desc.preview.status.value}"
         f"{f'/{desc.preview.reason}' if desc.preview.reason is not None else ''}; "
         f"source={desc.preview.source or 'none'}; identifier={desc.preview.identifier or 'none'}"
+        f"{selected_suffix(desc.preview.selected_identifier)}"
     )
     output.detail(f"Hint: {preview_hint(desc.preview, interaction_opt_in=True)}")
     for attempt in desc.preview.attempts:
-        from agentworks.secrets.preview import attempt_reason, attempt_status
+        from agentworks.secrets.preview import attempt_reason, attempt_selected_identifier, attempt_status
 
         reason = attempt_reason(attempt)
         suffix = f"/{reason}" if reason is not None else ""
         output.detail(
             f"- {attempt.source}: {attempt_status(attempt).value}{suffix}; identifier={attempt.identifier or 'none'}"
+            f"{selected_suffix(attempt_selected_identifier(attempt))}"
         )

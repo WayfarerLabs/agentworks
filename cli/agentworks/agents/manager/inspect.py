@@ -313,6 +313,7 @@ def _agent_instance_state(
                 instance_name=agent.name,
             )
         ),
+        env=lambda resolved: resolved.env,
         files=lambda resolved: resolved.files,
     )
 

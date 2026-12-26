@@ -41,7 +41,7 @@ from agentworks.plugins.claude import harness_integration as claude_module
 from agentworks.plugins.claude.conversation_probe import conversation_request
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
-from tests.conftest import seed_vm_trust
+from tests.conftest import seed_vm_trust, stub_session_template
 from tests.vm_access_support import check_result, is_command_check, route_vm_access_to_guest
 
 from ..conftest import stub_build_registry, stub_session_resolvers, stub_vm_gates
@@ -115,7 +115,6 @@ def _harness_integration_template(
     *,
     harness_integration: str = "claude-code",
 ) -> None:
-    from agentworks.sessions import manager as session_manager
 
     resolved = SimpleNamespace(
         name="claude",
@@ -124,7 +123,7 @@ def _harness_integration_template(
         env={},
         artifacts=ArtifactsConfig(),
     )
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: resolved)
+    stub_session_template(monkeypatch, resolved)
 
 
 def _route_guest(monkeypatch: pytest.MonkeyPatch, target: _ClaudeGuest) -> None:

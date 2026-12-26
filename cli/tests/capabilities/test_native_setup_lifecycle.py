@@ -12,6 +12,7 @@ from agentworks.artifacts.application import ArtifactApplication
 from agentworks.artifacts.declarations import ArtifactDefinitions, ArtifactsConfig, HintArtifactSpec
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
+from agentworks.env.applied import ScopeTable
 from agentworks.env.entry import EnvEntry
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution.errors import CommandFailed
@@ -19,7 +20,7 @@ from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.execution.requests import Command, Script
 from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
+from agentworks.harness_setup.lifecycle import prepare_vm_setup
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
 from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
@@ -31,9 +32,11 @@ from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
+from agentworks.workspaces.locks import workspace_create_request
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.declared_files._apply_support import applying_no_files, no_files
+from tests.env_support import prepare_agent, prepare_workspace
 from tests.nested_locks_support import holding_vm
 from tests.vm_access_support import answer_destination_identity
 
@@ -59,10 +62,9 @@ def vm(db):
     return db.insert_vm("box", site="fixture", hostname="box", admin_username="admin")
 
 
-def test_empty_setup_does_not_resolve_ancestor_env(db, registry, vm, monkeypatch):
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: pytest.fail("unused ancestor env"))
-    assert prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default")) is None
-    assert prepare_workspace_setup(db, registry, vm=vm, name="project", template=ResolvedTemplate("default")) is None
+def test_empty_setup_prepares_nothing(db, registry, vm):
+    assert prepare_agent(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default")) is None
+    assert prepare_workspace(db, registry, vm=vm, name="project", template=ResolvedTemplate("default")) is None
     assert prepare_vm_setup(db, registry, name=vm.name, template=resolve_vm({}), admin=AdminConfig()) == ()
 
 
@@ -70,13 +72,12 @@ def test_direct_only_declarations_prepare_every_owning_setup_without_activations
     config = ArtifactsConfig(declare=ArtifactDefinitions(hints={"note": HintArtifactSpec(text="direct context")}))
     parent = resolve_vm({})
     parent.artifacts = config
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: parent)
     system, admin = prepare_vm_setup(db, registry, name=vm.name, template=parent, admin=AdminConfig(artifacts=config))
-    agent = prepare_agent_setup(
-        db, registry, vm=vm, name="worker", template=ResolvedAgentTemplate("default", artifacts=config)
+    agent = prepare_agent(
+        db, registry, vm=vm, name="worker", template=ResolvedAgentTemplate("default", artifacts=config), vm_env={}
     )
-    workspace = prepare_workspace_setup(
-        db, registry, vm=vm, name="project", template=ResolvedTemplate("default", artifacts=config)
+    workspace = prepare_workspace(
+        db, registry, vm=vm, name="project", template=ResolvedTemplate("default", artifacts=config), vm_env={}
     )
     assert agent is not None and workspace is not None
     owners = (system, admin, agent, workspace)
@@ -93,21 +94,22 @@ def test_direct_only_declarations_prepare_every_owning_setup_without_activations
 def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, monkeypatch):
     parent = resolve_vm({})
     parent.env = _env(VM="vm")
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: parent)
     selected = {"shell": CapabilityConfig.model_validate({})}
-    agent = prepare_agent_setup(
+    agent = prepare_agent(
         db,
         registry,
         vm=vm,
         name="agent",
         template=ResolvedAgentTemplate("default", env=_env(USER="agent"), harness_integrations=selected),
+        vm_env=parent.env,
     )
-    project = prepare_workspace_setup(
+    project = prepare_workspace(
         db,
         registry,
         vm=vm,
         name="project",
         template=ResolvedTemplate("default", env=_env(PROJECT="project"), harness_integrations=selected),
+        vm_env=parent.env,
     )
     assert agent is not None and project is not None
     assert agent.target.vm == parent.env and agent.target.agent == _env(USER="agent")
@@ -129,7 +131,7 @@ def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, m
         ),
         operation="agent-create",
     )
-    retired = prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
+    retired = prepare_agent(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
     assert retired is not None and retired.activations == {}
 
 
@@ -226,6 +228,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         monkeypatch.setattr(db, "insert_agent" if kind == "agent" else "insert_workspace", fail)
 
     failures: list[SetupFailure] = []
+    config = MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces"))
 
     def create() -> None:
         if kind == "agent":
@@ -242,12 +245,13 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
                 declared_files=no_files("agent"),
+                env=ScopeTable({}),
                 held=held,
             )
         else:
             realize_workspace(
                 db,
-                MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces")),
+                config,
                 registry,
                 setup_failures=failures,
                 name=name,
@@ -256,12 +260,18 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 setup_inputs=inputs,
                 setup_values={"setup-token": "private-value"},
                 declared_files=no_files("workspace"),
+                env=ScopeTable({}),
                 held=held,
             )
 
         raise_setup_failures(failures)
 
-    with holding_vm(db, vm.name) as held:
+    locks = (
+        holding_vm(db, vm.name)
+        if kind == "agent"
+        else native_locks(db.path, workspace_create_request(config, vm, name))
+    )
+    with locks as held:
         if fail_insert:
             with pytest.raises(ExternalError):
                 create()
@@ -331,6 +341,7 @@ def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm
             credential_requests=(),
             credential_redactions=(),
             declared_files=no_files("agent"),
+            env=ScopeTable({}),
             held=held,
         )
     native.removed_agent.assert_not_called()
@@ -343,14 +354,14 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
     from agentworks.capabilities.descriptor import Facet
     from agentworks.harness_setup.lifecycle import apply_agent_setup
     from agentworks.plugins import Plugin, seated_plugin
-    from agentworks.schema import AgwModel, SecretRef
+    from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
     from agentworks.secrets.base import SecretDecl
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.secrets.resolver import Resolver
     from tests.plugins._fixtures import ConformingHarnessIntegration
 
     class Config(AgwModel):
-        token: Annotated[str, SecretRef(usage="fixture credential")]
+        token: Annotated[NonEmptyStr, SecretRef(usage="fixture credential")]
 
     observed = []
 
@@ -418,7 +429,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
 
 def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db, registry, vm, native, monkeypatch):
     template = ResolvedAgentTemplate("default")
-    prepared = prepare_agent_setup(db, registry, vm=vm, name="a", template=template)
+    prepared = prepare_agent(db, registry, vm=vm, name="a", template=template)
     assert prepared is None
     later = NativeSetupState(
         records=(SetupRecord(component="agent", integration="shell", destination_id="a" * 64, declaration={}),)
@@ -439,6 +450,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
             credential_redactions=(),
             setup_inputs=prepared,
             declared_files=no_files("agent"),
+            env=ScopeTable({}),
             held=held,
         )
     exclusive.assert_not_called()
@@ -626,24 +638,25 @@ def test_lifecycle_early_validation_uses_setup_identity_policy(db, registry, vm,
     parent = resolve_vm({})
     parent.env = {"AGENTWORKS_VM": EnvEntry("${agw:session_name}")}
     parent.harness_integrations = selected
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *args: parent)
     user_env = {"AGENTWORKS_CUSTOM": EnvEntry({"secret": "ignored"})}
     system, admin = prepare_vm_setup(
         db, registry, name=vm.name, template=parent, admin=AdminConfig(env=user_env, harness_integrations=selected)
     )
-    agent = prepare_agent_setup(
+    agent = prepare_agent(
         db,
         registry,
         vm=vm,
         name="agent",
         template=ResolvedAgentTemplate("default", env=user_env, harness_integrations=selected),
+        vm_env=parent.env,
     )
-    project = prepare_workspace_setup(
+    project = prepare_workspace(
         db,
         registry,
         vm=vm,
         name="project",
         template=ResolvedTemplate("default", env=user_env, harness_integrations=selected),
+        vm_env=parent.env,
         root="/work/project",
     )
     assert agent is not None and project is not None

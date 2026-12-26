@@ -1,19 +1,24 @@
 """Kind-neutral applied sets: what a scope declares, compared with what it recorded applying.
 
 Each kind projects its declared and recorded entries to comparable references
-by key, so this module knows nothing of any one kind; ``declared_files`` is the
-first to supply such a projection, and ``env`` can supply its own.
+by key, so this module knows nothing of any one kind; ``declared_files`` and
+``env`` each supply such a projection.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 
 if TYPE_CHECKING:
     from collections.abc import Hashable, Mapping
+
+    from agentworks.db.instance_state import InstanceKind
+
+type ProvisionedScope = Literal["vm", "admin", "workspace", "agent"]
+"""A scope whose owner's create, reinit or repair applies what it declares; a session's launch applies its own."""
 
 
 @dataclass(frozen=True)
@@ -39,22 +44,32 @@ def compare(wanted: Mapping[str, Hashable], recorded: Mapping[str, Hashable]) ->
     )
 
 
+def apply_remedy(owner_kind: InstanceKind, owner_name: str) -> str:
+    """The command that applies an owner's declarations, of every kind at once."""
+    match owner_kind:
+        case "vm":
+            return f"agw vm reinit {owner_name}"
+        case "agent":
+            return f"agw agent reinit {owner_name}"
+        case "workspace":
+            return f"agw workspace repair {owner_name}"
+        case "session":
+            return f"agw session restart {owner_name}"
+
+
 def warn_pending(
     kind: str,
-    owner_kind: str,
+    owner_kind: InstanceKind,
     owner_name: str,
     component: str,
     comparison: SetComparison,
-    *,
-    remedy: str,
 ) -> None:
     """Warn, once per request, that a composed scope's declared ``kind`` differ from what it last applied.
 
-    A command that composes a scope without applying it calls this, naming
-    the command that does apply it as ``remedy``. A batch worker stays
-    silent, since its coordinator composes the same scopes and warns for them.
+    A command that composes a scope without applying it calls this, and the
+    warning names the command that does apply it.
     """
-    if comparison.current or output.in_worker():
+    if comparison.current:
         return
     scope = f"{owner_kind} {owner_name!r}" if component == owner_kind else f"{owner_kind} {owner_name!r} {component}"
     counts = ", ".join(
@@ -67,6 +82,7 @@ def warn_pending(
         if keys
     )
     output.warn_once(
-        f"Declared {kind} for {scope} differ from what was last applied ({counts}); run '{remedy}' to apply them.",
+        f"{scope} has declared {kind} changes that are not applied yet ({counts}); "
+        f"run '{apply_remedy(owner_kind, owner_name)}' to apply them.",
         key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
     )

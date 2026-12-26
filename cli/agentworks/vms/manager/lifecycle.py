@@ -213,10 +213,15 @@ def create_vm(
     resolved_admin_username = admin.username
     validate_admin_username(resolved_admin_username)
     from agentworks.declared_files.prepare import files_plan
+    from agentworks.env.applied import planned_table
+    from agentworks.env.record import EnvRecord, write_env
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
     vm_files_plan = files_plan("vm", layered_vm_tmpl)
     admin_files_plan = files_plan("admin", layered_admin)
+    env_record = EnvRecord(
+        {"vm": planned_table(layered_vm_tmpl).entries, "admin": planned_table(layered_admin).entries}
+    )
 
     # Resolve the target site and its declaration. An undeclared site
     # fails here with the stranded-site ConfigError + manifest hint,
@@ -458,6 +463,7 @@ def create_vm(
                     desired_runtime_state=DesiredRuntimeState.RUNNING,
                 )
                 overlay_outcome = persist_vm_creation_overlays(db, vm_name, desired_overlays)
+                write_env(db, "vm", vm_name, env_record, operation="vm-create")
             log = RealizationLog()
             log.mark_realized(pending_vm)
 
@@ -707,8 +713,8 @@ def create_vm(
                 requested_hostname=tailscale_hostname,
                 setup_failures=setup_failures,
                 setup_inputs=setup_inputs,
-                declared_vm_files=declared_vm_files,
-                declared_admin_files=declared_admin_files,
+                declared_vm_files=declared_vm_files.with_selected_identifiers(resolver.selected_identifiers),
+                declared_admin_files=declared_admin_files.with_selected_identifiers(resolver.selected_identifiers),
                 held=vm_lock,
                 setup_values=resolver.values,
             )

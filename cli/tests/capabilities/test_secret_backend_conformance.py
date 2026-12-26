@@ -23,7 +23,7 @@ from agentworks.capabilities.secret_backend import (
     TtyInteractionAccess,
 )
 from agentworks.resources.graph import Readiness
-from agentworks.schema import AgwModel, AgwRootModel, ResourceRef, SecretRef, model_is_complete
+from agentworks.schema import AgwModel, AgwRootModel, NonEmptyStr, ResourceRef, SecretRef, model_is_complete
 from tests.plugins._fixtures import ConformingSecretBackend
 
 DESCRIPTOR = descriptor_for("secret-backend")
@@ -220,7 +220,7 @@ def test_mapping_models_do_not_need_a_discriminator_tag() -> None:
 
 
 class NestedSecretConfig(AgwModel):
-    token: Annotated[str, SecretRef(usage="the nested credential")]
+    token: Annotated[NonEmptyStr, SecretRef(usage="the nested credential")]
 
 
 class SourceConfigWithNestedSecretRef(AgwModel):
@@ -230,20 +230,20 @@ class SourceConfigWithNestedSecretRef(AgwModel):
 
 class SourceConfigWithDirectSecretRef(AgwModel):
     name: Literal["phase3-fixture"]
-    token: Annotated[str, SecretRef(usage="the direct credential")]
+    token: Annotated[NonEmptyStr, SecretRef(usage="the direct credential")]
 
 
 class SourceConfigWithSecretRefList(AgwModel):
     name: Literal["phase3-fixture"]
-    tokens: list[Annotated[str, SecretRef(usage="one listed credential")]]
+    tokens: list[Annotated[NonEmptyStr, SecretRef(usage="one listed credential")]]
 
 
 class SourceConfigWithSecretRefMap(AgwModel):
     name: Literal["phase3-fixture"]
-    tokens: dict[str, Annotated[str, SecretRef(usage="one mapped credential")]]
+    tokens: dict[str, Annotated[NonEmptyStr, SecretRef(usage="one mapped credential")]]
 
 
-class SecretRefRoot(AgwRootModel[Annotated[str, SecretRef(usage="the rooted credential")]]):
+class SecretRefRoot(AgwRootModel[Annotated[NonEmptyStr, SecretRef(usage="the rooted credential")]]):
     pass
 
 
@@ -254,7 +254,7 @@ class SourceConfigWithSecretRefRoot(AgwModel):
 
 class SecretRefArm(AgwModel):
     kind: Literal["secret"]
-    token: Annotated[str, SecretRef(usage="the selected credential")]
+    token: Annotated[NonEmptyStr, SecretRef(usage="the selected credential")]
 
 
 class PlainArm(AgwModel):
@@ -316,13 +316,13 @@ def test_every_secret_reference_shape_in_source_config_is_rejected(config_model:
 def test_a_non_secret_reference_in_source_config_is_allowed() -> None:
     class ConfigWithResourceRef(AgwModel):
         name: Literal["phase3-fixture"]
-        site: Annotated[str, ResourceRef(kind="vm-site", usage="the selected site")]
+        site: Annotated[NonEmptyStr, ResourceRef(kind="vm-site", usage="the selected site")]
 
     assert conformance_error(DESCRIPTOR, _backend(config_model=ConfigWithResourceRef)) is None
 
 
 def test_a_secret_reference_in_the_mapping_model_is_allowed() -> None:
-    class MappingWithSecretRef(AgwRootModel[Annotated[str, SecretRef(usage="a mapping-level secret")]]):
+    class MappingWithSecretRef(AgwRootModel[Annotated[NonEmptyStr, SecretRef(usage="a mapping-level secret")]]):
         pass
 
     assert conformance_error(DESCRIPTOR, _backend(mapping_model=MappingWithSecretRef)) is None

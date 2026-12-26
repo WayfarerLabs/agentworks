@@ -1,4 +1,4 @@
-"""Resolve and preview 1Password references through the bounded ``op`` CLI."""
+"""Resolve and preview 1Password lookups through the bounded ``op`` CLI."""
 
 from __future__ import annotations
 
@@ -6,15 +6,23 @@ import os
 import subprocess
 import time
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    TypeAdapter,
+    ValidationError,
+)
 
 from agentworks.capabilities.secret_backend.base import SecretBackend
 from agentworks.capabilities.secret_backend.client import (
     BackendFailed,
+    BackendMissing,
     BackendPreview,
     BackendResolution,
     BackendResolved,
@@ -28,15 +36,17 @@ from agentworks.capabilities.secret_backend.client import (
     PreviewFailed,
     PreviewIndeterminate,
     PreviewIntent,
+    PreviewMissing,
     ResolutionIntent,
     SecretClientIntent,
     SecretLookupRequest,
     SecretSourceClient,
     TtyInteractionAccess,
+    safe_identity,
 )
 from agentworks.errors import ConfigError, StateError
 from agentworks.programs import is_installed, resolve_program
-from agentworks.schema import AgwModel, AgwRootModel, NonEmptyStr
+from agentworks.schema import AgwModel, AgwRootModel, NonBlankStr, NonEmptyStr
 from agentworks.topics import TopicProse
 
 if TYPE_CHECKING:
@@ -80,52 +90,46 @@ def _parse_app_authentication_impact(value: object) -> object:
     return AppAuthenticationImpact(value) if type(value) is str else value
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class _BoundedRead:
-    value: str | None = None
-    failure: FailureReason | None = None
+def _bounded_read(args: list[str], *, timeout: float) -> str | BackendFailed:
+    """Run one bounded read and discard provider-native failure text.
 
-    def __post_init__(self) -> None:
-        if (self.value is None) == (self.failure is None):
-            raise ValueError("onepassword read must carry exactly one outcome")
-
-    def __repr__(self) -> str:
-        return "_BoundedRead(value=<redacted>)"
-
-
-def _bounded_read(args: list[str], *, timeout: float) -> _BoundedRead:
-    """Run one bounded read and discard provider-native failure text."""
+    ``op`` writes UTF-8 whatever the locale. Output is captured as bytes and
+    decoded here because, on Windows, ``subprocess`` decodes in a reader
+    thread and loses the error. The text is returned as written, line endings
+    included, because a secret's are part of its value.
+    """
     if timeout <= 0:
-        return _BoundedRead(failure=FailureReason.DEADLINE_EXCEEDED)
+        return BackendFailed(FailureReason.DEADLINE_EXCEEDED)
     try:
         completed = subprocess.run(  # noqa: S603 - explicit argv, no shell
             [resolve_program(_OP_BINARY), *args],
             capture_output=True,
-            text=True,
             check=False,
             stdin=subprocess.DEVNULL,
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return _BoundedRead(failure=FailureReason.DEADLINE_EXCEEDED)
+        return BackendFailed(FailureReason.DEADLINE_EXCEEDED)
     except OSError:
-        return _BoundedRead(failure=FailureReason.CONNECTIVITY)
+        return BackendFailed(FailureReason.CONNECTIVITY)
 
     if completed.returncode == 0:
-        if "\0" in completed.stdout:
-            return _BoundedRead(failure=FailureReason.MALFORMED_VALUE)
-        return _BoundedRead(value=completed.stdout)
+        try:
+            output = completed.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            return BackendFailed(FailureReason.MALFORMED_VALUE)
+        if "\0" in output:
+            return BackendFailed(FailureReason.MALFORMED_VALUE)
+        return output
 
-    stderr = completed.stderr.lower()
+    stderr = completed.stderr.decode("utf-8", errors="replace").lower()
     if any(marker in stderr for marker in _SIGNED_OUT_MARKERS):
-        failure = FailureReason.AUTHENTICATION
-    elif any(marker in stderr for marker in _NOT_FOUND_MARKERS):
-        failure = FailureReason.LOOKUP_REJECTED
-    elif any(marker in stderr for marker in _CONNECTIVITY_MARKERS):
-        failure = FailureReason.CONNECTIVITY
-    else:
-        failure = FailureReason.EXTERNAL
-    return _BoundedRead(failure=failure)
+        return BackendFailed(FailureReason.AUTHENTICATION)
+    if any(marker in stderr for marker in _NOT_FOUND_MARKERS):
+        return BackendFailed(FailureReason.LOOKUP_REJECTED)
+    if any(marker in stderr for marker in _CONNECTIVITY_MARKERS):
+        return BackendFailed(FailureReason.CONNECTIVITY)
+    return BackendFailed(FailureReason.EXTERNAL)
 
 
 def _check_op_uri(uri: str) -> str:
@@ -140,7 +144,52 @@ def _check_op_uri(uri: str) -> str:
     return uri
 
 
-OpUri = Annotated[NonEmptyStr, AfterValidator(_check_op_uri)]
+def _check_displayable(value: str) -> str:
+    """Refuse text that cannot be shown as part of a lookup identifier.
+
+    Boundary: operator-authored mapping input. The mapping itself is
+    displayed, which the secret-backend contract accepts only as
+    terminal-safe text, so it is checked against that same contract here
+    rather than failing later at description time.
+    """
+    try:
+        safe_identity(value)
+    except ValueError:
+        raise ValueError("must not contain control or format characters") from None
+    return value
+
+
+OpUri = Annotated[NonEmptyStr, AfterValidator(_check_op_uri), AfterValidator(_check_displayable)]
+
+
+def _check_tag(value: str) -> str:
+    """Refuse a tag ``op`` could read as something other than this one label.
+
+    Boundary: operator-authored mapping input. ``op`` takes its tag filter as
+    a comma-separated list. A label it split, unquoted, or trimmed would filter
+    out the matching items, and an empty listing reads as ordinary absence.
+    """
+    if "," in value or '"' in value or value != value.strip():
+        raise ValueError("a tag must not contain a comma or double quote, or start or end with whitespace")
+    return value
+
+
+def _check_field(value: str) -> str:
+    """Refuse a field that is empty or starts with a separator.
+
+    Boundary: operator-authored mapping input. This catches only what the
+    reference check catches at that position; ``op`` judges the rest.
+    """
+    try:
+        _check_op_uri(f"op://vault/item/{value}")
+    except ValueError:
+        raise ValueError("field must start with a non-empty field or section name") from None
+    return value
+
+
+DisplayableStr = Annotated[NonBlankStr, AfterValidator(_check_displayable)]
+Tag = Annotated[DisplayableStr, AfterValidator(_check_tag)]
+FieldPath = Annotated[DisplayableStr, AfterValidator(_check_field)]
 
 
 class OnePasswordSourceConfig(AgwModel):
@@ -148,7 +197,7 @@ class OnePasswordSourceConfig(AgwModel):
 
     name: Literal["onepassword"]
     account: NonEmptyStr | None = None
-    """Optional 1Password account shorthand passed to ``op read``."""
+    """Optional 1Password account shorthand passed to ``op``."""
     timeout: float = Field(default=300.0, gt=0, allow_inf_nan=False)
     """Maximum seconds for the complete source turn."""
     app_authentication_impact: Annotated[
@@ -158,8 +207,70 @@ class OnePasswordSourceConfig(AgwModel):
     """Whether app authentication counts as operator action during preview."""
 
 
-class OnePasswordMapping(AgwRootModel[OpUri]):
-    """One native ``op://`` lookup address."""
+class OnePasswordTagLookup(AgwModel):
+    """The 1Password item to select by its tags, and the field to read from it."""
+
+    tags: Annotated[list[Tag], Field(min_length=1)] = Field(examples=[["agent-build-bot"]])
+    """Tags an item must all carry, compared exactly. The most recently
+    created item that matches is read."""
+    field: FieldPath = Field(examples=["credential"])
+    """The field to read, written as at the end of an ``op://`` reference; a
+    field inside a section is ``section/field``."""
+    vault: DisplayableStr | None = None
+    """The name or ID of the vault to search; omitted means every vault the
+    account can read. A service account with several vaults must set it."""
+
+
+class OnePasswordMapping(AgwRootModel[OpUri | OnePasswordTagLookup]):
+    """An ``op://vault/item/field`` reference, or a table selecting an item by its tags."""
+
+
+# 1Password's documented unique identifier: 26 letters and digits.
+_ObjectId = Annotated[str, Field(pattern=r"^[A-Za-z0-9]{26}$")]
+
+
+class _ListedVault(BaseModel):
+    id: _ObjectId
+
+
+class _ListedItem(BaseModel):
+    """The parts of one ``op item list`` entry that selection depends on.
+
+    Every one is required. The listing is already filtered by a tag, so an
+    entry without tags is output this backend does not understand, not an
+    item that fails to match.
+    """
+
+    id: _ObjectId
+    vault: _ListedVault
+    tags: list[str]
+    created_at: AwareDatetime
+
+
+_LISTING = TypeAdapter(list[_ListedItem])
+
+
+def _select_tagged(listing: str, tags: list[str]) -> _ListedItem | BackendFailed | BackendMissing:
+    """Choose the most recently created listed item carrying every tag.
+
+    Boundary: provider output. ``op`` also lists items whose tag is nested
+    under the one requested, so each candidate is matched exactly here. Two
+    candidates created at the same newest time are refused rather than guessed
+    between. Output that is not a well-formed listing proves nothing about
+    absence.
+    """
+    try:
+        listed = _LISTING.validate_json(listing)
+    except ValidationError:
+        return BackendFailed(FailureReason.EXTERNAL)
+    candidates = [item for item in listed if set(tags) <= set(item.tags)]
+    if not candidates:
+        return BackendMissing()
+    newest = max(item.created_at for item in candidates)
+    selected = [item for item in candidates if item.created_at == newest]
+    if len(selected) != 1:
+        return BackendFailed(FailureReason.LOOKUP_REJECTED)
+    return selected[0]
 
 
 def _known_unattended_authentication() -> bool:
@@ -180,16 +291,45 @@ class _OnePasswordClient:
         self._intent = intent
         self._deadline = _MONOTONIC() + config.timeout
 
-    def _read(self, request: SecretLookupRequest) -> _BoundedRead:
-        mapping = request.mapping
-        if not isinstance(mapping, OnePasswordMapping):
-            return _BoundedRead(failure=FailureReason.INVALID_MAPPING)
+    def _remaining(self) -> float:
+        return max(0.0, self._deadline - _MONOTONIC())
+
+    def _read_reference(self, reference: str) -> BackendFailed | BackendResolved:
         args = ["read", "--no-newline"]
         if self._config.account is not None:
             args += ["--account", self._config.account]
-        args.append(mapping.root)
-        timeout = max(0.0, self._deadline - _MONOTONIC())
-        return _bounded_read(args, timeout=timeout)
+        args.append(reference)
+        value = _bounded_read(args, timeout=self._remaining())
+        return BackendResolved(value) if isinstance(value, str) else value
+
+    def _select_item(self, lookup: OnePasswordTagLookup) -> _ListedItem | BackendFailed | BackendMissing:
+        # Several tags would list items carrying any of them, so one narrows
+        # the listing best. Each value is joined to its flag so that it can
+        # never be read as another. Archiving can be how an old credential is
+        # retired, so an ambient OP_INCLUDE_ARCHIVE must not bring it back.
+        # ``op`` caches item information between commands, and a listing from
+        # before a rotation could miss the new item.
+        args = ["item", "list", "--format=json", "--cache=false", "--include-archive=false"]
+        args.append(f"--tags={lookup.tags[0]}")
+        if lookup.vault is not None:
+            args.append(f"--vault={lookup.vault}")
+        if self._config.account is not None:
+            args.append(f"--account={self._config.account}")
+        listing = _bounded_read(args, timeout=self._remaining())
+        return _select_tagged(listing, lookup.tags) if isinstance(listing, str) else listing
+
+    def _look_up(self, request: SecretLookupRequest) -> BackendFailed | BackendMissing | BackendResolved:
+        mapping = request.mapping
+        if not isinstance(mapping, OnePasswordMapping):
+            return BackendFailed(FailureReason.INVALID_MAPPING)
+        lookup = mapping.root
+        if isinstance(lookup, str):
+            return self._read_reference(lookup)
+        item = self._select_item(lookup)
+        if not isinstance(item, _ListedItem):
+            return item
+        result = self._read_reference(f"op://{item.vault.id}/{item.id}/{lookup.field}")
+        return BackendResolved(result.value, item.id) if isinstance(result, BackendResolved) else result
 
     def preview(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendPreview]:
         if not isinstance(self._intent, PreviewIntent):
@@ -204,26 +344,19 @@ class _OnePasswordClient:
             }
         results: dict[str, BackendPreview] = {}
         for request in requests:
-            read = self._read(request)
-            if read.value is not None:
-                results[request.name] = PreviewAvailable()
+            result = self._look_up(request)
+            if isinstance(result, BackendResolved):
+                results[request.name] = PreviewAvailable(result.selected_identifier)
+            elif isinstance(result, BackendMissing):
+                results[request.name] = PreviewMissing()
             else:
-                assert read.failure is not None
-                results[request.name] = PreviewFailed(read.failure)
+                results[request.name] = PreviewFailed(result.reason)
         return results
 
     def resolve(self, requests: tuple[SecretLookupRequest, ...]) -> Mapping[str, BackendResolution]:
         if not isinstance(self._intent, ResolutionIntent):
             raise StateError("preview client cannot perform resolution")
-        results: dict[str, BackendResolution] = {}
-        for request in requests:
-            read = self._read(request)
-            if read.value is not None:
-                results[request.name] = BackendResolved(read.value)
-            else:
-                assert read.failure is not None
-                results[request.name] = BackendFailed(read.failure)
-        return results
+        return {request.name: self._look_up(request) for request in requests}
 
 
 class _OnePasswordContext(AbstractContextManager[SecretSourceClient]):
@@ -247,19 +380,34 @@ class _OnePasswordContext(AbstractContextManager[SecretSourceClient]):
 
 
 class OnePasswordBackend(SecretBackend):
-    """Resolve secret values from 1Password via ``op read``."""
+    """Resolve secret values from 1Password via the ``op`` CLI."""
 
     contract_version: ClassVar[int] = 3
     config_model: ClassVar[type[AgwModel]] = OnePasswordSourceConfig
     mapping_model: ClassVar[type[AgwRootModel[Any]]] = OnePasswordMapping
     name: ClassVar[str] = "onepassword"
-    description: ClassVar[str] = "resolves via the 1Password CLI (op read op://vault/item/field)"
+    description: ClassVar[str] = "resolves via the 1Password CLI, by op:// reference or item tags"
     prose: ClassVar[TopicProse | None] = TopicProse(
         title="1Password",
         overview="""
         Reads a secret through the `op` CLI. Each secret needs an explicit
-        `backend_mappings.<source-name>` reference. Account selection, timeout, and
-        preview app-authentication impact belong to the source config.
+        `backend_mappings.<source-name>` entry. A bare string is an
+        `op://vault/item/field` reference. A table with `tags` and `field`, and
+        optionally `vault`, instead reads that field from the most recently
+        created item carrying every given tag; use it for a credential that is
+        reissued as a new item at rotation. Tags match exactly, archived items
+        are left out, and two matches created at the same time are refused as a
+        rejected lookup. An available preview names the selected item's ID; `op
+        item get` with that ID shows the item. Only a successful listing
+        without a match is ordinary absence. That includes an item in a vault
+        the account cannot read, so set `vault` where falling through to the
+        next source would be wrong.
+
+        1Password does not include `op item list` in the commands it lists as
+        supported with Connect, so do not rely on a tag lookup there. A service
+        account that can read several vaults needs `vault` set, and `--vault` on
+        `op item get`. Account selection, timeout, and preview
+        app-authentication impact belong to the source config.
 
         Actual resolution always attempts the bounded provider read. Global
         `--non-interactive` disables terminal input only and does not suppress app,
@@ -280,7 +428,14 @@ class OnePasswordBackend(SecretBackend):
     def describe_lookup(cls, secret_name: str, mapping: BaseModel | None) -> LookupDescription:
         if not isinstance(mapping, OnePasswordMapping):
             return LookupDescription(LookupDisposition.NOT_APPLICABLE, None)
-        return LookupDescription(LookupDisposition.CANDIDATE, mapping.root)
+        lookup = mapping.root
+        if isinstance(lookup, str):
+            return LookupDescription(LookupDisposition.CANDIDATE, lookup)
+        # A reference starts with op://, so this never reads as one.
+        identifier = f"tags {','.join(lookup.tags)} field {lookup.field}"
+        if lookup.vault is not None:
+            identifier += f" vault {lookup.vault}"
+        return LookupDescription(LookupDisposition.CANDIDATE, identifier)
 
     @classmethod
     def create_client(

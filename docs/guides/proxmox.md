@@ -208,8 +208,10 @@ holding the ID still carries the name its create gave it, the VM's hostname. A V
 holds any more, or whose ID another guest now holds, is gone: `agw vm delete` removes its row and
 host-key record without touching that other guest, warning with the ID and the guest's name, and
 every other command refuses it and names `agw vm delete`. When the API token cannot audit the guest
-holding the ID, every command refuses, since nothing shows whether that guest is the VM; check it in
-the Proxmox web UI, and run `agw vm delete --force` to remove the row once you know.
+holding the ID, every command refuses, since nothing shows whether that guest is the VM: check it in
+the Proxmox web UI, and grant the token `VM.Audit` on `/vms/<vmid>` so agw can tell. Only
+`agw vm delete`, whose aim is removing the guest, also suggests deleting it there yourself; or run
+`agw vm delete --force` to remove the row once you know.
 
 Otherwise `agw vm delete` stops and deletes the VM, and succeeds once Proxmox's destroy task
 completes or a failed delete leaves the ID free. A delete that Proxmox refuses (a locked VM) or that
@@ -235,12 +237,14 @@ bootstrap and Tailscale join, `agw vm recover`, `vm rekey` and the logout during
 root scripts through it. Before each script, Agentworks waits up to about two minutes for the guest
 agent to answer, since a VM that has just started has none running yet; a VM whose agent never
 answers fails with nothing dispatched. That wait comes before the script's own time limit, so a VM
-that is still starting never shortens it. Create's wait for cloud-init gives cloud-init seven
-minutes, and when the agent answered and then lost the script, as when cloud-init restarts it, asks
-again within them. A create from a template without the agent fails after that first two-minute
-wait, with nothing dispatched. A started VM that does not answer over Tailscale SSH fails `vm start`
-with a hint to run `agw vm recover`, which can also restart a broken SSH server here, since the
-guest agent does not depend on it.
+that is still starting never shortens it, and the limit takes `AGW_MAX_NETWORK_LATENCY_SECONDS` on
+top for a slow link to the Proxmox API. Create's wait for cloud-init gives cloud-init seven minutes,
+and when the agent answered and then lost the script, as when cloud-init restarts it, asks again
+within them. A create from a template without the agent fails after that first two-minute wait, with
+nothing dispatched. A started VM that does not answer over Tailscale SSH fails `vm start` with a
+hint to check the path with `tailscale ping` before choosing more time for a slow link or
+`agw vm recover`, which can also restart a broken SSH server here, since the guest agent does not
+depend on it.
 
 QEMU Guest Agent does not provide an interactive terminal, so `vm shell --platform` is unavailable
 for Proxmox. Use the Proxmox web UI's serial console for interactive access. Normal Agentworks work

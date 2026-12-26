@@ -25,13 +25,12 @@ if TYPE_CHECKING:
 # can exit with too, so the notice names it without claiming the cause.
 _STATUS_CONNECTION_MAY_HAVE_DROPPED = 255
 
-# NOTE on ``_resolve_vm_admin_env_scopes`` / ``_vm_secret_target``: both
-# are defined in ``_helpers.py``, and tests monkeypatch them as
-# attributes of the PACKAGE (``agentworks.vms.manager._resolve_vm_admin_env_scopes``
-# / ``._vm_secret_target``). A plain ``from ._helpers import
+# NOTE on ``_resolve_vm_admin_env_scopes``: it is defined in
+# ``_helpers.py``, and tests monkeypatch it as an attribute of the PACKAGE
+# (``agentworks.vms.manager._resolve_vm_admin_env_scopes``). A plain ``from ._helpers import
 # _resolve_vm_admin_env_scopes`` here would bind a local name in this
 # module's namespace, invisible to a monkeypatch of the package
-# attribute, so ``shell_vm`` / ``exec_vm`` call them through
+# attribute, so ``shell_vm`` / ``exec_vm`` call it through
 # ``import agentworks.vms.manager as _mgr`` instead.
 
 
@@ -67,7 +66,7 @@ def shell_vm(
     """
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
-    from agentworks.env import ResourceContext, compose_env
+    from agentworks.env import ResourceContext
     from agentworks.execution.access import Admin
     from agentworks.execution.requests import LoginShell
 
@@ -107,12 +106,8 @@ def shell_vm(
     # shell's env-chain secrets join the ONE boundary resolve (site
     # secrets + env secrets, one prompt session), and every node's
     # preflight (missing tool, stranded site, unresolvable secret)
-    # fails before any prompt. The same scope dicts feed both the
-    # SecretTarget (via _vm_secret_target) and compose_env so the two
-    # consumers can't drift. Crucially the vm scope comes from
-    # vm.template (DB row), not the config-default template, which may
-    # not match and would silently route the wrong env into a shell on
-    # a non-default-template VM.
+    # fails before any prompt. One EnvScopes supplies both
+    # the secret target and the composition, so the two cannot drift.
     from agentworks.bootstrap import load_request_registry
 
     registry = load_request_registry(config, live_database=db)
@@ -123,7 +118,7 @@ def shell_vm(
         config,
         registry,
         vm,
-        targets=[_mgr._vm_secret_target(scopes, label=f"vm-shell={vm.name}")],
+        targets=[scopes.target(label=f"vm-shell={vm.name}")],
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name
@@ -139,13 +134,7 @@ def shell_vm(
             workspace_name=ws.name if ws else None,
             workspace_dir=ws.workspace_path if ws else None,
         )
-        env = compose_env(
-            values=resolver.values,
-            ctx=ctx,
-            vm=scopes.vm,
-            workspace=scopes.workspace,
-            admin=scopes.admin,
-        )
+        env = scopes.compose(resolver.values, ctx)
         access = execution.vm_access(vm, config, Admin())
         return access.attach(LoginShell(cwd=ws.workspace_path if ws else None, env=env))
 
@@ -241,7 +230,7 @@ def exec_vm(
     """
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
-    from agentworks.env import ResourceContext, compose_env
+    from agentworks.env import ResourceContext
     from agentworks.exec_validation import normalize_exec_command
     from agentworks.execution.access import Admin, stream_to_operator
     from agentworks.execution.requests import Script, Shell, shell_command_line
@@ -271,9 +260,8 @@ def exec_vm(
     # The orchestrated composition root (gated_vm_boundary): the exec
     # env-chain secrets join the ONE boundary resolve (site secrets +
     # env secrets, one prompt session), after every node's preflight.
-    # The same scope dicts feed both the SecretTarget and compose_env
-    # so the two consumers can't drift. The vm scope comes from
-    # vm.template (DB row), not the config-default template.
+    # One EnvScopes supplies both the secret target and the
+    # composition, so the two cannot drift.
     from agentworks.bootstrap import load_request_registry
 
     registry = load_request_registry(config, live_database=db)
@@ -284,7 +272,7 @@ def exec_vm(
         config,
         registry,
         vm,
-        targets=[_mgr._vm_secret_target(scopes, label=f"vm-exec={vm.name}")],
+        targets=[scopes.target(label=f"vm-exec={vm.name}")],
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name
@@ -300,13 +288,7 @@ def exec_vm(
             workspace_name=ws.name if ws else None,
             workspace_dir=ws.workspace_path if ws else None,
         )
-        env = compose_env(
-            values=resolver.values,
-            ctx=ctx,
-            vm=scopes.vm,
-            workspace=scopes.workspace,
-            admin=scopes.admin,
-        )
+        env = scopes.compose(resolver.values, ctx)
 
         access = execution.vm_access(vm, config, Admin())
         cwd = ws.workspace_path if ws else None

@@ -139,6 +139,11 @@ class ResolutionPreview:
             return self.result.reason.value
         return None
 
+    @property
+    def selected_identifier(self) -> str | None:
+        """The provider item an available result selected, when its backend named one."""
+        return self.result.selected_identifier if isinstance(self.result, PreviewAvailable) else None
+
 
 def attempt_status(attempt: SourcePreviewAttempt) -> PreviewStatus:
     """Return the wire status for one exact attempt variant."""
@@ -158,6 +163,16 @@ def attempt_reason(attempt: SourcePreviewAttempt) -> str | None:
     return None
 
 
+def attempt_selected_identifier(attempt: SourcePreviewAttempt) -> str | None:
+    """Return the provider item one available attempt selected, when its backend named one."""
+    return attempt.result.selected_identifier if isinstance(attempt.result, PreviewAvailable) else None
+
+
+def selected_suffix(selected_identifier: str | None) -> str:
+    """Render a selected provider item after a human preview's identifier, or nothing."""
+    return "" if selected_identifier is None else f"; selected={selected_identifier}"
+
+
 def preview_data(preview: ResolutionPreview) -> JsonObject:
     """Project a preview into its closed JSON-compatible tagged shape."""
     data: JsonObject = {
@@ -168,6 +183,8 @@ def preview_data(preview: ResolutionPreview) -> JsonObject:
     }
     if preview.reason is not None:
         data["reason"] = preview.reason
+    if preview.selected_identifier is not None:
+        data["selected_identifier"] = preview.selected_identifier
     attempts: list[JsonValue] = []
     for attempt in preview.attempts:
         projected: JsonObject = {
@@ -178,6 +195,9 @@ def preview_data(preview: ResolutionPreview) -> JsonObject:
         reason = attempt_reason(attempt)
         if reason is not None:
             projected["reason"] = reason
+        selected = attempt_selected_identifier(attempt)
+        if selected is not None:
+            projected["selected_identifier"] = selected
         attempts.append(projected)
     data["attempts"] = attempts
     return data
@@ -219,11 +239,12 @@ def preview_hint(preview: ResolutionPreview, *, interaction_opt_in: bool) -> str
         return {
             FailureReason.INVALID_MAPPING: "check the configured secret mapping",
             FailureReason.LOOKUP_REJECTED: "check the provider reference",
+            FailureReason.PERMISSION_DENIED: "grant the source's identity the access this lookup needs",
             FailureReason.AUTHENTICATION: "authenticate the configured secret provider",
             FailureReason.CONNECTIVITY: "check provider connectivity",
             FailureReason.DEADLINE_EXCEEDED: "retry the provider request",
             FailureReason.EXTERNAL: "check the provider and retry",
-            FailureReason.MALFORMED_VALUE: "remove NUL characters from the provider value",
+            FailureReason.MALFORMED_VALUE: "check the provider value for NUL characters or unsupported encoding",
             FailureReason.BACKEND_PROTOCOL: "report the secret backend protocol violation",
             FailureReason.UNEXPECTED: "report the unexpected secret backend failure",
         }[preview.result.reason]

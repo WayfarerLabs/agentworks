@@ -227,7 +227,7 @@ def test_applied_partial_replace_preserves_unrelated_slices_and_orders_results(
     timestamps = iter(["2026-08-23T12:00:00Z", "2026-08-23T12:01:00Z", "2026-08-23T12:02:00Z"])
     monkeypatch.setattr(state_module, "_utc_now", lambda: next(timestamps))
 
-    first = db.instance_state.replace_applied_slices(
+    db.instance_state.replace_applied_slices(
         "vm",
         "alpha",
         "vm-create",
@@ -236,6 +236,7 @@ def test_applied_partial_replace_preserves_unrelated_slices_and_orders_results(
             AppliedStateKey.HARDWARE_PROVENANCE: _payload("old-hardware"),
         },
     )
+    first = db.instance_state.get_applied_slices("vm", "alpha")
     assert [record.key for record in first] == [
         AppliedStateKey.HARDWARE_PROVENANCE,
         AppliedStateKey.SSH_IDENTITY,
@@ -243,12 +244,13 @@ def test_applied_partial_replace_preserves_unrelated_slices_and_orders_results(
     assert {record.recorded_at for record in first} == {"2026-08-23T12:00:00Z"}
     assert {record.operation for record in first} == {"vm-create"}
 
-    second = db.instance_state.replace_applied_slices(
+    db.instance_state.replace_applied_slices(
         "vm",
         "alpha",
         "vm-reinit",
         {AppliedStateKey.HARDWARE_PROVENANCE: _payload("new-hardware", version=2)},
     )
+    second = db.instance_state.get_applied_slices("vm", "alpha")
     assert [record.key for record in second] == [
         AppliedStateKey.HARDWARE_PROVENANCE,
         AppliedStateKey.SSH_IDENTITY,
@@ -261,18 +263,46 @@ def test_applied_partial_replace_preserves_unrelated_slices_and_orders_results(
 
 
 def test_empty_applied_replace_is_a_no_op(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
-    existing = db.instance_state.replace_applied_slices(
+    db.instance_state.replace_applied_slices(
         "vm",
         "one",
         "vm-create",
         {AppliedStateKey.HARDWARE_PROVENANCE: _payload("v")},
     )
+    existing = db.instance_state.get_applied_slices("vm", "one")
 
     def fail_timestamp() -> str:
         raise AssertionError("an empty replacement must not mint provenance")
 
     monkeypatch.setattr(state_module, "_utc_now", fail_timestamp)
-    assert db.instance_state.replace_applied_slices("vm", "one", "vm-create", {}) == existing
+    db.instance_state.replace_applied_slices("vm", "one", "vm-create", {})
+    assert db.instance_state.get_applied_slices("vm", "one") == existing
+
+
+def test_one_slice_reads_and_replaces_beside_a_damaged_one(db: Database) -> None:
+    ssh, hardware = AppliedStateKey.SSH_IDENTITY, AppliedStateKey.HARDWARE_PROVENANCE
+    db.instance_state.replace_applied_slices("vm", "one", "vm-create", {ssh: _payload("a"), hardware: _payload("b")})
+    db._conn.execute(  # noqa: SLF001
+        "UPDATE instance_records SET value_json = '{\"trunc' WHERE record_key = ?", (hardware,)
+    )
+    db._conn.commit()  # noqa: SLF001
+
+    found = db.instance_state.get_applied_slice("vm", "one", ssh)
+    assert found is not None and found.payload == _payload("a")
+    with pytest.raises(StateError):
+        db.instance_state.get_applied_slice("vm", "one", hardware)
+    stored = db.instance_state.get_stored_payload("vm", "one", hardware)
+    assert stored is not None and stored.value_json == '{"trunc'
+
+    db.instance_state.replace_applied_slices("vm", "one", "vm-reinit", {ssh: _payload("c")})
+    assert db.instance_state.get_stored_payload("vm", "one", hardware) == stored
+    db.instance_state.replace_applied_slices("vm", "one", "vm-reinit", {hardware: _payload("d")})
+    assert [item.payload for item in db.instance_state.get_applied_slices("vm", "one")] == [
+        _payload("d"),
+        _payload("c"),
+    ]
+    assert db.instance_state.get_applied_slice("vm", "none", ssh) is None
+    assert db.instance_state.get_stored_payload("vm", "none", ssh) is None
 
 
 def test_clear_applied_slice_removes_only_requested_registered_key(db: Database) -> None:
@@ -661,12 +691,13 @@ def test_persisted_valid_unknown_key_with_malformed_envelope_raises(
 def test_owner_inspection_keeps_recognized_and_future_records_closed(db: Database) -> None:
     db.insert_vm("alpha", site="local", hostname="alpha")
     desired = db.instance_state.put_desired_overlay("vm", "alpha", _payload("intent"))
-    [applied] = db.instance_state.replace_applied_slices(
+    db.instance_state.replace_applied_slices(
         "vm",
         "alpha",
         "vm-create",
         {AppliedStateKey.SSH_IDENTITY: _payload("identity")},
     )
+    [applied] = db.instance_state.get_applied_slices("vm", "alpha")
     db._conn.execute(  # noqa: SLF001
         "INSERT INTO instance_records "
         "(instance_kind, instance_name, record_type, record_key, payload_version, "
@@ -937,7 +968,6 @@ def test_vm_owner_tree_overlay_queries_decode_only_selected_rows(db: Database) -
     )
     db._conn.commit()  # noqa: SLF001
 
-    assert db.instance_state.has_vm_owner_tree_desired_overlay(owner_tree[0]) is True
     records = db.instance_state.list_vm_owner_tree_desired_overlays(owner_tree[0])
     assert [(record.instance_kind, record.instance_name) for record in records] == [("vm", owner_tree[0])]
     *_, snapshot_records, applied_slices = db.snapshot_vm_backup_data(owner_tree[0])

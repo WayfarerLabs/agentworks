@@ -11,14 +11,22 @@ from pydantic import AfterValidator, BeforeValidator, ConfigDict, field_validato
 from agentworks.declared_files.paths import check_account_key, check_vm_key, check_workspace_key
 from agentworks.errors import ValueFreeError
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS, validate_artifact_source
-from agentworks.schema import AgwModel, AgwRootModel, MergeStrategy, NonBlankStr, SecretRef, StructuralUnion
+from agentworks.schema import (
+    AgwModel,
+    AgwRootModel,
+    MergeStrategy,
+    NonBlankStr,
+    NonEmptyStr,
+    SecretRef,
+    StructuralUnion,
+)
 from agentworks.sources import SourceRefError
 from agentworks.workspaces.acls import workspace_file_mode
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.declared_files.record import FilesComponent
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.machine_output import JsonObject
     from agentworks.resources.reference import SecretReference
 
@@ -88,7 +96,7 @@ class SecretFileEntry(_DeclaredFile):
 
     model_config = ConfigDict(title="secret", hide_input_in_errors=True)
 
-    secret: Annotated[str, SecretRef(usage="a file's content")]
+    secret: Annotated[NonEmptyStr, SecretRef(usage="a file's content")]
     """The name of a declared secret whose value is the file's content."""
 
     @field_validator("mode")
@@ -223,7 +231,7 @@ def file_references(
     return out
 
 
-def declared_mode(component: FilesComponent, entry: FileEntry) -> int:
+def declared_mode(component: ProvisionedScope, entry: FileEntry) -> int:
     """The mode a declared file is written with: the entry's own ``mode``, or else its scope's.
 
     By scope, a VM file is world-readable unless it holds a secret; an

@@ -76,7 +76,7 @@ def resource_list(
     """List every Resource in the Registry across all kinds.
 
     Columns: KIND, NAME, ORIGIN (with detail), REFS (static config
-    references count), USED BY (the stable current live-usage projection,
+    references count), USED BY (live usage by current declarations,
     or ``-`` for kinds without one), DESCRIPTION. Description is reliably populated:
     operator-declared resources carry the operator's text, and
     auto-declared defaults get a framework-synthesized text (the

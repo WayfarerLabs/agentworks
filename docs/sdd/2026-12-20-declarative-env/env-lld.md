@@ -6,14 +6,17 @@ otherwise. Main has moved since, so the implementation checks each citation agai
 
 ## 1. Modules
 
-| Module               | Holds                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------ |
-| `env/record.py`      | the `env` payload codec: `EnvRecord`, `RecordedVar`, `EnvReference`, `env_reference`                   |
-| `env/applied.py`     | `ScopeTable`, `planned_table`, `EnvScopes` and the reader `applied_scopes`                             |
-| `env/unrecorded.py`  | the upgrade fallback alone: `unrecorded_table`, removed in 0.23.0 ([section 6](#6-upgrade))            |
-| `env/inspection.py`  | the describe comparisons, the session's launch comparison and `env`'s pending comparison               |
-| `pending_changes.py` | `warn_if_pending` and `warn_if_workspace_pending`: one resolution, then `files`' and `env`'s warnings  |
-| `applied_set.py`     | `compare` and `warn_pending` unchanged (`:33`, `:42`); gains `apply_remedy`, the remedy for both kinds |
+| Module                  | Holds                                                                                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `env/record.py`         | the `env` payload codec: `EnvRecord`, `RecordedVar`, `EnvReference`, `env_reference`                                                              |
+| `env/applied.py`        | `ScopeTable`, `planned_table`, `EnvScopes` and the reader `applied_scopes`                                                                        |
+| `env/unrecorded.py`     | the upgrade fallback alone: `unrecorded_table`, removed in 0.23.0 ([section 6](#6-upgrade))                                                       |
+| `env/inspection.py`     | the describe comparisons, the session's launch comparison and `env`'s pending comparison                                                          |
+| `env/view.py`           | what `env show` shows, and how it prints it                                                                                                       |
+| `scope_declarations.py` | each provisioned scope's current declaration, resolved once for the warning and `env show`                                                        |
+| `pending_changes.py`    | `warn_if_pending`: one resolution, then `files`' and `env`'s warnings                                                                             |
+| `applied_inspection.py` | how describe reads an applied record and reports a comparison, for `env` and `files` alike                                                        |
+| `applied_set.py`        | `compare` (`:33`); `warn_pending` (`:42`), which names the remedy itself; gains `apply_remedy`, the remedy for both kinds, and `ProvisionedScope` |
 
 `env/show.py` keeps the command and `recheck.layer_inputs` gains each owner's `env` record
 ([section 5](#5-composing)). Nothing in `env/` imports `declared_files`.
@@ -132,8 +135,9 @@ def canonicalize_env(record: AppliedStateSlice) -> VersionedPayload: ...
 `EnvScope` is `vm`, `admin`, `agent`, `workspace` or `session`, a component's name and a ladder
 position alike. `write_env` replaces the whole slice with `replace_applied_slices`
 (`db/instance_state.py:547-590`) and never reads the old one: every verb writes the owner's complete
-record, a VM's two components together, so an apply heals a slice payload that no longer decodes.
-That covers a payload in a readable row; a database that cannot be read is the backup and restore
+record, a VM's two components together, so an apply replaces a record that no longer decodes, or
+whose stored JSON is damaged. `read_env` reads the `env` slice alone, so a damaged slice of another
+kind stops nothing that composes `env`. A database that cannot be read is the backup and restore
 path `db/README.md` describes.
 
 The decoder is a trust boundary (persisted state). It checks the exact top-level field for the owner
@@ -146,9 +150,9 @@ four ancestors with not both user scopes, and `content` as exactly one of a stri
 recorded entry is the type composition already takes (`env/entry.py:62-89`). The decoder accepts
 exactly what `EnvEntry` accepts, so anything a declaration can hold records and reads back, and it
 refuses an empty secret name, as config load does (#1073). A different payload version raises
-`UnsupportedEnvVersionError(StateError)`; anything else raises
-`StateError("stored env record is malformed")` naming no payload value, with the owner's apply verb
-as its hint ([section 7](#7-pending-changes), Remedies).
+`UnsupportedEnvVersionError(StateError)`; anything else raises a `StateError`. Both name the owner,
+since a launch composes up to four records, and no payload value; the malformed one has the owner's
+apply verb as its hint ([section 7](#7-pending-changes), Remedies).
 
 `canonicalize_env` joins backup's per-key dispatch (`vms/backup.py:192-196`). An `env` record adds
 no refusal on a host without private file permissions: the operator ruled on 2026-12-21 that
@@ -209,7 +213,7 @@ sanctioned to prompt ([section 5](#5-composing), Secrets).
   as the re-pointed binding does: applying `env` needs no guest work.
 - **Batch agent reinit.** Each worker writes its own agent's record in `execute_setup`, the step
   single and batch reinit share, under its own lock (`_reinit_worker.py:48-49`). `ReinitExecution`
-  gains the payload it wrote ([section 5](#5-composing), Under the lock).
+  gains the record it wrote, as stored ([section 5](#5-composing), Under the lock).
 - **`workspace repair`.** When strict selection cannot resolve the binding, repair writes no `env`
   record and keeps an existing one. It warns once whether or not a record exists, naming the
   template, with the hint to declare a workspace template of that name, holding the files to keep,
@@ -253,7 +257,6 @@ whichever is written first.
 @dataclass(frozen=True)
 class ScopeTable:
     entries: Mapping[str, RecordedVar]
-    unrecorded: bool = False                # composed from live declarations (section 6)
     def env(self) -> dict[str, EnvEntry]: ...
 
 @dataclass(frozen=True)
@@ -264,6 +267,8 @@ class EnvScopes:
     agent: ScopeTable | None = None
     session: ScopeTable | None = None
 
+    @classmethod
+    def of(cls, tables: Mapping[EnvScope, ScopeTable]) -> EnvScopes: ...
     def target(self, *, label: str | None = None) -> SecretTarget: ...
     def compose(self, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]: ...
     def winners(self) -> Winners: ...
@@ -285,9 +290,10 @@ def applied_scopes(
 `applied_scopes` returns each named scope's table: `applying`'s for a scope the calling operation
 records itself, which needs no row (a session at launch, a nested create, an owner's setup);
 otherwise its record's component. With no record it is `unrecorded_table`'s. A record that does not
-decode raises its codec error, so nothing composes from a damaged record. `admin` and `agent` are
-exclusive, as `effective_env` requires (`env/merge.py:42-43`). The registry is read only by the
-fallback.
+decode raises its codec error, so nothing composes from a damaged record. Artifact inspection alone
+goes on without it, since it only reports: each owner whose setup composes that record gets a
+diagnostic and reads `unavailable`. `admin` and `agent` are exclusive, as `effective_env` requires
+(`env/merge.py:42-43`). The registry is read only by the fallback.
 
 `target` builds the `SecretTarget` and `compose` calls `compose_env` from the same tables, so the
 collected and composed sets come from one value and `compose_env`'s drift check
@@ -345,12 +351,12 @@ and its remedy, and describe names the variable.
 ### Under the lock
 
 `recheck.layer_inputs` (`:131-149`) already names its inputs as what every environment composed for
-those entities reads; each entity's entry gains its stored `env` slice payload, or `None`, read
-through `get_applied_slices` (`db/instance_state.py:533-545`). A command that composes takes
-`layer_inputs` and its ancestors' `applied_scopes` together, in one short `db.snapshot()`, so what
-it compares under its set is what it composed from: separate reads would miss a record that changed
-between them and changed back before the set. It then hands those scopes on, and nothing reads them
-again:
+those entities reads; each entity's entry gains its `env` slice as stored, version and text, or
+`None`. It is not decoded: the comparison asks only whether it changed, and a damaged record must
+not stop the command that replaces it. A command that composes takes `layer_inputs` and its
+ancestors' `applied_scopes` together, in one short `db.snapshot()`, so what it compares under its
+set is what it composed from: separate reads would miss a record that changed between them and
+changed back before the set. It then hands those scopes on, and nothing reads them again:
 
 - **Setup.** `prepare_agent_setup` and `prepare_workspace_setup` take the ancestors' scopes as a
   parameter rather than reading them, since they also capture artifact sources, which can fetch from
@@ -378,13 +384,13 @@ account), and every composing set holds its ancestors at least shared
 | session start, restart, reconcile | `launch_inputs` (`_runtime.py:67-85`)                 | `require_launch_inputs_unchanged` (`_runtime.py:88-95`, `runtime_state/_families.py:164`) and the batch's `recheck` (`runtime_state/_session_batch_models.py:93`) |
 
 - **Agent reinit** compares its layers again after it writes (`_reinit.py:258-272`), when its own
-  record has moved. `validate_completion` patches the agent entry's `env` element with the payload
-  `execute_setup` wrote, as it patches the overlay element for a converted overlay (`:266-269`). A
-  batch worker's comparison of `target.layers` with its own (`_reinit_worker.py:88`) covers a VM
-  record moved since the coordinator prepared. The coordinator, accepting a target's declaration,
-  rebuilds only the agent entry's declaration elements and keeps its original `env` element
-  (`_reinit_batch.py:102-106`, which today replaces the whole entry with `candidate.declaration`),
-  so an unchanged target's worker computes the same layers.
+  record has moved. `validate_completion` patches the agent entry's `env` element with the record
+  `execute_setup` wrote, as stored, as it patches the overlay element for a converted overlay
+  (`:266-269`). A batch worker's comparison of `target.layers` with its own (`_reinit_worker.py:88`)
+  covers a VM record moved since the coordinator prepared. The coordinator, accepting a target's
+  declaration, rebuilds only the agent entry's declaration elements and keeps its original `env`
+  element (`_reinit_batch.py:102-106`, which today replaces the whole entry with
+  `candidate.declaration`), so an unchanged target's worker computes the same layers.
 - **Workspace repair** composes no `env` (it runs no harness setup), so it needs no re-check for
   composition. It compares `layer_inputs(db, vm, ws)` already, and the records ride along: its own
   record moving means another apply raced its preparation, which it refuses as it refuses a moved
@@ -403,13 +409,13 @@ account), and every composing set holds its ancestors at least shared
 The operator ruled that the fallback is removed in 0.23.0.
 
 - **Until 0.23.0.** An owner with no `env` record composes each of its scopes from
-  `unrecorded_table`, a table with `unrecorded=True`, built from today's live resolution with its
-  provenance, so each entry has its declaring layer: `resolve_live_template_with_provenance` for the
-  VM, an agent and a session (`vms/templates.py:266`, `agents/templates.py:139`,
-  `sessions/templates.py:191`), `resolve_template_with_provenance` with the stored overlay for the
-  admin, as its `resolve_live_template` already does (`vms/admin_templates.py:129-142`), and for a
-  workspace `resolve_live_template_with_provenance` (`workspaces/templates.py:131`), which raises as
-  it does today at the agent, session, console, setup and artifact sites, or, with
+  `unrecorded_table`, built from today's live resolution with its provenance, so each entry has its
+  declaring layer: `resolve_live_template_with_provenance` for the VM, an agent and a session
+  (`vms/templates.py:266`, `agents/templates.py:139`, `sessions/templates.py:191`),
+  `resolve_template_with_provenance` with the stored overlay for the admin, as its
+  `resolve_live_template` already does (`vms/admin_templates.py:129-142`), and for a workspace
+  `resolve_live_template_with_provenance` (`workspaces/templates.py:131`), which raises as it does
+  today at the agent, session, console, setup and artifact sites, or, with
   `tolerant_workspace=True`, `vm shell` and `vm exec`'s and `env show`'s tolerant branches
   (`vms/manager/_helpers.py:69-93`, `env/show.py:300-328`), moved into `env/unrecorded.py`. The
   fallback is never pending ([section 7](#7-pending-changes)). Describe reports it `not-recorded`,
@@ -419,17 +425,16 @@ The operator ruled that the fallback is removed in 0.23.0.
   scope from the same live resolution a restart would compose ([section 8](#8-sessions)), so an
   unchanged scope reads `match` and an edit to it reads as stale, which it is.
 - **Any apply records it**, and from then on that scope composes only from its record.
-- **0.23.0.** `env/unrecorded.py` is deleted; `applied_scopes` gives an unrecorded owner empty
-  unrecorded tables and loses `tolerant_workspace`, whose three callers drop the argument; and
-  `EnvScopes.target` and `EnvScopes.compose` raise `StateError` naming each unrecorded scope and its
-  remedy. Describe, `env show` and doctor already label such scopes and never call `target` or
-  `compose`. `env show` keeps its per-scope list and drops its table when any composed scope is
-  unrecorded ([section 9](#9-env-show)). The one change in describe: a running session with an
-  unrecorded ancestor reads `launch-env` `not-recorded`, its remedy naming each such ancestor's
-  apply verb, since a restart cannot run until they are applied and an empty stand-in would
-  otherwise read as drift. The 0.23.0 upgrade guide says to apply every scope doctor lists before
-  upgrading, first declaring a template of the stored name for a workspace whose template is not in
-  config.
+- **0.23.0.** `env/unrecorded.py` is deleted; `applied_scopes` raises `StateError` for an owner with
+  no record, naming its remedy, as it does for one that does not decode, and loses `registry` and
+  `tolerant_workspace`. Describe and doctor already label such scopes from their records. `env show`
+  keeps its per-scope list and drops its table when any scope's status is never applied
+  ([section 9](#9-env-show)). The one change in describe: `include_launch_env`, which already reads
+  each ancestor's record, reports a running session with an unrecorded ancestor as `not-recorded`,
+  its remedy naming each such ancestor's apply verb, since a restart cannot run until they are
+  applied and an empty stand-in would otherwise read as drift. The 0.23.0 upgrade guide says to
+  apply every scope doctor lists before upgrading, first declaring a template of the stored name for
+  a workspace whose template is not in config.
 
 Doctor's check is `_append_unrecorded_env(group, database, inspection)`, called after
 `_report_instance_state` in `check_database` (`doctor_state.py:226`): `WARN` "env never applied" for
@@ -472,7 +477,10 @@ beside `files`, passed by the agent, workspace and session callers at
 - `not-recorded` with the remedy when the owner has no record, whether or not its declaration
   resolves (the fallback, or a session not launched since this release);
 - `unverifiable` when a recorded owner's declaration does not resolve or its record does not decode,
-  with the existing applied-record issue codes, as `files`' `_inspected_record` does (`:187-231`).
+  with the existing applied-record issue codes. `applied_inspection.include_applied_record` reads
+  the record for `env` and `files` alike, replacing `files`' `_inspected_record` (`:187-231`), and
+  `compared` builds the `match` or `drift`. The reader tells an absent record from an unavailable
+  one, since an absent one is an empty set for `files` and never applied for `env`.
 
 The record also appears as lifecycle evidence (`env: recorded`), listing each key, its declaring
 layer and its kind, and a secret's name; no text. A session's evidence lists its component, identity
@@ -484,21 +492,23 @@ adds `launch-env` ([section 8](#8-sessions)).
 `pending_changes.py` holds the one warning both kinds share:
 
 ```python
-def warn_if_pending(db: Database, owner_kind: Literal["vm", "agent", "workspace"], owner_name: str,
-                    declared: Mapping[EnvScope, DeclaresScope | None]) -> None: ...
-def warn_if_workspace_pending(db: Database, registry: Registry, workspace: WorkspaceRow) -> None: ...
+def warn_if_pending(db: Database, registry: Registry, vm: VMRow, *, workspace: WorkspaceRow | None = None,
+                    agent: AgentRow | None = None, admin: bool = False) -> None: ...
 ```
 
-`declared` maps each composed component to its resolved template, which the root already resolved
-once, or `None` when it does not resolve. For each component it reads the owner's `files` and `env`
-records and warns through `applied_set.warn_pending` for each kind whose declared references differ.
-An owner with no `env` record draws no `env` warning, since describe and `env show` label it never
-applied. `files` keeps its reading of an absent record as an empty set
-(`declared_files/record.py:128-133`), so a first declared file still warns. A record that does not
-decode draws no warning of its kind; describe reports it. The workspace variant resolves the
-workspace's declaration once, by strict selection (`workspaces/templates.py:162-181`), for `env` and
-`files` alike. Both replace `declared_files/inspection.py:139-184`, whose comparison moves into a
-`files_comparisons` helper that `pending_changes.py` calls beside `env/inspection.py`'s.
+It names the scopes the root composes and resolves their declarations itself, through
+`scope_declarations`, since the root no longer resolves any template to compose. Each owner's
+`files` and `env` records are compared with that one resolution, and it warns through
+`applied_set.warn_pending` for each kind whose declared references differ. A root warns before it
+validates the scopes' plaintext, because an apply may be what corrects a value the check refuses.
+Until 0.23.0 an unrecorded scope resolves twice, once here and once for the fallback. An owner with
+no `env` record draws no `env` warning, since describe and `env show` label it never applied.
+`files` keeps its reading of an absent record as an empty set (`declared_files/record.py:128-133`),
+so a first declared file still warns. A record that does not decode draws no warning of its kind;
+describe reports it. A workspace's declaration resolves by strict selection
+(`workspaces/templates.py:162-181`), for `env` and `files` alike. This replaces
+`declared_files/inspection.py:139-184`, whose comparison becomes `pending_files`, which
+`pending_changes.py` calls beside `env/inspection.py`'s `pending_env`.
 
 `warn_pending` gives one line per scope and kind with the counts of added, changed and removed keys
 and the remedy (`applied_set.py:42-72`); describe names the variables. Every call site of the files
@@ -520,8 +530,8 @@ with it. The last row is new: agent create and reinit, and workspace create, com
 into native setup, so they warn of the VM's pending changes while applying their own, by the rule
 `files` already follows that composing a scope's environment warns for that scope. A batch's
 coordinator prepares each target's setup and warns; its workers re-prepare inside `output.worker()`
-(`orchestration/batch.py:105`) and stay silent (`applied_set.py:57`, `output.py:948`), as a batch
-`session start`'s do. A scope the command creates is in `applying` and has no record to compare.
+(`orchestration/batch.py:105`) and stay silent (`output.py:948`), as a batch `session start`'s do. A
+scope the command creates is in `applying` and has no record to compare.
 
 ### Remedies
 
@@ -537,21 +547,21 @@ the composing scopes for create), the session's whole applied table as its `sess
 the ancestor entries of `EnvScopes.winners()` as its `ancestors`. Each comparison reads one part:
 
 - **Pending** (`env`, [section 7](#7-pending-changes)): its declared table against its component.
-- **Stale** (`launch-env`): `include_launch_env(state, recorded, current)` recomposes `current`, the
-  `applied_scopes` over the session's VM, workspace and agent or admin, with the session scope taken
-  from the record's component, and compares the references of `current.winners()`' ancestor entries
-  with `ancestors`. The session outranks every ancestor and both sides use the same component, so a
-  key the session won matches by construction. It is `match`, `drift` naming each variable with
-  `agw session restart <session>`, or `not-recorded` for a session not launched since this release,
-  with the restart remedy. Until 0.23.0 an ancestor with no record enters `current` as its fallback
-  table, the live resolution a restart would compose, through
-  `workspaces.templates.resolve_live_template_with_provenance` for the workspace; a binding that no
-  longer resolves makes the comparison `unverifiable`, as does a session or ancestor record that
-  does not decode, with the existing applied-record issue codes, as the `env` comparison reports it
-  ([section 7](#7-pending-changes)). From 0.23.0 an unrecorded ancestor makes it `not-recorded`
-  ([section 6](#6-upgrade)). It is reported only when the status describe already observed
-  (`sessions/manager/_queries.py:186-201`) is running: a stopped session has no environment to be
-  stale, and its next start applies everything.
+- **Stale** (`launch-env`): `include_launch_env` reads the session's record and its ancestors', then
+  recomposes `current`, the `applied_scopes` over the session's VM, workspace and agent or admin,
+  with the session scope taken from the record's component, and compares the references of
+  `current.winners()`' ancestor entries with `ancestors`. The session outranks every ancestor and
+  both sides use the same component, so a key the session won matches by construction. It is
+  `match`, `drift` naming each variable with `agw session restart <session>`, or `not-recorded` for
+  a session not launched since this release, with the restart remedy. Until 0.23.0 an ancestor with
+  no record enters `current` as its fallback table, the live resolution a restart would compose,
+  through `workspaces.templates.resolve_live_template_with_provenance` for the workspace; a binding
+  that no longer resolves makes the comparison `unverifiable`, as does a session or ancestor record
+  that does not decode, with the existing applied-record issue codes, as the `env` comparison
+  reports it ([section 7](#7-pending-changes)). From 0.23.0 an unrecorded ancestor makes it
+  `not-recorded` ([section 6](#6-upgrade)). It is reported only when the status describe already
+  observed (`sessions/manager/_queries.py:186-201`) is running: a stopped session has no environment
+  to be stale, and its next start applies everything.
 
 Both comparisons read rows, records and, for an unrecorded ancestor, the registry: they connect to
 nothing and resolve no secret. Describe's existing observation of a session's live status is
@@ -569,9 +579,10 @@ a next-launch preview: the ancestors' applied records plus the session's current
 as `applying`, since every launch applies it; what the running session has is describe's
 `launch-env`. Each row is a variable the launch gets, its winning scope from `EnvScopes.winners`,
 which replaces `_per_key_provenance` (`env/show.py:390-416`). `ResolvedEnvRow` gains `declared_by`
-and `pending`: `"changed"` or `"removed"` when that key is pending in the row's winning scope (R7's
-pending changes beside the values). A session's scope in the preview is what the launch applies, so
-its rows carry no mark.
+and `mark`, taken from the status of the row's winning scope: `"changed"` or `"removed"` when that
+key is pending there (R7's pending changes beside the values), or `"never-applied"`. `show_env`
+returns an `EnvView` of the rows and the per-scope statuses below. A session's scope in the preview
+is what the launch applies, so its rows carry no mark.
 
 From 0.23.0 a context with an unrecorded scope has no table, and `--resolve` resolves nothing there:
 a launch would refuse, and winners computed without that scope could name, and reveal, a value the
@@ -581,12 +592,14 @@ supplies such a scope's entries, so the table is whole.
 Below the table, a per-scope list gives each composed scope's status whatever the winners, from the
 comparison describe uses (`env/inspection.py`'s per-component comparison): its pending additions,
 changes and removals by key with the remedy, or "never applied" with the remedy for a scope with no
-record. Additions, changes to shadowed keys and an empty or fully shadowed unrecorded scope show
-there, and only there. In the preview, the session's entry gives what its next launch changes from
-the last (describe's `env`), or, for a session with no record, "not applied since the upgrade" with
-`agw session restart` (R8). Rows are authored variables; the managed identity rows stay as today's
-`identity` scope (`env/show.py:115-128`), and anything a harness artifact sets at launch is not
-`env`'s and is not shown, as today.
+record. A record that is malformed or needs a newer release reads as that; only the malformed one
+names a command, since applying would overwrite a record a newer release understands. Additions,
+changes to shadowed keys and an empty or fully shadowed unrecorded scope show there, and only there.
+In the preview, the session's entry gives what its next launch changes from the last (describe's
+`env`), or, for a session with no record, "not applied since the upgrade" with `agw session restart`
+(R8). Rows are authored variables; the managed identity rows stay as today's `identity` scope
+(`env/show.py:115-128`), and anything a harness artifact sets at launch is not `env`'s and is not
+shown, as today.
 
 `--declared` shows the declared tables instead, from the per-scope declared resolution the pending
 comparison uses, so a workspace whose binding does not resolve shows as unresolved rather than
@@ -646,6 +659,8 @@ R10 adds no command, so it has no test of its own.
 - `docs/adrs/0024-database-backed-live-resources-are-registry-publishers.md`: its parity promise
   (`:119-121`) is qualified, since a launch resolves a recorded secret even after its last desired
   reference has moved on; inspection users are pointed at `env show`. No registry scan is added.
+- What `USED BY` claims for a secret (`agw secret describe`, `docs/guides/resources.md`): it follows
+  current declarations, while a launch uses the applied records, which `env show` lists.
 - Completions: none; a flag flows from Typer (`completions/README.md:10-14`).
 
 ## 12. Windows backup refusal

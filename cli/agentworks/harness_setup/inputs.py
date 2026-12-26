@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
@@ -11,6 +10,7 @@ from agentworks.capabilities.config import validate_capability_config
 from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
 from agentworks.env.compose import compose_env
 from agentworks.env.identity import ResourceContext, agentworks_identity_env
+from agentworks.env.record import env_reference
 from agentworks.schema import RefOwner
 
 if TYPE_CHECKING:
@@ -67,7 +67,11 @@ class SetupInputs:
         )
 
     def secret_names(self, registry: Registry) -> tuple[str, ...]:
-        """Validate authored setup inputs and collect their source-free footprint."""
+        """Validate authored setup inputs and collect their source-free footprint.
+
+        An ancestor's applied ``env`` may name a secret the config no longer
+        declares, which still resolves by name.
+        """
         from agentworks.capabilities.harness_integration.activations import activation_references, validate_activations
         from agentworks.secrets.orchestration import compute_needed_secrets
 
@@ -80,7 +84,10 @@ class SetupInputs:
                 harness_integration_for(name).require_setup_implementation(
                     facet, owner_kind=self.kind, owner_name=self.name
                 )
-        names = [decl.name for decl in compute_needed_secrets([self.environment_target], registry)]
+        names = [
+            decl.name
+            for decl in compute_needed_secrets([self.environment_target], registry, allow_transient_auto_declare=True)
+        ]
         for reference in activation_references(self.activations, facet=self.facet, source=source, provenance={}):
             if reference.kind == "secret":
                 names.append(reference.name)
@@ -100,7 +107,7 @@ class SetupInputs:
         }
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
-        """Capture config, reference names, and freshness hashes without storing env values."""
+        """Capture config and each env entry's reference, as the ``env`` record's comparison projects it."""
         model = validate_capability_config(
             kind="harness-integration",
             facet=self.facet,
@@ -120,10 +127,5 @@ class SetupInputs:
             ("session", self.target.session),
         ):
             if scope is not None:
-                env[scope_name] = {
-                    key: {"secret": entry.secret}
-                    if entry.secret is not None
-                    else {"sha256": hashlib.sha256((entry.value or "").encode()).hexdigest()}
-                    for key, entry in scope.items()
-                }
+                env[scope_name] = {key: env_reference(entry).data() for key, entry in scope.items()}
         return cast("dict[str, JsonValue]", {"config": captured, "env": env})

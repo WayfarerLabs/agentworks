@@ -21,6 +21,7 @@ import pytest
 
 from agentworks.errors import SecretUnavailableError
 from agentworks.secrets.policy import TtyInteractionPolicy
+from tests.conftest import stub_session_template
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 from ._secrets_eager_support import _seed_basic_db, _stub_build_registry, _stub_session_prep
@@ -55,17 +56,7 @@ def test_session_create_eager_resolve_fires_before_db_insert(
         harness_integration_config: dict[str, object] = {}
         env: dict[str, str] = {}
 
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _Tmpl())
-    # _session_secret_target_pre_create reads config.vm_templates /
-    # agent_templates which the SimpleNamespace below doesn't have; stub
-    # it to an empty target so the root still registers its env seam.
-    from tests.conftest import empty_secret_target
-
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: empty_secret_target(),
-    )
+    stub_session_template(monkeypatch, _Tmpl())
 
     # The env chain resolves in the orchestrator's one boundary pass, so
     # an unresolvable secret surfaces from the resolver's resolve().
@@ -100,13 +91,14 @@ def test_session_create_calls_resolve_with_session_target(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """create_session registers a single SecretTarget (the one returned
-    by ``_session_secret_target_pre_create``) on the operation's
+    """create_session registers a single SecretTarget, the session's env
+    chain, on the operation's
     resolver, joining the one boundary resolve. Verifies the glue that
     turns a session command into a candidate set."""
+    from agentworks.env import EnvEntry
+    from agentworks.secrets import SecretTarget
     from agentworks.secrets.resolver import Resolver as _RealResolver
     from agentworks.sessions import manager as session_manager
-    from tests.conftest import empty_secret_target
 
     db = _seed_basic_db(tmp_path)
     _stub_session_prep(monkeypatch)
@@ -115,16 +107,9 @@ def test_session_create_calls_resolve_with_session_target(
         name = "default"
         harness_integration = "shell"
         harness_integration_config: dict[str, object] = {}
-        env: dict[str, str] = {}
+        env = {"CONFIG": EnvEntry("text")}
 
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _Tmpl())
-
-    sentinel_target = empty_secret_target(label="sentinel")
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: sentinel_target,
-    )
+    stub_session_template(monkeypatch, _Tmpl())
 
     class _Sentinel(Exception):
         """Raised from the resolve spy so we can stop the test before the
@@ -155,7 +140,9 @@ def test_session_create_calls_resolve_with_session_target(
         )
 
     assert len(calls) == 1, f"expected exactly one target registration, got {len(calls)}"
-    assert calls[0] == [sentinel_target], "session target list should contain one target"
+    assert calls[0] == [SecretTarget(vm={}, workspace={}, admin={}, session=_Tmpl.env)], (
+        "session target list should contain one target"
+    )
     db.close()
 
 
@@ -273,10 +260,7 @@ def test_session_restart_eager_resolve_fires_before_teardown(
         harness_integration_config: dict[str, object] = {}
         env: dict[str, str] = {}
 
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _Tmpl())
-    from tests.conftest import empty_secret_target
-
-    monkeypatch.setattr(session_manager, "_session_secret_target", lambda *a, **k: empty_secret_target())
+    stub_session_template(monkeypatch, _Tmpl())
 
     kill_calls: list[str] = []
 

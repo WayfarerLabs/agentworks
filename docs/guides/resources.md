@@ -46,10 +46,12 @@ commands apply the same rule to pending resources before mutation; a failed crea
 nothing durably.
 
 `USED BY` retains the established per-kind inspection meaning. Template and site rows report their
-direct live owners, while secret rows report sessions whose effective environment reaches the
-secret. Kinds without an established live-instance projection show `-`. Use
-`graph show --direction dependents` for the complete direct topology, including an agent whose
-persisted instance spec is the only declaration that names a secret.
+direct live owners, while secret rows report sessions whose currently declared environment reaches
+the secret. A launch uses the `env` each scope last applied, which can still name a secret that no
+declaration does, so check `agw env show` before deleting a secret's value. Kinds without an
+established live-instance projection show `-`. Use `graph show --direction dependents` for the
+complete direct topology, including an agent whose persisted instance spec is the only declaration
+that names a secret.
 
 `agw resource show KIND/NAME` is the focused view of one concrete registry row. For a declarable
 resource it combines the exact matching `resource list` facts with full stored readiness, direct
@@ -850,11 +852,13 @@ spec:
 ```
 
 Enable the `onepassword` plugin, add `work-op` to the chain, and map a secret with
-`work-op: op://vault/item/field`. The mapping is always scalar. The synthesized `env-var` and
-`prompt` source names remain valid unchanged. A direct configured-backend reference such as
-`onepassword` breaks in 0.14; the error gives the exact source declaration and reference rewrite,
-with no compatibility row or legacy parser. When rewriting the old OnePassword mapping table, move
-its account to the source. The timeout bounds the complete source turn and defaults to 300 seconds.
+`work-op: op://vault/item/field`, or
+[select an item by its tags](../../cli/agentworks/secrets/README.md#configuring-1password). The
+synthesized `env-var` and `prompt` source names remain valid unchanged. A direct configured-backend
+reference such as `onepassword` breaks in 0.14; the error gives the exact source declaration and
+reference rewrite, with no compatibility row or legacy parser. When rewriting the old OnePassword
+mapping table, move its account to the source. The timeout bounds the complete source turn and
+defaults to 300 seconds.
 
 `app_authentication_impact` is conservative by default: zero-impact preview returns
 `indeterminate/operator-impact-limited` without checking availability when app authentication may
@@ -887,9 +891,9 @@ happens up front, before the command starts changing anything. The walk consider
 its source is **present, enabled, ready, active, and a candidate** for the secret.
 
 A **not-ready** active source is blocked and resolution continues with the next candidate. Ordinary
-missing also falls through. Invalid mapping, rejected lookup, authentication, connectivity, timeout,
-malformed value, and other provider failures hard-stop that secret. A chain with no candidate is
-blocked/no-candidate rather than reported as missing.
+missing also falls through. Invalid mapping, rejected lookup, denied permission, authentication,
+connectivity, timeout, malformed value, and other provider failures hard-stop that secret. A chain
+with no candidate is blocked/no-candidate rather than reported as missing.
 
 Readiness is offline and distinct from provider-aware preview. Preview performs every provider step
 allowed by its operator-impact ceiling, discards any fetched value inside the backend, and reports

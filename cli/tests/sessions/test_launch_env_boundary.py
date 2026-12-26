@@ -6,8 +6,9 @@ from uuid import uuid4
 
 import pytest
 
-from agentworks.db import SessionStatus
+from agentworks.db import Database, SessionStatus
 from agentworks.env import EnvEntry, PlaintextEnvEntry
+from agentworks.env.record import EnvRecord, RecordedVar, write_env
 from agentworks.errors import AgentworksError
 from agentworks.sessions import manager, tmux
 from agentworks.sessions.manager import _env
@@ -22,14 +23,10 @@ from .test_round8_startup import bind_native_runtime
 from .test_round9_runtime import invoke
 
 
-def composed_workspace_env(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
-    entry = EnvEntry(PlaintextEnvEntry(value="operator-value"))
-    monkeypatch.setattr(manager, "_resolve_session_env", _env._resolve_session_env)
-    monkeypatch.setattr(
-        _env,
-        "_resolve_session_env_scopes",
-        lambda *a, **k: _env._SessionEnvScopes(vm={}, workspace={key: entry}, admin=None, agent={}, session={}),
-    )
+def composed_workspace_env(db: Database, monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    entry = RecordedVar(("workspace-template", "default"), EnvEntry(PlaintextEnvEntry(value="operator-value")))
+    write_env(db, "workspace", "ws1", EnvRecord({"workspace": {key: entry}}), operation="workspace-create")
+    monkeypatch.setattr(manager, "_compose_session_env", _env._compose_session_env)
     monkeypatch.setattr("agentworks.vms.sites.site_platform_name", lambda *a: "linux")
 
 
@@ -51,7 +48,7 @@ def test_manager_refuses_composed_reserved_env_before_staging_or_teardown(
         observed = record_native_runtime(db, native)
         db.set_session_run_id("s1", str(uuid4()))
     before = db.get_session("s1")
-    composed_workspace_env(monkeypatch, key)
+    composed_workspace_env(db, monkeypatch, key)
     stages = []
     monkeypatch.setattr("agentworks.artifacts.session.stage_session_artifacts", lambda *a, **k: stages.append(True))
     monkeypatch.setattr(
@@ -75,7 +72,7 @@ def test_manager_preserves_unreserved_private_prefix_env_in_native_launch(tmp_pa
     db = _create_stubs(tmp_path, monkeypatch, [])
     db.insert_agent("a1", "vm1", "agt-a1")
     bind_native_runtime(db, monkeypatch, native)
-    composed_workspace_env(monkeypatch, "_AGW_OPERATOR_VALUE")
+    composed_workspace_env(db, monkeypatch, "_AGW_OPERATOR_VALUE")
     monkeypatch.setattr(
         tmux, "create_session", lambda *a, **k: launch(native, "sleep 30", is_admin=False, launch_options=k)
     )

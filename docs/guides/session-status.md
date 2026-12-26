@@ -32,10 +32,11 @@ requires additional bounded reads to verify its native attempt identity and stab
 fingerprint. These reads do not adopt the runtime or repair its row. Incomplete or indeterminate
 evidence stays `UNKNOWN`. Every read runs on the VM admin's access as one request, sent once, with a
 10-second deadline; the batched request adds 6 seconds, the most one session's clients can take,
-however many sessions it checks. A legacy row on the shared server is always an admin session, so
-its read runs on that same access. Every read reaches a session's dedicated server only as the
-account that owns it (below). A listing that cannot read a VM shows its sessions as `UNKNOWN` and
-warns once with the reason.
+however many sessions it checks. Both take the operator's network-latency allowance on top
+(`AGW_MAX_NETWORK_LATENCY_SECONDS`, 0 unless set). A legacy row on the shared server is always an
+admin session, so its read runs on that same access. Every read reaches a session's dedicated server
+only as the account that owns it (below). A listing that cannot read a VM shows its sessions as
+`UNKNOWN` and warns once with the reason.
 
 The listings, `session describe` and the reads that prepare a start or restart write no operation
 log. A command that reads status inside its own operation (`session attach`, `logs`, `delete`,
@@ -119,16 +120,12 @@ batched status request reads the boot ID and process presence as root, which run
 legacy row without a socket path needs no switch: its session lives on the connecting account's own
 default tmux server, into which an agent cannot plant a server.
 
-Agentworks no longer generates workspace tmuxinator projects. `agw vm reinit` removes the projects
-and admin discovery links earlier releases left (see
-[Retired workspace tmuxinator projects](idempotency.md#retired-workspace-tmuxinator-projects)).
-Until it does, do not start one by hand: starting one runs plain tmux clients as the VM admin,
-including against agent sessions' servers. Named consoles are the supported way to view several
-sessions together.
-
 Interactive clients, `session attach` and the attach in a named console window, run as the agent on
-a pseudo-terminal of their own (`runuser --pty`) rather than on the admin's terminal, where the
-agent's other processes could reach them.
+a pseudo-terminal of their own rather than on the admin's terminal, where the agent's other
+processes could reach them. A small relay that runs as root on the VM's `python3` copies between the
+two. When the admin's terminal goes away, because a console stopped or a connection dropped, the
+relay closes the agent's side and types nothing into it, so the client detaches and the session
+keeps running.
 
 If no process identity can be recovered and the same VM boot is still running, preserve the row and
 inspect the guest. `--force` cannot turn missing identity into evidence of absence. A mutating

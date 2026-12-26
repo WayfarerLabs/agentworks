@@ -36,15 +36,23 @@ fail-fast mode, so app authentication may request approval and wait for the sour
 `env-var` or provider authentication known to be unattended, such as supported 1Password service
 account or Connect credentials, for unattended work.
 
+An `env` entry `{secret: NAME}` takes effect when its VM, workspace, agent or session is applied,
+which records the secret's name and never its value. Each shell and session launch then resolves the
+current value, so rotating a value needs no further step. Naming a different secret is an `env`
+change, which waits until that resource is applied. `agw env show` lists the secret names in use.
+
 A `files` entry `{secret: NAME}` on a VM, admin or agent template writes the secret's value to a
 file and keeps it there at rest for the life of that scope, while an `env` secret's value is never
 persisted to disk. A workspace takes no secret file, since its group shares its files. The `files`
-record holds the secret's name and the identity of the file written, never the value or a digest of
-it, so a rotated secret is not shown as a pending change. `agw vm reinit` writes the current value
-of the VM's and the admin's secret files, and `agw agent reinit` an agent's. A VM secret file is
-0600 by default and root's alone, and a declared mode stays owner-only, so a secret every agent
-needs is declared on each agent, for example on an agent template they share.
-`agw guide show concept-templating` covers declaring files.
+record holds the secret's name, the identity of the file written and, for a lookup that selects a
+provider item (a 1Password or Azure Key Vault tag lookup), that item's name or ID, never the value
+or a digest of it. A rotated secret is therefore not shown as a pending change. `agw vm describe`
+and `agw agent describe` show the recorded item as `last_selected_identifier`: what the last
+application read, not what matches now. `agw vm reinit` writes the current value of the VM's and the
+admin's secret files, and `agw agent reinit` an agent's. A VM secret file is 0600 by default and
+root's alone, and a declared mode stays owner-only, so a secret every agent needs is declared on
+each agent, for example on an agent template they share. `agw guide show concept-templating` covers
+declaring files.
 
 Never display, log, or retain a resolved secret. Pass it only to the authorized sink. Secret values
 may contain structured multiline text; source verification proves resolvability, not suitability for

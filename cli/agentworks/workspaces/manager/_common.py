@@ -1,8 +1,8 @@
 """Shared helpers for the workspace lifecycle commands.
 
-VM resolution, the VM-status guard, and the WORKSPACE-level operation scope
-are used across create/repair/rehome/delete/copy, so they live here rather
-than in any one of those submodules.
+The VM-status guard and the WORKSPACE-level operation scope are used across
+create/repair/rehome/delete, so they live here rather than in any one of those
+submodules, beside the VM resolution create uses.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ def _guard_vm_status(vm: VMRow) -> None:
                 f"VM '{vm.name}' is in 'failed' state.",
                 entity_kind="vm",
                 entity_name=vm.name,
-                hint="Run 'vm delete' and recreate.",
+                hint=f"Retry with 'agw vm reinit {vm.name}', or delete and recreate the VM.",
             )
         else:
             raise StateError(

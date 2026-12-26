@@ -254,7 +254,8 @@ value-presence claim and never invokes provider preview.
   name, kind, origin, description, hint, encoding, references, used_by, source_mappings,
   resolution: {
     category, source, identifier, skipped_not_ready: [{source, reason}],
-    preview: {status, source, identifier, reason?, attempts: [{source, identifier, status, reason?}]}
+    preview: {status, source, identifier, reason?, selected_identifier?,
+              attempts: [{source, identifier, status, reason?, selected_identifier?}]}
   }
 }}
 ```
@@ -276,6 +277,9 @@ preview is value-free. `status` is `available`, `missing`, `indeterminate`, `blo
 `blocked/no-candidate` has null source and identifier. Attempts retain source-chain ordering and
 omit static non-candidates. The default preview permits no backend-classified operator impact;
 `--allow-interaction` permits it and guarantees that the result is not indeterminate.
+`selected_identifier` is present only on an `available` preview or attempt whose backend named the
+provider item its lookup selected, such as the secret an Azure Key Vault tag lookup chose; it is a
+value-free identifier, never a value. Older JSON v1 producers omit this additive field.
 
 #### VM JSON schemas
 
@@ -323,18 +327,20 @@ reference or a retired harness activation list. `current` is the resolved shape 
 `resource show`, or `{status: "unresolved", selection: {kind, name}, reason}` where reason is
 `missing-selection`, `instance-spec-unavailable`, or `registry-unavailable`. A fact is
 `{key, status}` with status `not-recorded` or `unavailable`, or status `recorded` plus
-`recorded_at`, `operation`, and a typed `value` object. Each entry is a successful lifecycle
-operation's configuration-snapshot slice and may include evidence that its corresponding work
-succeeded. Comparisons are `{key, state, differences?}`; differences are
-`{field, recorded, current}`. Unconsumed records carry only safe type, key, version, and timestamp
-metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`; malformed
-future record types use `record-malformed` rather than an applied-state issue code. These explicit
-inspection commands can show authored plaintext declaration values, but never resolved secret
-values; handle their human and JSON output as sensitive. Human describe renders instance specs,
-complete current specs, and lifecycle-evidence value objects as block YAML without the exhaustive
-per-leaf Value sources. Single-line comparison values remain compact JSON. JSON describe and both
-human and JSON template `resource show` retain full provenance. Human describe calls the
-recorded-fact section `Lifecycle evidence`.
+`recorded_at`, `operation`, and a typed `value` object. Each entry is what one lifecycle operation
+recorded applying, and may include evidence that its corresponding work succeeded. An `env` entry is
+written before the operation's later work, so it stands even if that work, such as the rest of a
+reinit or a session's start, then fails. Comparisons are `{key, state, differences?, remedy?}`;
+differences are `{field, recorded, current}`, and `remedy` is the command that brings the comparison
+to `match`, where one command does. Unconsumed records carry only safe type, key, version, and
+timestamp metadata. An issue contains an enumerated `code` plus an optional `slot`, an optional
+`record_key`, or both; malformed future record types use `record-malformed` rather than an
+applied-state issue code. These explicit inspection commands can show authored plaintext declaration
+values, but never resolved secret values; handle their human and JSON output as sensitive. Human
+describe renders instance specs, complete current specs, and lifecycle-evidence value objects as
+block YAML without the exhaustive per-leaf Value sources. Single-line comparison values remain
+compact JSON. JSON describe and both human and JSON template `resource show` retain full provenance.
+Human describe calls the recorded-fact section `Lifecycle evidence`.
 
 `agw vm describe NAME --output json` uses command `vm.describe` and data `{vm, issues}`. `vm` has
 this ordered shape:
@@ -384,6 +390,49 @@ VM instance state has `vm` and `admin` declaration slots. Its defined lifecycle-
 `match`, or `drift` only when the available evidence supports that state. `hardware-request` is the
 recorded request associated with successful VM creation, compared with the current declaration. It
 does not claim provider-observed realized hardware.
+
+VM, agent and workspace instance state also has a `files` fact once a scope's declared files have
+been applied. Its `value` maps each component (`vm`, `admin`, `agent` or `workspace`) to an array of
+`{path, kind, mode, last_selected_identifier?}` entries sorted by path. `kind` is `plaintext`,
+`secret` or `source`, and `mode` is octal text. `last_selected_identifier` is the name or ID of the
+provider item the last application read a secret from, such as the secret an Azure Key Vault tag
+lookup chose; it is never a value. It is absent when the secret's backend named none. It records the
+past and is not a current lookup.
+
+VM, agent, workspace and session instance state has an `env` fact once the scope's `env` has been
+applied. Its `value` maps each component (`vm`, `admin`, `agent`, `workspace` or `session`) to an
+array of `{key, declared_by, kind, secret?}` entries sorted by key. `declared_by` is the declaring
+resource as `KIND/NAME`, `kind` is `plaintext` or `secret`, and `secret` is a secret's name. A
+session's `value` also has `ancestors`: the variables its last launch took from its VM, admin,
+workspace or agent, each entry with a `scope`. The fact never holds a plaintext's text or a secret's
+value.
+
+The `env` comparisons are keyed `vm-env` and `admin-env` on a VM, and `env` on an agent, a workspace
+or a session. They compare what is declared now with what was last applied:
+
+- `match`: nothing is pending.
+- `drift`: changes are pending. Each difference's `field` is a variable, and its `recorded` and
+  `current` are `{sha256}` for plaintext, `{secret}` for a secret's name, or null for a variable
+  that side lacks. `remedy` is the command that applies them.
+- `not-recorded`: this `env` was never applied, by a release that records it. `remedy` is the
+  command that applies it.
+- `unverifiable`: the declaration does not resolve, or the record cannot be read.
+
+A running session also has a `launch-env` comparison, of the variables it took from its VM, admin,
+workspace and agent at launch with what those have applied now:
+
+- `match`: the session has what they last applied.
+- `drift`: they have applied a change since the session launched. `differences` are as above, and
+  `remedy` restarts the session.
+- `not-recorded`: the session was launched by a release that does not record its `env`. `remedy`
+  restarts it.
+- `unverifiable`: the session's own record or one of theirs cannot be read, or one of them has no
+  record and its declaration does not resolve. When the session's own record is readable, each of
+  theirs that is not adds an issue whose `slot` is `vm`, `workspace` or `agent` and whose
+  `record_key` is `env`.
+
+The session's own pending changes are under `env` alone, and a session that is not running has no
+`launch-env`.
 
 ```bash
 agw vm list --output json
@@ -490,13 +539,14 @@ v1 producers.
 `status` is exactly `ok`, `info`, `warn`, or `fail`. Group and check arrays keep report construction
 order, and counts are integers from the complete report. `message` and `hint` are the same nullable
 facts used by the human renderer. A secret check adds the optional, value-free `secret_preview`
-record `{status, source, identifier, reason?, attempts}`. Its status is `available`, `missing`,
-`indeterminate`, `blocked`, or `failed`; source and identifier are nullable; reason is present only
-for a result with a closed reason; and attempts retain source order as
-`{source, identifier, status, reason?}`. Non-secret checks omit the field. No secret value enters
-this projection. An indeterminate prompt that can receive terminal input uses reason
-`operator-input-required`; a provider lookup skipped because broader operator impact might be needed
-uses `operator-impact-limited`.
+record `{status, source, identifier, reason?, selected_identifier?, attempts}`. Its status is
+`available`, `missing`, `indeterminate`, `blocked`, or `failed`; source and identifier are nullable;
+reason is present only for a result with a closed reason; `selected_identifier` follows the secret
+describe rule above; and attempts retain source order as
+`{source, identifier, status, reason?, selected_identifier?}`. Non-secret checks omit the field. No
+secret value enters this projection. An indeterminate prompt that can receive terminal input uses
+reason `operator-input-required`; a provider lookup skipped because broader operator impact might be
+needed uses `operator-impact-limited`.
 
 An instance-state check adds this optional value-free object:
 
@@ -550,6 +600,13 @@ compatibility period.
 | `agw completion show`      | Print the completion script to stdout    |
 | `agw completion install`   | Install the completion script in-place   |
 | `agw completion uninstall` | Remove installed completions for a shell |
+
+Bash completion scripts require `compopt` (Bash 4.0 or newer) and the loaded standard
+bash-completion library (`_init_completion`); the CLI remains usable from older Bash. Enable the
+system's bash-completion loader in `.bashrc` before loading Agentworks completions, or use Zsh. Both
+`completion show` and `completion install` produce a script for the selected `--shell`; the Bash
+script checks the shell executing it and refuses unsupported loads with guidance and a failure
+status. Existing completions remain intact.
 
 ### Database
 
@@ -638,15 +695,15 @@ line-oriented credential, header, or stdin consumer accepts the value.
 
 Actual resolution is separate. It performs one bounded source-first pass, preserves multiline
 strings, rejects NUL, falls through ordinary missing and blocked sources, and hard-stops a secret on
-invalid mapping, authentication, provider rejection, transport, timeout, or malformed-value
-failures. A complete batch that is already terminal stops before another provider source and gives
-other skipped names the core-only `batch-doomed-before-interaction` reason; explicit partial reveal
-continues independent names. For truly unattended operation, configure `env-var` or a provider
-authentication mode known to be unattended, such as supported 1Password service-account or Connect
-credentials. The static JSON v1 resolution-category vocabulary remains `attemptable`,
-`refused-interaction`, and `unavailable`; `refused-interaction` is retained for compatibility even
-when the current TTY-only path does not emit it. Do not rely on `--non-interactive` as a general
-provider-work prohibition.
+invalid mapping, authentication, denied permission, provider rejection, transport, timeout, or
+malformed-value failures. A complete batch that is already terminal stops before another provider
+source and gives other skipped names the core-only `batch-doomed-before-interaction` reason;
+explicit partial reveal continues independent names. For truly unattended operation, configure
+`env-var` or a provider authentication mode known to be unattended, such as supported 1Password
+service-account or Connect credentials. The static JSON v1 resolution-category vocabulary remains
+`attemptable`, `refused-interaction`, and `unavailable`; `refused-interaction` is retained for
+compatibility even when the current TTY-only path does not emit it. Do not rely on
+`--non-interactive` as a general provider-work prohibition.
 
 ### Desired runtime state and reconciliation
 
@@ -719,7 +776,9 @@ of the runtime commands (the `reconcile` commands and `session` and `console` `s
 Access commands (`vm shell`, `vm exec`, `agent shell`, `session attach`, `session logs`,
 `vm port-forward` and the like) take the VM shared only to admit their hold, never for their
 interactive body, so only a VM-wide operation (`vm stop`, `delete`, `rekey`, `recover`, `reinit`)
-refuses them; starting a stopped VM first still needs the VM briefly to itself.
+refuses them; starting a stopped VM first still needs the VM briefly to itself. Bounded `vm scp` and
+`agent scp` with `--workspace` additionally retain workspace and stored-tree holds through the
+transfer; see [Copying files](#copying-files).
 
 See [Desired runtime state and recovery](../docs/guides/desired-runtime-state.md) for adoption,
 worked recovery and retry, migration, and WSL2 stopped-intent access limits. Migration 39 preserves
@@ -764,7 +823,8 @@ just a vm-site.
 | `agw vm verify-connection <name>`                                    | Test the canonical admin connection without starting the VM    |
 | `agw vm shell <name> [--workspace <ws>]`                             | Admin shell on a VM (optionally rooted in a workspace)         |
 | `agw vm shell <name> --platform`                                     | A shell through the platform's own channel, without Tailscale  |
-| `agw vm exec <name> [--workspace <ws>] -- <cmd...>`                  | Run a one-shot command as admin (optionally from a workspace)  |
+| `agw vm scp <source> <destination> [-r] [--workspace <ws>]`          | Copy files as the VM admin                                     |
+| `agw vm exec [--workspace <ws>] <name> -- <cmd...>`                  | Run a one-shot command as admin (optionally from a workspace)  |
 | `agw vm start <name>`                                                | Record running intent, start the VM, and wait for it to answer |
 | `agw vm set-desired-state <name> <state>`                            | Record running, stopped, or on-demand without runtime work     |
 | `agw vm reconcile [<name>] [--all] [--dry-run]`                      | Apply the named VM scope or explicitly selected fleet          |
@@ -808,11 +868,15 @@ operation. Describe and `list --status` show target and observation independentl
 `manual` for stopped intent, `idle` for on-demand, and no disposition for running intent.
 
 `vm start`, and the automatic start, start the VM and wait up to about four minutes for it to answer
-over SSH at its tailnet address. A VM that does not answer fails with a hint to run
-`agw vm recover <name>`; the VM is left running. Neither rejoins Tailscale, so a VM whose node was
-removed in the admin console, or whose ephemeral key's node expired while it was offline, fails this
-way, and `agw vm recover` rejoins it. `vm start` refuses a VM with no recorded host key before it
-starts it, naming recover, which starts a stopped VM and records the keys.
+over SSH at its tailnet address (plus the seconds `AGW_MAX_NETWORK_LATENCY_SECONDS` sets). A VM that
+does not answer fails, and the VM is left running. A slow link from this machine fails the wait the
+same way as a missing node or a broken guest, so the hint has you run `tailscale ping` on the VM's
+address first: if it answers, retry with `AGW_MAX_NETWORK_LATENCY_SECONDS` set; if not, run
+`agw vm recover <name>`. A VM with no tailnet address recorded is pointed straight at
+`agw vm recover`. Neither `vm start` nor the automatic start rejoins Tailscale, so a VM whose node
+was removed in the admin console, or whose ephemeral key's node expired while it was offline, fails
+this way, and `agw vm recover` rejoins it. `vm start` refuses a VM with no recorded host key before
+it starts it, naming recover, which starts a stopped VM and records the keys.
 
 Plain `vm list` is a local inventory read. Add `--status` to query each selected VM platform for
 current power state; this never starts a VM. The human table adds `STATUS` only for that request,
@@ -931,7 +995,8 @@ resolves up front, with the site's secrets. In one run it:
    repaired even where the channel goes through it, as Lima's persistent connection can; installs
    `python3` when it is missing or lacks its standard library; starts `tailscaled` if it is not
    running and waits up to about 30 seconds for its state to settle; and rejoins Tailscale only when
-   the node needs a login. A missing Tailscale is reported, not installed.
+   the node needs a login, keeping the route setting and name the node still holds. A missing
+   Tailscale is reported, not installed.
 3. Reads the VM's tailnet address and records it, then rebuilds the SSH config, whose aliases name
    that address and your configured key. After a rejoin, an address that cannot be read logs the
    node out again, as create does.
@@ -953,13 +1018,45 @@ serial console) or recreation.
 
 `vm rekey` restarts `tailscaled`, logs the node out, joins with the new key and restarts it again,
 in one script through the platform's own channel, then reads and records the new address and waits
-for the VM to answer there. If the new address cannot be read, the node is logged out and the error
-names `agw vm recover`, which rejoins it. When the platform's channel cannot reach the VM at all
-(after its own wait of about two minutes), rekey stops at that first call and does not try a logout;
-the error says what gets the VM answering again (on a cloud, a restart with `agw vm stop` and
-`agw vm start`, or the provider's serial console) and to run the rekey again after that. A rekeyed
-VM that does not answer at its new address fails naming `agw vm recover`, as `vm start` does; the
-new address is recorded either way.
+for the VM to answer there. When the platform's channel cannot reach the VM at all (after its own
+wait of about two minutes), rekey stops at that first call and does not try a logout; the error says
+what gets the VM answering again (on a cloud, a restart with `agw vm stop` and `agw vm start`, or
+the provider's serial console) and to run the rekey again after that.
+
+Once the script may have run, the auth key may be spent, so no later failure suggests running the
+rekey again with the same key or a debug rerun. That includes a failure outside the VM, such as a
+state database or operation log that fails or a dropped connection: it is reported with its own
+reason (a locked database, a full disk) and the guidance of the state below that the rekey had
+reached, or as a failure after the rekey completed. What the error's hint advises depends on how far
+the rekey got, and the hint names the exact commands:
+
+- **Outcome unknown.** The script failed, gave no outcome, or its call broke off. The node may be on
+  its old tailnet, logged out, or joined, and the script may still be running, so the hint
+  prescribes no repair: let it settle, then look at the operation log (`agw vm logs <name>`) and at
+  `tailscale status` on the VM, through whatever way in the platform offers.
+- **Address unread.** The script succeeded but the new address could not be read. The node may be
+  logged out (when the reads ran out, rekey tried a logout) or healthy (when the channel stopped
+  reaching the VM). `agw vm recover <name>` records the address of a node that has one and rejoins
+  only one that needs a login, with the template's key, so after the template's key the hint is
+  recover, then `agw vm reinit`. After `--secret` or `--prompt`, the key may be for another tailnet,
+  so the hint is to check `tailscale status` first and run the rekey again with a key for that
+  tailnet only for a logged-out node. When that logout reached no outcome, or failed some other way
+  once it may have started (a refused API token while polling it, say), it may still be pending, so
+  the hint first says to wait for it before checking or running anything; a logout that could not
+  reach the VM was never sent and gets no such wait. A rekey with `--wait-for-share` stopped before
+  its pause, and recover waits for the VM over the tailnet, so the hint says to share the VM back
+  while recover runs, as soon as the node has joined: a logged-out node's rejoin is a new login,
+  which a share made before it does not cover.
+- **Address unwritten.** The address was read but the state database could not record it. The error
+  names the address and the database's own reason; the hint is recover, which reads and records the
+  address (after sharing the VM back, with `--wait-for-share`), then reinit.
+- **Recorded.** Anything that fails after the new address is recorded, a VM that does not answer
+  there included, keeps that address. Check it with `tailscale ping`; if it does not answer, share
+  the VM back to your tailnet when it joined another one, or run recover. Then finish with reinit,
+  adding `--no-accept-routes` if the rekey had it (and with `AGW_MAX_NETWORK_LATENCY_SECONDS` set on
+  a slow link), which re-runs the VM's initialization without an auth key and applies the route
+  setting that recover does not. A request's own retry advice gives way to this; another hint, such
+  as a refused SSH key's repair, stays in front of it.
 
 `vm delete` requires `--force` if the VM has workspaces, agents, or sessions. The confirmation
 message shows what will be deleted. Pass `--yes` to skip the prompt.
@@ -992,12 +1089,14 @@ desired instance specs, and workspace files. It does not create or copy a provid
 disk, export, or other recovery artifact. The workspace archive is built on the VM in a root-only
 directory under `/var/lib/agentworks/detached`, which the backup removes when it ends; it keeps
 running across a dropped connection, and the backup waits for it. On POSIX, the backup's local
-timestamp directory is created with mode 0700 and its JSON files with mode 0600. Native Windows
-refuses backups containing instance specs until private access-control export is supported. Instance
-specs can contain plaintext environment values, so keep the configured backup path on a trusted
-local filesystem and protect any copies of the archive with equivalent access controls. Current
-archives use manifest version 5; their VM and session rows include the nullable latest-start
-observations.
+timestamp directory is created with mode 0700 and its JSON files with mode 0600. On native Windows
+only its owner and administrators can open the directory when the drive supports access rules, as
+NTFS does, and Python is 3.12.4 or later. An older 3.12 gives it the access rules of its parent
+folder, and a drive without access rules, such as exFAT, cannot restrict it at all. Instance specs
+and recorded `env` can contain plaintext environment values, and a secret only by name. Keep the
+configured backup path on a trusted local filesystem, on Windows one that supports access rules, and
+protect any copies of the archive with equivalent access controls. Current archives use manifest
+version 5; their VM and session rows include the nullable latest-start observations.
 
 `agw vm shell` is the Agentworks-wrapped entry point; for raw SSH (VS Code Remote-SSH, `scp`, etc.),
 use the `awvm--<vm>` alias documented under [Direct SSH aliases](#direct-ssh-aliases).
@@ -1018,13 +1117,13 @@ Windows it uses only the native Win32-OpenSSH under `System32\OpenSSH` or `Progr
 never the `ssh` bundled with Git for Windows. `agw doctor` shows which client was resolved.
 `vm create`, `vm start`, `vm rekey`, `vm recover`, `vm reinit`, `vm confirm-release`,
 `vm verify-connection`, `vm backup`, `vm exec`, `vm shell` (but not `vm shell --platform`),
-`vm port-forward`, `agent shell` and `agent exec` refuse an unsupported client before anything else
-runs; `vm describe` warns and leaves its live resources out instead. Session status reads
-(`session list --status`, `session describe`) warn and report that VM's sessions as unknown. Every
-other command that reaches a VM, and the automatic start, fails at its first request to the VM,
-after any VM start and secret prompt. These commands run `ssh -F none` in batch mode, so
-`~/.ssh/config` does not apply and an encrypted private key must be loaded in the SSH agent. The VM
-needs `python3`; a VM without it is reported as unable to run Agentworks requests, and
+`vm port-forward`, `vm scp`, `agent shell`, `agent exec` and `agent scp` refuse an unsupported
+client before anything else runs; `vm describe` warns and leaves its live resources out instead.
+Session status reads (`session list --status`, `session describe`) warn and report that VM's
+sessions as unknown. Every other command that reaches a VM, and the automatic start, fails at its
+first request to the VM, after any VM start and secret prompt. These commands run `ssh -F none` in
+batch mode, so `~/.ssh/config` does not apply and an encrypted private key must be loaded in the SSH
+agent. The VM needs `python3`; a VM without it is reported as unable to run Agentworks requests, and
 `agw vm recover <name>` installs it. A command that is not found exits 127, one that cannot run
 exits 126, and a missing workspace directory exits 125.
 
@@ -1068,6 +1167,102 @@ address than the detection sees (VPN split tunnel, proxy, CGNAT), set `ssh_allow
 config's `[operator]` section to a list of IPv4 addresses and/or CIDRs to allow additionally; if
 detection fails entirely, those entries are used alone. A shell that ends with status 255 gets a
 notice that the connection may have dropped.
+
+#### Copying files
+
+`agw vm scp SOURCE DESTINATION` copies as the VM admin. `agw agent scp SOURCE DESTINATION` copies
+directly as the agent, without elevation. Exactly one operand is `NAME:path`, where NAME is the
+managed VM or agent name. The other operand is a local path. Both operands are required, including
+with `--workspace`; `.` is an explicit path, never an omitted operand.
+
+```bash
+agw vm scp ./report.txt my-vm:report.txt
+agw vm scp my-vm:/var/log/example.log ./example.log
+agw agent scp -r --workspace my-workspace ./results my-agent:.
+agw agent scp -r --workspace my-workspace my-agent:. ./workspace-copy
+```
+
+Local relative paths use the workstation's current directory. Remote relative paths use the selected
+account's home, or the workspace directory with `--workspace NAME`. The workspace must belong to the
+selected VM; agent copies also require a workspace grant. A missing workspace directory fails.
+Absolute remote paths stay absolute, and the workspace is a relative-path base, not confinement.
+Paths containing `..` follow the receiving filesystem's native resolution, including its treatment
+of symbolic links. `NAME:` means `NAME:.`. Remote `~` and `~/path` select the account home even with
+`--workspace`; `~other` remains literal. Bare home-root downloads (`NAME:~` or `NAME:~/`, including
+repeated trailing slashes) refuse before activation. Use `NAME:~/.` for home contents or an explicit
+named home path to retain its basename. Upload home destinations keep their normal behavior. Remote
+paths always use POSIX syntax.
+
+With `--workspace`, the copy holds the selected workspace shared and its stored tree exclusive
+through the transfer, including shared holds for directories traversed by legacy `..` workspace
+paths. Repair, rehome and delete of the selected named workspace conflict through the workspace
+hold. Overlapping path-holding copies, rehome and delete conflict through the tree hold. Repair of a
+differently named workspace with an overlapping stored tree is not covered. These holds coordinate
+commands using the same resolved local state database. Conflicts are checked before activation or
+secret preparation; changes to the selected workspace or loss of a required agent grant during
+preparation refuse before transfer. Workspace sessions can keep running. These holds do not
+coordinate guest file writers, another workstation or database, or symbolic-link aliases. Operand
+paths outside the stored tree receive no inferred path holds.
+
+Operands are literal: quote spaces and shell special characters, and no remote wildcard expansion
+occurs. Use `./file:name` for a local relative filename containing a colon. On native Windows,
+drive-prefixed paths (including `C:file`, `C:/path` and `C:\path`) and UNC paths are local.
+Single-letter managed endpoints are consequently ambiguous and unavailable on native Windows in this
+command. POSIX controllers accept single-letter managed names, including `a:file` and
+`a:/absolute/path`; a colon-bearing POSIX local filename needs `./` or an absolute local spelling. A
+trailing separator requires an existing directory and does not remove a source directory's basename.
+Directory copies require `-r` or `--recursive`. A file copied into an existing directory uses its
+basename; a directory copied into an existing directory nests or merges under its basename. An
+explicit source `.` or `..` copies its contents into the destination. Download archives must match
+the requested source basename, contents mode and any directory-only source spelling before any
+destination writes. Existing files are overwritten in place, and unrelated destination entries
+remain.
+
+Source symbolic links are followed, including during recursion; broken or cyclic links fail. Only
+regular files and directories are copied. A regular file whose readable length differs from its
+advertised size is refused during packing, including pseudo-files that report zero size but return
+content. The explicit destination path follows normal filesystem resolution. Incoming archives
+cannot supply links or traversal names. Distinct source entries that resolve to the same destination
+object are refused before overwriting an earlier entry. This is an archive boundary restriction, not
+complete OpenSSH scp compatibility.
+
+Uploads check the local source root before activation or secret preparation: missing or broken-link
+roots, unsupported types and directories without recursive mode fail early. This check does not walk
+the source tree; packing validates entries again when used. Downloads reject a missing or
+non-directory local destination parent before activation or secret preparation. A new final name
+beneath an existing directory is valid; the receiver still checks paths when used. Directory-only
+remote sources (trailing `/`, `.`, `..` or `/`) without `-r` also refuse before preparation.
+
+Receiving requires a trusted destination directory namespace: its directory ancestors must remain
+stable during the copy. Archive checks reject unsupported names and the descendant links or reparse
+points they encounter. They do not confine writes against processes replacing destination
+directories while the copy runs. Coordinate those writers separately or choose a destination they
+cannot change.
+
+New remote entries use the non-login execution channel's umask `022` and destination default ACLs;
+local entries use the workstation's current creation policy. On POSIX, source ordinary
+read/write/execute bits limit creation modes. New Windows directories use native parent ACL
+inheritance. Existing files and directories retain destination permissions and ACLs. Source
+ownership, setuid and setgid bits are not imported; destination-inherited directory setgid and ACLs
+remain. Shared-workspace ACLs therefore continue to apply. No shell startup or shell environment
+secret resolution is needed; normal site activation secrets and SSH identity/trust checks still
+apply.
+
+Copies use the normal Agentworks execution channel and private gzip/tar staging. File contents are
+streamed; receiving identity metadata grows with the number of entries, and extra local temporary
+disk is proportional to the transfer. Per-entry PAX path metadata is limited to 256 KiB; chained
+extensions, global headers and GNU metadata are refused. File content has no size quota from that
+metadata limit. Uploads pack locally before sending; downloads finish staging locally before
+destination writes begin. Owned staging is removed on success, failure and interruption. An upload
+excludes its own private staging directory, including source links to it, when temporary storage is
+inside the source tree. Other temporary-directory contents are copied normally. Failed or
+interrupted copies can leave partial destination changes, including overwritten files; copying a
+whole tree is not atomic. Copy failures distinguish missing paths, recursive-mode requirements,
+permission denials, link cycles, incompatible path types, archive failures and storage failures,
+with recovery hints. Arbitrary peer diagnostics, file contents and content digests stay out of
+arguments, errors and operation logs. Completion offers local files, managed endpoint prefixes and
+workspace names from local inventory; it never probes remote directories. Native Windows PowerShell
+completion omits alphabetic one-letter endpoints reserved for drive paths.
 
 #### Host keys
 
@@ -1113,28 +1308,19 @@ under `~/.config/agentworks/known_hosts/`, and import a verified file with
 
 Manage workspaces on VMs.
 
-| Command                              | Description                         |
-| ------------------------------------ | ----------------------------------- |
-| `agw workspace create <name>`        | Create a workspace on a VM          |
-| `agw workspace describe <name>`      | Show workspace details and sessions |
-| `agw workspace list`                 | List workspaces                     |
-| `agw workspace copy <source> <name>` | Copy a workspace to a new VM        |
-| `agw workspace rehome <name>`        | Move workspace to a new path        |
-| `agw workspace repair <name>`        | Repair workspace infrastructure     |
-| `agw workspace delete <name>`        | Delete a workspace                  |
+| Command                         | Description                         |
+| ------------------------------- | ----------------------------------- |
+| `agw workspace create <name>`   | Create a workspace on a VM          |
+| `agw workspace describe <name>` | Show workspace details and sessions |
+| `agw workspace list`            | List workspaces                     |
+| `agw workspace rehome <name>`   | Move workspace to a new path        |
+| `agw workspace repair <name>`   | Repair workspace infrastructure     |
+| `agw workspace delete <name>`   | Delete a workspace                  |
 
 `workspace create <name>` takes the workspace name as a required positional. Optional flags: `--vm`,
 `--template`, `--spec`, and `--open-vscode`. `--open-vscode` opens the new workspace's VS Code
 workspace file with VS Code's `code` command; on Windows `agw` does not start VS Code and instead
 names the file to open.
-
-`workspace copy <source> <name>` copies a workspace to a new VM workspace. Accepts `--vm`. Source
-and destination can be the same VM (a clone) or different VMs. The tree travels through the
-workstation as a compressed tar stream that is never unpacked there, so modes and links survive any
-workstation, and nothing is staged on either VM. The destination extracts it as root without the
-source's owners and then gives it to the admin and the workspace group; an extraction that fails or
-is interrupted leaves the partial tree in the new directory and no workspace row, so remove the
-directory before retrying.
 
 `workspace rehome <name>` moves the workspace to `--target`, an absolute path on the VM (a trailing
 `/` is dropped), or to the configured workspace directory without it.
@@ -1158,19 +1344,20 @@ workspace's sessions, use `agw console create` + `agw console attach`.
 
 Manage agents (isolated Linux users) on VMs. Agents are VM-scoped and access workspaces via grants.
 
-| Command                                                | Description                              |
-| ------------------------------------------------------ | ---------------------------------------- |
-| `agw agent create <name> [--vm]`                       | Create an agent on a VM                  |
-| `agw agent list [--vm <vm>]`                           | List agents                              |
-| `agw agent describe <name>`                            | Show agent details and grants            |
-| `agw agent reinit [<name>...] [--all]`                 | Re-run setup for selected agents         |
-| `agw agent grant-workspaces <name> <ws>...`            | Grant workspace access                   |
-| `agw agent grant-workspaces <name> --all`              | Grant access to all workspaces           |
-| `agw agent revoke-workspaces <name> <ws>...`           | Revoke workspace access                  |
-| `agw agent revoke-workspaces <name> --all`             | Revoke all explicit grants               |
-| `agw agent shell <name> [--workspace <ws>]`            | Open an interactive shell as the agent   |
-| `agw agent exec <name> [--workspace <ws>] -- <cmd...>` | Run a one-shot command non-interactively |
-| `agw agent delete <name>`                              | Delete an agent                          |
+| Command                                                        | Description                              |
+| -------------------------------------------------------------- | ---------------------------------------- |
+| `agw agent create <name> [--vm]`                               | Create an agent on a VM                  |
+| `agw agent list [--vm <vm>]`                                   | List agents                              |
+| `agw agent describe <name>`                                    | Show agent details and grants            |
+| `agw agent reinit [<name>...] [--all]`                         | Re-run setup for selected agents         |
+| `agw agent grant-workspaces <name> <ws>...`                    | Grant workspace access                   |
+| `agw agent grant-workspaces <name> --all`                      | Grant access to all workspaces           |
+| `agw agent revoke-workspaces <name> <ws>...`                   | Revoke workspace access                  |
+| `agw agent revoke-workspaces <name> --all`                     | Revoke all explicit grants               |
+| `agw agent shell <name> [--workspace <ws>]`                    | Open an interactive shell as the agent   |
+| `agw agent scp <source> <destination> [-r] [--workspace <ws>]` | Copy files directly as the agent         |
+| `agw agent exec [--workspace <ws>] <name> -- <cmd...>`         | Run a one-shot command non-interactively |
+| `agw agent delete <name>`                                      | Delete an agent                          |
 
 `agent create <name>` takes the agent name as a required positional. Optional flags: `--vm`,
 `--template`, `--spec`, and `--grant-all-workspaces`.
@@ -1216,11 +1403,13 @@ subset and do not prompt, look up sources, activate parents, or migrate state.
 
 Once target dispatch begins, every selected branch is attempted regardless of peer failures unless
 the operator interrupts. Progress names its target; the ordered final summary reports each outcome
-and its actual operation-log path, or why no log exists. The command succeeds only if every target
-succeeds. Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before
-releasing its resources. Completed native setup checkpoints and uncertain guest effects retain their
-ordinary retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup
-success does not claim that a harness process is running.
+and its actual operation-log path, or why no log exists. A failed or blocked target's line is an
+error; a skipped or canceled target's, and that of one that succeeded with warnings, is a warning.
+Both go to stderr. The command succeeds only if every target succeeds, with or without warnings.
+Ctrl-C stops new dispatch, requests active cancellation, and drains submitted work before releasing
+its resources. Completed native setup checkpoints and uncertain guest effects retain their ordinary
+retry/recovery semantics. There is no stop-on-error mode or atomic rollback, and setup success does
+not claim that a harness process is running.
 
 ```console
 agw agent reinit build review --jobs 2 --yes
@@ -1635,7 +1824,10 @@ via `--workspace <ws>`). Use these when you just need a terminal without the con
 - **Nesting protection**: the console commands refuse to run inside an existing tmux session to
   avoid prefix key conflicts. Pass `--allow-nesting` to override.
 - **Console lifecycle**: consoles are independent of sessions. Killing or detaching a console does
-  not affect running sessions. `console restart` rebuilds from scratch.
+  not affect running sessions. `console restart` rebuilds from scratch. A running console keeps the
+  session windows it was built with, so a change that a new release makes to them reaches it only
+  through `console restart`. Before closing a console started by a release earlier than 0.22, see
+  [the 0.22 upgrade guide](../docs/guides/upgrading-to-0.22.md#restart-running-consoles-that-show-agent-sessions).
 - **Dropped connections restore your terminal**: an attach reconfigures your local terminal
   (alternate screen, mouse reporting, bracketed paste), and tmux only undoes that on a clean detach.
   When the connection dies instead (laptop suspends, lid closes, Wi-Fi drops), agentworks restores

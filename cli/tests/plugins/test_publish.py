@@ -34,7 +34,7 @@ from agentworks.plugins.registration import _capability_registries
 from agentworks.resources.graph import Enablement
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityBlock
-from agentworks.sessions.manager._env import _resolve_template
+from agentworks.sessions.manager._env import _resolve_layered_template
 from agentworks.sessions.template import SessionTemplate
 from agentworks.vms.sites import VMSiteDecl
 from tests.conftest import registry_with_shell
@@ -233,8 +233,11 @@ def test_dirty_bundle_raises_config_error_not_assertion() -> None:
         )
 
 
-def test_bundle_with_a_deprecated_setting_is_refused() -> None:
+def test_bundle_with_a_deprecated_setting_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """A deprecation in a first-party bundle is a curation bug, refused like an issue."""
+    from agentworks.workspaces.template import WorkspaceTemplate
+
+    monkeypatch.setattr(WorkspaceTemplate, "deprecated_fields", lambda self: {"repo": "synthetic deprecation"})
     with pytest.raises(ConfigError):
         publish_manifest_package(
             registry_with_shell(),
@@ -335,7 +338,7 @@ def test_plugin_path_gates_missing_subdir_but_builtin_path_does_not(
 
 def test_disabled_plugin_harness_integration_reaches_use_gate_not_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     """Seating is unconditional at import, so a DISABLED plugin's integration impl is
-    still seated: ``harness_integration_for`` finds it and ``_resolve_template`` resolves the
+    still seated: ``harness_integration_for`` finds it and ``_resolve_layered_template`` resolves the
     template to it (no unknown-integration error), leaving the use-gate
     (``ensure_harness_integration_enabled``) as the thing that refuses it with the
     enable-plugin error. This pins the LLD section 3 seating requirement."""
@@ -356,7 +359,7 @@ def test_disabled_plugin_harness_integration_reaches_use_gate_not_unknown(monkey
         # Seated impl found (no unknown-integration ConfigError from harness_integration_for).
         assert harness_integration_for("fixture-harness") is _FixtureHarnessIntegration
         # Template resolution reaches the seated (disabled) harness_integration.
-        resolved = _resolve_template(registry, "tmpl")
+        resolved = _resolve_layered_template(registry, "tmpl").value
         assert resolved.harness_integration == "fixture-harness"
         # The use-gate is what refuses it, naming the plugin to enable.
         with pytest.raises(StateError, match="enable plugin `pub-plugin`"):

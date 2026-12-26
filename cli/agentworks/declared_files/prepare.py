@@ -11,7 +11,7 @@ log redacts. Nothing here connects to a VM.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
@@ -19,16 +19,14 @@ from agentworks.errors import ConfigError
 from agentworks.package_sources import PackageCapture
 from agentworks.path_predicates import conflicts
 from agentworks.sources import SourceRefError
-from agentworks.value_provenance import longest_prefix_value
+from agentworks.value_provenance import declaring_layer
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.db import Database, WorkspaceRow
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.declared_files.entry import FileEntry
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.resources.inheritance import LayeredResolution
-    from agentworks.resources.registry import Registry
     from agentworks.secrets.resolver import Resolver
 
 type FileContent = TextFileEntry | SecretFileEntry | SourceFileEntry
@@ -45,7 +43,7 @@ class CapturedSource:
 type CapturedSources = Mapping[str, CapturedSource]
 """Each captured source, by its source reference."""
 
-FILE_LABELS: dict[FilesComponent, str] = {
+FILE_LABELS: dict[ProvisionedScope, str] = {
     "vm": "VM file",
     "admin": "admin file",
     "agent": "agent file",
@@ -80,7 +78,7 @@ class PlannedFile:
 class FilesPlan:
     """A component's declared files, by key, as the files step will apply them."""
 
-    component: FilesComponent
+    component: ProvisionedScope
     files: Mapping[str, PlannedFile]
 
     @property
@@ -118,17 +116,29 @@ class PreparedFiles:
     A command prepares it before its lock and hands it to the step, which
     takes each key's bytes from :meth:`contents` once the operation's one
     resolve pass has run. ``captured`` holds each of the plan's sources,
-    whose executable bit sets no mode.
+    whose executable bit sets no mode. ``selected_identifiers`` holds what
+    that pass read each secret from, by secret name
+    (``Resolver.selected_identifiers``), which a command adds with
+    :meth:`with_selected_identifiers` when it hands the files to setup. It is
+    ``None`` until then, and the step refuses a plan that holds a secret while
+    it is.
     """
 
     plan: FilesPlan
     captured: CapturedSources
+    selected_identifiers: Mapping[str, str] | None = None
+
+    def with_selected_identifiers(self, selected_identifiers: Mapping[str, str]) -> PreparedFiles:
+        """These files once their secrets have resolved, with what each was read from."""
+        return replace(self, selected_identifiers=selected_identifiers)
 
     def contents(self, values: Mapping[str, str]) -> dict[str, bytes]:
         """Each key's bytes: a ``text`` entry's own text and a secret's value as UTF-8, and a source's bytes verbatim.
 
         ``values`` are the operation's resolved secrets, which hold every name
-        the plan registered.
+        the plan registered. A value read from bytes that are not valid UTF-8
+        gives those same bytes (``surrogateescape``), and resolution has
+        already refused any value that cannot be encoded this way.
         """
         result: dict[str, bytes] = {}
         for key, planned in self.plan.files.items():
@@ -136,7 +146,7 @@ class PreparedFiles:
                 case TextFileEntry(text=text):
                     result[key] = text.encode()
                 case SecretFileEntry(secret=name):
-                    result[key] = values[name].encode()
+                    result[key] = values[name].encode("utf-8", "surrogateescape")
                 case SourceFileEntry(source=source):
                     result[key] = self.captured[source].data
         return result
@@ -146,7 +156,7 @@ class PreparedFiles:
         return tuple(dict.fromkeys(values[name] for name in self.plan.secret_names))
 
 
-def files_plan(component: FilesComponent, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:
+def files_plan(component: ProvisionedScope, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:
     """Plan ``component``'s declared files from its resolved template and that resolution's provenance.
 
     Each key's declaring layer is the last layer that contributed it. Refuses
@@ -157,7 +167,9 @@ def files_plan(component: FilesComponent, resolution: LayeredResolution[Declares
     prompted for, captured or requested.
     """
     files = {
-        key: PlannedFile(declared_mode(component, entry), _declarer(resolution, key), entry.root)
+        key: PlannedFile(
+            declared_mode(component, entry), declaring_layer(resolution.provenance, ("files", key)), entry.root
+        )
         for key, entry in resolution.value.files.items()
     }
     keys = sorted(files)
@@ -171,20 +183,6 @@ def files_plan(component: FilesComponent, resolution: LayeredResolution[Declares
                 hint="Remove or rename one of the two keys.",
             )
     return FilesPlan(component, files)
-
-
-def workspace_files_plan(db: Database, registry: Registry, workspace: WorkspaceRow) -> FilesPlan:
-    """A persisted workspace's plan, by strict selection: its selected template with its stored overlay.
-
-    A binding that does not resolve, as when its template is gone, raises
-    rather than falling back to the overlay alone, which would leave the
-    template's files undeclared and so removed.
-    """
-    from agentworks.workspaces.templates import resolve_strict_template_with_provenance
-
-    return files_plan(
-        "workspace", resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template)
-    )
 
 
 def prepare_files(plan: FilesPlan) -> PreparedFiles:
@@ -226,13 +224,6 @@ def _declaring(plans: tuple[FilesPlan, ...], source: str) -> str:
         if isinstance(planned.content, SourceFileEntry) and planned.content.source == source
     )
     return f"{FILE_LABELS[plans[0].component]} {', '.join(repr(key) for key in keys)}"
-
-
-def _declarer(resolution: LayeredResolution[DeclaresFiles], key: str) -> tuple[str, str]:
-    sources = longest_prefix_value(resolution.provenance, ("files", key))
-    if not sources:
-        raise AssertionError("a resolved template records the provenance of each of its fields")
-    return sources[-1].resource_kind, sources[-1].name
 
 
 def _layer(planned: PlannedFile) -> str:

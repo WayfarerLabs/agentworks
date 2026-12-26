@@ -20,7 +20,7 @@ drives.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import agentworks.sessions.multi_console as _mc
 from agentworks.errors import NotFoundError
@@ -30,7 +30,8 @@ from .attach import _pane_runs_as_admin, _session_linux_user
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from agentworks.db import ConsoleSessionRow, Database, SessionRow, VMRow
+    from agentworks.db import AgentRow, ConsoleSessionRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.env.applied import EnvScopes
     from agentworks.resources.registry import Registry
     from agentworks.secrets import SecretTarget
 
@@ -41,6 +42,33 @@ class _ConsoleDefinition(Protocol):
 
     @property
     def admin_shell(self) -> bool: ...
+
+
+class _PaneScopes(NamedTuple):
+    """The applied env scopes a console pane composes, and the rows they belong to; no ``agent`` in an admin pane."""
+
+    workspace: WorkspaceRow
+    agent: AgentRow | None
+    scopes: EnvScopes
+
+
+def _pane_scopes(
+    db: Database, registry: Registry, *, vm: VMRow, session: SessionRow, is_admin_pane: bool
+) -> _PaneScopes | None:
+    """The VM's, the workspace's and the pane user's scopes, or ``None`` when a row they need is gone."""
+    from agentworks.env.applied import applied_scopes
+
+    workspace = db.get_workspace(session.workspace_name)
+    if workspace is None:
+        return None
+    agent = None
+    if not is_admin_pane:
+        agent = None if session.agent_name is None else db.get_agent(session.agent_name)
+        if agent is None:
+            return None
+    return _PaneScopes(
+        workspace, agent, applied_scopes(db, registry, vm, workspace=workspace, agent=agent, admin=is_admin_pane)
+    )
 
 
 def _pane_secret_target(
@@ -71,60 +99,27 @@ def _pane_secret_target(
     whose owner is the VM's admin) would route through the ``agent_name is
     None`` branch and silently return ``None``, breaking the eager-resolve
     guarantee for that shape.
+
+    Every console command builds its panes' targets before it resolves their
+    secrets, so this is where it warns, once per request, of each composed
+    scope with declared changes it has not applied.
     """
-    from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
-    from agentworks.secrets import SecretTarget
-    from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
-    from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
-
-    workspace = db.get_workspace(session.workspace_name)
-    if workspace is None:
-        return None
-
-    vm_tmpl = _resolve_vm_template(db, registry, vm.name, vm.template)
-    ws_tmpl = _resolve_ws_template(db, registry, workspace.name, workspace.template)
-
-    if is_admin_pane:
-        target = SecretTarget(
-            vm=vm_tmpl.env,
-            workspace=ws_tmpl.env,
-            admin=_resolve_admin_template(db, registry, vm.name, vm.admin_template).env,
-            label=f"console-pane:{session.name}/admin",
-        )
-        from agentworks.interpolation import context_values
-
-        target.validate_context(
-            context_values(
-                vm_name=vm.name,
-                user=vm.admin_username,
-                workspace_name=workspace.name,
-                workspace_dir=workspace.workspace_path,
-            )
-        )
-        return target
-
-    if session.agent_name is None:
-        return None
-    agent = db.get_agent(session.agent_name)
-    if agent is None:
-        return None
-    agent_tmpl = _resolve_agent_template(db, registry, agent.name, agent.template)
-    target = SecretTarget(
-        vm=vm_tmpl.env,
-        workspace=ws_tmpl.env,
-        agent=agent_tmpl.env,
-        label=f"console-pane:{session.name}/agent",
-    )
     from agentworks.interpolation import context_values
+    from agentworks.pending_changes import warn_if_pending
 
+    pane = _pane_scopes(db, registry, vm=vm, session=session, is_admin_pane=is_admin_pane)
+    if pane is None:
+        return None
+    target = pane.scopes.target(label=f"console-pane:{session.name}/{'admin' if is_admin_pane else 'agent'}")
+    # Before the check, since applying the pending changes may be what corrects an invalid value.
+    warn_if_pending(db, registry, vm, workspace=pane.workspace, agent=pane.agent, admin=is_admin_pane)
     target.validate_context(
         context_values(
             vm_name=vm.name,
-            user=agent.linux_user,
-            agent_name=agent.name,
-            workspace_name=workspace.name,
-            workspace_dir=workspace.workspace_path,
+            user=vm.admin_username if pane.agent is None else pane.agent.linux_user,
+            agent_name=None if pane.agent is None else pane.agent.name,
+            workspace_name=pane.workspace.name,
+            workspace_dir=pane.workspace.workspace_path,
         )
     )
     return target
@@ -141,21 +136,15 @@ def _admin_only_secret_target(
 
     Used for ``console.admin_shell`` panes at build time: a vanilla
     admin login shell with vm + admin scope. Workspace and session
-    contexts don't apply (the admin shell isn't tied to either).
-
+    contexts don't apply (the admin shell isn't tied to either). Like
+    :func:`_pane_secret_target`, it warns of pending changes.
     """
-    from agentworks.secrets import SecretTarget
-    from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
-
-    vm_tmpl = _resolve_vm_template(db, registry, vm.name, vm.template)
-    target = SecretTarget(
-        vm=vm_tmpl.env,
-        admin=_resolve_admin_template(db, registry, vm.name, vm.admin_template).env,
-        label=label,
-    )
+    from agentworks.env.applied import applied_scopes
     from agentworks.interpolation import context_values
+    from agentworks.pending_changes import warn_if_pending
 
+    target = applied_scopes(db, registry, vm, admin=True).target(label=label)
+    warn_if_pending(db, registry, vm, admin=True)
     target.validate_context(context_values(vm_name=vm.name, user=vm.admin_username))
     return target
 
@@ -284,63 +273,26 @@ def _resolve_pane_env(
     Returns ``{}`` when the session's row is missing fields that the env
     resolution needs (e.g. workspace lookup fails); the caller proceeds
     without env injection rather than raising mid-pane-split.
-
-    As a composition root it also warns once per request for each
-    composed scope whose declared files differ from its record.
     """
-    from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
-    from agentworks.env import ResourceContext, compose_env
-    from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
-    from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
+    from agentworks.env import ResourceContext
+    from agentworks.vms.sites import site_platform_name
 
-    workspace = db.get_workspace(session.workspace_name)
-    if workspace is None:
+    pane = _pane_scopes(db, registry, vm=vm, session=session, is_admin_pane=is_admin_pane)
+    if pane is None:
         return {}
-
-    vm_tmpl = _resolve_vm_template(db, registry, vm.name, vm.template)
-    ws_tmpl = _resolve_ws_template(db, registry, workspace.name, workspace.template)
 
     # Sidecar shells have their selected user and workspace context, with
     # no session context. Agent identity remains in its per-user profile.
-    from agentworks.vms.sites import site_platform_name
-
     ctx = ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
         site=vm.site,
         user=pane_user,
-        workspace_name=workspace.name,
-        workspace_dir=workspace.workspace_path,
-        agent_name=None if is_admin_pane else session.agent_name,
+        workspace_name=pane.workspace.name,
+        workspace_dir=pane.workspace.workspace_path,
+        agent_name=None if pane.agent is None else pane.agent.name,
     )
-
-    from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
-
-    if is_admin_pane:
-        from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
-
-        admin_tmpl = _resolve_admin_template(db, registry, vm.name, vm.admin_template)
-        env = compose_env(values=values, ctx=ctx, vm=vm_tmpl.env, workspace=ws_tmpl.env, admin=admin_tmpl.env)
-        warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files, "admin": admin_tmpl.files})
-        warn_if_workspace_pending(db, registry, workspace)
-        return env
-
-    if session.agent_name is None:
-        # In theory unreachable given ``_pane_runs_as_admin`` (an admin-mode
-        # session's owner is the admin, which forces is_admin_pane=True). Guarded
-        # here against future invariant drift so a non-admin pane on a
-        # session with no agent silently skips env rather than crashing.
-        return {}
-
-    agent = db.get_agent(session.agent_name)
-    if agent is None:
-        return {}
-    agent_tmpl = _resolve_agent_template(db, registry, agent.name, agent.template)
-    env = compose_env(values=values, ctx=ctx, vm=vm_tmpl.env, workspace=ws_tmpl.env, agent=agent_tmpl.env)
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files})
-    warn_if_workspace_pending(db, registry, workspace)
-    warn_if_pending(db, "agent", agent.name, {"agent": agent_tmpl.files})
-    return env
+    return pane.scopes.compose(values, ctx)
 
 
 def _resolve_admin_env(
@@ -350,28 +302,20 @@ def _resolve_admin_env(
     values: Mapping[str, str],
     vm: VMRow,
 ) -> dict[str, str]:
-    """Compose the VM/admin environment for a standalone admin shell, warning of pending VM and admin files."""
-    from agentworks.declared_files.inspection import warn_if_pending
-    from agentworks.env import ResourceContext, compose_env
-    from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
+    """Compose the VM/admin environment for a standalone admin shell."""
+    from agentworks.env import ResourceContext
+    from agentworks.env.applied import applied_scopes
     from agentworks.vms.sites import site_platform_name
-    from agentworks.vms.templates import resolve_live_template as resolve_vm
 
-    vm_template = resolve_vm(db, registry, vm.name, vm.template)
-    admin_template = resolve_admin(db, registry, vm.name, vm.admin_template)
-    env = compose_env(
-        values=values,
-        ctx=ResourceContext(
+    return applied_scopes(db, registry, vm, admin=True).compose(
+        values,
+        ResourceContext(
             vm_name=vm.name,
             platform=site_platform_name(vm.site, registry),
             site=vm.site,
             user=vm.admin_username,
         ),
-        vm=vm_template.env,
-        admin=admin_template.env,
     )
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_template.files, "admin": admin_template.files})
-    return env
 
 
 def _validate_console_build_values(

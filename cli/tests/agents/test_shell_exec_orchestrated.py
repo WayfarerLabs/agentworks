@@ -204,7 +204,7 @@ def test_graph_derives_from_row_and_env_joins_via_targets(
     for name in secret_union(nodes):
         resolver.register_name(name)
     scopes = agent_manager._resolve_agent_direct_env_scopes(db, registry, vm, agent)
-    resolver.register_targets([agent_manager._agent_direct_secret_target(scopes, label="agent-shell=a1")])
+    resolver.register_targets([scopes.target(label="agent-shell=a1")])
     resolver.resolve()
     assert set(resolver.values) == {"proxmox-token", "agent-env-secret"}
 
@@ -246,10 +246,11 @@ def test_direct_agent_scopes_compose_stored_vm_workspace_and_agent_overlays(
         ws=workspace,
     )
 
-    assert scopes.vm["VM_SPEC"].value == "set"
+    assert scopes.vm.env()["VM_SPEC"].value == "set"
     assert scopes.workspace is not None
-    assert scopes.workspace["WORKSPACE_SPEC"].value == "set"
-    assert scopes.agent["AGENT_SPEC"].value == "set"
+    assert scopes.workspace.env()["WORKSPACE_SPEC"].value == "set"
+    assert scopes.agent is not None
+    assert scopes.agent.env()["AGENT_SPEC"].value == "set"
 
 
 def test_console_sidecar_env_composes_stored_live_overlays(

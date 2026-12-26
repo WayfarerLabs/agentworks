@@ -31,11 +31,12 @@ from agentworks.path_predicates import conflicts, within
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind
     from agentworks.declared_files.places import FilesPlace
-    from agentworks.declared_files.prepare import FilesPlan, PlannedFile, PreparedFiles
-    from agentworks.declared_files.record import ComponentFiles, FilesComponent, RecordedContent
+    from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
+    from agentworks.declared_files.record import ComponentFiles, RecordedContent
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import FileIdentity, Files, FilesObservation, ObservedPath
 
@@ -166,11 +167,16 @@ def apply_files(
     sibling is observed in the same request, and a file there, the copy dpkg
     kept when it replaced the secret file with a package's, draws a warning
     naming it; the step never removes it. Before it writes, it warns of
-    each file whose permissions it changes (:func:`permission_changes`).
+    each file whose permissions it changes (:func:`permission_changes`). A
+    plan that holds a secret needs its ``selected_identifiers``: without them
+    it raises before sending anything, since recording no name would erase
+    one recorded earlier.
     """
     plan = prepared.plan
     if not plan.files and not recorded:
         return AppliedComponent.nothing()
+    if plan.secret_names and prepared.selected_identifiers is None:
+        raise StateError(f"{FILE_LABELS[place.component]}s hold secrets but not what each was read from")
     contents = prepared.contents(values)
     leftovers = _dpkg_leftovers(place, plan) if dpkg_leftovers else []
     observation = admin.observe(
@@ -181,7 +187,7 @@ def apply_files(
         elevated=True,
     )
     uid, gid = _fixed_owner(place, observation)
-    decided = _decide(place, plan, contents, recorded, observation, (uid, gid))
+    decided = _decide(place, prepared, contents, recorded, observation, (uid, gid))
     entries = decided.entries
     written = tuple(write.key for write in decided.writes)
     changes = permission_changes(place, prepared, observation, (uid, gid), recorded, written=written)
@@ -198,18 +204,17 @@ def apply_files(
         checkpoint(dict(entries))
     _report(place, "Adopted", decided.adopted)
     for write in decided.writes:
-        planned = plan.files[write.key]
         data = contents[write.key]
         identity = writer.write_if(
             place.path(write.key),
             data,
             expected=write.expected,
-            mode=planned.mode,
+            mode=plan.files[write.key].mode,
             parent_mode=place.parent_mode,
             group=gid,
             elevated=place.elevated,
         )
-        entries[write.key] = _recorded(planned, data, identity)
+        entries[write.key] = _recorded(prepared, write.key, data, identity)
         checkpoint(dict(entries))
     _report(place, "Wrote", written)
     for key in decided.removals:
@@ -230,7 +235,7 @@ def apply_files(
 
 
 def direct_checkpoint(
-    db: Database, kind: InstanceKind, name: str, component: FilesComponent, *, operation: str
+    db: Database, kind: InstanceKind, name: str, component: ProvisionedScope, *, operation: str
 ) -> Checkpoint:
     """A checkpoint for an existing owner: each one replaces the component's entries in the owner's record."""
 
@@ -287,13 +292,14 @@ def warn_unignored(admin: VMAccess, root: str, keys: Sequence[str]) -> None:
 
 def _decide(
     place: FilesPlace,
-    plan: FilesPlan,
+    prepared: PreparedFiles,
     contents: Mapping[str, bytes],
     recorded: ComponentFiles,
     observation: FilesObservation,
     fixed_owner: tuple[int, int],
 ) -> _Decisions:
     """Decide every declared and recorded key by the ownership table; the first refusal raises."""
+    plan = prepared.plan
     uid, gid = fixed_owner
     label = FILE_LABELS[place.component]
     decided = _Decisions(dict(recorded), [], [], [], [], [])
@@ -303,7 +309,7 @@ def _decide(
         planned = plan.files.get(key)
         if planned is not None:
             target = Ownership(planned.mode, uid, gid)
-            declared = _decide_declared(place, key, planned, contents[key], key in recorded, seen, target)
+            declared = _decide_declared(place, key, prepared, contents[key], key in recorded, seen, target)
             if isinstance(declared, _Write):
                 decided.writes.append(declared)
             else:
@@ -350,7 +356,7 @@ def _fixed_owner(place: FilesPlace, observation: FilesObservation) -> tuple[int,
 def _decide_declared(
     place: FilesPlace,
     key: str,
-    planned: PlannedFile,
+    prepared: PreparedFiles,
     data: bytes,
     recorded: bool,
     seen: ObservedPath,
@@ -376,7 +382,7 @@ def _decide_declared(
                     label, path, Blocker.FILE, "a file with other content is there, which Agentworks did not record"
                 )
             if observed.digest == digest and Ownership.of(observed) == target:
-                return _recorded(planned, data, observed.identity)
+                return _recorded(prepared, key, data, observed.identity)
             return _Write(key, observed.digest)
         case Directory():
             raise DeclaredFileRefused(label, path, Blocker.DIRECTORY, "a directory is there")
@@ -435,14 +441,16 @@ def _forbidden_reason(place: FilesPlace, path: str, seen: ObservedPath, *, decla
     return None
 
 
-def _recorded(planned: PlannedFile, data: bytes, identity: FileIdentity) -> RecordedFile:
-    """The record of a declared file holding ``data``, whose file has ``identity``."""
+def _recorded(prepared: PreparedFiles, key: str, data: bytes, identity: FileIdentity) -> RecordedFile:
+    """The record of the declared file at ``key`` holding ``data``, whose file has ``identity``."""
+    planned = prepared.plan.files[key]
     content: RecordedContent
     match planned.content:
         case TextFileEntry():
             content = PlaintextContent(hashlib.sha256(data).hexdigest())
         case SecretFileEntry(secret=name):
-            content = SecretContent(name, identity)
+            assert prepared.selected_identifiers is not None  # apply_files refused the plan otherwise
+            content = SecretContent(name, identity, prepared.selected_identifiers.get(name))
         case SourceFileEntry(source=source):
             content = SourceContent(source, hashlib.sha256(data).hexdigest())
     return RecordedFile(planned.mode, planned.declared_by, content)

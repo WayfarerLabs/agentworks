@@ -14,10 +14,12 @@ construction call was reordered.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as _mgr
 from agentworks import output
+from agentworks.env.applied import EnvScopes, planned_table
 
 from ._create_types import SessionGraph
 
@@ -32,11 +34,10 @@ if TYPE_CHECKING:
     from agentworks.agents.template import AgentTemplate
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.config import Config
-    from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
+    from agentworks.db import Database
     from agentworks.declared_files.prepare import FilesPlan
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.resources.registry import Registry
-    from agentworks.secrets import SecretTarget
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.sessions.template import SessionTemplate
     from agentworks.workspaces.nodes import (
@@ -61,10 +62,15 @@ def _build_session_graph(
     session_overlay: InstanceOverlay[BaseModel] | None,
     workspace_overlay: InstanceOverlay[BaseModel] | None,
     agent_overlay: InstanceOverlay[BaseModel] | None,
+    ancestors: EnvScopes,
     interaction: TtyInteractionPolicy,
 ) -> SessionGraph:
     """Resolve the template and build the node graph, resolver union, and
-    scope into a :class:`SessionGraph` (section S9)."""
+    scope into a :class:`SessionGraph` (section S9).
+
+    ``ancestors`` holds the applied env of the VM and of the plan's existing
+    owners, which the caller reads with the layers it re-checks.
+    """
     name = plan.name
     workspace_name = plan.workspace_name
     new_workspace = plan.new_workspace
@@ -81,25 +87,18 @@ def _build_session_graph(
 
     from typing import cast
 
-    template = _mgr._resolve_template(
+    layered_session = _mgr._resolve_layered_template(
         registry,
         template_name,
         overlay=None if session_overlay is None else cast("SessionTemplate", session_overlay.declaration),
         instance_name=name,
     )
+    template = layered_session.value
     if session_overlay is not None:
         from agentworks.instance_specs import ensure_effective_references_enabled
         from agentworks.sessions.template import effective_references as session_effective_references
         from agentworks.sessions.template import validate_effective_harness
-        from agentworks.sessions.templates import resolve_template_with_provenance as resolve_session_with_provenance
 
-        layered_session = resolve_session_with_provenance(
-            registry,
-            template_name,
-            overlay=cast("SessionTemplate", session_overlay.declaration),
-            instance_name=name,
-        )
-        template = layered_session.value
         ensure_effective_references_enabled(
             registry,
             session_effective_references(template, ("session", name), layered_session.provenance),
@@ -142,6 +141,7 @@ def _build_session_graph(
     )
 
     resolver = Resolver(config, registry, interaction=interaction)
+    env_scopes = replace(ancestors, session=planned_table(layered_session))
 
     vm_node = live_vm_node(db, config, registry, vm)
 
@@ -170,6 +170,7 @@ def _build_session_graph(
         workspace_tmpl = layered_workspace.value
         # Declared files that cannot all be applied refuse before anything prompts or resolves.
         workspace_files_plan = files_plan("workspace", layered_workspace)
+        env_scopes = replace(env_scopes, workspace=planned_table(layered_workspace))
         if workspace_overlay is not None:
             from agentworks.instance_specs import ensure_effective_references_enabled
             from agentworks.workspaces.template import effective_references as workspace_effective_references
@@ -229,6 +230,7 @@ def _build_session_graph(
         agent_tmpl = layered_agent.value
         # Declared files that cannot all be applied refuse before anything prompts or resolves.
         agent_files_plan = files_plan("agent", layered_agent)
+        env_scopes = replace(env_scopes, agent=planned_table(layered_agent))
         if agent_overlay is not None:
             from agentworks.agents.template import effective_references as agent_effective_references
             from agentworks.instance_specs import ensure_effective_references_enabled
@@ -303,40 +305,26 @@ def _build_session_graph(
     nodes = walk(session_node)
 
     # The walk supplies the boundary union, and the session's
-    # runtime env chain joins the SAME pass through the pre-create
-    # SecretTarget seam, so the env-chain secrets and the graph's
+    # runtime env chain joins the SAME pass, so the env-chain secrets and the graph's
     # config/token secrets stay ONE prompt session. Hermeticity is
     # unchanged: exactly what the target's env references prompts here,
     # and what rides the shells' own composition roots still does.
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    def session_secret_target(
-        current_vm: VMRow, current_ws: WorkspaceRow | None, current_agent: AgentRow | None
-    ) -> SecretTarget:
-        """The session's env chain as these rows bind it; the create's lock set builds it again from fresh rows."""
-        return _mgr._session_secret_target_pre_create(
-            db,
-            registry,
-            name=name,
-            context=template_values,
-            vm=current_vm,
-            session_template=template,
-            new_workspace=new_workspace,
-            resolved_workspace_template=workspace_tmpl,
-            existing_workspace=current_ws,
-            new_agent=new_agent,
-            resolved_agent_template=agent_tmpl,
-            existing_agent=current_agent,
-            is_admin_mode=plan.is_admin_mode,
-        )
-
-    resolver.register_targets(
-        [session_secret_target(vm, existing_ws, existing_agent)],
-        allow_transient_auto_declare=True,
+    _mgr._check_session_env(
+        db,
+        registry,
+        env_scopes,
+        session_name=name,
+        context=template_values,
+        vm=vm,
+        workspace=existing_ws,
+        agent=existing_agent,
     )
+    resolver.register_targets([env_scopes.target(label=f"session={name}")], allow_transient_auto_declare=True)
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
+    from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup, prepare_workspace_setup
 
     if pending_workspace is not None:
         assert workspace_tmpl is not None
@@ -346,6 +334,9 @@ def _build_session_graph(
             vm=vm,
             name=workspace_name,
             template=workspace_tmpl,
+            scopes=EnvScopes(vm=env_scopes.vm, workspace=env_scopes.workspace)
+            if needs_setup(db, "workspace", workspace_name, workspace_tmpl)
+            else None,
             root=pending_workspace.workspace_path,
         )
         if pending_workspace.setup_inputs is not None:
@@ -358,6 +349,9 @@ def _build_session_graph(
             vm=vm,
             name=agent_name,
             template=agent_tmpl,
+            scopes=EnvScopes(vm=env_scopes.vm, agent=env_scopes.agent)
+            if needs_setup(db, "agent", agent_name, agent_tmpl)
+            else None,
         )
         if pending_agent.setup_inputs is not None:
             pending_agent.setup_inputs.register(resolver, registry)
@@ -399,5 +393,5 @@ def _build_session_graph(
         session_overlay=session_overlay,
         workspace_overlay=workspace_overlay,
         agent_overlay=agent_overlay,
-        session_secret_target=session_secret_target,
+        env_scopes=env_scopes,
     )

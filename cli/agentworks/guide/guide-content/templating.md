@@ -35,11 +35,18 @@ shell variables.
 
 ## Inspect before use
 
-`agw env show --session NAME` previews winning plaintext env values from managed state without a VM
-connection. It keeps secrets redacted and does not inspect a running process's environment. Use the
+`agw env show --session NAME` previews the env that session's next launch gets, without a VM
+connection. The values are the ones each scope last applied, with the session's own current
+declaration. It keeps secrets redacted and does not inspect a running process's environment. Use the
 command's `--help` for other resource selections.
 
-Changing a reusable template affects future invocations and applicable setup operations. Inspect its
+An `env` or `files` edit reaches a VM, workspace or agent only when it is applied, by
+`agw vm reinit`, `agw workspace repair` or `agw agent reinit`. A session applies its own `env` each
+time it launches. The describe commands list the `env` and `files` changes that are waiting, and
+`agw env show` lists the `env` ones. Both name the command that applies them, which also runs the
+rest of the scope's setup.
+
+Changing a reusable template affects every resource that uses it once each is applied. Inspect its
 inherited values and affected resources before editing it; retaining the current configuration is a
 valid choice. Rendering this guide performs none of those operations.
 
@@ -69,8 +76,8 @@ files:
 
 - `text` is literal: it takes no `${agw:...}` references, and nothing in it is expanded.
 - `text` and `source` content is not secret: a VM file is world-readable, Agentworks records the
-  content's digest in its database, and a workspace file travels in `workspace copy` archives.
-  Declare anything private as a `secret`.
+  content's digest in its database, and a workspace file travels in `vm backup` archives. Declare
+  anything private as a `secret`.
 - `mode` is a quoted octal string such as `"0755"`, permission bits only, that lets the file's owner
   read it. Without it a file takes its scope's mode: a VM file is 0644 and a VM secret file 0600, an
   admin or agent file 0600, and a workspace file 0660. A secret file's mode grants its group and

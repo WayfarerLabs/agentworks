@@ -132,6 +132,15 @@ class ResolutionBatch:
     def outcomes(self) -> tuple[ResolutionOutcome, ...]:
         return self._outcomes
 
+    @property
+    def selected_identifiers(self) -> dict[str, str]:
+        """The provider item each resolved name was read from, for the names whose backend named one."""
+        return {
+            outcome.name: outcome.result.selected_identifier
+            for outcome in self._outcomes
+            if isinstance(outcome.result, ResolutionResolved) and outcome.result.selected_identifier is not None
+        }
+
     def complete_or_raise(self) -> dict[str, str]:
         if all(outcome.status is ResolutionStatus.RESOLVED for outcome in self._outcomes):
             return dict(self._values)
@@ -431,6 +440,7 @@ _BACKEND_FAILURE_REASONS = frozenset(
     {
         FailureReason.INVALID_MAPPING,
         FailureReason.LOOKUP_REJECTED,
+        FailureReason.PERMISSION_DENIED,
         FailureReason.AUTHENTICATION,
         FailureReason.CONNECTIVITY,
         FailureReason.DEADLINE_EXCEEDED,
@@ -477,7 +487,7 @@ def _validate_result_map(
             normalized: BackendPreview | BackendResolution
             if preview:
                 if type(result) is PreviewAvailable:
-                    normalized = PreviewAvailable()
+                    normalized = PreviewAvailable(result.selected_identifier)
                 elif type(result) is PreviewMissing:
                     normalized = PreviewMissing()
                 elif type(result) is PreviewIndeterminate:
@@ -501,7 +511,7 @@ def _validate_result_map(
                 else:
                     raise _BackendProtocolError
             elif type(result) is BackendResolved:
-                normalized = BackendResolved(result.value)
+                normalized = BackendResolved(result.value, result.selected_identifier)
             elif type(result) is BackendMissing:
                 normalized = BackendMissing()
             elif type(result) is BackendBlocked:
@@ -797,24 +807,23 @@ def _resolve_batch(
             }
             if isinstance(result, BackendResolved):
                 value = result.value
+                try:
+                    encoded = value.encode("utf-8", "surrogateescape")
+                except UnicodeEncodeError:
+                    # No consumer could deliver this value as bytes. Record that and
+                    # drop the codec exception, which holds the plaintext.
+                    outcomes[request.name] = _resolution_outcome(
+                        request.name,
+                        ResolutionFailed(FailureReason.MALFORMED_VALUE),
+                        **identity,
+                    )
+                    continue
                 if declarations[request.name].encoding == "base64":
-                    encoded: bytes | None
-                    try:
-                        encoded = value.encode("utf-8", "surrogateescape")
-                    except UnicodeEncodeError:
-                        # The codec exception holds the plaintext. Keep it out of
-                        # retained diagnostics by finishing outside its handler.
-                        encoded = None
-                    if encoded is None:
-                        outcomes[request.name] = _resolution_outcome(
-                            request.name,
-                            ResolutionFailed(FailureReason.MALFORMED_VALUE),
-                            **identity,
-                        )
-                        continue
                     value = base64.b64encode(encoded).decode("ascii")
                 values[request.name] = value
-                outcomes[request.name] = _resolution_outcome(request.name, ResolutionResolved(), **identity)
+                outcomes[request.name] = _resolution_outcome(
+                    request.name, ResolutionResolved(result.selected_identifier), **identity
+                )
             elif isinstance(result, BackendMissing):
                 evidence[request.name].missing.append(
                     (source.name, identifiers[request.name], source.backend_class.name)

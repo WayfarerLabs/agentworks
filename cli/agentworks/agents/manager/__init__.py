@@ -28,8 +28,6 @@ from ._common import (
     AGENT_PREFIX,
     MAX_AGENT_NAME_LENGTH,
     MAX_GRANTS_DISPLAY,
-    _agent_direct_secret_target,
-    _AgentDirectEnvScopes,
     _require_vm,
     _require_vm_for_workspace,
     _require_workspace,
@@ -51,13 +49,12 @@ from .inspect import (
     render_agent_listing,
 )
 from .lifecycle import create_agent, delete_agent, reinit_agent
+from .scp import scp_agent
 
 __all__ = [
     "AGENT_PREFIX",
     "MAX_AGENT_NAME_LENGTH",
     "MAX_GRANTS_DISPLAY",
-    "_AgentDirectEnvScopes",
-    "_agent_direct_secret_target",
     "_require_vm",
     "_require_vm_for_workspace",
     "_require_workspace",
@@ -79,5 +76,6 @@ __all__ = [
     "reinit_agents",
     "render_agent_description",
     "render_agent_listing",
+    "scp_agent",
     "shell_agent",
 ]

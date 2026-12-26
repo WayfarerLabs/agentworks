@@ -40,7 +40,7 @@ from agentworks.execution.results import Completed, Result
 from agentworks.plugins.codex.harness_integration import discovery_probe, recorder_probe, rollout_probe
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.tmux import FingerprintProbe, ProbeStatus, TmuxServerFingerprint
-from tests.conftest import seed_vm_trust
+from tests.conftest import seed_vm_trust, stub_session_template
 from tests.vm_access_support import WRITTEN_IDENTITY, check_result, is_command_check, route_vm_access_to_guest
 
 from ..conftest import stub_build_registry, stub_session_resolvers, stub_vm_gates
@@ -136,7 +136,6 @@ def _seed_db(tmp_path: Path) -> Database:
 
 
 def _harness_integration_template(monkeypatch: pytest.MonkeyPatch, config: dict[str, object] | None = None) -> None:
-    from agentworks.sessions import manager as session_manager
 
     resolved = SimpleNamespace(
         name="codex",
@@ -145,7 +144,7 @@ def _harness_integration_template(monkeypatch: pytest.MonkeyPatch, config: dict[
         env={},
         artifacts=ArtifactsConfig(),
     )
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: resolved)
+    stub_session_template(monkeypatch, resolved)
 
 
 def _route_guest(monkeypatch: pytest.MonkeyPatch, target: _CodexGuest) -> None:
@@ -552,7 +551,8 @@ def test_substitution_preserves_workload_values_and_substitutes_extra_args(
     profiles = [argv[index + 1] for index, token in enumerate(argv) if token == "-p"]
     assert profiles == [literal, "profile-s1"]
     assert argv[argv.index("-m") + 1] == literal
-    assert argv[argv.index("--add-dir") + 1] == literal_directory
+    roots = next(token for token in argv if token.startswith("sandbox_workspace_write.writable_roots="))
+    assert tomllib.loads(roots)["sandbox_workspace_write"]["writable_roots"] == [literal_directory]
     for key in ("approvals_reviewer", "model_reasoning_effort", "web_search"):
         token = next(token for token in argv if token.startswith(f"{key}="))
         assert tomllib.loads(token)[key] == literal

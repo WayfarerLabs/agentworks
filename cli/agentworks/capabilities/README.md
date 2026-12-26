@@ -248,7 +248,9 @@ The model is an `AgwModel` (`agentworks.schema`): strict, frozen, closed-world. 
 another resource carries a `SecretRef` / `ResourceRef` marker, optionally with an owner-templated
 default (`git-token-{owner_name}`), and that marker is the single authored place the reference
 semantics live: the boundary fill (`filled_defaults`) renders the default into the blob before
-validation and extraction read it, and emitted JSON Schema carries it as `x-agw-ref`.
+validation and extraction read it, and emitted JSON Schema carries it as `x-agw-ref`. Every
+`SecretRef` or `ResourceRef` carrier is declared on `NonEmptyStr` (or `NonBlankStr`), because
+registration requires the marker carrier to declare `min_length >= 1`.
 
 The derived validation and extraction views have these contracts:
 
@@ -569,7 +571,13 @@ implementation of it:
   implementation declares its own and registration requires an EXACT match, so a contract change is
   a hard cutover: bumping the number refuses every implementation still on the old one until each is
   migrated. Supporting two at once would need a supported-range field and a compatibility rule,
-  which is a decision to make when a real migration needs it, not before.
+  which is a decision to make when a real migration needs it, not before. An optional addition whose
+  default keeps every existing implementation valid and its meaning unchanged is not a contract
+  change and does not bump the number. Its cost is that the exact match no longer protects an
+  implementation that uses the addition from an older core that lacks it: registration accepts it,
+  and the mismatch surfaces only when the implementation reaches the addition, as an ordinary
+  runtime exception. For a secret backend, core records that as an `UNEXPECTED` failure for every
+  lookup in the source turn.
 - **`config_schema`** (a `ConfigContract`), what a config model offered for this kind must BE: its
   base, discriminator, input domain, forbidden reference kinds, and whether its model participates
   in schema-directed layers. A descriptor may separately declare **`mapping_schema`**, with the same

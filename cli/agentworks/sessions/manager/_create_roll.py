@@ -13,9 +13,11 @@ import agentworks.sessions.manager as _mgr
 from agentworks import output
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent, require_implemented_start
 from agentworks.db import DesiredRuntimeState, SessionMode
+from agentworks.env.record import write_env
 from agentworks.errors import AgentworksError, ExternalError, NotFoundError, ValidationError
 from agentworks.harness_setup.outcomes import describe_setup_failures
 from agentworks.harness_setup.readiness import RequiredSetupMissingError
+from agentworks.sessions.manager._lifecycle import _redacted_launch_errors
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -68,7 +70,9 @@ def _realize_ephemerals(
     if graph.pending_workspace is not None:
         from agentworks.workspaces.realize import realize_workspace
 
-        assert graph.workspace_tmpl is not None and graph.workspace_files is not None  # prepared at build above
+        # Prepared at build above.
+        assert graph.workspace_tmpl is not None and graph.workspace_files is not None
+        assert graph.env_scopes.workspace is not None
         # The realizer emits its own "Creating workspace ..." line
         # (used by the standalone `workspace create` path too), so the
         # session flow must not echo it a second time here.
@@ -85,6 +89,7 @@ def _realize_ephemerals(
                     setup_inputs=graph.pending_workspace.setup_inputs,
                     setup_values=secret_values,
                     declared_files=graph.workspace_files,
+                    env=graph.env_scopes.workspace,
                     overlay=graph.workspace_overlay,
                     defer_overlay_report=True,
                     held=held,
@@ -104,6 +109,7 @@ def _realize_ephemerals(
 
         assert plan.agent_name is not None  # defaulted to ``name`` above
         assert graph.agent_tmpl is not None and graph.agent_tmpl_node is not None and graph.agent_files is not None
+        assert graph.env_scopes.agent is not None
         with output.section("Creating Agent"):
             output.info(f"Creating agent '{plan.agent_name}' on VM '{vm.name}' (template: {graph.agent_tmpl.name})...")
             credential_ops = credential_requests(graph.agent_tmpl_node.credentials, scoped_ctx)
@@ -120,7 +126,8 @@ def _realize_ephemerals(
                     credential_redactions=git_redactions,
                     setup_failures=setup_failures,
                     setup_inputs=graph.pending_agent.setup_inputs,
-                    declared_files=graph.agent_files,
+                    declared_files=graph.agent_files.with_selected_identifiers(graph.resolver.selected_identifiers),
+                    env=graph.env_scopes.agent,
                     setup_values=secret_values,
                     overlay=graph.agent_overlay,
                     defer_overlay_report=True,
@@ -263,14 +270,13 @@ def _start_session_slice(
                 validate_session_application,
             )
 
-            session_env = _mgr._resolve_session_env(
+            session_env = _mgr._compose_session_env(
                 registry,
+                graph.env_scopes,
                 values=secret_values,
-                db=db,
                 vm=vm,
                 ws=ws,
                 session_name=name,
-                session_template=template,
                 mode=mode,
                 agent_name=resolved_agent_name,
                 linux_user=linux_user,
@@ -288,16 +294,7 @@ def _start_session_slice(
                 # The start stages sanitize probe diagnostics with everything the operation log redacts.
                 redactions=logger.redactions,
                 linux_user=linux_user,
-                secret_target=_mgr._session_secret_target(
-                    registry,
-                    db=db,
-                    vm=vm,
-                    ws=ws,
-                    session_name=name,
-                    session_template=template,
-                    mode=mode,
-                    agent_name=resolved_agent_name,
-                ),
+                secret_target=graph.env_scopes.target(),
             )
             session_node.harness_integration.prepare_artifacts(prepared_artifacts.context)
             # Everything that creates partial session state (on-VM group
@@ -408,9 +405,12 @@ def _start_session_slice(
 
             def before_spawn() -> None:
                 nonlocal retain_unknown_runtime
-                db.update_session_runtime(
-                    name, socket_path=expected_socket, pid=None, boot_id=launch_boot, tmux_server_start_ticks=None
-                )
+                # Together, so whatever server startup recovery finds on the socket has the env this record names.
+                with db.transaction():
+                    db.update_session_runtime(
+                        name, socket_path=expected_socket, pid=None, boot_id=launch_boot, tmux_server_start_ticks=None
+                    )
+                    write_env(db, "session", name, graph.env_scopes.launch_record(), operation="session-create")
                 retain_unknown_runtime = True
 
             sock, pid = create_tmux_session(
@@ -553,30 +553,31 @@ def _roll_forward(
         retain_dependencies = True
 
     try:
-        _realize_ephemerals(
-            db,
-            config,
-            registry=registry,
-            plan=plan,
-            graph=graph,
-            vm=vm,
-            secret_values=secret_values,
-            log=log,
-            setup_failures=setup_failures,
-            held=held,
-        )
-        _start_session_slice(
-            db,
-            config,
-            registry=registry,
-            plan=plan,
-            graph=graph,
-            vm=vm,
-            logger=logger,
-            secret_values=secret_values,
-            setup_incomplete=bool(setup_failures),
-            on_session_retained=retain_session,
-        )
+        with _redacted_launch_errors(secret_values.values(), log=logger):
+            _realize_ephemerals(
+                db,
+                config,
+                registry=registry,
+                plan=plan,
+                graph=graph,
+                vm=vm,
+                secret_values=secret_values,
+                log=log,
+                setup_failures=setup_failures,
+                held=held,
+            )
+            _start_session_slice(
+                db,
+                config,
+                registry=registry,
+                plan=plan,
+                graph=graph,
+                vm=vm,
+                logger=logger,
+                secret_values=secret_values,
+                setup_incomplete=bool(setup_failures),
+                on_session_retained=retain_session,
+            )
     except RequiredSetupMissingError as error:
         # The owners completed their core work. Keep them and their native
         # progress so the operator can repair the session's required setup.
@@ -611,18 +612,12 @@ def _roll_forward(
         # exception handler still prints the canonical 'Error: ...' line
         # with the typed hint at the very end; this warn just bridges
         # the silence between "thing X created" and the rollback output.
-        from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
-
-        if isinstance(e, AgentworksError):
-            sanitize_setup_error(e, redactions=secret_values.values())
-        diagnostic = sanitize_setup_diagnostic(str(e), redactions=secret_values.values())
         if retain_dependencies:
             output.warn(
-                f"Session create '{plan.name}' failed; its managed session and dependencies were retained. "
-                f"Reason: {diagnostic}"
+                f"Session create '{plan.name}' failed; its managed session and dependencies were retained. Reason: {e}"
             )
         else:
-            output.warn(f"Session create '{plan.name}' failed; rolling back. Reason: {diagnostic}")
+            output.warn(f"Session create '{plan.name}' failed; rolling back. Reason: {e}")
             log.unwind()
         _render_retained_overlay_outcomes(db, plan, graph)
         raise

@@ -36,11 +36,15 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, model_validator
 
 from agentworks.errors import StateError
 from agentworks.schema._shape import (
+    constraints_in,
+    element_metadata,
+    mapping_key_metadata,
     marker_of,
     markers_in,
     model_fields_of,
     models_in,
     shape_of,
+    spine_metadata,
     structurally_addressable_arms,
     table_addresses_block,
 )
@@ -392,10 +396,9 @@ def reference_marker_error(model_cls: type[BaseModel]) -> str | None:
 
     Refused here rather than handled at those three sites, because the
     mistake is an author's and has exactly one fix: move the marker onto
-    the element type (``list[Annotated[str, ResourceRef(...)]]``, which is
-    how every shipped collection spells it) or onto the block's own
-    field. Registration conformance runs this over an implementation's
-    declared config model, so a plugin author sees it at registration
+    the element type (``list[Annotated[NonEmptyStr, ResourceRef(...)]]``)
+    or onto the block's own field. Registration conformance runs this over
+    an implementation's declared config model, so a plugin author sees it at registration
     rather than an operator seeing its consequences at load.
 
     A marker the CLASSIFIER cannot place is refused by the same call, and
@@ -442,6 +445,15 @@ def reference_marker_error(model_cls: type[BaseModel]) -> str | None:
     without anyone having to predict it. A model that cannot be built
     reports nothing: it has no fields to judge, and its own check
     (:func:`~agentworks.schema.model_is_complete`) already refuses it.
+
+    One refusal is about the value rather than the placement: a
+    reference marker whose value may be empty. No resource is named
+    ``""``, so an empty name must be refused at its field rather than
+    failing later during reference resolution. The floor is the field's
+    own declared ``min_length`` of at least 1 (``NonEmptyStr``,
+    ``NonBlankStr``, or ``Field(min_length=1)``), read from the carrier the marker sits on:
+    the field's spine for a field marker, the element for an element
+    marker, the key for a mapping-key marker.
     """
     return _marker_error(model_cls, ())
 
@@ -515,6 +527,13 @@ def _marker_error(model_cls: type[BaseModel], visiting: tuple[type[BaseModel], .
                 f"the field's own value or on one element of a list, a set, or a table, so spell "
                 f"the field as one of those (a nested collection needs a model for the inner one)"
             )
+        unfloored = _unfloored_reference_carrier(field, shape)
+        if unfloored is not None:
+            return (
+                f"{model_cls.__name__}.{name} carries a reference marker on {unfloored} that accepts an empty "
+                f"string, so an empty name would load and fail only when resolved; declare it "
+                f"on NonEmptyStr (or NonBlankStr) with min_length >= 1"
+            )
         if shape.item_marker is not None and shape.item_marker.default_template is not None:
             return (
                 f"{model_cls.__name__}.{name} declares a default template on a collection's "
@@ -542,6 +561,22 @@ def _marker_error(model_cls: type[BaseModel], visiting: tuple[type[BaseModel], .
             reason = _marker_error(model, visiting)
             if reason is not None:
                 return reason
+    return None
+
+
+def _unfloored_reference_carrier(field: FieldInfo, shape: FieldShape) -> str | None:
+    """Which value of ``field`` carries a reference marker without a
+    ``min_length`` floor of at least 1, or ``None`` when none does."""
+    carriers = (
+        ("the field", shape.marker, spine_metadata),
+        ("each collection element", shape.item_marker, element_metadata),
+        ("each mapping key", shape.mapping_key_marker, mapping_key_metadata),
+    )
+    for label, marker, metadata_of in carriers:
+        if marker is not None:
+            floor = constraints_in(metadata_of(field)).get("min_length")
+            if not (isinstance(floor, int) and floor >= 1):
+                return label
     return None
 
 

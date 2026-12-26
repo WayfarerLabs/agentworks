@@ -35,8 +35,11 @@ def test_actual_app_exposes_variadic_names_and_batch_options(operation: str) -> 
 
 @requires_posix_shell
 @pytest.mark.parametrize("operation", ["start", "restart", "stop"])
-def test_generated_bash_completes_repeated_names_and_post_option_slots(operation: str) -> None:
-    script = generate("bash")
+def test_generated_bash_completes_repeated_names_and_post_option_slots(
+    operation: str, bash_completion: tuple[str, Path]
+) -> None:
+    shell, loader = bash_completion
+    script = f"source {shlex.quote(str(loader))}\n" + generate("bash")
 
     def complete(arguments: list[str]) -> list[str]:
         words = ["agw", "session", operation, *arguments]
@@ -49,10 +52,12 @@ agw() {{
 }}
 COMP_WORDS=({shlex.join(words)})
 COMP_CWORD={len(words) - 1}
+COMP_LINE={shlex.quote(" ".join(words))}
+COMP_POINT=${{#COMP_LINE}}
 _agentworks
 printf '%s\\n' "${{COMPREPLY[@]}}"
 """
-        completed = subprocess.run(["bash"], input=invocation, text=True, capture_output=True, check=True)
+        completed = subprocess.run([shell], input=invocation, text=True, capture_output=True, check=True)
         return completed.stdout.splitlines()
 
     for arguments in (

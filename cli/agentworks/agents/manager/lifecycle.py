@@ -82,9 +82,11 @@ def create_agent(
     )
     agent_tmpl = layered_agent_tmpl.value
     from agentworks.declared_files.prepare import files_plan
+    from agentworks.env.applied import applied_scopes, planned_table
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
     agent_files_plan = files_plan("agent", layered_agent_tmpl)
+    agent_env = planned_table(layered_agent_tmpl)
     vm = _require_vm(db, vm_name)
     from agentworks.resources.live_publish import project_agent_live_resource
 
@@ -171,12 +173,18 @@ def create_agent(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup
+    from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup
     from agentworks.recheck import layer_inputs
 
     # The VM's layers the setup is prepared from, compared again under the set.
-    layers = layer_inputs(db, vm)
-    setup_inputs = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl)
+    with db.snapshot():
+        layers = layer_inputs(db, vm)
+        scopes = (
+            applied_scopes(db, registry, vm, applying={"agent": agent_env})
+            if needs_setup(db, "agent", name, agent_tmpl)
+            else None
+        )
+    setup_inputs = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl, scopes=scopes)
     if setup_inputs is not None:
         setup_inputs.register(resolver, registry)
     from agentworks.declared_files.prepare import prepare_files
@@ -263,7 +271,8 @@ def create_agent(
                 credential_redactions=git_redactions,
                 setup_failures=setup_failures,
                 setup_inputs=setup_inputs,
-                declared_files=declared_files,
+                declared_files=declared_files.with_selected_identifiers(resolver.selected_identifiers),
+                env=agent_env,
                 setup_values=resolver.values,
                 grant_all_workspaces=grant_all_workspaces,
                 overlay=overlay,

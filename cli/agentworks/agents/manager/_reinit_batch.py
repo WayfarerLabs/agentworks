@@ -14,7 +14,7 @@ from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic, sanitiz
 from agentworks.native_locks import NativeLockBusyError, probe_locks
 from agentworks.orchestration.batch import dispatch
 from agentworks.orchestration.progress import preparing
-from agentworks.recheck import agent_fields, require_unchanged, require_vm_unchanged
+from agentworks.recheck import OwnerLayers, agent_fields, require_unchanged, require_vm_unchanged
 from agentworks.secrets.policy import TtyInteractionPolicy
 
 from ._reinit import accept_candidate, prepare_candidate, prepare_setup
@@ -100,10 +100,10 @@ def _prepare(
             except NativeLockBusyError as error:
                 blocked[candidate.agent.name] = str(error)
         # Only this accepted agent declaration changes. Preserve the original
-        # ancestor layers rather than adopting unrelated concurrent intent.
-        layers = setup.layers
-        if layers is not None:
-            layers = (*layers[:2], candidate.declaration)
+        # ancestor layers and applied env rather than adopting unrelated
+        # concurrent intent.
+        assert setup.layers.agent is not None
+        layers = setup.layers._replace(agent=OwnerLayers(*candidate.declaration, setup.layers.agent.env))
         setup = replace(setup, candidate=candidate, layers=layers)
         setups[index] = setup
         planning[index] = snapshot(setup, {}, blocked=blocked.get(candidate.agent.name))
@@ -256,7 +256,7 @@ def run_agent_batch(
         def admit(target: AgentTarget) -> AgentWork:
             projection = cached_values(target)
             resources.callback(projection.clear)
-            return AgentWork(target, projection)
+            return AgentWork(target, projection, cache.selected_identifiers)
 
         def execute(work: AgentWork) -> AgentBatchResult:
             return execute_agent(work, database_path=path, config=config)

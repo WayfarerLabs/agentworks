@@ -11,15 +11,18 @@ from __future__ import annotations
 from typing import Annotated, Literal
 
 import pytest
-from pydantic import Discriminator, Field
+from pydantic import Discriminator, Field, create_model
 
 from agentworks.errors import StateError
 from agentworks.schema import (
     REF_SCHEMA_KEY,
     AgwModel,
+    NonBlankStr,
+    NonEmptyStr,
     RefOwner,
     ResourceRef,
     SecretRef,
+    reference_marker_error,
 )
 from agentworks.schema.reference import RefRelationship
 from tests._emitted_schema import ref_extension
@@ -194,3 +197,58 @@ def test_the_extension_key_is_ignored_by_conforming_validators() -> None:
     # key is under the reserved ``x-`` prefix, so schema-aware editor
     # tooling shows it without validating against it.
     assert REF_SCHEMA_KEY.startswith("x-")
+
+
+# --- reference names must refuse the empty string ---------------------
+
+_REFERENCES = (SecretRef(usage="a probe secret"), ResourceRef(kind="vm-template", usage="a probe template"))
+
+
+def _holding(annotation: object, default: object = ...) -> type[AgwModel]:
+    """A model whose one field ``secret`` is declared as ``annotation``."""
+    return create_model("Probe", __base__=AgwModel, secret=(annotation, default))
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param(model, id=f"{marker.kind}-{label}")
+        for marker in _REFERENCES
+        for label, model in (
+            ("non-empty", _holding(Annotated[NonEmptyStr, marker])),
+            ("non-blank", _holding(Annotated[NonBlankStr, marker])),
+            ("field-min-length", _holding(Annotated[str, Field(min_length=2), marker])),
+            ("optional", _holding(Annotated[NonEmptyStr, marker] | None, None)),
+            ("lifted-optional", _holding(Annotated[NonEmptyStr | None, marker], None)),
+            ("element", _holding(list[Annotated[NonEmptyStr, marker]], [])),
+            ("set-element", _holding(set[Annotated[NonEmptyStr, marker]], set())),
+            ("tuple-element", _holding(tuple[Annotated[NonEmptyStr, marker], ...], ())),
+            ("mapping-value", _holding(dict[str, Annotated[NonEmptyStr, marker]], {})),
+            ("mapping-key", _holding(dict[Annotated[NonEmptyStr, marker], str], {})),
+        )
+    ],
+)
+def test_a_floored_reference_name_is_accepted(model: type[AgwModel]) -> None:
+    assert reference_marker_error(model) is None
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param(model, id=f"{marker.kind}-{label}")
+        for marker in _REFERENCES
+        for label, model in (
+            ("plain", _holding(Annotated[str, marker])),
+            ("zero-floor", _holding(Annotated[str, Field(min_length=0), marker])),
+            ("optional", _holding(Annotated[str, marker] | None, None)),
+            ("lifted-optional", _holding(Annotated[str | None, marker], None)),
+            ("element", _holding(list[Annotated[str, marker]], [])),
+            ("mapping-value", _holding(dict[str, Annotated[str, marker]], {})),
+            ("mapping-key", _holding(dict[Annotated[str, marker], str], {})),
+            ("list-floor", _holding(list[Annotated[str, marker]], Field(default_factory=list, min_length=1))),
+        )
+    ],
+)
+def test_a_reference_name_that_may_be_empty_is_refused(model: type[AgwModel]) -> None:
+    """A collection's floor bounds its size, not the length of each name."""
+    assert reference_marker_error(model) is not None

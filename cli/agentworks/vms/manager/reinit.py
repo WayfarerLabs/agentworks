@@ -23,7 +23,7 @@ from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.linux_users import managed_home
-from agentworks.recheck import require_unchanged, vm_fields
+from agentworks.recheck import require_unchanged, stored_env, vm_fields
 from agentworks.vms import contract
 
 from ._helpers import _require_vm
@@ -32,7 +32,7 @@ from .boundary import _warn_legacy_release
 if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
-    from agentworks.db.instance_state import DesiredOverlayRecord
+    from agentworks.db.instance_state import DesiredOverlayRecord, StoredPayload
     from agentworks.debian import DebianRelease
     from agentworks.execution.access import VMAccess
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -116,10 +116,11 @@ def reinit_vm(
     # Resolve the VM's templates and layers so init uses the right values.
     candidate_admin_template = vm.admin_template if admin_template is None else admin_template
     original_overlay = db.instance_state.get_desired_overlay("vm", vm.name)
+    applied_env = stored_env(db, "vm", vm.name)
     # What every declaration below is resolved from and what the body runs on,
     # kept for the re-check under the lock: the gate refreshes its node's row,
     # so a change made before the gate would not show against that row.
-    prepared_inputs = _reinit_inputs(vm, original_overlay)
+    prepared_inputs = _reinit_inputs(vm, original_overlay, applied_env)
     supplied_admin = None if admin_spec is None else parse_admin_instance_spec(admin_spec or "{}")
     legacy_conversion = None
     if admin_spec is not None:
@@ -185,10 +186,15 @@ def reinit_vm(
     )
     admin = layered_admin.value
     from agentworks.declared_files.prepare import files_plan
+    from agentworks.env.applied import planned_table
+    from agentworks.env.record import EnvRecord, write_env
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
     vm_files_plan = files_plan("vm", layered_reinit_vm_tmpl)
     admin_files_plan = files_plan("admin", layered_admin)
+    env_record = EnvRecord(
+        {"vm": planned_table(layered_reinit_vm_tmpl).entries, "admin": planned_table(layered_admin).entries}
+    )
 
     # Publish this VM's candidate before the database's live resources, so the
     # stored layer a supplied admin spec supersedes is never read for it.
@@ -310,22 +316,21 @@ def reinit_vm(
         )
 
     def persist_declarations() -> None:
-        """Persist the re-point and the admin layer together, as agent reinit does.
+        """Persist the re-point, the admin layer and the applied ``env`` together.
 
         Called once every check before initialization has passed (the
         declarations, the SSH boundary, the activation gate, preflight,
         secrets and the VM contract's base checks), none of which reads
-        what this stores. Both remain if initialization then fails, so a
-        re-run retries them.
+        what this stores. All remain if initialization then fails, so a
+        re-run retries them; applying ``env`` needs nothing of the guest.
         """
         nonlocal overlay_outcome
-        if admin_template is None and admin_spec is None:
-            return
         with db.transaction():
             if admin_template is not None:
                 db.update_vm_admin_template(vm.name, admin_template)
             if admin_spec is not None:
                 overlay_outcome = replace_vm_admin_overlay(db, vm.name, supplied_admin)
+            write_env(db, "vm", vm.name, env_record, operation="vm-reinit")
         if selected_admin_template != previous_admin_template:
             output.info(
                 f"VM '{name}' admin template binding saved as {selected_admin_template!r} (previously "
@@ -362,7 +367,11 @@ def reinit_vm(
                 "vm",
                 name,
                 prepared_inputs,
-                _reinit_inputs(db.get_vm(name), db.instance_state.get_desired_overlay("vm", name)),
+                _reinit_inputs(
+                    db.get_vm(name),
+                    db.instance_state.get_desired_overlay("vm", name),
+                    stored_env(db, "vm", name),
+                ),
             )
 
             # No command-root runup at reinit: reinit reaches the VM over
@@ -434,8 +443,10 @@ def reinit_vm(
                         setup_failures=setup_failures,
                         legacy_conversion=legacy_conversion,
                         setup_inputs=setup_inputs,
-                        declared_vm_files=declared_vm_files,
-                        declared_admin_files=declared_admin_files,
+                        declared_vm_files=declared_vm_files.with_selected_identifiers(resolver.selected_identifiers),
+                        declared_admin_files=declared_admin_files.with_selected_identifiers(
+                            resolver.selected_identifiers
+                        ),
                         setup_values=resolver.values,
                         held=vm_lock,
                     )
@@ -476,9 +487,15 @@ def reinit_vm(
         output.result(f"VM '{name}' reinitialized{suffix}.")
 
 
-def _reinit_inputs(row: VMRow | None, overlay: DesiredOverlayRecord | None) -> tuple[object, ...] | None:
-    """What reinit's declarations are resolved from: the VM row's compared fields and its stored overlay."""
-    return None if row is None else (vm_fields(row), overlay)
+def _reinit_inputs(
+    row: VMRow | None, overlay: DesiredOverlayRecord | None, applied_env: StoredPayload | None
+) -> tuple[object, ...] | None:
+    """What a reinit relies on staying as it read it: the VM row's compared fields, its overlay and its ``env`` record.
+
+    The record moves only when another reinit applies the VM, whose newer
+    ``env`` this one would replace with what it resolved earlier.
+    """
+    return None if row is None else (vm_fields(row), overlay, applied_env)
 
 
 def _warn_newly_observed_legacy(vm: VMRow, observed: DebianRelease) -> None:

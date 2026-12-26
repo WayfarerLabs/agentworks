@@ -5,7 +5,9 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 from collections.abc import Callable, Generator, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -77,6 +79,42 @@ requires_posix_shell = pytest.mark.skipif(
     not Path("/bin/sh").exists(),
     reason="requires a POSIX shell (skipped on the Windows controller)",
 )
+
+
+@pytest.fixture
+def bash_completion(tmp_path: Path) -> tuple[str, Path]:
+    """Check the actual Bash and standard loader used by supported completion controls."""
+    shell = shutil.which("bash")
+    if shell is None:
+        pytest.skip("requires Bash")
+    loader = next(
+        (
+            path
+            for path in (Path("/usr/share/bash-completion/bash_completion"), Path("/etc/bash_completion"))
+            if path.is_file()
+        ),
+        None,
+    )
+    if loader is None:
+        pytest.skip("requires the standard bash-completion loader")
+    capability = subprocess.run(
+        [
+            shell,
+            "--noprofile",
+            "--norc",
+            "-c",
+            'type compopt >/dev/null && source "$1" && declare -F _init_completion',
+            "bash",
+            str(loader),
+        ],
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        capture_output=True,
+        check=False,
+        timeout=10,
+    )
+    if capability.returncode:
+        pytest.skip("requires compopt and the standard bash-completion loader")
+    return shell, loader
 
 
 def current_user_name() -> str:
@@ -322,6 +360,20 @@ def _reset_cli_request_flags() -> Generator[None, None, None]:
         output.set_non_interactive(False)
         output.set_suppress_deprecations(False)
         output.reset_warning_scope()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_network_latency(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test with no network-latency allowance, whatever the developer's shell sets.
+
+    The root callback seeds the allowance from the environment on each
+    ``CliRunner`` invocation, so the variable is removed and the seeded value
+    is restored after the test.
+    """
+    from agentworks import network_latency
+
+    monkeypatch.delenv(network_latency.VARIABLE, raising=False)
+    monkeypatch.setattr(network_latency, "_allowance", 0.0)
 
 
 @pytest.fixture(autouse=True)
@@ -903,22 +955,21 @@ class _StubSessionTemplate:
     env: dict[str, str] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
 
 
-def empty_secret_target(label: str = "test"):  # noqa: ANN201 - test helper
-    """A real, empty ``SecretTarget``: the stub for the env-chain seam.
+def stub_session_template(monkeypatch: pytest.MonkeyPatch, template: object) -> None:
+    """Have the session commands resolve ``template`` as the only declaring layer, whatever they select."""
+    from agentworks.resources.inheritance import LayeredResolution, LayerSource, LayerSourceKind
+    from agentworks.sessions import manager as session_manager
 
-    The orchestrated session commands register their env target on the
-    operation's REAL resolver (``register_targets``), so a bare ``None``
-    or sentinel object no longer survives the seam; an empty target
-    walks the same code with zero referenced secrets.
-    """
-    from agentworks.secrets import SecretTarget
+    def resolve(*_args: object, **_kwargs: object) -> LayeredResolution[object]:
+        source = LayerSource(LayerSourceKind.TEMPLATE, "session-template", "stub")
+        return LayeredResolution(template, {("env",): (source,)})
 
-    return SecretTarget(vm={}, label=label)
+    monkeypatch.setattr(session_manager, "_resolve_layered_template", resolve)
 
 
 def stub_session_resolvers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stub the session-template, env, and eager-resolve helpers in
-    ``sessions.manager``.
+    """Stub the session-template, env composition, and eager-resolve helpers
+    the session commands use.
 
     Several tests construct a ``SimpleNamespace`` config that omits the
     ``vm_templates`` / ``agent_templates`` attributes (and can't publish
@@ -927,26 +978,16 @@ def stub_session_resolvers(monkeypatch: pytest.MonkeyPatch) -> None:
     transport plumbing, not env composition) without expanding the fake
     config.
 
-    Also stubs the Phase 6 eager-prompting orchestration: ``create_session``
-    and ``restart_session`` call ``_session_secret_target`` +
-    ``resolve_for_command`` before the first mutation. Tests that don't
-    care about secret resolution patch both out.
     """
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.sessions import manager as session_manager
 
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _StubSessionTemplate())
+    stub_session_template(monkeypatch, _StubSessionTemplate())
     monkeypatch.setattr(
         "agentworks.sessions.templates.resolve_template_with_provenance",
         lambda *a, **k: LayeredResolution(_StubSessionTemplate(), {}),
     )
-    monkeypatch.setattr(session_manager, "_resolve_session_env", lambda *a, **k: {})
-    monkeypatch.setattr(session_manager, "_session_secret_target", lambda *a, **k: empty_secret_target())
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: empty_secret_target(),
-    )
+    monkeypatch.setattr(session_manager, "_compose_session_env", lambda *a, **k: {})
     # ``resolve_for_command`` is imported locally inside create_session /
     # restart_session, so patch its module-level home; the import inside
     # the function picks up the patched version.

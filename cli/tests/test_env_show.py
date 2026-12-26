@@ -17,7 +17,8 @@ import pytest
 
 from agentworks.config import load_config
 from agentworks.db import Database, SessionMode, VersionedPayload
-from agentworks.env.show import ResolvedEnvRow, show_env
+from agentworks.env.show import show_env
+from agentworks.env.view import ResolvedEnvRow
 from agentworks.errors import StateError, ValidationError
 from agentworks.instance_specs import parse_instance_spec
 from agentworks.secrets.policy import TtyInteractionPolicy
@@ -142,7 +143,7 @@ def test_session_flag_auto_resolves_workspace_agent_vm(
     config = load_config(cfg, warn_issues=False)
     _seed_db(db, with_workspace=True, with_agent=True, with_session=True)
 
-    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
     # Per-context dynamic identity vars are surfaced.
     keys = {r.key: r for r in rows}
     assert keys["AGENTWORKS_SESSION"].rendered_value == "s1"
@@ -175,7 +176,7 @@ def test_session_context_reads_stored_instance_overlays_at_every_live_scope(
             payload = parse_instance_spec(kind, f'{{"env":{{"{key}":"set"}}}}').payload  # type: ignore[arg-type]
         db.instance_state.put_desired_overlay(kind, name, payload)  # type: ignore[arg-type]
 
-    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
 
     by_key = {row.key: row for row in rows}
     assert by_key["VM_SPEC"].scope == "vm"
@@ -189,7 +190,7 @@ def test_workspace_flag_auto_resolves_vm(db: Database, tmp_path: Path) -> None:
     config = load_config(cfg, warn_issues=False)
     _seed_db(db)
 
-    rows = show_env(db, config, workspace_name="ws-a", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, workspace_name="ws-a", interaction=TtyInteractionPolicy.REFUSE).rows
     keys = {r.key: r for r in rows}
     assert "AGENTWORKS_WORKSPACE" in keys
     assert keys["AGENTWORKS_WORKSPACE"].rendered_value == "ws-a"
@@ -198,13 +199,12 @@ def test_workspace_flag_auto_resolves_vm(db: Database, tmp_path: Path) -> None:
     assert "AGENTWORKS_SESSION" not in keys
 
 
-def test_copied_workspace_template_shows_no_workspace_env_and_does_not_crash(
+def test_workspace_template_not_in_config_shows_no_workspace_env_and_does_not_crash(
     db: Database,
     tmp_path: Path,
 ) -> None:
-    """A copied workspace records the synthetic ``template="copied"`` marker,
-    which is not a real template. ``env show --workspace <copied>`` (and
-    ``--session`` whose workspace is copied) must NOT crash with
+    """A workspace's stored template may not be in config. ``env show
+    --workspace`` on it (and ``--session`` in it) must NOT crash with
     ``unknown_template_error`` (issue #285): the workspace contributes no
     template env, while the vm/identity scopes stay intact. A real workspace
     template still contributes its env, proving the tolerance is scoped to
@@ -215,38 +215,38 @@ def test_copied_workspace_template_shows_no_workspace_env_and_does_not_crash(
     )
     config = load_config(cfg, warn_issues=False)
     _seed_db(db, with_workspace=False)
-    # A copied workspace (synthetic marker) and, on it, a session; plus a
+    # A workspace whose template is not in config and, on it, a session; plus a
     # separate workspace on a real template as the positive control.
     db._conn.execute(
         "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group, template) "
-        "VALUES ('ws-copied', 'vm-1', '/home/agentworks/ws-copied', 'ws-ws-copied', 'copied')"
+        "VALUES ('ws-missing', 'vm-1', '/home/agentworks/ws-missing', 'ws-ws-missing', 'missing')"
     )
     db._conn.execute(
         "INSERT INTO workspaces (name, vm_name, workspace_path, linux_group, template) "
         "VALUES ('ws-proj', 'vm-1', '/home/agentworks/ws-proj', 'ws-ws-proj', 'proj')"
     )
     db.insert_session(
-        "s-copied",
-        "ws-copied",
+        "s-missing",
+        "ws-missing",
         "default",
         SessionMode.ADMIN,
-        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s-copied.sock",
+        socket_path="/run/agentworks/admin-tmux-sockets/agentworks/s-missing.sock",
     )
     db._conn.commit()
 
-    # --workspace on the copied marker: renders, with no workspace-scope env.
-    copied_rows = show_env(db, config, workspace_name="ws-copied", interaction=TtyInteractionPolicy.REFUSE)
-    assert {r.key for r in copied_rows}  # rendered something (identity vars)
-    assert not any(r.scope == "workspace" for r in copied_rows)
+    # --workspace on the missing template: renders, with no workspace-scope env.
+    missing_rows = show_env(db, config, workspace_name="ws-missing", interaction=TtyInteractionPolicy.REFUSE).rows
+    assert {r.key for r in missing_rows}  # rendered something (identity vars)
+    assert not any(r.scope == "workspace" for r in missing_rows)
 
-    # --session whose workspace is the copied marker: same tolerance via the
+    # --session whose workspace has the missing template: same tolerance via the
     # session-inferred workspace.
-    session_rows = show_env(db, config, session_name="s-copied", interaction=TtyInteractionPolicy.REFUSE)
+    session_rows = show_env(db, config, session_name="s-missing", interaction=TtyInteractionPolicy.REFUSE).rows
     assert not any(r.scope == "workspace" for r in session_rows)
 
     # Positive control: a real workspace template still shows its env, at
     # the workspace scope.
-    proj_rows = show_env(db, config, workspace_name="ws-proj", interaction=TtyInteractionPolicy.REFUSE)
+    proj_rows = show_env(db, config, workspace_name="ws-proj", interaction=TtyInteractionPolicy.REFUSE).rows
     ws_var = next(r for r in proj_rows if r.key == "WS_VAR")
     assert ws_var.scope == "workspace"
     assert ws_var.rendered_value == "ws-val"
@@ -266,7 +266,7 @@ def test_missing_workspace_base_keeps_stored_overlay_env(
     overlay = parse_instance_spec("workspace", '{"env":{"OVERLAY_ONLY":"available"}}')
     db.instance_state.put_desired_overlay("workspace", "ws-overlay", overlay.payload)
 
-    rows = show_env(db, config, workspace_name="ws-overlay", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, workspace_name="ws-overlay", interaction=TtyInteractionPolicy.REFUSE).rows
 
     overlay_row = next(row for row in rows if row.key == "OVERLAY_ONLY")
     assert overlay_row.scope == "workspace"
@@ -298,7 +298,7 @@ def test_unsupported_workspace_overlay_warns_and_uses_base_env(
         VersionedPayload(1, {"future_field": plaintext}),
     )
 
-    rows = show_env(db, config, workspace_name="ws-future", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, workspace_name="ws-future", interaction=TtyInteractionPolicy.REFUSE).rows
 
     base_row = next(row for row in rows if row.key == "BASE_ONLY")
     assert base_row.scope == "workspace"
@@ -355,7 +355,7 @@ def test_session_scope_wins_over_vm_for_same_key(
     db._conn.execute("UPDATE sessions SET template = 'shell' WHERE name = 's1'")
     db._conn.commit()
 
-    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
     editor = next(r for r in rows if r.key == "EDITOR")
     assert editor.rendered_value == "nvim"
     assert editor.scope == "session"
@@ -373,11 +373,11 @@ def test_admin_env_appears_only_when_no_agent_context(
     _seed_db(db, with_agent=True)
 
     # --vm only: admin scope applies (no agent context).
-    rows_admin = show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE)
+    rows_admin = show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE).rows
     assert any(r.key == "HTTP_PROXY" and r.scope == "admin" for r in rows_admin)
 
     # --agent: admin scope does NOT apply (agent context excludes it).
-    rows_agent = show_env(db, config, agent_name="claude", interaction=TtyInteractionPolicy.REFUSE)
+    rows_agent = show_env(db, config, agent_name="claude", interaction=TtyInteractionPolicy.REFUSE).rows
     assert not any(r.key == "HTTP_PROXY" for r in rows_agent)
 
 
@@ -401,7 +401,7 @@ def test_secret_redacted_by_default(db: Database, tmp_path: Path) -> None:
     config = load_config(cfg, warn_issues=False)
     _seed_db(db)
 
-    rows = show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE).rows
     api = next(r for r in rows if r.key == "API_KEY")
     assert api.is_secret
     assert api.rendered_value == "<from secret: shared-token>"
@@ -434,7 +434,7 @@ def test_secret_revealed_with_flag(
     config = load_config(cfg, warn_issues=False)
     _seed_db(db)
 
-    rows = show_env(db, config, vm_name="vm-1", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, vm_name="vm-1", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE).rows
     api = next(r for r in rows if r.key == "API_KEY")
     assert api.is_secret
     assert api.rendered_value == ("ZnJvbS1vcGVyYXRvci1lbnY=" if encoded else "from-operator-env")
@@ -483,9 +483,9 @@ FORGING_VALUE = "first\\nhalf\nAPI_KEY  vm  forged-row\r\n\t\x1b[2J\u2028\u202ee
 
 
 def _table_cell(captured_output: CapturedOutput, key: str) -> str:
-    """The value cell of ``key``'s one row in the printed table."""
+    """The value cell of ``key``'s one row in the printed table, after its scope, declarer and mark."""
     (row,) = [line for line in captured_output.info if line.split(maxsplit=1)[:1] == [key]]
-    return row.split(maxsplit=2)[2]
+    return row.split(maxsplit=4)[4]
 
 
 def _assert_one_row_that_reads_back(captured_output: CapturedOutput, key: str, value: str) -> None:
@@ -508,7 +508,7 @@ def test_a_plaintext_value_with_line_breaks_and_controls_prints_escaped_on_one_r
     config = load_config(cfg, warn_issues=False)
     _seed_db(db)
 
-    rows = show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE).rows
 
     assert next(row for row in rows if row.key == "MULTI").rendered_value == value
     _assert_one_row_that_reads_back(captured_output, "MULTI", value)
@@ -533,7 +533,7 @@ def test_a_revealed_secret_with_line_breaks_prints_escaped_on_one_row(
     config = load_config(cfg, warn_issues=False)
     _seed_db(db)
 
-    rows = show_env(db, config, vm_name="vm-1", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, vm_name="vm-1", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE).rows
 
     assert next(row for row in rows if row.key == "API_KEY").rendered_value == value
     _assert_one_row_that_reads_back(captured_output, "API_KEY", value)
@@ -565,7 +565,7 @@ def test_identity_var_overlays_user_env(
     db._conn.execute("UPDATE sessions SET template = 'shell' WHERE name = 's1'")
     db._conn.commit()
 
-    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
     session_row = next(r for r in rows if r.key == "AGENTWORKS_SESSION")
     assert session_row.rendered_value == "s1"  # identity wins
     assert session_row.scope == "identity"
@@ -583,30 +583,10 @@ def test_identity_subset_skips_vm_stable_vars(
     config = load_config(cfg, warn_issues=False)
     _seed_db(db, with_workspace=True, with_agent=True, with_session=True)
 
-    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
     keys = {r.key for r in rows}
     for excluded in ("AGENTWORKS_VM", "AGENTWORKS_VM_HOST", "AGENTWORKS_PLATFORM"):
         assert excluded not in keys, f"{excluded} should not appear in env show output"
-
-
-# ---------------------------------------------------------------------------
-# Shape of the return value
-# ---------------------------------------------------------------------------
-
-
-def test_return_type_is_list_of_resolved_env_rows(
-    db: Database,
-    tmp_path: Path,
-) -> None:
-    """``show_env`` returns the structured rows in addition to printing,
-    so tests can pin contracts without parsing formatted output."""
-    cfg = _write_config(tmp_path)
-    config = load_config(cfg, warn_issues=False)
-    _seed_db(db)
-
-    rows = show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE)
-    assert isinstance(rows, list)
-    assert all(isinstance(r, ResolvedEnvRow) for r in rows)
 
 
 def test_a_workspace_layer_needing_replacement_warns_with_its_own_repair_and_uses_the_base(
@@ -628,7 +608,7 @@ def test_a_workspace_layer_needing_replacement_warns_with_its_own_repair_and_use
     with pytest.raises(ExplicitReplacementRequired) as refused:
         decode_stored_overlay(record)
 
-    rows = show_env(db, config, workspace_name="ws-a", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, workspace_name="ws-a", interaction=TtyInteractionPolicy.REFUSE).rows
     from agentworks.bootstrap import load_request_registry
 
     vm, ws = db.get_vm("vm-1"), db.get_workspace("ws-a")
@@ -636,7 +616,7 @@ def test_a_workspace_layer_needing_replacement_warns_with_its_own_repair_and_use
     scopes = _resolve_vm_admin_env_scopes(db, load_request_registry(config, live_database=db), vm, ws=ws)
 
     assert {row.key: row.rendered_value for row in rows}["WS_VAR"] == "ws-val"
-    assert scopes.workspace is not None and "WS_VAR" in scopes.workspace
+    assert scopes.workspace is not None and "WS_VAR" in scopes.workspace.entries
     warnings = [warning for warning in captured_output.warnings if str(refused.value) in warning]
     assert len(warnings) == 2
     assert all(refused.value.hint is not None and refused.value.hint in warning for warning in warnings)
@@ -656,7 +636,7 @@ def test_show_plaintext_matches_execution_with_live_instance_context(db: Databas
         _write_config(tmp_path, vm_template=ManifestDoc("vm-template", "default", {"env": source})), warn_issues=False
     )
     _seed_db(db, with_agent=True, with_session=True)
-    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
     actual = {row.key: row.rendered_value for row in rows}
     expected = compose_env(
         values={},
@@ -697,7 +677,9 @@ def test_admin_preview_discards_identity_collisions_before_render_or_reveal(
         pytest.fail("An ignored secret must not reach resolution")
 
     monkeypatch.setattr("agentworks.secrets.resolve.resolve_partial_for_reveal", unexpected_reveal)
-    rows = show_env(db, config, session_name="admin-s", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(
+        db, config, session_name="admin-s", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE
+    ).rows
     actual = {row.key: row for row in rows}
     assert actual["AGENTWORKS_SESSION_KIND"] == ResolvedEnvRow("AGENTWORKS_SESSION_KIND", "admin", "identity", False)
     assert actual["AGENTWORKS_WORKSPACE"] == ResolvedEnvRow("AGENTWORKS_WORKSPACE", "ws-a", "identity", False)
@@ -750,10 +732,10 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
     )
     overlay_before = db.instance_state.get_desired_overlay("session", "s1")
 
-    redacted = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)
+    redacted = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
     assert next(row for row in redacted if row.key == "SECRET").is_secret
     assert opaque not in repr(redacted)
-    rows = show_env(db, config, session_name="s1", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE)
+    rows = show_env(db, config, session_name="s1", reveal_secrets=True, interaction=TtyInteractionPolicy.REFUSE).rows
     actual = {row.key: row.rendered_value for row in rows}
     from agentworks.bootstrap import build_registry
 

@@ -40,8 +40,9 @@ def test_actual_app_exposes_repeatable_names_and_filter_candidates() -> None:
 
 
 @requires_posix_shell
-def test_bash_completes_names_after_operands_flags_and_filter_values() -> None:
-    script = generate("bash")
+def test_bash_completes_names_after_operands_flags_and_filter_values(bash_completion: tuple[str, Path]) -> None:
+    shell, loader = bash_completion
+    script = f"source {shlex.quote(str(loader))}\n" + generate("bash")
 
     def complete(arguments: list[str]) -> list[str]:
         words = ["agw", "agent", "reinit", *arguments]
@@ -55,10 +56,12 @@ agw() {{
 }}
 COMP_WORDS=({shlex.join(words)})
 COMP_CWORD={len(words) - 1}
+COMP_LINE={shlex.quote(" ".join(words))}
+COMP_POINT=${{#COMP_LINE}}
 _agentworks
 printf '%s\\n' "${{COMPREPLY[@]}}"
 """
-        completed = subprocess.run(["bash"], input=invocation, text=True, capture_output=True, check=True)
+        completed = subprocess.run([shell], input=invocation, text=True, capture_output=True, check=True)
         return completed.stdout.splitlines()
 
     for arguments in (

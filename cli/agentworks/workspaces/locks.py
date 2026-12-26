@@ -72,12 +72,14 @@ def workspace_create_request(config: Config, vm: VMRow, name: str) -> LockReques
     """Creating workspace ``name`` on ``vm``: the workspace and its tree at the default path, exclusive.
 
     The workspace is locked by name before its row exists, so two creates
-    of one name refuse each other.
+    of one name refuse each other even when targeting different VMs. The
+    database-scoped name claim is separate from the VM directory and tree locks.
     """
     from agentworks.workspaces.backends.vm import default_workspace_path
 
     return LockRequest(
-        exclusive=(workspace_entity(vm.name, name), tree_entity(vm.name, default_workspace_path(config, name)))
+        exclusive=(workspace_entity(vm.name, name), tree_entity(vm.name, default_workspace_path(config, name))),
+        workspace_names=(name,),
     )
 
 
@@ -129,24 +131,15 @@ def workspace_rehome_request(workspace: WorkspaceRow, new_path: str) -> LockRequ
     )
 
 
-def workspace_copy_requests(
-    config: Config, source: WorkspaceRow, destination_vm: VMRow, name: str
-) -> dict[str, LockRequest]:
-    """Copying ``source`` to a new workspace ``name`` on ``destination_vm``: one request per VM.
+def workspace_scp_request(workspace: WorkspaceRow) -> LockRequest:
+    """``vm scp`` or ``agent scp`` using ``workspace``: its tree exclusive, workspace and lookup directories shared.
 
-    The destination takes what workspace create takes. The source tree is
-    read whole, so it is held exclusive, and the source workspace shared,
-    so it cannot be deleted, rehomed or repaired mid-copy while its sessions
-    keep running; the directories the source's lookup climbs out of are
-    held shared too (:func:`lookup_entities`). Both on one VM make one
-    request.
+    The workspace hold excludes repair, rehome and delete of this named
+    workspace. The tree hold excludes overlapping scp, rehome
+    and delete requests. Repair of a differently named overlapping
+    workspace is not excluded. Sessions can keep running.
     """
-    created = workspace_create_request(config, destination_vm, name)
-    source_tree = tree_entity(source.vm_name, source.workspace_path)
-    source_shared = (workspace_entity_for(source), *lookup_entities(source.vm_name, source.workspace_path))
-    if source.vm_name == destination_vm.name:
-        return {source.vm_name: LockRequest(exclusive=(*created.exclusive, source_tree), shared=source_shared)}
-    return {
-        source.vm_name: LockRequest(exclusive=(source_tree,), shared=source_shared),
-        destination_vm.name: created,
-    }
+    return LockRequest(
+        exclusive=(tree_entity(workspace.vm_name, workspace.workspace_path),),
+        shared=(workspace_entity_for(workspace), *lookup_entities(workspace.vm_name, workspace.workspace_path)),
+    )

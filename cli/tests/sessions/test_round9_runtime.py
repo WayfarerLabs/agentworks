@@ -412,7 +412,7 @@ def test_real_create_lost_ack_repr_secret_is_redacted_in_rollback_and_canonical_
     marker = uuid4().hex
     secret = f"prefix'{marker}\"suffix"
     monkeypatch.setattr(Resolver, "values", property(lambda self: {"token": secret}))
-    monkeypatch.setattr(manager, "_resolve_session_env", lambda *a, **k: {"TOKEN": secret})
+    monkeypatch.setattr(manager, "_compose_session_env", lambda *a, **k: {"TOKEN": secret})
     monkeypatch.setattr("agentworks.config.CONFIG_DIR", tmp_path)
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr("sys.argv", ["agw", "session", "create"])
@@ -463,7 +463,7 @@ def test_rejected_create_recovery_row_cannot_adopt_preexisting_server(tmp_path, 
 
     monkeypatch.setattr("agentworks.artifacts.session.cleanup_session_artifacts", retain_artifacts)
     try:
-        with pytest.raises(RuntimeError):
+        with pytest.raises(StateError):
             invoke(db, "create_session", workspace="ws1", agent="a1")
         before = db.get_session("s1")
         assert before is not None and before.pid is None and before.boot_id is None

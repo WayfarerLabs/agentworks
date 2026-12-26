@@ -31,13 +31,20 @@ from agentworks.execution.requests import Command, Forward
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
-from agentworks.vms.manager.tailscale import VMNotAnswering
+from agentworks.vms.manager.tailscale import (
+    VMNotAnswering,
+    rekeyed_recorded_hint,
+    rekeyed_unknown_outcome_hint,
+    rekeyed_unread_address_hint,
+    rekeyed_unwritten_address_hint,
+)
 from tests._root_channel_fakes import Answer, FakeGuest
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
 
 if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope, RunContext
-    from agentworks.db import Database
+    from agentworks.capabilities.vm_platform import VMPlatform
+    from agentworks.db import Database, VMRow
     from tests.vm_access_support import AccessRecorder
 
 
@@ -410,6 +417,13 @@ def test_rekey_rejects_an_unusable_key_before_status_or_daemon_action(
 NEW_ADDRESS = "100.64.0.77"
 
 
+def _proxmox() -> ProxmoxPlatform:
+    """A platform like the seeded VM's, for the rekey hints that read the platform's class."""
+    from tests._proxmox_fakes import PROXMOX_CONFIG
+
+    return ProxmoxPlatform("pve-site", dict(PROXMOX_CONFIG))
+
+
 def _fake_rekey_channel(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -417,9 +431,11 @@ def _fake_rekey_channel(
     answers: bool = True,
     rekey: Answer | None = None,
     read: Answer | None = None,
+    wait_raises: BaseException | None = None,
+    route_setting_raises: BaseException | None = None,
 ) -> FakeGuest:
     """Answer the platform's root channel from a fake guest (the rekey script, then the address read), let the
-    wait answer as ``answers`` says, and keep the SSH config untouched."""
+    wait answer as ``answers`` says (or raise ``wait_raises``), and keep the SSH config untouched."""
     from agentworks.execution import reachability
 
     def respond(payload: str, seen: int) -> Answer:
@@ -441,8 +457,17 @@ def _fake_rekey_channel(
         Command(("tailscale", "status", "--json"), deadline=60),
         Result(Completed(0), b'{"Peer": {}, "Self": {"DNSName": "box.tailnet.ts.net."}}'),
     )
+    if route_setting_raises is not None:
+        for flag in ("--accept-routes=true", "--accept-routes=false"):
+            access.respond(Command(("tailscale", "set", flag), elevated=True, deadline=60), route_setting_raises)
     monkeypatch.setattr("agentworks.execution.vm_access", lambda *args, **kwargs: access)
-    monkeypatch.setattr(reachability, "wait", lambda access, *, wording: answers)
+
+    def wait(access: object, *, wording: object) -> bool:
+        if wait_raises is not None:
+            raise wait_raises
+        return answers
+
+    monkeypatch.setattr(reachability, "wait", wait)
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda config, db: None)
     return guest
 
@@ -516,11 +541,478 @@ def test_a_rekeyed_vm_that_does_not_answer_raises_and_keeps_the_new_address(
     _fake_status(monkeypatch, VMStatus.RUNNING)
     _fake_rekey_channel(monkeypatch, answers=False)
 
-    with pytest.raises(VMNotAnswering):
-        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+    with pytest.raises(VMNotAnswering) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
 
     row = db.get_vm("box")
     assert row is not None and row.tailscale_host == NEW_ADDRESS
+    # The rekey's own hint: the join is done, so it finishes the work rather than repeating the rekey.
+    assert caught.value.hint == rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
+
+
+@pytest.mark.parametrize(
+    "step", ["script-raised", "script-failed", "script-unknown", "address-read", "wait", "route-setting"]
+)
+def test_every_failure_once_the_rekey_script_may_have_run_is_not_safe_to_rerun(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    step: str,
+) -> None:
+    """The script may have spent the auth key, so the CLI suggests no rerun for it or any step after it."""
+    from agentworks.errors import AgentworksError, ConnectivityError
+    from agentworks.execution.errors import CommandFailed
+    from agentworks.execution.results import Completed, Result
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
+    _fake_rekey_channel(
+        monkeypatch,
+        rekey_status={"script-failed": 1, "script-unknown": None}.get(step, 0),
+        rekey=Answer(raises=ConnectivityError("the rekey script's outcome is unknown"))
+        if step == "script-raised"
+        else None,
+        read=Answer(status=1) if step == "address-read" else None,
+        answers=step != "wait",
+        route_setting_raises=(
+            CommandFailed("box", 1, Result(Completed(1)), streams_logged=True) if step == "route-setting" else None
+        ),
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value.rerun_safe is False
+
+
+@pytest.mark.parametrize("step", ["script", "address-read", "wait", "route-setting"])
+def test_a_request_that_did_not_start_after_the_key_was_spent_gets_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    step: str,
+) -> None:
+    """A not-delivered request calls running it again safe; the rekey around it is not, so its guidance wins."""
+    from agentworks.errors import AgentworksError
+    from agentworks.execution.errors import ExecutionIncomplete
+    from agentworks.execution.results import NotDelivered, NotDeliveredReason, Result
+
+    not_started = ExecutionIncomplete("box", Result(NotDelivered(NotDeliveredReason.LAUNCHER_FAILED)))
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
+    _fake_rekey_channel(
+        monkeypatch,
+        rekey=Answer(raises=not_started) if step == "script" else None,
+        read=Answer(raises=not_started) if step == "address-read" else None,
+        wait_raises=not_started if step == "wait" else None,
+        route_setting_raises=not_started if step == "route-setting" else None,
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
+
+    # The script call and the record replace the request's hint; the read raises with the rekey's own.
+    expected = {
+        "script": rekeyed_unknown_outcome_hint(_proxmox(), "box"),
+        "address-read": rekeyed_unread_address_hint(
+            _proxmox(), "box", accept_routes=False, key_option=None, wait_for_share=False
+        ),
+    }.get(step, rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False))
+    assert caught.value.hint == expected
+    assert caught.value.rerun_safe is False
+
+
+@pytest.mark.parametrize("platform_name", ["wsl2", "proxmox", "aws-ec2"])
+def test_an_unknown_rekey_outcome_names_the_way_in_its_platform_offers(platform_name: str) -> None:
+    """The native shell where the platform has one; the platform's own way in where it has none."""
+    from agentworks.capabilities.vm_platform.base import offers_native_shell
+    from agentworks.capabilities.vm_platform.wsl2 import WSL2Platform
+    from agentworks.plugins.aws.platform import EC2Platform
+
+    platform: VMPlatform
+    if platform_name == "wsl2":
+        platform = WSL2Platform("wsl2", {})
+    elif platform_name == "proxmox":
+        platform = _proxmox()
+    else:
+        platform = EC2Platform("aws-site", {"region": "us-east-1", "auth": {"mode": "ambient"}})
+
+    hint = rekeyed_unknown_outcome_hint(platform, "box")
+
+    assert ("agw vm shell --platform box" in hint) is offers_native_shell(platform)
+    assert platform.native_shell_unavailable_hint is None or platform.native_shell_unavailable_hint in hint
+
+
+@pytest.mark.parametrize("failure", ["address-write", "address-write-shared", "event-write", "read-after-record"])
+def test_a_state_database_failure_after_the_key_was_spent_raises_typed_with_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    failure: str,
+) -> None:
+    """The node joined either way; whether its address reached the database decides the way forward."""
+    import sqlite3
+
+    from agentworks.errors import StateError
+
+    locked = sqlite3.OperationalError("database is locked")
+    update_vm_tailscale, insert_vm_event, get_vm = db.update_vm_tailscale, db.insert_vm_event, db.get_vm
+
+    def update(name: str, address: str) -> None:
+        if failure.startswith("address-write"):
+            raise locked
+        update_vm_tailscale(name, address)
+
+    def insert(name: str, event: str, detail: str | None = None) -> None:
+        if failure == "event-write" and event == "rekey":
+            raise locked
+        insert_vm_event(name, event, detail)
+
+    def read(name: str) -> VMRow | None:
+        row = get_vm(name)
+        if failure == "read-after-record" and row is not None and row.tailscale_host == NEW_ADDRESS:
+            raise locked
+        return row
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch)
+    monkeypatch.setattr(db, "update_vm_tailscale", update)
+    monkeypatch.setattr(db, "insert_vm_event", insert)
+    monkeypatch.setattr(db, "get_vm", read)
+    monkeypatch.setattr("agentworks.output.pause", lambda message: None)
+
+    with pytest.raises(StateError) as caught:
+        vm_manager.rekey_vm(
+            db,
+            config,
+            "box",
+            interaction=TtyInteractionPolicy.REFUSE,
+            accept_routes=False,
+            wait_for_share=failure == "address-write-shared",
+        )
+
+    assert caught.value.__cause__ is locked
+    # The driver's reason reaches the operator: a locked database and a full disk need different fixes.
+    assert str(locked) in str(caught.value)
+    expected = (
+        rekeyed_unwritten_address_hint(
+            "box", NEW_ADDRESS, accept_routes=False, wait_for_share=failure == "address-write-shared"
+        )
+        if failure.startswith("address-write")
+        else rekeyed_recorded_hint("box", NEW_ADDRESS, accept_routes=False)
+    )
+    assert caught.value.hint == expected
+    assert caught.value.rerun_safe is False
+    row = get_vm("box")
+    assert row is not None and row.tailscale_host == ("100.64.0.9" if failure.startswith("address") else NEW_ADDRESS)
+
+
+def test_an_address_read_whose_logout_reached_no_outcome_says_to_wait_for_it_first(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """A logout still pending could land after a rejoin, so the way forward waits for it."""
+    from agentworks.capabilities.vm_platform.tailscale_join import LOGOUT_PENDING_HINT, LOGOUT_SCRIPT
+    from agentworks.errors import ConnectivityError
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    monkeypatch.setattr("agentworks.capabilities.vm_platform.tailscale_join.time.sleep", lambda seconds: None)
+    guest = _fake_rekey_channel(monkeypatch, read=Answer(status=1))
+    respond = guest.respond
+    assert respond is not None
+    guest.respond = lambda payload, seen: Answer(status=None) if payload == LOGOUT_SCRIPT else respond(payload, seen)
+
+    with pytest.raises(ConnectivityError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    unread = rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
+    assert caught.value.hint == f"{LOGOUT_PENDING_HINT} {unread}"
+    assert caught.value.rerun_safe is False
+
+
+def test_an_unauditable_guest_at_the_address_read_gets_no_removal_advice_after_the_join(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """The join succeeded, so deleting the guest would remove a healthy VM: only the access repair stays."""
+    from agentworks.plugins.proxmox.identity import UnauditableGuest
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch, read=Answer(raises=UnauditableGuest("box", "pve", 100)))
+
+    with pytest.raises(UnauditableGuest) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    unread = rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
+    assert caught.value.hint == f"{UnauditableGuest('box', 'pve', 100).hint} {unread}"
+    assert caught.value.rerun_safe is False
+
+
+def test_a_providers_own_error_at_the_address_read_keeps_its_hint_and_adds_the_unread_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """Settle passes an error other than a connectivity one through untouched, but the address was not read."""
+    from agentworks.errors import ExternalError
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    refused = ExternalError("the platform API refused the request", hint="Check the API.")
+    _fake_rekey_channel(monkeypatch, read=Answer(raises=refused))
+
+    with pytest.raises(ExternalError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    unread = rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
+    assert caught.value.hint == f"Check the API. {unread}"
+    assert caught.value.rerun_safe is False
+
+
+def test_an_operation_log_write_that_fails_before_the_script_was_dispatched_stays_safe_to_rerun(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """Nothing is spent yet, so the failure keeps the CLI's own handling and its rerun advice."""
+    from agentworks.execution.oplog import OperationLogFile
+
+    full = OSError(28, "No space left on device")
+
+    def failing_step(self: OperationLogFile, name: str) -> None:
+        raise full
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    guest = _fake_rekey_channel(monkeypatch)
+    monkeypatch.setattr(OperationLogFile, "step", failing_step)
+
+    with pytest.raises(OSError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value is full
+    assert guest.scripts == []
+
+
+@pytest.mark.parametrize("failing_record", [1, 2], ids=["script-result", "address-read"])
+def test_an_operation_log_write_that_fails_after_the_script_was_dispatched_raises_typed_with_the_states_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    failing_record: int,
+) -> None:
+    """A full disk under the log must not bring back the CLI's rerun advice once the key may be spent."""
+    from agentworks.errors import StateError
+    from agentworks.execution.oplog import OperationLogFile
+    from agentworks.execution.requests import RunRequest
+    from agentworks.execution.results import Result
+
+    full = OSError(28, "No space left on device")
+    record = OperationLogFile.record
+    records: list[RunRequest] = []
+
+    def failing(self: OperationLogFile, request: RunRequest, result: Result) -> None:
+        records.append(request)
+        if len(records) == failing_record:
+            raise full
+        record(self, request, result)
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch)
+    monkeypatch.setattr(OperationLogFile, "record", failing)
+
+    with pytest.raises(StateError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value.__cause__ is full
+    assert str(full) in str(caught.value)
+    expected = (
+        rekeyed_unknown_outcome_hint(_proxmox(), "box")
+        if failing_record == 1
+        else rekeyed_unread_address_hint(_proxmox(), "box", accept_routes=True, key_option=None, wait_for_share=False)
+    )
+    assert caught.value.hint == expected
+    assert caught.value.rerun_safe is False
+
+
+@pytest.mark.parametrize("outcome", ["failed", "completed"])
+def test_an_operation_log_that_cannot_be_closed_never_brings_back_rerun_advice(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    outcome: str,
+) -> None:
+    """A rekey's own error survives a close that fails as it unwinds; a completed one still says not to rerun."""
+    from agentworks.errors import StateError
+    from agentworks.execution.oplog import OperationLogFile
+
+    full = OSError(28, "No space left on device")
+
+    def failing_close(self: OperationLogFile) -> None:
+        raise full
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch, rekey_status=1 if outcome == "failed" else 0)
+    monkeypatch.setattr(OperationLogFile, "close", failing_close)
+
+    with pytest.raises(StateError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value.rerun_safe is False
+    if outcome == "failed":
+        # The script's own failure, with its guidance, and the log failure noted on it.
+        assert caught.value.__cause__ is None
+        assert rekeyed_unknown_outcome_hint(_proxmox(), "box") in (caught.value.hint or "")
+        assert any(str(full) in note for note in caught.value.__notes__)
+    else:
+        assert caught.value.__cause__ is full
+        row = db.get_vm("box")
+        assert row is not None and row.tailscale_host == NEW_ADDRESS
+
+
+@pytest.mark.parametrize("outcome", ["failed", "completed"])
+def test_a_lock_release_that_fails_never_brings_back_rerun_advice(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    outcome: str,
+) -> None:
+    """A read-only lock directory keeps a failed rekey's own error, and still says a completed one is done."""
+    from agentworks.errors import StateError
+
+    read_only = OSError(30, "Read-only file system")
+
+    def failing_removal(path: object) -> None:
+        raise read_only
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch, rekey_status=1 if outcome == "failed" else 0)
+    monkeypatch.setattr("agentworks.native_locks._sets.remove_record", failing_removal)
+
+    with pytest.raises(StateError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    if outcome == "failed":
+        # The script's own failure, with its guidance, and the release failure noted on it.
+        assert caught.value.__cause__ is None
+        assert rekeyed_unknown_outcome_hint(_proxmox(), "box") in (caught.value.hint or "")
+        assert any(str(read_only) in note for note in caught.value.__notes__)
+    else:
+        assert caught.value.__cause__ is read_only
+        assert NEW_ADDRESS in str(caught.value)
+        row = db.get_vm("box")
+        assert row is not None and row.tailscale_host == NEW_ADDRESS
+
+
+@pytest.mark.parametrize("step", ["wait", "route-setting"])
+def test_a_refused_key_after_the_record_keeps_its_repair_and_adds_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+    step: str,
+) -> None:
+    """A refused key's hint is the key's repair, which the reinit that finishes the rekey needs too."""
+    from agentworks.errors import AgentworksError
+    from agentworks.execution.errors import ExecutionIncomplete
+    from agentworks.execution.results import Result, Unknown, UnknownReason
+
+    def refused() -> ExecutionIncomplete:
+        return ExecutionIncomplete("box", Result(Unknown(UnknownReason.AUTH_FAILED)))
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(
+        monkeypatch,
+        wait_raises=refused() if step == "wait" else None,
+        route_setting_raises=refused() if step == "route-setting" else None,
+    )
+
+    with pytest.raises(AgentworksError) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE, accept_routes=False)
+
+    assert caught.value.hint == f"{refused().hint} {rekeyed_recorded_hint('box', NEW_ADDRESS, accept_routes=False)}"
+    assert caught.value.rerun_safe is False
+
+
+def test_any_other_error_after_the_record_keeps_its_hint_and_adds_the_rekeys_guidance(
+    db: Database,
+    make_config,  # noqa: ANN001
+    _ts_key: None,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,  # noqa: ANN001
+) -> None:
+    """A VM without python3 at the wait keeps recover's repair, then the rekey's way forward."""
+    from agentworks.execution.errors import VMNotReady
+    from agentworks.execution.results import NotDeliveredReason
+
+    def lacking() -> VMNotReady:
+        return VMNotReady("box", NotDeliveredReason.PYTHON_MISSING)
+
+    config = make_config()
+    _seed_vm(db)
+    _reachable(monkeypatch, True)
+    _fake_status(monkeypatch, VMStatus.RUNNING)
+    _fake_rekey_channel(monkeypatch, wait_raises=lacking())
+
+    with pytest.raises(VMNotReady) as caught:
+        vm_manager.rekey_vm(db, config, "box", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert caught.value.hint == f"{lacking().hint} {rekeyed_recorded_hint('box', NEW_ADDRESS, accept_routes=True)}"
+    assert caught.value.rerun_safe is False
 
 
 def test_rekey_gate_serves_the_boundary_cache(
@@ -937,5 +1429,7 @@ def test_a_channel_that_cannot_reach_the_vm_ends_the_rekey_at_once_naming_a_comm
     # Before the script ran the node is as it was, so the rekey is what follows; after it, the repair is.
     assert ("agw vm rekey box" if unreachable_at == "rekey" else "agw vm recover box") in hint
     assert "admin console" not in hint
+    # Only a script that never ran leaves the rekey safe to run again.
+    assert caught.value.rerun_safe is (unreachable_at == "rekey")
     row = db.get_vm("box")
     assert row is not None and row.tailscale_host == "100.64.0.9"

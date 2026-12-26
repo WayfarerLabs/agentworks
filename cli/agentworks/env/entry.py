@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final
 
-from pydantic import AfterValidator, ConfigDict
+from pydantic import AfterValidator, ConfigDict, field_validator
 
 from agentworks.schema import (
     AgwModel,
     AgwRootModel,
     Interpolated,
     MergeStrategy,
+    NonEmptyStr,
     ScalarShorthand,
     SecretRef,
     StructuralUnion,
@@ -49,13 +50,23 @@ class PlaintextEnvEntry(AgwModel):
     also accept the deprecated {{session_name}} and {{workspace_name}}
     aliases until removal in 0.22.0."""
 
+    @field_validator("value")
+    @classmethod
+    def _encodable(cls, value: str) -> str:
+        """YAML can spell a lone surrogate, which the applied ``env`` record cannot store."""
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise ValueError("an env value must be text that UTF-8 can encode") from None
+        return value
+
 
 class SecretEnvEntry(AgwModel):
     """An env var whose exported value comes from a declared secret."""
 
     model_config = ConfigDict(title="secret")
 
-    secret: Annotated[str, SecretRef(usage="an env var's value")]
+    secret: Annotated[NonEmptyStr, SecretRef(usage="an env var's value")]
     """The name of a declared secret whose value is exported."""
 
 

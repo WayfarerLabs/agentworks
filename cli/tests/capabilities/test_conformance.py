@@ -34,7 +34,9 @@ from agentworks.schema import (
     AgwModel,
     AgwRootModel,
     Interpolated,
+    NonEmptyStr,
     RefOwner,
+    ResourceRef,
     ScalarShorthand,
     SecretRef,
     StructuralUnion,
@@ -721,7 +723,7 @@ def test_a_default_template_on_an_element_marker_is_refused() -> None:
 
     class TemplatedElements(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: list[Annotated[str, SecretRef(usage="a token", default_template="tok-{owner_name}")]] = Field(
+        tokens: list[Annotated[NonEmptyStr, SecretRef(usage="a token", default_template="tok-{owner_name}")]] = Field(
             default_factory=list
         )
 
@@ -761,7 +763,7 @@ def test_an_abstract_collection_spelling_is_recognized_rather_than_refused() -> 
 
     class AbstractlySpelled(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: Sequence[Annotated[str, SecretRef(usage="a token")]] = ()
+        tokens: Sequence[Annotated[NonEmptyStr, SecretRef(usage="a token")]] = ()
 
     assert reference_marker_error(AbstractlySpelled) is None
     assert conformance_error(VM_PLATFORM, _impl(AbstractlySpelled)) is None
@@ -775,8 +777,8 @@ def test_a_well_placed_marker_is_left_alone() -> None:
 
     class WellPlaced(AgwModel):
         name: Literal["fixture-platform"]
-        tokens: list[Annotated[str, SecretRef(usage="a token")]] = Field(default_factory=list)
-        token: Annotated[str, SecretRef(usage="the token", default_template="tok-{owner_name}")] | None = None
+        tokens: list[Annotated[NonEmptyStr, SecretRef(usage="a token")]] = Field(default_factory=list)
+        token: Annotated[NonEmptyStr, SecretRef(usage="the token", default_template="tok-{owner_name}")] | None = None
 
     assert reference_marker_error(WellPlaced) is None
     assert conformance_error(VM_PLATFORM, _impl(WellPlaced)) is None
@@ -805,3 +807,17 @@ def test_an_unbuildable_model_reports_no_marker_placement_problem() -> None:
         child: StillNeverDefined | None = None  # type: ignore[name-defined]  # noqa: F821
 
     assert reference_marker_error(Unbuildable) is None
+
+
+@pytest.mark.parametrize("floored", [False, True])
+def test_registration_requires_nonempty_resource_reference_carriers(floored: bool) -> None:
+    class NamedConfig(AgwModel):
+        name: Literal["fixture-platform"] = "fixture-platform"
+
+    carrier = (
+        Annotated[NonEmptyStr, ResourceRef(kind="vm-template", usage="a template")]
+        if floored
+        else Annotated[str, ResourceRef(kind="vm-template", usage="a template")]
+    )
+    config = create_model("ResourceConfig", __base__=NamedConfig, template=(carrier, ...))
+    assert (conformance_error(VM_PLATFORM, _impl(config)) is None) is floored

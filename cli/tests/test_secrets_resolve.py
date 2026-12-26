@@ -43,7 +43,7 @@ from agentworks.schema import AgwModel, AgwRootModel, CapabilityBlock
 from agentworks.secrets import SecretDecl, SecretSourceDecl
 from agentworks.secrets.outcomes import ResolutionStatus
 from agentworks.secrets.preview import PreviewStatus, preview_batch
-from agentworks.secrets.resolve import ActiveSource, _SourceContextDriver, resolve_batch
+from agentworks.secrets.resolve import ActiveSource, ResolutionBatch, _SourceContextDriver, resolve_batch
 
 
 class _Config(AgwModel):
@@ -1317,7 +1317,10 @@ def test_duplicate_declarations_use_first_delivery_encoding(first_encoded: bool)
     assert Found.calls == [("a",)]
 
 
-def test_unencodable_secret_failure_does_not_retain_codec_exception_or_value() -> None:
+@pytest.mark.parametrize("encoding", [None, "base64"])
+def test_unencodable_secret_failure_does_not_retain_codec_exception_or_value(
+    encoding: Literal["base64"] | None,
+) -> None:
     from agentworks.errors import ExternalError
 
     value = "private-codec-marker\ud800"
@@ -1326,7 +1329,7 @@ def test_unencodable_secret_failure_does_not_retain_codec_exception_or_value() -
         resolution_results = {"a": BackendResolved(value)}
 
     batch = resolve_batch(
-        [SecretDecl(name="a", description="encoded", encoding="base64")],
+        [SecretDecl(name="a", description="unencodable", encoding=encoding)],
         [_source("found", client_type=Found)],
         tty_access=TtyInteractionAccess.DISABLED,
         interaction_broker=None,
@@ -1412,3 +1415,72 @@ def test_partial_reveal_encodes_success_without_losing_independent_failure() -> 
     assert result.outcomes[0].status is ResolutionStatus.RESOLVED
     assert result.outcomes[1].reason is FailureReason.CONNECTIVITY
     assert "c2VjcmV0" not in repr(result) + repr(result.outcomes)
+
+
+def test_preview_normalization_carries_the_selected_identifier() -> None:
+    class Client(_Client):
+        preview_results = {"a": PreviewAvailable("item-7")}
+
+    preview = preview_batch(
+        [_decl("a")],
+        [_source("fixture", client_type=Client)],
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )["a"]
+    assert preview.status is PreviewStatus.AVAILABLE
+    assert preview.identifier == "id:a"
+    assert preview.selected_identifier == "item-7"
+    assert [attempt.result for attempt in preview.attempts] == [PreviewAvailable("item-7")]
+
+
+@pytest.mark.parametrize("forged", ["item\x1b[2J", "", 5])
+def test_forged_selected_identifier_is_backend_protocol(forged: object) -> None:
+    result = PreviewAvailable()
+    object.__setattr__(result, "selected_identifier", forged)
+
+    class Client(_Client):
+        preview_results = {"a": result}
+
+    preview = preview_batch(
+        [_decl("a")],
+        [_source("fixture", client_type=Client)],
+        impact=OperatorImpact.NONE,
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )["a"]
+    assert preview.status is PreviewStatus.FAILED
+    assert preview.reason == FailureReason.BACKEND_PROTOCOL.value
+    assert preview.selected_identifier is None
+    assert "\x1b" not in repr(preview)
+
+
+def _resolve_one(result: BackendResolved) -> ResolutionBatch:
+    class Client(_Client):
+        resolution_results = {"a": result}
+
+    return resolve_batch(
+        [_decl("a")],
+        [_source("fixture", client_type=Client)],
+        tty_access=TtyInteractionAccess.DISABLED,
+        interaction_broker=None,
+    )
+
+
+def test_resolution_carries_the_selected_identifier_beside_the_value() -> None:
+    batch = _resolve_one(BackendResolved("value-a", "item-7"))
+    assert batch.complete_or_raise() == {"a": "value-a"}
+    assert batch.selected_identifiers == {"a": "item-7"}
+    assert _resolve_one(BackendResolved("value-a")).selected_identifiers == {}
+
+
+@pytest.mark.parametrize("forged", ["item\x1b[2J", "", 5])
+def test_forged_selected_identifier_fails_the_resolution_as_backend_protocol(forged: object) -> None:
+    result = BackendResolved("value-a")
+    object.__setattr__(result, "selected_identifier", forged)
+
+    batch = _resolve_one(result)
+
+    [outcome] = batch.outcomes
+    assert outcome.reason is FailureReason.BACKEND_PROTOCOL
+    assert batch.selected_identifiers == {}

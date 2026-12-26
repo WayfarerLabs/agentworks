@@ -82,10 +82,9 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # never written through one.
 #vm_workspaces = "/opt/agentworks/workspaces"  # workspace directory on VMs
 #vscode_workspaces = "~/aw-vscode-workspaces"   # .code-workspace file directory
-# VM backups include stored instance specs, which can contain plaintext
-# environment values. POSIX backup directories are owner-only; native Windows refuses
-# overlay-bearing backups until private-DACL export is supported. Keep this root
-# on trusted storage and protect copied archives equivalently.
+# VM backups include stored instance specs and recorded env, which can contain
+# plaintext environment values. Keep this root on trusted storage and protect copied
+# archives equivalently.
 #backups = "~/.config/agentworks/backups"       # backup directory (vm backups)
 
 # --- System plugins ---
@@ -164,8 +163,10 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # can use context references such as `${agw:user_home_dir}/.config/tool`.
 # Secret names and contents remain literal. Any env value can also be
 # `{ secret: <name> }`, referencing a
-# declared secret. The chain's configured sources produce the value at command
-# time; agentworks never persists an env secret's value to disk. A VM, admin
+# declared secret. An env edit takes effect when its VM, workspace, agent or
+# session is next applied; `agw env show` lists what is waiting and the command
+# that applies it. The chain's configured sources produce a secret's value at
+# command time; agentworks never persists an env secret's value to disk. A VM, admin
 # or agent `files` entry can hold a secret too, which is the declared choice to
 # keep that value at rest on the VM for the life of its scope (see
 # `agw guide show concept-secrets`). A secret manifest can
@@ -197,11 +198,12 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `app_authentication_impact` (`operator-action`, the default, or `none`) in
 # that backend block. Set the impact to `none` only when this site's app approval
 # policy treats it as non-disruptive. Service-account and Connect credentials are
-# detected as unattended. Each secret then maps `work-op` to one scalar
-# `op://...` reference.
+# detected as unattended. Each secret then maps `work-op` to an `op://...`
+# reference, or to a table of `tags`, `field`, and optional `vault` that reads
+# from the most recently created item carrying every tag.
 # `agw resource sample secret-source` prints the manifest shape;
 # `agw resource explain secret-backend/onepassword` documents its config
-# and mapping model.
+# fields and describes both mapping forms.
 # For Azure Key Vault, enable `azure`, declare a source selecting
 # `spec.backend.name: azure-keyvault`, and add that source's name to the chain.
 # `agw resource explain secret-backend/azure-keyvault` documents its source
@@ -215,7 +217,8 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # disables resolution. Every name must be a declared secret-source. A direct
 # backend name is a 0.14 configuration error with the exact source declaration
 # and mapping rewrite needed to fix it.
-# Values are opaque strings. Resolution preserves CR/LF and rejects NUL.
+# Values are opaque strings. Resolution preserves CR/LF, and rejects NUL
+# and values that cannot be encoded.
 # Env injection delivers a value with its line breaks intact. Line-oriented
 # consumers such as Git credentials, Proxmox API auth, and Tailscale joins
 # reject a value with line breaks at their own boundary.

@@ -112,7 +112,7 @@ def test_deep_session_capability_config_is_a_typed_validation_error() -> None:
 
 def test_overlay_exclusions_follow_declared_resource_metadata() -> None:
     assert frozenset(DeclaredResource.model_fields) <= OVERLAY_EXCLUDED_FIELDS
-    assert OVERLAY_EXCLUDED_FIELDS.isdisjoint({"cpus", "harness_integration", "shell", "tmuxinator"})
+    assert OVERLAY_EXCLUDED_FIELDS.isdisjoint({"cpus", "harness_integration", "shell"})
 
 
 @pytest.mark.parametrize(
@@ -547,9 +547,9 @@ def test_all_live_domain_resolvers_expose_stored_instance_provenance(db: Databas
 
 def test_live_workspace_overlay_survives_a_missing_selected_base(db: Database) -> None:
     overlay = parse_instance_spec("workspace", '{"env":{"OVERLAY_ONLY":"available"}}')
-    db.instance_state.put_desired_overlay("workspace", "copied", overlay.payload)
+    db.instance_state.put_desired_overlay("workspace", "workspace-1", overlay.payload)
 
-    resolution = resolve_live_workspace(db, Registry.empty(), "copied", "removed-template")
+    resolution = resolve_live_workspace(db, Registry.empty(), "workspace-1", "removed-template")
 
     assert resolution.value.env["OVERLAY_ONLY"].value == "available"
     assert resolution.provenance[("env", "OVERLAY_ONLY")][-1].kind is LayerSourceKind.INSTANCE

@@ -41,9 +41,9 @@ else:
     account = nl.account_entity(vm, spec["account"])
     entity = nl.session_entity(spec["session"], workspace=workspace, account=account)
 if spec["mode"] == "exclusive":
-    request = nl.LockRequest(exclusive=(entity,))
+    request = nl.LockRequest(exclusive=(entity,), workspace_names=tuple(spec["workspace_names"]))
 else:
-    request = nl.LockRequest(shared=(entity,))
+    request = nl.LockRequest(shared=(entity,), workspace_names=tuple(spec["workspace_names"]))
 nl.operation_label.set(tuple(spec["label"]))
 with nl.native_locks(Path(sys.argv[1]), request):
     print("held", flush=True)
@@ -142,15 +142,18 @@ def holder_process(
     workspace_name: str = "w",
     session_name: str | None = None,
     label: tuple[str, ...] = ("agw", "other", "holder"),
+    vm: str = VM,
+    workspace_names: tuple[str, ...] = (),
 ) -> Iterator[subprocess.Popen[str]]:
     """Run a holder of one workspace or session in another process until the block ends."""
     spec = {
-        "vm": VM,
+        "vm": vm,
         "workspace": workspace_name,
         "session": session_name,
         "account": "a",
         "mode": "exclusive" if mode is LockMode.EXCLUSIVE else "shared",
         "label": list(label),
+        "workspace_names": workspace_names,
     }
     with _script(_HOLDER_SCRIPT, str(database), json.dumps(spec)) as process:
         assert process.stdout is not None

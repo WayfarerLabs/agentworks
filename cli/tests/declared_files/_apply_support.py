@@ -15,6 +15,8 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from agentworks.capabilities.secret_backend import BackendResolved
+from agentworks.capabilities.secret_backend.env_var import _EnvVarClient
 from agentworks.declared_files.apply import AppliedComponent
 from agentworks.declared_files.entry import FileEntry, declared_mode
 from agentworks.declared_files.prepare import FilesPlan, PlannedFile, PreparedFiles
@@ -27,7 +29,10 @@ from tests.vm_access_support import Admin, Agent, RecordingVMAccess
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from agentworks.declared_files.record import FilesComponent
+    import pytest
+
+    from agentworks.applied_set import ProvisionedScope
+    from agentworks.capabilities.secret_backend import BackendResolution, SecretLookupRequest
     from agentworks.execution.files import Files
     from tests.vm_access_support import Call
 
@@ -37,13 +42,26 @@ ADMIN_UID = 1000
 WORKSPACE_GID = 2001
 
 
-def plan(component: FilesComponent, entries: dict[str, dict[str, str]]) -> FilesPlan:
+def plan(component: ProvisionedScope, entries: dict[str, dict[str, str]]) -> FilesPlan:
     """A plan of ``entries``, each a raw ``text``, ``secret`` or ``source`` declaration, from one layer."""
     files = {}
     for key, raw in entries.items():
         entry = FileEntry.model_validate(raw)
         files[key] = PlannedFile(declared_mode(component, entry), DECLARER, entry.root)
     return FilesPlan(component, files)
+
+
+def name_selected_identifiers(monkeypatch: pytest.MonkeyPatch, selected: dict[str, str]) -> None:
+    """Have the env-var backend name what it read each secret in ``selected`` from, as a tag lookup's backend does."""
+    resolve = _EnvVarClient.resolve
+
+    def naming(self: _EnvVarClient, requests: tuple[SecretLookupRequest, ...]) -> dict[str, BackendResolution]:
+        return {
+            name: BackendResolved(result.value, selected.get(name)) if isinstance(result, BackendResolved) else result
+            for name, result in resolve(self, requests).items()
+        }
+
+    monkeypatch.setattr(_EnvVarClient, "resolve", naming)
 
 
 def applying_no_files(step: Callable[..., object]) -> Callable[..., AppliedComponent]:
@@ -56,7 +74,7 @@ def applying_no_files(step: Callable[..., object]) -> Callable[..., AppliedCompo
     return run
 
 
-def no_files(component: FilesComponent) -> PreparedFiles:
+def no_files(component: ProvisionedScope) -> PreparedFiles:
     """A component's prepared files with nothing declared."""
     return PreparedFiles(FilesPlan(component, {}), {})
 

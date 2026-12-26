@@ -32,14 +32,14 @@ repository owns canonical JSON object encoding and treats a malformed persisted 
 
 Owner-existence guards use the narrow `has_instance_records` query before an insert so orphaned
 desired or applied state cannot silently acquire a new owner. VM backup uses the equally narrow
-`has_vm_owner_tree_desired_overlay` and `list_vm_owner_tree_desired_overlays` queries. Those methods
-select exactly the VM, its workspaces and agents, and those workspaces' sessions in SQL before any
-payload is decoded. A malformed selected row therefore fails the backup, while a malformed row for
-an unrelated owner cannot block it. These named predicates are part of the repository contract;
-callers do not recreate the polymorphic owner-tree query or filter a decoded global record list. The
-same backup snapshot reads applied slices for the VM, its agents, workspaces and sessions through
-`get_applied_slices`. Backup decodes and re-encodes each known slice through its owning domain codec
-before exporting it, including native setup evidence for the complete owner tree.
+`list_vm_owner_tree_desired_overlays` query, which selects exactly the VM, its workspaces and
+agents, and those workspaces' sessions in SQL before any payload is decoded. A malformed selected
+row therefore fails the backup, while a malformed row for an unrelated owner cannot block it. These
+named queries are part of the repository contract; callers do not recreate the polymorphic
+owner-tree query or filter a decoded global record list. The same backup snapshot reads applied
+slices for the VM, its agents, workspaces and sessions through `get_applied_slices`. Backup decodes
+and re-encodes each known slice through its owning domain codec before exporting it, including
+native setup evidence for the complete owner tree.
 
 Because the polymorphic table deliberately has no owner foreign key, a damaged or hand-edited
 database can contain identities that normal creation paths reject. Operator-facing errors retain a
@@ -55,16 +55,18 @@ deterministically and computes owner existence in the same snapshot, without one
 Domain payload codecs remain outside the database package.
 
 Desired overlays express current intent. Applied-state slices store domain-specific lifecycle
-evidence. VM facts record successful checkpoints; native setup also records confirmed partial
-mutations and pending cleanup. They use a repository-owned closed key type whose valid
-instance-kind/key pairs are checked on writes and persisted reads. The keys `hardware-provenance`
-and `ssh-identity` are VM-only. `harness-native-setup` and `artifact-inputs` are valid for VM,
-agent, workspace and session owners, and `files` for VM, agent and workspace owners. VM slices
-contain distinct `vm` and `admin` components; other owners contain their matching component.
-`replace_applied_slices` replaces only the supplied slice keys, with one operation and one
-timestamp, and preserves all unrelated evidence. Empty replacement is a no-op. Existing instances
-have no synthesized records: absence means not recorded until a lifecycle operation establishes
-evidence.
+evidence; the `env` slice is also what every launch composes from. VM facts record successful
+checkpoints; native setup also records confirmed partial mutations and pending cleanup. They use a
+repository-owned closed key type whose valid instance-kind/key pairs are checked on writes and
+persisted reads. The keys `hardware-provenance` and `ssh-identity` are VM-only.
+`harness-native-setup`, `artifact-inputs` and `env` are valid for VM, agent, workspace and session
+owners, and `files` for VM, agent and workspace owners. VM slices contain distinct `vm` and `admin`
+components; other owners contain their matching component. `replace_applied_slices` replaces only
+the supplied slice keys, with one operation and one timestamp, and preserves all unrelated evidence.
+Empty replacement is a no-op. Existing instances have no synthesized records: absence means not
+recorded until a lifecycle operation establishes evidence. `get_applied_slice` reads one key, so an
+owner's other rows cannot fail it. `get_stored_payload` returns one key's version and text without
+decoding it, a malformed row included, for a re-check that asks only whether the row changed.
 
 Operator-facing inspection groups these records under `lifecycle_evidence`. The `applied-state`
 record type and `hardware-provenance` key are private storage vocabulary and do not become public
@@ -103,13 +105,38 @@ canonicalizes selected applied state.
 
 ## Declared files applied state
 
-The `files` slice records the files a scope's `files` declarations wrote, version 1, through the
+The `files` slice records the files a scope's `files` declarations wrote, version 2, through the
 `declared_files.record` codec. Each component holds its entries sorted by key: the key (absolute for
 `vm`, relative to the account home or workspace root otherwise), the mode written, the declaring
 layer, and a content reference. A `text` or `source` entry records the digest of the bytes written
 and a source its reference; a secret records its name and the written file's device, inode and
 change time, never a digest of its value. A `workspace` component holds no secret. The decoder
 checks each key's form but not the paths a later release reserves, so such a record still decodes.
+
+A secret entry also records `selected_identifier`, the name or ID of the provider item the last
+application read the value from, when its backend named one. It is absent otherwise. Version 1 had
+no such field: a version-1 record still decodes, with the identifier not recorded, and is written as
+version 2 when the owner's files are next recorded.
+
+## Env applied state
+
+The `env` slice records the `env` each of an owner's scopes last applied, version 1, through the
+`env.record` codec. Every launch composes from it, so it holds what composition needs: for each
+variable, sorted by key, its declaring layer and its content as authored, either plaintext, stored
+unrendered, or a secret's name. It never holds a secret's value, a digest of one or the source that
+supplies it. Plaintext `env` is not sensitive and so rests here and in `vm backup`; a sensitive
+value belongs in a secret.
+
+A present record holds exactly its owner's components, an empty one included, and an absent record
+means the scope was never applied. A session's record is its last launch: its own `session`
+component and `ancestors`, each variable another scope won with and that scope. A key is never in
+both, and `ancestors` never names both `admin` and `agent`.
+
+`write_env` replaces the whole slice without reading it, so applying a scope replaces a record that
+no longer decodes. Composing from such a record refuses.
+
+Until its first apply, a scope with no record composes from its live declarations. That fallback
+ends in 0.23.0 (`env.unrecorded`).
 
 ## Harness applied state
 

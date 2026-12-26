@@ -46,7 +46,7 @@ spec:
 ```
 
 Enable the `onepassword` system plugin, add `work-op` to `[secret_config].sources`, and map a secret
-with a scalar native reference:
+with a native reference:
 
 ```yaml
 apiVersion: agentworks/v1
@@ -59,15 +59,55 @@ spec:
     work-op: op://Engineering/npm/token
 ```
 
+For a credential that is reissued as a new item at each rotation, select the item by its tags
+instead:
+
+```yaml
+backend_mappings:
+  work-op:
+    tags: [agent-build-bot]
+    field: credential
+    vault: Engineering
+```
+
+A tag lookup lists the matching items and reads `field` from the most recently created one that
+carries every given tag. Matching is exact, case included, so an item tagged `agents/build-bot` does
+not match `agents`. A tag must not contain a comma or double quote, or start or end with whitespace,
+because `op` takes its tag filter as a comma-separated list. `field` is written as at the end of an
+`op://` reference: a field inside a section is `section/field`. `vault` is a vault name or ID;
+without it, every vault the account can read is searched.
+
+Archived items are never selected. Two matching items created at the same time are refused as a
+rejected lookup rather than guessed between. `op` lists creation times to the second, so items
+created within the same second tie. Only a successful listing with no match is ordinary absence; a
+failed or unreadable listing, or a failed read of the selected item, is a failed lookup. Without
+`vault`, a matching item in a vault the account cannot read is not listed, so it also counts as
+absent; set `vault` where falling through to the next source would be wrong. The listing and the
+read share the source's one `timeout`. The static mapping shows the selector; a definitive preview
+(`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the selected item by its
+ID, because successive items of one credential often share a title. Run `op item get` with that ID
+to see the item. For a declared secret file, `agw vm describe` and `agw agent describe` show the ID
+of the item the last application read as `last_selected_identifier` (see the
+[command reference](../../command-reference.md#vm-json-schemas)).
+
+How `op` is signed in limits tag lookups. 1Password's
+[supported commands for Connect](https://www.1password.dev/connect/cli) do not include
+`op item list`, so do not rely on a tag lookup there. A
+[service account](https://www.1password.dev/service-accounts/use-with-1password-cli) that can read
+more than one vault needs `vault` set in the mapping, and `--vault` on `op item get`.
+
 `app_authentication_impact` affects zero-impact preview only. Its conservative default,
 `operator-action`, returns indeterminate when the backend cannot rule out app authentication without
 starting it. Set `none` only when app authentication is acceptable under no-impact preview. Ambient
 1Password service-account or Connect facts are treated as known unattended modes.
 
-Actual resolution ignores preview impact and always attempts the bounded `op read`. It can therefore
-raise desktop approval, biometric, browser, or device work. Item or field not-found text is treated
-as failed lookup rejection, not ordinary missing, because the supported provider surface has not
-supplied conclusive stable evidence for a narrower absence token.
+Actual resolution ignores preview impact and always attempts the bounded provider read. It can
+therefore raise desktop approval, biometric, browser, or device work. Item or field not-found text
+is treated as failed lookup rejection, not ordinary missing, because the supported provider surface
+has not supplied conclusive stable evidence for a narrower absence token.
+
+The value is read as UTF-8 and delivered as `op` writes it, line endings included. Output that is
+not valid UTF-8 fails as `malformed-value`.
 
 ## Configuring Azure Key Vault
 
@@ -130,10 +170,52 @@ backend_mappings:
     version: 0123456789abcdef0123456789abcdef
 ```
 
+For a credential whose Azure name changes at rotation, such as a certificate that a platform
+reissues under a new name, select it by tags instead:
+
+```yaml
+backend_mappings:
+  work-kv:
+    tags:
+      agent: build-bot
+```
+
+A tag lookup lists the vault's secret metadata and reads the latest version of the newest secret
+that carries every given tag with exactly that value (matching is exact, case included), is enabled,
+and is inside its activation and expiry window. Certificate-backed (managed) secrets are included.
+`tags` cannot be combined with `name` or `version`. The static mapping shows the selector; a
+definitive preview (`agw secret describe`, `agw secret verify`, and `agw doctor`) also names the
+secret it selected.
+
+The newest secret is the one whose latest version was created most recently. Key Vault dates each
+version separately, so adding a version to an old secret makes it the newest, ahead of a secret
+whose name appeared later. Rotate by creating a new name, or by adding versions to one name, but do
+not mix the two under the same tags. Two matching secrets whose latest versions were created at the
+same time are refused as a rejected lookup rather than guessed between.
+
+Only the absence of any match is ordinary absence. A not-found listing, or a not-found read of the
+selected secret, is a rejected lookup.
+
+Grant the source's identity these permissions on the vault:
+
+| Lookup    | Azure RBAC data action                                   | Access policy              |
+| --------- | -------------------------------------------------------- | -------------------------- |
+| by `name` | `secrets/getSecret`                                      | `get`                      |
+| by `tags` | `secrets/getSecret` and `secrets/readMetadata` (listing) | `get` and `list` (listing) |
+
+The built-in Key Vault Secrets User role includes both data actions. Key Vault Reader includes only
+the listing one, so on its own it cannot read a value. When Key Vault reports that the identity
+lacks a permission, the lookup fails as `permission-denied`. Other refusals, such as a disabled
+secret or a vault firewall, fail as `lookup-rejected`.
+
+For a declared secret file, `agw vm describe` and `agw agent describe` show the secret the last
+application read as `last_selected_identifier` (see the
+[command reference](../../command-reference.md#vm-json-schemas)).
+
 Use `agw resource explain secret-backend/azure-keyvault` for the installed source fields. The
-backend only reads the selected secret version; it does not list the vault, create resources, write
-values, or grant access. Confirmed secret absence permits lookup in the next source; denied access
-or failed authentication stops lookup for that secret.
+backend reads secret values and, for tag lookups only, lists secret metadata; it does not create
+resources, write values, or grant access. Confirmed secret absence permits lookup in the next
+source; denied access or failed authentication stops lookup for that secret.
 
 Preview may read and discard a value inside the backend. Ambient no-impact preview uses environment,
 workload, and managed identities. Desktop caches and developer tools, including Azure CLI, are
@@ -238,13 +320,15 @@ still disables prompt.
 
 ## Value handling
 
-Resolved values live only in the private operation batch and scoped delivery cache. NUL is rejected
-before resolution succeeds. Carriage returns and line feeds are otherwise opaque value content. Each
-secret declaration can set `encoding: base64` in its manifest `spec` to encode the successful source
-value once for every consumer. The default delivers it unchanged. Encoding uses UTF-8 with
-`surrogateescape` to preserve escaped OS bytes, standard base64 padding, and no wrapping, trimming,
-or added newline. Unsupported lone surrogates fail with a value-free diagnostic; encoding never
-bypasses the NUL refusal. Gate and operation caches retain the delivered value.
+Resolved values live only in the private operation batch and scoped delivery cache. A value is
+encoded as UTF-8 with `surrogateescape`, so one read from bytes that are not valid UTF-8, as an
+environment variable's can be, reaches the environment or a declared file as those same bytes. A
+value that cannot be encoded this way fails as `malformed-value`, with a value-free diagnostic. NUL
+is also rejected before resolution succeeds. Carriage returns and line feeds are otherwise opaque
+value content. Each secret declaration can set `encoding: base64` in its manifest `spec` to encode
+the successful source value once for every consumer. The default delivers it unchanged. The base64
+text has standard padding and no wrapping, trimming, or added newline, and encoding never bypasses
+the NUL refusal. Gate and operation caches retain the delivered value.
 
 Each consumer enforces its own narrower syntax: Git credentials, Proxmox headers, and Tailscale
 input require one logical line, while environment injection, which travels in the request, and
@@ -254,13 +338,14 @@ not suitability for every sink.
 Operation logs and guest diagnostics redact each secret an operation registers with them as a whole:
 the delivered value (encoded when configured), its shell-quoted and Python `repr` spellings, the
 value without leading or trailing line breaks, and bash's `$'...'` spelling (`printf %q`,
-`declare -p`) in the C locale and in the guest's `C.UTF-8`. In `C.UTF-8` bash prints a printable
-non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction approximates as
-Python's `str.isprintable` plus space, format and private-use characters; a code point one side's
-Unicode tables assign and the other's do not can still be spelled differently. One line of a
-multi-line secret shown on its own is not redacted: matching each line would also redact common
-lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary derived
-values printed by workloads.
+`declare -p`) in the C locale and in the guest's `C.UTF-8`. Undecodable bytes are also matched as
+the replacement characters captured guest output shows in their place. In `C.UTF-8` bash prints a
+printable non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction
+approximates as Python's `str.isprintable` plus space, format and private-use characters; a code
+point one side's Unicode tables assign and the other's do not can still be spelled differently. One
+line of a multi-line secret shown on its own is not redacted: matching each line would also redact
+common lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary
+derived values printed by workloads.
 
 Factory construction and context entry perform no provider or broker work. Cleanup always runs;
 cleanup failure emits fixed source-only warning text and never masks the primary result or

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from agentworks.db import DesiredRuntimeState, SessionStatus, VMStatus
+from agentworks.env.record import EnvRecord, write_env
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.execution.results import Result
 from agentworks.native_locks import native_locks
@@ -20,6 +21,7 @@ from agentworks.sessions.tmux import ProbeStatus
 from agentworks.vms.admin import AdminConfig
 from tests.conftest import ManifestDoc
 from tests.console_helpers import create_console_record
+from tests.env_support import table
 from tests.runtime_state.runtime_support import REFUSE, seed_session, seed_vm
 from tests.runtime_state.runtime_support import runtime as runtime
 from tests.vm_access_support import Call, command_line, is_command_check, route_vm_access_to_guest
@@ -43,7 +45,7 @@ def test_bad_composed_console_env_blocks_sessions_cleanup_and_provider_shutdown(
     admin = AdminConfig.model_validate(
         {"env": {"TOKEN": {"secret": "workload-key"}, "LOCATION": "${agw:session_name}"}}
     )
-    monkeypatch.setattr("agentworks.vms.admin_templates.resolve_live_template", lambda *a: admin)
+    write_env(db, "vm", "work", EnvRecord({"vm": {}, "admin": table(admin.env).entries}), operation="vm-create")
     monkeypatch.setenv("AW_SECRET_WORKLOAD_KEY", "line-safe-supplied-value")
     target = SecretTarget(vm={"TOKEN": admin.env["TOKEN"]})
     monkeypatch.setattr(mc, "_console_build_secret_targets", lambda *a, **k: [target])
@@ -163,7 +165,7 @@ def test_pending_child_adoption_does_not_suppress_selected_vm_activation(db, mak
     db._conn.execute("UPDATE sessions SET desired_runtime_state=NULL WHERE name='legacy'")
     db._conn.commit()
     runtime[0]["box"] = VMStatus.STOPPED
-    monkeypatch.setattr(manager, "_session_secret_target", lambda *a, **k: pytest.fail("unused pending-adoption env"))
+    monkeypatch.setattr(manager, "_check_session_env", lambda *a, **k: pytest.fail("unused pending-adoption env"))
     with pytest.raises(StateError):
         reconcile_vm(db, make_config(), name="box", interaction=REFUSE)
     assert ("vm-start", "box") in runtime[2]

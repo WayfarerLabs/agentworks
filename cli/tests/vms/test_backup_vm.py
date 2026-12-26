@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, NoReturn
 import pytest
 
 from agentworks.db import AppliedStateKey, ProvisioningStatus, VersionedPayload
+from agentworks.env import EnvEntry
+from agentworks.env.record import EnvRecord, RecordedVar, encode_env
 from agentworks.errors import BackupError, StateError, UserAbort
 from agentworks.execution.results import Completed, Result
 from agentworks.instance_specs import parse_vm_instance_specs
@@ -174,6 +176,39 @@ def test_backup_refuses_a_malformed_selected_applied_payload(
         )
 
 
+@pytest.mark.windows
+def test_backup_exports_each_env_record_and_keeps_a_future_one_as_it_is(
+    db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db.insert_vm("bvm", site="lima-local", hostname="bvm")
+    db.update_vm_provisioning_status("bvm", ProvisioningStatus.COMPLETE)
+    db.update_vm_tailscale("bvm", "100.64.0.8")
+    db.insert_agent("a", "bvm", "agt-a")
+    recorded = encode_env(
+        "vm", EnvRecord({"vm": {"EDITOR": RecordedVar(("vm", "bvm"), EnvEntry.model_validate("vim"))}, "admin": {}})
+    )
+    future = VersionedPayload(2, {"later": True})
+    for kind, name, payload in (("vm", "bvm", recorded), ("agent", "a", future)):
+        db.instance_state.replace_applied_slices(kind, name, "fixture", {AppliedStateKey.ENV: payload})  # type: ignore[arg-type]
+    recorder = _install_metadata_only_backup_fakes(monkeypatch)
+    recorder.access().default_outcome = Result(Completed(1))
+
+    destination = vm_backup.backup_vm(
+        db,
+        SimpleNamespace(paths=SimpleNamespace(backups=tmp_path)),  # type: ignore[arg-type]
+        "bvm",
+        interaction=TtyInteractionPolicy.REFUSE,
+    )
+
+    exported = loads((destination / "instance-applied-state.json").read_text(encoding="utf-8"))
+    assert [(item["key"], VersionedPayload(item["payload_version"], item["value"])) for item in exported] == [
+        ("env", recorded),
+        ("env", future),
+    ]
+
+
 def test_backup_refuses_an_unsupported_selected_applied_payload_version(
     db: Database,
     tmp_path: Path,
@@ -236,7 +271,7 @@ def test_backup_does_not_decode_an_unrelated_malformed_applied_payload(
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=("composite-v2", "legacy-flat-v1"))
-@pytest.mark.skipif(os.name == "nt", reason="native Windows intentionally refuses overlay-bearing backups")
+@pytest.mark.windows
 def test_vm_backup_exports_versioned_instance_specs(
     db: Database,
     tmp_path: Path,
@@ -362,63 +397,6 @@ def test_vm_backup_uses_post_activation_start_observation(
     vm = loads((destination / "vm.json").read_text(encoding="utf-8"))
     assert manifest["version"] == 5
     assert vm["last_started_at"] is not None
-
-
-def test_windows_refuses_overlay_backup_before_any_json_write(
-    db: Database,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db.insert_vm("bvm", site="lima-local", hostname="bvm")
-    db.update_vm_provisioning_status("bvm", ProvisioningStatus.COMPLETE)
-    db.update_vm_tailscale("bvm", "100.64.0.8")
-    overlays = parse_vm_instance_specs('{"env":{"TOKEN":"plaintext"}}', None)
-    assert overlays is not None
-    db.instance_state.put_desired_overlay("vm", "bvm", overlays.payload)
-
-    _install_metadata_only_backup_fakes(monkeypatch)
-    monkeypatch.setattr(vm_backup, "_host_supports_private_backup_permissions", lambda: False)
-    monkeypatch.setattr(vm_backup, "_write_json", lambda *a, **k: pytest.fail("JSON write reached"))
-    config = SimpleNamespace(paths=SimpleNamespace(backups=tmp_path))
-
-    with pytest.raises(BackupError):
-        vm_backup.backup_vm(
-            db,
-            config,  # type: ignore[arg-type]
-            "bvm",
-            interaction=TtyInteractionPolicy.REFUSE,
-        )
-
-
-def test_windows_allows_backup_with_only_nonsecret_applied_state(
-    db: Database,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    db.insert_vm("bvm", site="lima-local", hostname="bvm")
-    db.update_vm_provisioning_status("bvm", ProvisioningStatus.COMPLETE)
-    db.update_vm_tailscale("bvm", "100.64.0.8")
-    db.instance_state.replace_applied_slices(
-        "vm",
-        "bvm",
-        "vm-create",
-        {AppliedStateKey.HARDWARE_PROVENANCE: VersionedPayload(1, {})},
-    )
-
-    _install_metadata_only_backup_fakes(monkeypatch)
-    monkeypatch.setattr(vm_backup, "_host_supports_private_backup_permissions", lambda: False)
-    config = SimpleNamespace(paths=SimpleNamespace(backups=tmp_path))
-
-    destination = vm_backup.backup_vm(
-        db,
-        config,  # type: ignore[arg-type]
-        "bvm",
-        interaction=TtyInteractionPolicy.REFUSE,
-    )
-
-    manifest = loads((destination / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["instance_spec_count"] == 0
-    assert manifest["applied_state_count"] == 1
 
 
 def test_native_setup_export_and_database_restore_preserve_owner_tree(db, tmp_path, monkeypatch):

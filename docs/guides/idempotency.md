@@ -76,6 +76,7 @@ links as before. The same holds for agent reinit.
 | Step                          | Notes                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Apt sources                   | Key downloaded if missing; source list rewritten, and apt refreshed, only on a change                                                                                                                                                                                                                                                          |
+| Env                           | The VM's and the admin's, recorded once the base checks pass and before initialization; see [Env](#env)                                                                                                                                                                                                                                        |
 | Declared files                | VM files, then admin files, before the rest of setup; see [Declared files](#declared-files)                                                                                                                                                                                                                                                    |
 | Declared files after packages | VM files checked again once apt has installed packages, rewriting a declared file a package replaced; a `.dpkg-old` copy beside a declared secret file draws a warning and is left in place                                                                                                                                                    |
 | SSH host key preserve         | cloud-init drop-in written so host keys survive stop/start                                                                                                                                                                                                                                                                                     |
@@ -112,10 +113,9 @@ These add things on reinit but do not remove them when removed from config:
 
 ### Other
 
-| Step                        | Notes                                                                                                                                                                                                                                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Dotfiles (local source)     | Replaced whole through a temporary sibling, not merged; the previous tree comes back if the upload fails. Side effects from previous installs may linger. A destination at a tool's own directory, such as `~/.claude` or `~/.codex`, is replaced whole on every reinit, runtime state included. |
-| Retired tmuxinator projects | Removed for every workspace on the VM whose declared files do not hold one; see [Retired workspace tmuxinator projects](#retired-workspace-tmuxinator-projects).                                                                                                                                 |
+| Step                    | Notes                                                                                                                                                                                                                                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dotfiles (local source) | Replaced whole through a temporary sibling, not merged; the previous tree comes back if the upload fails. Side effects from previous installs may linger. A destination at a tool's own directory, such as `~/.claude` or `~/.codex`, is replaced whole on every reinit, runtime state included. |
 
 ## Agent reinit
 
@@ -146,14 +146,14 @@ inspect both on the VM and resolve the collision before retrying. Reinit never f
 UID/GID or recursively changes retained ownership. Named and numeric identity lookups must agree
 before the recreated account receives home permissions or SSH setup.
 
-Native account/group writers in agent create/reinit, workspace create/repair/copy, and explicit
-workspace grants lock what they change locally, keyed by the state database path and VM name: the
-account, the workspace, or the account's membership in the workspace's group. Two writers of the
-same account, workspace or membership refuse each other with retry guidance; writers of different
-ones on one VM run together, relying on the guest's own account-file locking for the shared account
-and group files. This coordinates cooperating commands using that database; guest administrators and
-commands from another control-plane database remain outside these locks. Identity lookups do not
-establish global NSS uniqueness.
+Native account/group writers in agent create/reinit, workspace create/repair, and explicit workspace
+grants lock what they change locally, keyed by the state database path and VM name: the account, the
+workspace, or the account's membership in the workspace's group. Two writers of the same account,
+workspace or membership refuse each other with retry guidance; writers of different ones on one VM
+run together, relying on the guest's own account-file locking for the shared account and group
+files. This coordinates cooperating commands using that database; guest administrators and commands
+from another control-plane database remain outside these locks. Identity lookups do not establish
+global NSS uniqueness.
 
 The user step is detection-based and reports the true outcome (it is verifying, not blindly
 creating): it probes the agent user with `getent passwd` first, then reports `Created agent user`
@@ -180,6 +180,7 @@ access was restored.
 | User creation              | Detection-based: created if absent, shell corrected if diverged, else no-op                                                                                                        |
 | Workspace group            | Skipped if exists                                                                                                                                                                  |
 | Workspace grant membership | Reconciled from the agent's recorded grants: idempotent group add per granted workspace, no-op if already a member. Repairs a recreated user whose memberships were lost           |
+| Env                        | The agent's, recorded before its account's setup; see [Env](#env)                                                                                                                  |
 | Declared files             | The agent's files, once its home exists and before the rest of its own setup; see [Declared files](#declared-files)                                                                |
 | Shell rc (prompt)          | Overwritten from template                                                                                                                                                          |
 | Git credentials            | Complete desired list rebuilt; empty removes Agentworks-owned credential/routing state                                                                                             |
@@ -202,6 +203,22 @@ access was restored.
 | Step                    | Notes                                                                                                                                                                                                                                                                                            |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Dotfiles (local source) | Replaced whole through a temporary sibling, not merged; the previous tree comes back if the upload fails. Side effects from previous installs may linger. A destination at a tool's own directory, such as `~/.claude` or `~/.codex`, is replaced whole on every reinit, runtime state included. |
+
+## Env
+
+A scope's `env` is applied with the rest of the scope. Applying it records what the scope declares,
+each plaintext value as written and each secret by name, and writes nothing to the VM. Shells,
+sessions and harness setup use that record.
+[When an `env` change takes effect](../../cli/README.md#when-an-env-change-takes-effect) lists the
+commands that apply each scope and how to see what is waiting.
+
+- Re-applying unchanged declarations changes nothing.
+- A reinit or repair writes the record before the scope's other setup runs, so it stands even if
+  that setup then fails. A create that is rolled back leaves none.
+- A record that cannot be read stops every shell and session that needs it. Applying its scope
+  replaces it.
+- `workspace repair` applies no `env` when the workspace's template is not declared. It keeps what
+  was applied before and warns, naming the template to declare.
 
 ## Declared files
 
@@ -234,10 +251,11 @@ declarations:
 A refusal names the path and what blocks it, and writes none of that scope's files. It stops create
 and reinit, since later setup may rely on the files. `workspace repair` reports a files failure,
 including a refusal, a failed request or a failure preparing the template's files, still runs its
-remaining steps, and exits non-zero. When a workspace's bound template no longer exists, repair
-changes none of its files and keeps their record, warning and naming the template if the workspace
-has recorded files. After writing a workspace's files, the step warns, naming each written path the
-workspace's clone does not ignore.
+remaining steps, and exits non-zero. When a workspace's bound template is not declared, repair
+changes none of its files, keeps their record and warns, naming the template to declare. The
+template named `default` is always declared, since Agentworks supplies an empty one: repairing a
+workspace on it removes the unchanged files an earlier `default` declared. After writing a
+workspace's files, the step warns, naming each written path the workspace's clone does not ignore.
 
 Each confirmed change is recorded as it happens, so an interrupted run leaves at most one file the
 record does not show; the next run adopts it while it still holds its declared content. Re-applying
@@ -302,29 +320,11 @@ Inspect and preserve valuable contents before manual cleanup or choosing another
 surviving Git process using the exact attempt path and stop it before removing that attempt. Do not
 recursively delete the final workspace path based on the naming pattern or a failed create alone.
 
-## Retired workspace tmuxinator projects
-
-Releases up to 0.19 generated a tmuxinator project in each workspace (`.tmuxinator.yml`) and linked
-it from the VM admin's `~/.config/tmuxinator/ws-<name>-console.yml`. `vm reinit` removes those admin
-links, without following them, and each workspace's `.tmuxinator.yml` that is a regular file still
-starting with the generated header. Anything else is left alone, including the `.tmuxinator.yml` of
-a workspace whose declared files hold it, since that file is a declared file now, and of a workspace
-whose declared files record cannot be read, which reinit warns about. A link, project or workspace
-directory that cannot be read or searched also stays, as does whatever a directory the admin cannot
-search hides: the links behind an unsearchable `~/.config`, or a project inside an unsearchable
-directory above its workspace. So does a workspace or `~/.config/tmuxinator` that is a symbolic link
-the admin cannot follow, because it is dangling or passes through a directory the admin cannot
-search. So does a workspace whose own path is too long for the kernel to resolve. A workspace path
-that is not absolute, holds a NUL byte, or is too long to send is not checked at all, and neither is
-`~/.config/tmuxinator` when the admin's `HOME` is not absolute. Like a failed removal, each makes
-reinit warn without failing. A workspace or `~/.config/tmuxinator` that does not exist, or is a file
-rather than a directory, has nothing to remove and is passed over quietly.
-
 ## Workspace repair
 
 `workspace repair` reconciles the on-VM workspace's access mechanics with its database grants, and
-its repo-local git identity and [declared files](#declared-files) with the current template. Beyond
-those it is not template convergence: it runs no harness setup (see
+its repo-local git identity, its [env](#env) and its [declared files](#declared-files) with the
+current template. Beyond those it is not template convergence: it runs no harness setup (see
 [Harness setup reconciliation](#harness-setup-reconciliation)). It does not establish complete
 lifecycle evidence and never re-clones the repo. The only workspace contents it deletes are files
 whose `files` entries were removed, and only those Agentworks recorded that still hold their
@@ -336,14 +336,15 @@ outcome cannot be verified, the final summary counts that step as unverified.
 
 ### Fully idempotent
 
-| Step                         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Workspace group + membership | Group created if missing; admin and granted agents reconciled against the grants. Reports `Fixed:` per change, `OK:` when already correct.                                                                                                                                                                                                                                                                                                                                                            |
-| Declared files               | The workspace's files, once the admin is in the workspace group and before the ownership step; see [Declared files](#declared-files)                                                                                                                                                                                                                                                                                                                                                                  |
-| Ownership, permissions, SGID | Canonical chown/chmod re-run every time (no-ops on already-correct state), but carry `-c` so the step observes whether anything changed and reports `Fixed:` vs `OK:` accordingly.                                                                                                                                                                                                                                                                                                                    |
-| ACLs                         | Canonical setfacl (the same recursive spec `workspace create`, `copy`, `rehome`, and VM init apply, via one shared helper) re-run every time; the step snapshots the tree's ACLs with `getfacl` before and after and compares, reporting `Fixed:` only on a real change and `OK:` otherwise. Because all workspace ACL paths share the spec, a first repair of a freshly created, copied, or rehomed workspace is a no-op. A snapshot that fails or passes 64 MiB leaves the comparison not verified. |
-| Parent traversal             | `chmod a+x` re-applied up each ancestor, seeded from the workspace's PARENT so the walk never touches the workspace dir's own canonical `2770` (which carries no world bits by design). Carries `-c`, so the step reports `Fixed:` when it opened a missing traversal bit and `OK:` when every ancestor was already traversable. A freshly created workspace whose ancestors are already traversable reports `OK:` here, so a first repair after create is a true no-op.                              |
-| Git identity                 | Template `git_user_name` / `git_user_email` stamped into the checkout's repo-local config; detection-based, so an already-correct value is left as-is. No-op when no identity is declared or the workspace has no repo.                                                                                                                                                                                                                                                                               |
+| Step                         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Workspace group + membership | Group created if missing; admin and granted agents reconciled against the grants. Reports `Fixed:` per change, `OK:` when already correct.                                                                                                                                                                                                                                                                                                                                           |
+| Env                          | The workspace's, recorded before the files; see [Env](#env)                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Declared files               | The workspace's files, once the admin is in the workspace group and before the ownership step; see [Declared files](#declared-files)                                                                                                                                                                                                                                                                                                                                                 |
+| Ownership, permissions, SGID | Canonical chown/chmod re-run every time (no-ops on already-correct state), but carry `-c` so the step observes whether anything changed and reports `Fixed:` vs `OK:` accordingly.                                                                                                                                                                                                                                                                                                   |
+| ACLs                         | Canonical setfacl (the same recursive spec `workspace create`, `rehome`, and VM init apply, via one shared helper) re-run every time; the step snapshots the tree's ACLs with `getfacl` before and after and compares, reporting `Fixed:` only on a real change and `OK:` otherwise. Because all workspace ACL paths share the spec, a first repair of a freshly created or rehomed workspace is a no-op. A snapshot that fails or passes 64 MiB leaves the comparison not verified. |
+| Parent traversal             | `chmod a+x` re-applied up each ancestor, seeded from the workspace's PARENT so the walk never touches the workspace dir's own canonical `2770` (which carries no world bits by design). Carries `-c`, so the step reports `Fixed:` when it opened a missing traversal bit and `OK:` when every ancestor was already traversable. A freshly created workspace whose ancestors are already traversable reports `OK:` here, so a first repair after create is a true no-op.             |
+| Git identity                 | Template `git_user_name` / `git_user_email` stamped into the checkout's repo-local config; detection-based, so an already-correct value is left as-is. No-op when no identity is declared or the workspace has no repo.                                                                                                                                                                                                                                                              |
 
 ## Harness setup reconciliation
 

@@ -97,9 +97,14 @@ def repair_workspace(
     admin joins the group they are written in. They are prepared before the
     gate from the stored template binding and overlay, by strict selection,
     and their record is written after each change. A binding that does not
-    resolve leaves every file and its record as they are, with a warning. Any
+    resolve leaves every file and its record as they are. Any
     other files failure, in preparing or applying them, is reported, the
     later steps still run, and repair then raises it.
+
+    The workspace's ``env`` is applied from the same binding, by recording
+    it. A binding that does not resolve declares nothing repair can apply, so
+    its ``env`` and files stay as they were last applied, with a warning
+    naming the template to declare.
 
     Git identity (the template's `git_user_name` / `git_user_email`)
     converges here too, detection-based: an identity added or changed on
@@ -129,6 +134,8 @@ def repair_workspace(
     """
     from agentworks.agents.manager import AGENT_PREFIX
     from agentworks.bootstrap import load_request_registry
+    from agentworks.env.applied import planned_table
+    from agentworks.env.record import EnvRecord, write_env
     from agentworks.vms.manager import operation_log
     from agentworks.workspaces.backends.vm import admin_access
 
@@ -154,14 +161,22 @@ def repair_workspace(
     ws_path = stored_workspace_path(ws.workspace_path)
 
     from agentworks.native_locks import probe_locks
-    from agentworks.workspaces.files_step import prepare_repair_files, repair_workspace_files
+    from agentworks.workspaces.files_step import (
+        HeldPreparation,
+        UnresolvedBinding,
+        prepare_repair_files,
+        repair_workspace_files,
+        resolve_repair_binding,
+    )
     from agentworks.workspaces.locks import workspace_repair_request
 
     request = workspace_repair_request(ws)
     probe_locks(db.path, request)
-    # The layers the files are prepared from, compared again under the lock.
-    layers = layer_inputs(db, vm, ws)
-    declared_files = prepare_repair_files(db, registry, ws)
+    # The layers the env and files are prepared from, compared again under the lock.
+    with db.snapshot():
+        layers = layer_inputs(db, vm, ws)
+        binding = resolve_repair_binding(db, registry, ws)
+    declared_files = prepare_repair_files(binding)
     with (
         gated_vm_boundary(
             db,
@@ -187,6 +202,16 @@ def repair_workspace(
         indeterminate = 0
 
         output.info(f"Repairing workspace '{name}' on VM '{vm.name}'...")
+
+        if isinstance(binding, UnresolvedBinding):
+            output.warn(
+                f"No env or files were applied to workspace '{name}': its template '{binding.template}' is not "
+                f"declared. Declare a workspace template named '{binding.template}' that holds the files to keep, "
+                "or an empty one if there are none, then repair the workspace again."
+            )
+        elif not isinstance(binding, HeldPreparation):
+            record = EnvRecord({"workspace": planned_table(binding).entries})
+            write_env(db, "workspace", name, record, operation="workspace-repair")
 
         # 0. Ensure acl package is installed (needed for setfacl)
         try:
@@ -510,10 +535,9 @@ def _repair_git_identity(
     try:
         tmpl = resolve_live_template(db, registry, ws.name, ws.template)
     except (ValueError, ConfigError, NotFoundError):
-        # The workspace's template cannot be resolved: it is gone from config,
-        # or it is a synthetic marker (a copied workspace records
-        # ``template="copied"``, which is not a real template). Either way there
-        # is nothing to converge git identity toward, so this is a quiet no-op.
+        # The workspace's stored template cannot be resolved, as when it is not
+        # in config. There is nothing to converge git identity toward, so this
+        # is a quiet no-op.
         # Ownership/permission/ACL convergence above does not need the template.
         return 0
 

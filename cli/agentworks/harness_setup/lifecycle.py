@@ -7,7 +7,7 @@ Install commands run without this setup environment.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import agentworks.execution as execution
 from agentworks.artifacts.state import capture_owner, read_captures
@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.db.instance_state import InstanceKind
+    from agentworks.env.applied import EnvScopes
     from agentworks.execution.files import Files
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
@@ -75,6 +76,20 @@ def _needed(
         or component in read_captures(db, kind, name)
         or any(item.component == component for item in read_native_setup(db, kind, name).records)
     )
+
+
+def needs_setup(
+    db: Database,
+    kind: Literal["agent", "workspace"],
+    name: str,
+    template: ResolvedAgentTemplate | ResolvedTemplate,
+) -> bool:
+    """Whether applying ``template`` to this agent or workspace runs setup, which composes the VM's ``env``.
+
+    A caller asks before it reads the VM's scope, so an owner without setup
+    can be applied over a VM whose ``env`` cannot be read.
+    """
+    return _needed(db, kind, name, kind, template.harness_integrations, template.artifacts)
 
 
 def require_prepared_setup(
@@ -142,20 +157,29 @@ def prepare_vm_setup(
 
 
 def prepare_agent_setup(
-    db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedAgentTemplate
+    db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedAgentTemplate, scopes: EnvScopes | None
 ) -> SetupInputs | None:
-    """Prepare this agent's VM + user chain, without admin or workspace env."""
-    if not _needed(db, "agent", name, "agent", template.harness_integrations, template.artifacts):
-        return None
-    from agentworks.vms.templates import resolve_live_template
+    """Prepare this agent's VM + user chain, without admin or workspace env.
 
-    ancestor = resolve_live_template(db, registry, vm.name, vm.template)
+    Warns when the VM, whose applied ``env`` this setup takes, has declared
+    changes it has not applied.
+
+    ``scopes`` holds the VM's applied table and the one the agent is
+    applying, or is ``None`` when it needs no setup (:func:`needs_setup`).
+    The caller reads both with the layers it re-checks, since the artifact
+    capture here is too slow to hold a snapshot over.
+    """
+    if scopes is None:
+        return None
+    from agentworks.pending_changes import warn_if_pending
+
+    warn_if_pending(db, registry, vm)
     inputs = SetupInputs(
         "agent",
         name,
         "agent",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.env, agent=template.env),
+        scopes.target(),
         template.artifacts,
         capture_owner(registry, "agent", name, "agent", template.artifacts),
     )
@@ -174,20 +198,33 @@ def prepare_agent_setup(
 
 
 def prepare_workspace_setup(
-    db: Database, registry: Registry, *, vm: VMRow, name: str, template: ResolvedTemplate, root: str | None = None
+    db: Database,
+    registry: Registry,
+    *,
+    vm: VMRow,
+    name: str,
+    template: ResolvedTemplate,
+    scopes: EnvScopes | None,
+    root: str | None = None,
 ) -> SetupInputs | None:
-    """Prepare this project's VM + workspace chain, without either user env."""
-    if not _needed(db, "workspace", name, "workspace", template.harness_integrations, template.artifacts):
-        return None
-    from agentworks.vms.templates import resolve_live_template
+    """Prepare this project's VM + workspace chain, without either user env.
 
-    ancestor = resolve_live_template(db, registry, vm.name, vm.template)
+    Warns as :func:`prepare_agent_setup` does.
+
+    ``scopes`` holds the VM's applied table and the one the workspace is
+    applying, read as :func:`prepare_agent_setup`'s are.
+    """
+    if scopes is None:
+        return None
+    from agentworks.pending_changes import warn_if_pending
+
+    warn_if_pending(db, registry, vm)
     inputs = SetupInputs(
         "workspace",
         name,
         "workspace",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.env, workspace=template.env),
+        scopes.target(),
         template.artifacts,
         capture_owner(registry, "workspace", name, "workspace", template.artifacts),
     )

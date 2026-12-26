@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks.applied_set import apply_remedy
 from agentworks.db import AppliedStateKey, VersionedPayload
-from agentworks.declared_files.inspection import files_remedy
 from agentworks.declared_files.record import (
     PlaintextContent,
     RecordedFile,
@@ -105,7 +105,7 @@ def test_describe_shows_each_added_changed_and_removed_path_with_the_remedy_and_
 
     comparison = _comparison(state, "files")
     assert comparison.state == "drift"
-    assert comparison.remedy == files_remedy("agent", "dev")
+    assert comparison.remedy == apply_remedy("agent", "dev")
     assert [(item.field, item.recorded is None, item.current is None) for item in comparison.differences] == [
         (".config/added", True, False),
         (".config/edited", False, False),
@@ -148,6 +148,41 @@ def test_a_rotated_secret_or_changed_source_content_is_not_drift(
     comparison = _comparison(_agent_state(db, config), "files")
 
     assert (comparison.state, comparison.differences, comparison.remedy) == ("match", (), None)
+
+
+def test_describe_shows_what_a_secret_file_was_last_read_from_only_when_recorded(
+    db: Database,
+    make_config,  # noqa: ANN001
+    captured_output: CapturedOutput,
+) -> None:
+    config = make_config(
+        manifests=[_agent_files({".kube/config": {"secret": "kubeconfig"}, ".token": {"secret": "t"}})]
+    )
+    _seed(db)
+    _record_agent(
+        db,
+        {
+            ".kube/config": RecordedFile(
+                0o600, AGENT_LAYER, SecretContent("kubeconfig", FileIdentity(1, 2, 3), "kube--20261211")
+            ),
+            ".token": RecordedFile(0o600, AGENT_LAYER, SecretContent("t", FileIdentity(1, 2, 4))),
+        },
+    )
+
+    state = _agent_state(db, config)
+    render_instance_state(state)
+
+    # A selection is no part of the declaration, so it is never drift.
+    assert _comparison(state, "files").state == "match"
+    data = json.loads(json.dumps(instance_state_data(state)))
+    [fact] = [item for item in data["lifecycle_evidence"] if item["key"] == "files"]
+    assert fact["value"] == {
+        "agent": [
+            {"path": ".kube/config", "kind": "secret", "mode": "0600", "last_selected_identifier": "kube--20261211"},
+            {"path": ".token", "kind": "secret", "mode": "0600"},
+        ]
+    }
+    assert _shown(captured_output).count("kube--20261211") == 1
 
 
 def test_a_recorded_mode_that_differs_from_the_scope_mode_is_drift(
@@ -240,7 +275,7 @@ def test_vm_and_admin_files_compare_as_separate_components(
     assert _comparison(state, "vm-files").state == "match"
     admin = _comparison(state, "admin-files")
     assert (admin.state, [item.field for item in admin.differences]) == ("drift", [".config/admin"])
-    assert admin.remedy == files_remedy("vm", "box")
+    assert admin.remedy == apply_remedy("vm", "box")
 
 
 def test_describe_never_prints_a_text_value(
