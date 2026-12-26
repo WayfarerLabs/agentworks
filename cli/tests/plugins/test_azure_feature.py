@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import shlex
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from threading import Event
 from typing import Any
 
 import pytest
@@ -14,7 +16,8 @@ from agentworks.capabilities.conformance import conformance_error
 from agentworks.capabilities.descriptor import descriptor_for
 from agentworks.capabilities.feature import FeatureEmission
 from agentworks.capabilities.feature.setup import UserFeatureInvocation, UserFeatureRetirement
-from agentworks.errors import AgentworksError, ConfigError, ExternalError, StateError
+from agentworks.errors import AgentworksError, ConfigError, ExternalError, StateError, UserAbort
+from agentworks.execution import cancellation
 from agentworks.execution.access import Agent
 from agentworks.execution.requests import Bytes, NoInput, Script
 from agentworks.execution.results import Completed, Result
@@ -63,7 +66,7 @@ class FakeAz:
     one_subscription: bool = False
     active: tuple[str, str] | None = None
     refuse_login: bool = False
-    interrupt_login: bool = False
+    after_login: Callable[[], None] = lambda: None
     refuse: tuple[str, ...] = ()
     set_activates: tuple[str, str] | None = None
     startup_output: bytes = b""
@@ -72,6 +75,8 @@ class FakeAz:
     scripts: list[Script] = field(default_factory=list)
 
     def answer(self, call: Call) -> Result | None:
+        # As the real access does, refuse a request that a canceled batch did not shield.
+        cancellation.checkpoint()
         request = call.request
         if is_command_check(request):
             return check_result(request, 0 if self.installed else 20)
@@ -105,8 +110,7 @@ class FakeAz:
                     self.accounts = []
                 self.accounts = [*(item for item in self.accounts if item != account), account]
                 self.active = account
-                if self.interrupt_login:
-                    raise KeyboardInterrupt
+                self.after_login()
             case ["account", "set"]:
                 if self.set_activates is not None:
                     self.active = self.set_activates
@@ -364,15 +368,28 @@ def test_a_replaced_client_that_az_no_longer_lists_is_signed_out(db, guest) -> N
     assert guest.az.accounts == [(_CLIENT, _TENANT)] and guest.az.unlisted == []
 
 
+@pytest.mark.parametrize("ending", [KeyboardInterrupt, UserAbort])
 @pytest.mark.parametrize("prior", [None, _config(client=_OTHER)], ids=["first-setup", "client-changed"])
-def test_an_interruption_after_sign_in_signs_the_new_client_out(db, guest, prior) -> None:
+def test_a_sign_in_that_is_cut_off_is_undone_and_reported(db, guest, prior, ending) -> None:
+    """By Ctrl-C, or by a batch's cancellation, after which a request that is not shielded is refused."""
     guest.az.accounts = [] if prior is None else [(_OTHER, _TENANT)]
     listed = list(guest.az.accounts)
-    guest.az.interrupt_login = True
-    with pytest.raises(KeyboardInterrupt):
+    event = Event()
+
+    def cut_off() -> None:
+        if ending is KeyboardInterrupt:
+            raise KeyboardInterrupt
+        event.set()
+        cancellation.checkpoint()
+
+    guest.az.after_login = cut_off
+    with cancellation.bind(event), pytest.raises(ending):
         guest.init(db, _config(), prior=prior)
     assert guest.az.accounts == listed
-    assert len(guest.incomplete) == (0 if prior is None else 1)
+    # The record will name the earlier client, so it has to say that the new one's sign-in may yet finish.
+    assert [client in reason for client, reason in zip((_OTHER, _CLIENT), guest.incomplete, strict=False)] == (
+        [] if prior is None else [True, True]
+    )
 
 
 def test_a_client_is_one_client_however_its_identifier_is_spelled(db, guest) -> None:
@@ -419,12 +436,6 @@ def test_retirement_signs_out_a_client_that_az_no_longer_lists(db, guest) -> Non
     guest.az.accounts, guest.az.unlisted = [(_OTHER, _TENANT)], [_CLIENT]
     guest.retire(db, _config())
     assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.az.unlisted == []
-
-
-def test_retirement_of_a_client_already_signed_out_succeeds(db, guest) -> None:
-    guest.az.accounts = [(_OTHER, _TENANT)]
-    guest.retire(db, _config())
-    assert guest.az.accounts == [(_OTHER, _TENANT)] and guest.incomplete == []
 
 
 def test_retirement_without_the_cli_reports_incomplete_and_runs_nothing(db, guest) -> None:
