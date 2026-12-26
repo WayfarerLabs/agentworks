@@ -259,9 +259,9 @@ The model is an `AgwModel` (`agentworks.schema`): strict, frozen, closed-world. 
 another resource carries a `SecretRef` / `ResourceRef` marker, optionally with an owner-templated
 default (`git-token-{owner_name}`), and that marker is the single authored place the reference
 semantics live: the boundary fill (`filled_defaults`) renders the default into the blob before
-validation and extraction read it, and emitted JSON Schema carries it as `x-agw-ref`. A `SecretRef`
-field is declared on `NonEmptyStr` (or `NonBlankStr`), because registration refuses a secret name
-that may be empty.
+validation and extraction read it, and emitted JSON Schema carries it as `x-agw-ref`. Every
+`SecretRef` or `ResourceRef` carrier is declared on `NonEmptyStr` (or `NonBlankStr`), because
+registration requires the marker carrier to declare `min_length >= 1`.
 
 The derived validation and extraction views have these contracts:
 

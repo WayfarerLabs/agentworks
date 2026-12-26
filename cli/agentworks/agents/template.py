@@ -91,7 +91,7 @@ class AgentTemplate(DeclaredResource):
 
     inherits: list[
         Annotated[
-            str,
+            NonEmptyStr,
             ResourceRef(
                 kind="agent-template",
                 usage="a parent template",
@@ -110,11 +110,13 @@ class AgentTemplate(DeclaredResource):
     def _shell_basename(cls, value: object) -> object:
         return account_shell_basename(value)
 
-    git_credentials: list[Annotated[str, ResourceRef(kind="git-credential", usage="the git credential")]] | None = None
+    git_credentials: (
+        list[Annotated[NonEmptyStr, ResourceRef(kind="git-credential", usage="the git credential")]] | None
+    ) = None
     """Names of ``git-credential`` resources installed for the agent user."""
 
     user_install_commands: (
-        list[Annotated[str, ResourceRef(kind="user-install-command", usage="a user install command")]] | None
+        list[Annotated[NonEmptyStr, ResourceRef(kind="user-install-command", usage="a user install command")]] | None
     ) = None
     """Names of ``user-install-command`` resources run during agent init."""
 

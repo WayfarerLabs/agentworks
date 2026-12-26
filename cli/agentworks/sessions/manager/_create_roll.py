@@ -16,6 +16,7 @@ from agentworks.db import DesiredRuntimeState, SessionMode
 from agentworks.errors import AgentworksError, ExternalError, NotFoundError, ValidationError
 from agentworks.harness_setup.readiness import RequiredSetupMissingError
 from agentworks.owner_setup.outcomes import describe_setup_failures
+from agentworks.sessions.manager._lifecycle import _redacted_launch_errors
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -577,30 +578,31 @@ def _roll_forward(
         retain_dependencies = True
 
     try:
-        _realize_ephemerals(
-            db,
-            config,
-            registry=registry,
-            plan=plan,
-            graph=graph,
-            vm=vm,
-            secret_values=secret_values,
-            log=log,
-            setup_failures=setup_failures,
-            held=held,
-        )
-        _start_session_slice(
-            db,
-            config,
-            registry=registry,
-            plan=plan,
-            graph=graph,
-            vm=vm,
-            logger=logger,
-            secret_values=secret_values,
-            setup_incomplete=bool(setup_failures),
-            on_session_retained=retain_session,
-        )
+        with _redacted_launch_errors(secret_values.values(), log=logger):
+            _realize_ephemerals(
+                db,
+                config,
+                registry=registry,
+                plan=plan,
+                graph=graph,
+                vm=vm,
+                secret_values=secret_values,
+                log=log,
+                setup_failures=setup_failures,
+                held=held,
+            )
+            _start_session_slice(
+                db,
+                config,
+                registry=registry,
+                plan=plan,
+                graph=graph,
+                vm=vm,
+                logger=logger,
+                secret_values=secret_values,
+                setup_incomplete=bool(setup_failures),
+                on_session_retained=retain_session,
+            )
     except RequiredSetupMissingError as error:
         # The owners completed their core work. Keep them and their native
         # progress so the operator can repair the session's required setup.
@@ -635,18 +637,12 @@ def _roll_forward(
         # exception handler still prints the canonical 'Error: ...' line
         # with the typed hint at the very end; this warn just bridges
         # the silence between "thing X created" and the rollback output.
-        from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
-
-        if isinstance(e, AgentworksError):
-            sanitize_setup_error(e, redactions=secret_values.values())
-        diagnostic = sanitize_setup_diagnostic(str(e), redactions=secret_values.values())
         if retain_dependencies:
             output.warn(
-                f"Session create '{plan.name}' failed; its managed session and dependencies were retained. "
-                f"Reason: {diagnostic}"
+                f"Session create '{plan.name}' failed; its managed session and dependencies were retained. Reason: {e}"
             )
         else:
-            output.warn(f"Session create '{plan.name}' failed; rolling back. Reason: {diagnostic}")
+            output.warn(f"Session create '{plan.name}' failed; rolling back. Reason: {e}")
             log.unwind()
         _render_retained_overlay_outcomes(db, plan, graph)
         raise
