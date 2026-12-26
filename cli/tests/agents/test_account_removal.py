@@ -197,12 +197,14 @@ def test_private_files_that_are_not_removed_keep_the_account_and_the_row_and_a_r
     assert db.get_agent("a1") is None
 
 
+@pytest.mark.parametrize("stays", ["account", "private-files"])
 def test_agent_create_rollback_still_warns_when_the_removal_fails(
     db: Database,
     make_config,  # noqa: ANN001
     guest: _AccountGuest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output: CapturedOutput,
+    stays: str,
 ) -> None:
     """Agent create's rollback runs before any row exists, so it warns and the create's own failure surfaces."""
     db.insert_vm("box", site="proxmox", hostname="box")
@@ -218,12 +220,18 @@ def test_agent_create_rollback_still_warns_when_the_removal_fails(
 
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
     guest.userdel_veto = 1
+    guest.private_files_stay = stays == "private-files"
 
     with pytest.raises(ExternalError, match="ssh exploded"):
         agent_manager.create_agent(db, make_config(), name="a1", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
 
     assert captured_output.warnings
     assert db.get_agent("a1") is None
+    if stays == "private-files":
+        # No row is left to delete again, so the warning has to say where they are.
+        assert any(user_private_files_dir("agt-a1") in warning for warning in captured_output.warnings)
+        assert not guest.ran("userdel")
+        return
     # What an interrupted feature left for this account goes before the account does.
     removal = guest.commands.index(_PRIVATE_FILES_REMOVAL)
     assert removal < guest.commands.index(("userdel", "-r", "agt-a1"))

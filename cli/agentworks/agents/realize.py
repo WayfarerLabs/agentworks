@@ -116,8 +116,9 @@ def realize_agent(
         try:
             delete_agent_on_vm(vm, config, linux_user, agent_name=name, logger=log)
         except Exception as cleanup_err:
+            hint = f"{cleanup_err.hint} " if isinstance(cleanup_err, AgentworksError) and cleanup_err.hint else ""
             output.warn(
-                f"rollback during agent create failed: {cleanup_err}. "
+                f"rollback during agent create failed: {cleanup_err}. {hint}"
                 f"VM may have residual user/files for '{linux_user}'. "
                 f"Operation log: {log.display_path}"
             )
