@@ -28,6 +28,7 @@ from agentworks.execution.requests import Script
 from agentworks.execution.results import Completed, NotDelivered, NotDeliveredReason, Result
 from agentworks.output import Role
 from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.secrets.resolver import Resolver
 from agentworks.vms import manager as vm_manager
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.contract import ACCOUNTS_VARIABLE
@@ -563,7 +564,8 @@ def test_create_rollback_failure_warns_and_never_masks(
 ) -> None:
     """Best-effort unwind: a teardown failure (DB trouble) warns,
     NAMING the artifact left standing per the teardown contract, and
-    the original provisioning error still propagates."""
+    the original provisioning error still propagates. The warning quotes no
+    secret the command resolved."""
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
     from agentworks.db import Database as _Db
     from agentworks.errors import ProvisioningError
@@ -572,13 +574,16 @@ def test_create_rollback_failure_warns_and_never_masks(
         raise RuntimeError("backend exploded")
 
     monkeypatch.setattr(LimaPlatform, "create", _boom)
-    monkeypatch.setattr(_Db, "delete_vm", lambda self, name: (_ for _ in ()).throw(RuntimeError("db locked")))
+    monkeypatch.setattr(_Db, "delete_vm", lambda self, name: (_ for _ in ()).throw(OSError("db locked: vm-secret")))
+    resolved = vars(Resolver)["values"].fget
+    monkeypatch.setattr(Resolver, "values", property(lambda self: {**resolved(self), "probe": "vm-secret"}))
     with pytest.raises(ProvisioningError, match="backend exploded"):
         vm_manager.create_vm(db, make_config(), name="wvm", interaction=TtyInteractionPolicy.REFUSE)
     (warning,) = [w for w in captured_output.warnings if "rollback" in w]
     assert warning.startswith("rollback: teardown of vm/wvm failed:")
     assert "the DB record for VM 'wvm'" in warning  # names what survived
     assert "db locked" in warning  # chains the cause
+    assert "vm-secret" not in warning
 
 
 @contextlib.contextmanager
