@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from agentworks.db import InitStatus, ProvisioningStatus
-from agentworks.errors import ConfigError, StateError
+from agentworks.errors import ConfigError, ExternalError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.manager import create_session
 from agentworks.vms import manager as vm_manager
@@ -92,7 +92,7 @@ def test_the_new_workspace_s_files_reach_its_realization(
 
     monkeypatch.setattr("agentworks.workspaces.realize.realize_workspace", realize)
 
-    with pytest.raises(StateError, match="_Realized"):
+    with pytest.raises(ExternalError, match="_Realized"):
         _create(db, make_config())
 
     assert realized == [{"notes.md": b"n\n", "tool/config": b"on\n"}]
