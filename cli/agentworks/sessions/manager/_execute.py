@@ -10,10 +10,10 @@ from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.harness_integration import require_implemented_start
 from agentworks.db import PID_STOPPED, SessionMode, SessionStatus
 from agentworks.errors import ExternalError, StateError
+from agentworks.harness_setup.outcomes import redacted_errors
 from agentworks.orchestration.secrets import ScopedSecrets
 from agentworks.sessions.manager._lifecycle import (
     _mark_runtime_unknown,
-    _redacted_launch_errors,
 )
 from agentworks.sessions.manager._tmux_server import resolve_session_tmux_server
 from agentworks.sessions.tmux import access_run_command
@@ -42,7 +42,7 @@ def execute_session_start(
     redactions = tuple(dict.fromkeys((*graph_secret_values.values(), *secret_values.values())))
     operation = "restart" if definition.replace_running else "start"
     if logger is not None:
-        with _redacted_launch_errors(redactions):
+        with redacted_errors(redactions, entity_kind="session"):
             return _execute_session_start(
                 prepared,
                 secret_values=secret_values,
@@ -51,7 +51,7 @@ def execute_session_start(
                 operation=operation,
             )
     with (
-        _redacted_launch_errors(redactions),
+        redacted_errors(redactions, entity_kind="session"),
         operation_log(definition.vm.name, f"session-{operation}", redactions=redactions) as logger,
     ):
         return _execute_session_start(

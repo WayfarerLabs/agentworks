@@ -10,6 +10,7 @@ surfaces the imperative oracle tests use.
 from __future__ import annotations
 
 import contextlib
+import traceback
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
@@ -22,7 +23,16 @@ from agentworks.config import load_config
 from agentworks.db import DesiredRuntimeState as Target
 from agentworks.db import VersionedPayload, VMStatus
 from agentworks.debian import DebianRelease
-from agentworks.errors import ConfigError, ExternalError, ProvisioningError, StateError, UserAbort, ValidationError
+from agentworks.errors import (
+    AgentworksError,
+    ConfigError,
+    ExternalError,
+    ProvisioningError,
+    StateError,
+    UserAbort,
+    ValidationError,
+)
+from agentworks.execution import oplog
 from agentworks.execution.errors import TrustMissing, VMNotReady
 from agentworks.execution.requests import Script
 from agentworks.execution.results import Completed, NotDelivered, NotDeliveredReason, Result
@@ -347,7 +357,7 @@ def test_logger_construction_failure_never_dispatches_and_unwinds_row(
     else:
         with pytest.raises(ProvisioningError) as provisioning_caught:
             vm_manager.create_vm(db, make_config(), name="nologvm", interaction=TtyInteractionPolicy.REFUSE)
-        assert provisioning_caught.value.__cause__ is failure
+        assert str(failure) in str(provisioning_caught.value)
 
     create.assert_not_called()
     assert db.get_vm("nologvm") is None
@@ -400,8 +410,8 @@ def test_create_failure_closes_logger_once_without_replacing_primary(
     else:
         with pytest.raises(ProvisioningError) as provisioning_caught:
             vm_manager.create_vm(db, make_config(), name="failvm", interaction=TtyInteractionPolicy.REFUSE)
-        assert provisioning_caught.value.__cause__ is failure
-        assert "Details: ~/.config/agentworks/logs/failvm-vm-create.log" in str(provisioning_caught.value)
+        assert str(failure) in str(provisioning_caught.value)
+        assert "~/.config/agentworks/logs/failvm-vm-create.log" in str(provisioning_caught.value)
 
     assert closes == ["close"]
     assert db.get_vm("failvm") is None
@@ -499,7 +509,7 @@ def test_logger_close_warning_failure_does_not_replace_primary(
     with pytest.raises(ProvisioningError) as caught:
         vm_manager.create_vm(db, make_config(), name="warnvm", interaction=TtyInteractionPolicy.REFUSE)
 
-    assert caught.value.__cause__ is primary
+    assert str(primary) in str(caught.value)
     assert closes == ["close"]
     assert warning_messages == [
         "could not close provisioning log ~/.config/agentworks/logs/warnvm-vm-create.log: close interrupted"
@@ -554,6 +564,64 @@ def test_create_rollback_on_user_abort_unwinds_the_row(
     with pytest.raises(UserAbort):
         vm_manager.create_vm(db, make_config(), name="avm", interaction=TtyInteractionPolicy.REFUSE)
     assert db.get_vm("avm") is None
+
+
+@pytest.mark.parametrize(
+    "stage",
+    ["runup", "log", "create", "typed", "retained", "metadata", "phase-a", "phase-b"],
+)
+def test_a_failed_create_shows_no_secret_it_resolved(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,
+    tmp_path: Path,
+    stage: str,
+) -> None:
+    """Wherever create fails, its error quotes the failure without the secret and keeps no raw cause."""
+    from agentworks.capabilities.vm_platform.base import RetainedProvisioningError
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+    from agentworks.db import Database as _Db
+
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
+    said = f"{stage}-sentinel vm-secret"
+    failure = {
+        "typed": StateError(said, hint=said),
+        "retained": RetainedProvisioningError(
+            said, platform_metadata={"instance_name": "svm"}, entity_name="svm", hint=said
+        ),
+    }.get(stage, RuntimeError(said))
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise failure from ValueError(said)
+
+    created = ProvisionResult(tailnet_address="100.64.0.9", platform_metadata={"instance_name": "svm"})
+    monkeypatch.setattr(LimaPlatform, "create", lambda *args, **kwargs: created)
+    target, name = {
+        "runup": (LimaPlatform, "runup"),
+        "log": (oplog, "OperationLogFile"),
+        "metadata": (_Db, "update_vm_platform_metadata"),
+        "phase-a": (vm_manager, "bootstrap_vm"),
+        "phase-b": (vm_manager, "run_initialization"),
+    }.get(stage, (LimaPlatform, "create"))
+    if stage == "phase-b":
+        monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *args, **kwargs: (None, "/home/x", None))
+    monkeypatch.setattr(target, name, fail)
+    resolved = vars(Resolver)["values"].fget
+    monkeypatch.setattr(Resolver, "values", property(lambda self: {**resolved(self), "probe": "vm-secret"}))
+
+    with pytest.raises(AgentworksError) as caught:
+        vm_manager.create_vm(db, make_config(), name="svm", interaction=TtyInteractionPolicy.REFUSE)
+
+    shown = "".join(traceback.format_exception(caught.value)) + str(caught.value.hint) + repr(captured_output.lines)
+    assert f"{stage}-sentinel" in str(caught.value)
+    assert "vm-secret" not in shown
+    # The CLI records a traceback for every failure but a typed refusal.
+    assert isinstance(caught.value, ExternalError) is (stage != "typed")
+    logs = oplog.vm_logs("svm", stem="vm-create")
+    assert len(logs) == (stage not in ("runup", "log"))
+    for log in logs:
+        assert f"{stage}-sentinel" in log.read_text() and "vm-secret" not in log.read_text()
 
 
 def test_create_rollback_failure_warns_and_never_masks(

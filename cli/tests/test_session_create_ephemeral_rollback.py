@@ -18,7 +18,7 @@ import pytest
 
 from agentworks import output
 from agentworks.db import Database, InitStatus
-from agentworks.errors import StateError, ValidationError
+from agentworks.errors import ExternalError, ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
 
@@ -96,7 +96,7 @@ def test_eager_resolve_fires_exactly_once_for_new_workspace_and_new_agent(
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
 
-    with pytest.raises(StateError, match="_Stop"):
+    with pytest.raises(ExternalError, match="_Stop"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -162,7 +162,7 @@ def test_session_create_frames_phases_like_a_plan(
     )
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
-    with pytest.raises(StateError, match="_Stop"):
+    with pytest.raises(ExternalError, match="_Stop"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -270,7 +270,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
     )
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
-    with pytest.raises(StateError, match="_Stop"):
+    with pytest.raises(ExternalError, match="_Stop"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -332,7 +332,7 @@ def test_failure_after_ephemeral_create_rolls_back_ephemerals(tmp_path: Path, mo
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
 
-    with pytest.raises(StateError, match="simulated"):
+    with pytest.raises(ExternalError, match="simulated"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -365,7 +365,7 @@ def test_new_agent_inherits_vm_from_existing_workspace(tmp_path: Path, monkeypat
 
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", _spy)
 
-    with pytest.raises(StateError, match="stop after agent realize"):
+    with pytest.raises(ExternalError, match="stop after agent realize"):
         create_session(
             db,
             config,  # type: ignore[arg-type]

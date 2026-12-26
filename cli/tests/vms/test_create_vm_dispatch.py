@@ -23,6 +23,7 @@ from agentworks.errors import (
     AuthorizationError,
     ConfigError,
     ConnectivityError,
+    ExternalError,
     NotFoundError,
     ProvisioningError,
     StateError,
@@ -295,7 +296,7 @@ def test_create_vm_metadata_failure_retains_owner_and_reports_once(
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("metadata write failed")),
     )
 
-    with pytest.raises(RuntimeError, match="metadata write failed"):
+    with pytest.raises(ExternalError, match="metadata write failed"):
         vm_manager.create_vm(
             db,
             config,
@@ -427,7 +428,7 @@ def test_create_vm_wraps_an_untyped_platform_failure_with_its_hint(
     with pytest.raises(ProvisioningError) as caught:
         vm_manager.create_vm(db, make_config(), name="wrap-fail", interaction=TtyInteractionPolicy.REFUSE)
 
-    assert caught.value.__cause__ is failure
+    assert str(failure) in str(caught.value)
     assert caught.value.hint == getattr(failure, "hint", None)
 
 
@@ -506,7 +507,7 @@ def test_create_vm_attests_the_core_release_and_keeps_an_unattested_vm_gated(
 
     if isinstance(failure, Exception) and not isinstance(failure, UserAbort):
         assert isinstance(caught.value, ProvisioningError)
-        assert caught.value.__cause__ is failure
+        assert str(failure) in str(caught.value)
     else:
         assert caught.value is failure
     row = db.get_vm("unverified")
@@ -588,7 +589,7 @@ def test_create_vm_logger_close_failure_retains_owner_and_reports_once(
     monkeypatch.setattr(vm_manager, "run_initialization", lambda *args, **kwargs: None)
     monkeypatch.setattr(OperationLogFile, "close", lambda self: (_ for _ in ()).throw(RuntimeError("close failed")))
 
-    with pytest.raises(RuntimeError, match="close failed"):
+    with pytest.raises(ExternalError, match="close failed"):
         vm_manager.create_vm(
             db,
             config,
