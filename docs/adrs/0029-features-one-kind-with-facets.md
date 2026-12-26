@@ -58,9 +58,9 @@ while the facet runs, or control over what a tool does with what it is given.
 ### A feature retires through its own operation
 
 A feature that implements `vm_init` or `user_init` must implement `vm_retire` or `user_retire`;
-registration refuses one without the other. When an owner drops an activation that has a record, the
-next owning operation calls the retire operation with the config that was last recorded, after the
-owner's remaining features have run. A retirement receives no private env and no secrets.
+registration refuses an init without its retire. When an owner drops an activation that has a
+record, the next owning operation calls the retire operation with the config that was last recorded,
+after the owner's remaining features have run. A retirement receives no private env and no secrets.
 
 A retirement that cannot run (its plugin is disabled, its recorded config no longer fits the
 feature's model, or a later version of the feature has no retire operation for the facet) stays
