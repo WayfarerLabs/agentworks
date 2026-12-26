@@ -7,6 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from agentworks.capabilities.feature import Feature
 from agentworks.capabilities.feature.kinds import FeatureEntry
 from agentworks.capabilities.feature.setup import (
     FeatureInvocation,
@@ -330,14 +331,20 @@ def test_a_failed_retirement_stays_pending_and_is_retried(case: Case) -> None:
 
 
 @pytest.mark.parametrize("component", ["agent"])
-@pytest.mark.parametrize("obstacle", ["disabled", "config"])
-def test_a_retirement_that_cannot_run_stays_pending_without_failing(case: Case, obstacle: str) -> None:
+@pytest.mark.parametrize("obstacle", ["disabled", "config", "no-retire"])
+def test_a_retirement_that_cannot_run_stays_pending_without_failing(
+    case: Case, obstacle: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     case.run(_activations(double={"label": "applied"}))
     DoubleFeature.observed.clear()
     registry = None
     if obstacle == "disabled":
         # A registry whose feature row is disabled, as a plugin the operator turned off leaves it.
         registry = _registry(disabled=True)
+    elif obstacle == "no-retire":
+        # A later version of the feature that dropped its user facet.
+        for operation in ("user_init", "user_retire"):
+            monkeypatch.setattr(DoubleFeature, operation, getattr(Feature, operation))
     else:
         stored = read_feature_setup(case.db, "agent", "owner").records[0]
         write_feature_setup(
