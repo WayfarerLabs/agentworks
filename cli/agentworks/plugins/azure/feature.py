@@ -1,6 +1,7 @@
-"""``feature/azure``: signs a user's Azure CLI in as a service principal.
+"""``feature/azure``: provides the Azure CLI on a VM and signs a user's in as a service principal.
 
-Implements the user facet only, so it serves the VM's admin and agents
+The VM facet installs ``az`` and keeps its own install current, for every
+user of the VM. The user facet signs one user in, the VM's admin and agents
 alike. A client secret reaches ``az`` on one request's standard input and
 is in no command line, no environment and no Agentworks record or log. A
 client certificate is a file kept at the user's scope, because ``az`` stores
@@ -15,12 +16,15 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import Field
 
+from agentworks import output
 from agentworks.capabilities.feature import Feature, FeatureEmission, FeatureFacetConfig
 from agentworks.command_checks import check_required_commands
 from agentworks.declared_files.entry import FileEntry, SecretFileEntry
 from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.execution.envelope import new_nonce
+from agentworks.execution.files import RegularFile
 from agentworks.execution.requests import Bytes, NoInput, Script, Shell, shell_command_line
+from agentworks.execution.ssh_process import tail_lines
 from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
 
 if TYPE_CHECKING:
@@ -30,7 +34,12 @@ if TYPE_CHECKING:
 
     from agentworks.capabilities.descriptor import Facet
     from agentworks.capabilities.facet_invocation import FacetInvocation
-    from agentworks.capabilities.feature.setup import UserFeatureInvocation, UserFeatureRetirement
+    from agentworks.capabilities.feature.setup import (
+        UserFeatureInvocation,
+        UserFeatureRetirement,
+        VMFeatureInvocation,
+        VMFeatureRetirement,
+    )
 
 _DEADLINE = 120
 HINT_NAME = "azure-cli"
@@ -44,10 +53,31 @@ owns and a user may clear or move.
 """
 _MARKER_PREFIX = "agentworks-az:"
 _Guid = Annotated[str, Field(pattern=r"^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")]
-_INSTALL_HINT = (
-    "Add the azure plugin's 'az-cli' system install command to the VM's template and run 'agw vm reinit'. "
-    "If it is already selected, its last run failed: check that reinit's output."
+_MISSING_HINT = (
+    "Activate the 'azure' feature on the VM's template ('features: {azure: {}}') and run 'agw vm reinit'. If it is "
+    "already active there, its last run failed or found an 'az' that only the VM's admin has: check its output."
 )
+_MINIMUM_VERSION = (2, 66, 0)
+"""The oldest ``az`` every sign-in method works with: ``az login`` takes ``--certificate`` from here on."""
+
+INSTALL_MARKER = "/var/lib/agentworks/features/azure/az-installed"
+"""The empty root-owned file that says this feature installed the VM's ``az``, so it may update it.
+
+It and its directories are readable by everyone, so looking for it needs no root.
+"""
+_INSTALLER = """\
+set -e
+installer=$(curl -fsSL https://aka.ms/InstallAzureCLIDeb)
+bash -c "$installer"
+"""
+"""Microsoft's installer, which adds its apt repository and installs or updates ``azure-cli``.
+
+It is downloaded whole before any of it runs. A pipe from ``curl`` would
+succeed when the download fails, since an empty script exits zero.
+"""
+_INSTALLER_DEADLINE = 600
+"""Seconds the installer may take: two ``apt-get update`` runs, a few prerequisites and one large package."""
+_INSTALLER_ERROR_LINES = 10
 
 
 class ClientSecretAuth(AgwModel):
@@ -101,10 +131,10 @@ class AzureUserConfig(FeatureFacetConfig):
 
 
 class AzureFeature(Feature):
-    """Signs the Azure CLI in for one user and signs it out when the activation is dropped."""
+    """Provides the Azure CLI on a VM, and signs it in for one user until that activation is dropped."""
 
     name = "azure"
-    description = "Signs a user's Azure CLI in as a service principal"
+    description = "Installs the Azure CLI on a VM and signs a user's in as a service principal"
     contract_version = 1
 
     @classmethod
@@ -112,11 +142,31 @@ class AzureFeature(Feature):
         return AzureUserConfig if facet == "user" else FeatureFacetConfig
 
     def scope_files(self) -> Mapping[str, FileEntry]:
-        """The client certificate, when that is the method."""
-        auth = self._config_as(AzureUserConfig).auth
-        if isinstance(auth, ClientSecretAuth):
+        """The user facet's client certificate, when that is the method. The VM facet keeps none."""
+        config = self.config
+        if not isinstance(config, AzureUserConfig) or isinstance(config.auth, ClientSecretAuth):
             return {}
-        return {CERTIFICATE_FILE: FileEntry(SecretFileEntry(secret=auth.certificate, mode="0600"))}
+        return {CERTIFICATE_FILE: FileEntry(SecretFileEntry(secret=config.auth.certificate, mode="0600"))}
+
+    def vm_init(self, invocation: VMFeatureInvocation) -> FeatureEmission:
+        """Install ``az`` or update this feature's own install; only check the version of any other."""
+        present = not check_required_commands(("az",), invocation.access, deadline=_DEADLINE)
+        ours = isinstance(invocation.files.stat(INSTALL_MARKER), RegularFile)
+        if present and not ours:
+            _require_minimum_version(
+                invocation,
+                hint="The 'azure' feature did not install this 'az', so it does not change it. Update it the way it "
+                "was installed, or remove it so that the feature installs its own.",
+            )
+        else:
+            _install(invocation, update=present)
+        return FeatureEmission()
+
+    def vm_retire(self, invocation: VMFeatureRetirement) -> None:
+        """Stop managing the install. The CLI stays, since other users of the VM may rely on it."""
+        marker = invocation.files.stat(INSTALL_MARKER)
+        if isinstance(marker, RegularFile):
+            invocation.files.remove_if(INSTALL_MARKER, expected=marker.digest, elevated=True)
 
     def user_init(self, invocation: UserFeatureInvocation) -> FeatureEmission:
         """Sign in, select the subscription, verify the identity, sign a replaced client out, then emit.
@@ -132,7 +182,13 @@ class AzureFeature(Feature):
             if check_required_commands(("az",), invocation.access, deadline=_DEADLINE):
                 raise StateError(
                     f"the Azure CLI ('az') is not installed or not on PATH for user '{invocation.username}'",
-                    hint=_INSTALL_HINT,
+                    hint=_MISSING_HINT,
+                )
+            if isinstance(auth, ClientCertificateAuth):
+                _require_minimum_version(
+                    invocation,
+                    hint="Run 'agw vm reinit' if the 'azure' feature installed the VM's 'az': that updates it. "
+                    "Otherwise update it the way it was installed.",
                 )
             attempted = True
             _sign_in(invocation, auth)
@@ -177,6 +233,55 @@ class AzureFeature(Feature):
             )
             return
         _sign_out(invocation, prior.auth.client_id)
+
+
+def _install(invocation: VMFeatureInvocation, *, update: bool) -> None:
+    """Run Microsoft's installer as root, marked as this feature's first, and require the ``az`` it provides.
+
+    The marker comes first so that an interrupted install is still known to
+    be the feature's, and the next run finishes it.
+    """
+    output.info(f"{'Updating' if update else 'Installing'} the Azure CLI...")
+    invocation.files.write(INSTALL_MARKER, b"", mode=0o644, parent_mode=0o755, elevated=True)
+    result = invocation.access.run(
+        Script(
+            _INSTALLER,
+            Shell.SH,
+            env=invocation.request_environment(),
+            elevated=True,
+            deadline=_INSTALLER_DEADLINE,
+        )
+    )
+    status = result.require_completed(invocation.access.vm_name)
+    if status != 0:
+        # The end of the error stream: the installer echoes its own source there as it runs.
+        said = tail_lines(result.stderr.decode("utf-8", "replace"), _INSTALLER_ERROR_LINES)
+        kept = "; the version already installed stays in use" if update else ""
+        raise ExternalError(
+            f"the Azure CLI installer failed with status {status}{kept}: {invocation.redactor.sanitize(said)}".rstrip(
+                ": "
+            )
+        )
+    if check_required_commands(("az",), invocation.access, deadline=_DEADLINE):
+        raise StateError(
+            "the Azure CLI installer succeeded, but 'az' is not on PATH for the VM's admin",
+            hint="Check that the admin's login and interactive shell startup keeps /usr/bin on PATH.",
+        )
+
+
+def _require_minimum_version(invocation: FacetInvocation, *, hint: str) -> None:
+    """Require an ``az`` that every sign-in method works with."""
+    versions = _az_json(invocation, ("version", "--output=json"))
+    found = versions.get("azure-cli") if isinstance(versions, dict) else None
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", found) if isinstance(found, str) else None
+    if numbers is None:
+        raise ExternalError("'az version' did not report the Azure CLI's version")
+    if tuple(int(number) for number in numbers.groups()) < _MINIMUM_VERSION:
+        minimum = ".".join(str(number) for number in _MINIMUM_VERSION)
+        raise StateError(
+            f"the Azure CLI is version {numbers[0]}, and the 'azure' feature needs {minimum} or later",
+            hint=hint,
+        )
 
 
 def _certificate_path(invocation: UserFeatureInvocation) -> str:

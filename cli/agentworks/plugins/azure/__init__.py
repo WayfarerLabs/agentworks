@@ -1,8 +1,8 @@
 """The opt-in Azure plugin.
 
 Contributes the Azure VM platform, Key Vault secret backend, Azure DevOps
-git credential provider, Azure CLI sign-in feature, and bundled Azure CLI
-install command.
+git credential provider, the feature that installs the Azure CLI and signs
+users in, and a bundled Azure CLI install command.
 """
 
 from __future__ import annotations

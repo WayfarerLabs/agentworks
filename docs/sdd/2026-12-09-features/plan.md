@@ -186,10 +186,10 @@ current value, a rotation needs no reinit, and no record or output holds the val
 
 Design: [`azure-lld.md`](azure-lld.md), "The VM facet".
 
-- [ ] `vm_init` installs, updates or checks `az`; `vm_retire` stops managing it
-- [ ] The user facet checks the version the certificate method needs, and its hint for a missing
+- [x] `vm_init` installs, updates or checks `az`; `vm_retire` stops managing it
+- [x] The user facet checks the version the certificate method needs, and its hint for a missing
       `az` names the VM facet
-- [ ] Tests per the design; guides, the plugin's topic and sample config
+- [x] Tests per the design; guides, the plugin's topic and sample config
 - [ ] Draft PR opened, review dispositions recorded in its description
 
 Done when a VM whose template activates `azure` has a current `az` after create and after every

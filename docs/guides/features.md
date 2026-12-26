@@ -306,7 +306,8 @@ partial setup. Repair the cause and run `agw vm reinit NAME` or `agw agent reini
 has no reinit, so inspect it before deciding whether to recreate it.
 
 Removing a `vm` or `user` activation retires it at the owner's next create or reinit: the feature
-undoes what it set up, and its record is removed. Two cases differ:
+undoes what it set up, and its record is removed. A system package a feature installed stays, since
+other users of the VM may rely on it; the feature stops updating it. Two cases differ:
 
 - A retirement that cannot run stays pending with a warning and does not fail the command. This
   happens when the feature's plugin is disabled, or when its recorded config no longer fits the

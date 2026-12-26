@@ -101,15 +101,15 @@ console. `agw vm delete <name>` deletes the VM first, then sweeps its auxiliary 
 confirms that the VM is absent before dropping the database row. A failed delete keeps the row so
 the operator can correct RBAC and retry.
 
-## Sign the Azure CLI in for an agent or the admin
+## Install the Azure CLI and sign it in for an agent or the admin
 
-The same plugin publishes `feature/azure`, which signs the Azure CLI (`az`) in for one user of a VM
-on any platform, not only an `azure-vm` site. It works for an agent, through an `agent-template`,
-and for a VM's admin, through an `admin-template`. See [Features](features.md) for how features are
-activated, when they run and how they are repaired.
+The same plugin publishes `feature/azure`, which works on a VM of any platform, not only an
+`azure-vm` site. Activated on a `vm-template`, it provides the Azure CLI (`az`) for every user of
+the VM. Activated on an `agent-template`, or on an `admin-template` for the VM's admin, it signs
+that one user in. See [Features](features.md) for how features are activated, when they run and how
+they are repaired.
 
-The feature does not install `az`. Select the plugin's `az-cli` system install command on the VM's
-template so the CLI is there before the feature runs, then activate the feature for the user:
+Activate it in both places, so the CLI is there before a user is signed in:
 
 ```yaml
 apiVersion: agentworks/v1
@@ -117,7 +117,8 @@ kind: vm-template
 metadata:
   name: cloud-vm
 spec:
-  system_install_commands: [az-cli]
+  features:
+    azure: {}
 ---
 apiVersion: agentworks/v1
 kind: agent-template
@@ -158,11 +159,42 @@ rotated value at the next reinit, and is removed with the activation.
 
 `agw resource explain feature/azure` documents the fields.
 
+### Installing and updating the CLI
+
+The activation on the VM's template takes no settings of its own. It runs at `agw vm create` and at
+every `agw vm reinit`, after the template's packages and install commands and before any user's
+features. What it does depends on where the VM's `az` came from:
+
+- **The VM has no `az`.** The feature downloads Microsoft's installer and runs it as root. That adds
+  Microsoft's apt repository and installs the latest release.
+- **The feature installed it.** Every `agw vm reinit` runs the same installer again, which updates
+  `az` when there is a newer release. The update reaches every user of the VM.
+- **Something else installed it**, such as the `az-cli` install command, the VM's image or a person.
+  The feature never changes it. It checks that the version is 2.66.0 or later, and setup fails with
+  both versions if it is older. Update that install yourself, or remove it and run `agw vm reinit`
+  so that the feature installs its own.
+
+The installer uses apt, which refuses to run beside another apt or dpkg process. If a background
+upgrade holds apt's lock at that moment, setup for the feature fails with apt's message; run
+`agw vm reinit` again once the upgrade is done. After any failed install, the next reinit retries
+it.
+
+Removing the activation leaves `az` and Microsoft's apt repository in place, as Agentworks does with
+every system package, and a reinit no longer updates it. If you activate the feature again later, it
+treats that `az` as one something else installed.
+
+The plugin also ships an `az-cli` system install command, for a VM that wants the CLI without the
+feature. Choose one of them, not both. The command runs first and installs `az` once, so the feature
+would then only check its version and never update it.
+
+### Signing a user in
+
 At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm create` and
 `agw vm reinit`) the feature:
 
 1. Checks that `az` is on the user's path. If it is not, setup for this feature fails with a hint to
-   add `az-cli` to the VM's template and run `agw vm reinit`.
+   activate `azure` on the VM's template and run `agw vm reinit`. With `client-certificate` it also
+   checks that `az` is 2.66.0 or later, and fails before signing in if it is older.
 2. Signs in as the service principal. A client secret is sent on the sign-in command's standard
    input, so it is in no command line and no environment; a certificate is named by its path. The
    command's output is kept out of the operation log. A service principal with no subscription signs
