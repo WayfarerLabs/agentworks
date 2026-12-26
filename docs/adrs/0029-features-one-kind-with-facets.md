@@ -76,10 +76,11 @@ registration refuses one without the other. When an owner drops an activation th
 next owning operation calls the retire operation with the config that was last recorded, after the
 owner's remaining features have run. A retirement receives no private env and no secrets.
 
-A retirement that cannot run (its plugin is disabled, or its recorded config no longer fits the
-feature's model) stays pending and warns without failing the command. A retire operation that runs
-and raises is a setup failure like any other and stays pending. Workspace facets have no retirement,
-because workspace setup runs only at creation.
+A retirement that cannot run (its plugin is disabled, its recorded config no longer fits the
+feature's model, or a later version of the feature has no retire operation for the facet) stays
+pending and warns without failing the command. A retire operation that runs and raises is a setup
+failure like any other and stays pending. Workspace facets have no retirement, because workspace
+setup runs only at creation.
 
 Harness integrations keep their existing shape, in which the init operation runs with a `retiring`
 flag. The rule that separates the two: an integration's setup is convergent reconciliation of native
