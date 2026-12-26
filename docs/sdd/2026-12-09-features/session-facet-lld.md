@@ -38,19 +38,21 @@ features, independently of its single `harness_integration`.
 
 Create (`sessions/manager/_create_roll.py`), after runup and the prerequisite checks:
 
-1. Compose the session env (`:264`).
+1. Compose the session env (`:264`), then capture the session's declared artifacts.
 2. **Run session features**, in declaration order; apply emitted env.
-3. Prepare session artifacts (`:276`), with emitted hints added to the session's capture.
+3. Prepare session artifacts (`:276`): emitted hints join the capture, then routing.
 4. Grants, `prepare_context`, harness `start`, row insert, staging, tmux.
 
 Start and restart (`sessions/manager/_execute.py`):
 
-1. Compose the session env (`:194`).
+1. Compose the session env (`:194`), then capture the session's declared artifacts.
 2. **Run session features**; apply emitted env.
-3. Prepare session artifacts (`:207`), with emitted hints.
+3. Prepare session artifacts (`:207`): emitted hints join the capture, then routing.
 4. Harness `start` (`:232-255`), then staging, teardown of the old runtime (`:276`), commit, tmux.
 
 Both run the facet before anything of the new launch exists and before the old runtime is touched.
+The capture comes first, as at every other owner (R5), so an artifact source that cannot be read
+refuses the launch before any feature has run.
 
 ## Environment
 

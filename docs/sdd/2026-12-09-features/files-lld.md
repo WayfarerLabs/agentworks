@@ -20,19 +20,21 @@ class Feature(Capability):
 Keys and entries are those of the owner's own `files` block (`declared_files/entry.py`): absolute
 paths at the VM and home-relative for the admin and agents. The method reads only the activation's
 config, so it answers before any lock, secret or connection, and the same config always gives the
-same files. Core enforces this for the private `env`, which no record holds: it calls the method on
-a feature bound to the config without `env`, so a comparison with the recorded config sees every
-input. Only the `vm` and `user` facets may keep files. A session has no `files` block. A workspace
-has one, but no operation runs its features again: `agw workspace repair` would write a changed file
-without running the facet, or remove a dropped one while the emission that points at it lives on. An
-activation of either facet whose feature returns files is refused where it is bound.
+same files. Core enforces this for the private `env` and `files`, which no record holds: it calls
+the method on a feature bound to the config without them, so a comparison with the recorded config
+sees every input, and a change confined to them cannot change the files. Only the `vm` and `user`
+facets may keep files. A session has no `files` block. A workspace has one, but no operation runs
+its features again: `agw workspace repair` would write a changed file without running the facet, or
+remove a dropped one while the emission that points at it lives on. An activation of either facet
+whose feature returns files is refused where it is bound.
 
 Core checks what the method returns, since the feature may be a plugin's:
 
 - the table validates as the owner's own table type (`VMFiles` or `AccountFiles`), so reserved paths
   and modes apply unchanged;
-- a `secret` entry names a secret the config without `env` references, so a feature hands on only
-  what the operator gave it to keep, and a private env secret is never at rest (R4).
+- a `secret` entry names a secret the config without its private inputs references, so a feature
+  hands on only what the operator gave it to keep, and a private input's secret is never at rest
+  (R4).
 
 A violation, or any exception the method raises, is an error naming the feature and quoting no
 config value, raised where the activation is bound, before any change.
@@ -109,7 +111,8 @@ example `request_environment({"TOOL_KEY_FILE": invocation.private_files["key"]})
 
 As for private env, the applied record stores the activation's config without `files`, a secret's
 value is resolved only by operations that run the facet, and every resolved value is in the log's
-redaction set.
+redaction set. A secret read from bytes that are not valid UTF-8 gives those bytes, as in a declared
+file. A `text` that cannot be encoded is refused when its config is validated.
 
 ### Placement
 
@@ -130,8 +133,15 @@ later agent given the freed uid would otherwise own whatever an interrupted run 
 Core writes the files just before the facet's operation and removes the whole directory after it
 with one `rm -rf` of that exact path, on success, failure and interruption. An activation with no
 private files makes no request at all. If removal fails, core warns, naming the directory. If the
-workstation or the connection is lost mid-run, the directory survives until the VM restarts,
-readable only by that user; the guide says so.
+workstation or the connection is lost mid-run, or the command is killed or its terminal closed
+(SIGTERM, SIGHUP, which core does not handle), the directory survives until the VM restarts or the
+agent is deleted, readable only by that user; the guide says so.
+
+The user creates the run's directory in a request of its own, inside the block that removes it, and
+each write then refuses a missing parent. The guest file program waits up to 30 seconds for the
+VM-wide file lock after it has read its input, and `rm` takes no lock, so an interrupted write can
+run after the removal. Were a write to create its parents, it would bring the directory back with
+the secret in it. An interrupted directory request can at most leave an empty directory.
 
 A retire operation receives no private files, as it receives no private env.
 

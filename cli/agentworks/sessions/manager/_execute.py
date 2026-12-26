@@ -189,6 +189,7 @@ def _execute_session_start(
         stage_session_artifacts,
         validate_session_application,
     )
+    from agentworks.artifacts.state import capture_owner
 
     linux_user = _mgr._resolve_session_linux_user(db, session, vm)
     session_env = _mgr._resolve_session_env(
@@ -203,6 +204,7 @@ def _execute_session_start(
         agent_name=session.agent_name,
         linux_user=linux_user,
     )
+    declared_artifacts = capture_owner(registry, "session", name, "session", template.artifacts)
     # Before the new launch has anything and before the old runtime is touched: a feature that
     # refuses the launch leaves a running session as it was.
     launch = _mgr._run_session_features(
@@ -232,6 +234,7 @@ def _execute_session_start(
         agent_name=session.agent_name,
         access=session_access,
         environment=session_env,
+        declared=declared_artifacts,
         emitted_hints=launch.hints,
         # The start stages sanitize probe diagnostics with everything the operation log redacts.
         redactions=logger.redactions,
