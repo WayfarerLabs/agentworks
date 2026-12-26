@@ -78,7 +78,8 @@ Workloads can also need a credential in their environment. An emitted env entry 
 literal, or the name of a secret that a config field outside the activation's private `env` and
 `files` names: what those hold is for the facet's run alone. Only the name is stored. Each command
 that composes the owner's env resolves the current value with its other secrets, so a rotation needs
-no reinit and no record holds a value. A literal equal to a resolved secret is refused.
+no reinit and no record holds a value. A literal equal to one of the activation's own secrets is
+refused.
 
 A stored name can outlive the secret it names. An owner's reinit therefore never collects its own
 previous emission, so a retired secret cannot block the operation that replaces it, and a failed

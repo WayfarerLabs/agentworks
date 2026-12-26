@@ -33,6 +33,7 @@ from agentworks.feature_setup.private_files import private_files_on_vm
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
+    Redactor,
     SetupFailure,
     SetupInfrastructureFailure,
     collect_setup_failure,
@@ -230,7 +231,7 @@ def run_feature_setup(
                     emission = _run_init(feature, replace(call, private_files=paths))
                 emitted = accepted_emission(
                     emission,
-                    invocation.redactor,
+                    Redactor(call.secrets.values()),
                     # Nothing runs a workspace facet again, so a secret it named could never be replaced.
                     nameable=() if facet == "workspace" else feature.shareable_secret_names(),
                 )
