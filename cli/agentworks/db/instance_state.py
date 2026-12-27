@@ -227,11 +227,11 @@ def _validate_json_value(value: object) -> None:
 
 def _encode_payload(payload: VersionedPayload) -> str:
     _validate_json_value(payload.value)
+    # Keys stay in the order they were written: features run in the order a saved spec declares them.
     return json.dumps(
         payload.value,
         ensure_ascii=False,
         allow_nan=False,
-        sort_keys=True,
         separators=(",", ":"),
     )
 
