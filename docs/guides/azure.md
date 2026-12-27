@@ -158,9 +158,10 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
 6. Emits a hint named `azure-cli` for the user's agent. It names the service principal, the tenant
    and the configured default subscription. It tells the agent to run `az` directly, not to sign in
    itself, and to tell the operator if `az` reports the sign-in missing or expired, since a reinit
-   of the user is what repeats it. It reaches that user's sessions through whichever harness
-   integration they use, and it holds identifiers only. A hint you declare on the same template
-   under that name replaces it.
+   of the user is what repeats it. It holds identifiers only. To have the user's sessions receive
+   it, activate their harness integration on the same template: see "Emitted hints" in the
+   [features guide](features.md#emitted-hints). A hint you declare on the same template under that
+   name replaces it.
 
 If any step from the sign-in on fails, the feature signs the new client out again before it reports
 the failure, unless the earlier config named the same client. If that sign-out fails too, setup says
