@@ -28,7 +28,8 @@ The `instance_records` table is a storage envelope, not a public record API. Cal
 desired-overlay and applied-state methods on `InstanceStateRepository`. They cannot choose a record
 type or caller-authored record key, provide raw JSON or SQL, or issue arbitrary filters. The
 repository owns canonical JSON object encoding and treats a malformed persisted envelope as
-`StateError`, never as an absent record.
+`StateError`, never as an absent record. Keys keep the order they were written in, because order can
+carry meaning: features run in the order a saved spec declares them.
 
 Owner-existence guards use the narrow `has_instance_records` query before an insert so orphaned
 desired or applied state cannot silently acquire a new owner. VM backup uses the equally narrow
