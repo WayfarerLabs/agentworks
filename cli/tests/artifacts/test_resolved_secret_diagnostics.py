@@ -112,8 +112,8 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
     """A secret only the operation log registered reaches the setup probe, which removes it from its error."""
     from agentworks.artifacts.model import ArtifactType
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.lifecycle import apply_agent_setup
     from agentworks.harness_setup.model import NativeSetupState
+    from agentworks.owner_setup.lifecycle import apply_agent_setup
     from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
     from agentworks.secrets.orchestration import SecretTarget
     from tests.artifacts._fixtures import received
@@ -125,14 +125,14 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
     path = "/home/worker/.claude/skills/review/SKILL.md"
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path / "logs")
     install_access_recorder(monkeypatch)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *args: "fixture")
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.site_platform_name", lambda *args: "fixture")
     invocations = []
 
     def capture(db, registry, inputs, invocation, **kwargs):
         invocations.append(invocation)
         return NativeSetupState()
 
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.run_setup", capture)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.run_setup", capture)
     apply_agent_setup(
         db,
         Mock(),

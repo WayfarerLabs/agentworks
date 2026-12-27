@@ -15,7 +15,7 @@ from agentworks.artifacts.application import ArtifactApplication, ArtifactDeferr
 from agentworks.artifacts.model import ArtifactInputs, ArtifactType
 from agentworks.artifacts.names import MAX_ARTIFACT_NAME_LENGTH
 from agentworks.errors import AgentworksError, ConfigError, StateError
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence

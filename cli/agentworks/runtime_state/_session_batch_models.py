@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Literal
 
 from agentworks.db import DatabaseDriverError
 from agentworks.errors import AgentworksError, StateError
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.orchestration.batch import TargetStatus, summarize_target
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.recheck import require_request_unchanged, require_unchanged, session_fields, vm_fields
 
 if TYPE_CHECKING:

@@ -44,7 +44,7 @@ from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT
 from agentworks.capabilities.vm_platform.wsl2 import WSL2Platform
 from agentworks.debian import DebianRelease
 from agentworks.errors import StateError, ValidationError
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from tests._root_channel_fakes import ADDRESS, FakeGuest, install_at_run_process, logged_payloads
 from tests.conftest import provisioning_trust_for_tests, requires_posix_shell
 

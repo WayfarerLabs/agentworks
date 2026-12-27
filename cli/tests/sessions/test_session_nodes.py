@@ -13,7 +13,7 @@ import pytest
 from agentworks.capabilities.base import OperationScope, RunContext, ScopeLevel
 from agentworks.capabilities.harness_integration import HarnessIntegration, HarnessLaunchIntent, HarnessStart
 from agentworks.errors import ConfigError, StateError
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.schema import AgwModel, NonEmptyStr, SecretRef
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions.nodes import pending_session_node

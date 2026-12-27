@@ -14,8 +14,8 @@ from agentworks import output
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent, require_implemented_start
 from agentworks.db import DesiredRuntimeState, SessionMode
 from agentworks.errors import AgentworksError, ExternalError, NotFoundError, ValidationError
-from agentworks.harness_setup.outcomes import Redactor, describe_setup_failures, redacted_errors
 from agentworks.harness_setup.readiness import RequiredSetupMissingError
+from agentworks.owner_setup.outcomes import Redactor, describe_setup_failures, redacted_errors
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,9 +24,9 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow
     from agentworks.execution.access import VMAccess
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.unwind import RealizationLog
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.vms.initializer.steps import InitLog
 
@@ -506,8 +506,8 @@ def _start_session_slice(
     # session itself is never rolled back).
     mode_label = f"agent: {resolved_agent_name}" if resolved_agent_name else "admin"
     started = f"Session '{name}' started ({mode_label}, template: {template.name})"
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
     from agentworks.harness_setup.state import read_native_setup
+    from agentworks.owner_setup.outcomes import setup_completion_suffix
 
     suffix = setup_completion_suffix(read_native_setup(db, "session", name))
     if setup_incomplete or suffix:

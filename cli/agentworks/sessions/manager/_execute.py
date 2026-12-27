@@ -10,8 +10,8 @@ from agentworks.capabilities.base import RunContext
 from agentworks.capabilities.harness_integration import require_implemented_start
 from agentworks.db import PID_STOPPED, SessionMode, SessionStatus
 from agentworks.errors import ExternalError, StateError
-from agentworks.harness_setup.outcomes import redacted_errors
 from agentworks.orchestration.secrets import ScopedSecrets
+from agentworks.owner_setup.outcomes import redacted_errors
 from agentworks.sessions.manager._lifecycle import (
     _mark_runtime_unknown,
 )
@@ -378,8 +378,8 @@ def _execute_session_start(
             redactions=logger.redactions,
         )
 
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
     from agentworks.harness_setup.state import read_native_setup
+    from agentworks.owner_setup.outcomes import setup_completion_suffix
 
     suffix = setup_completion_suffix(read_native_setup(db, "session", name))
     output.result(f"Session '{name}' {operation}ed{suffix}")

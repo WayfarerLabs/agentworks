@@ -107,6 +107,14 @@ class HostSurface:
 
 
 @dataclass(frozen=True)
+class ActivationField:
+    """A host field that maps capability names of one kind to their facet configs."""
+
+    kind: str
+    name: str
+
+
+@dataclass(frozen=True)
 class MappingHost:
     """Where a capability's map-key-selected model is hosted."""
 

@@ -1348,7 +1348,7 @@ def test_actual_gate_and_boundary_encode_once_and_register_delivered_values(
 ) -> None:
     from agentworks.config import Config
     from agentworks.execution.oplog import OperationLogFile
-    from agentworks.harness_setup.outcomes import Redactor
+    from agentworks.owner_setup.outcomes import Redactor
     from agentworks.resources.registry import Registry
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.secrets.resolver import Resolver

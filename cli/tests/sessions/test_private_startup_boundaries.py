@@ -13,7 +13,7 @@ import pytest
 
 from agentworks.db import PID_STOPPED, Database, SessionStatus
 from agentworks.errors import AgentworksError, ExternalError, StateError
-from agentworks.harness_setup.outcomes import redacted_errors
+from agentworks.owner_setup.outcomes import redacted_errors
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager, tmux
 

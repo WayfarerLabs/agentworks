@@ -22,9 +22,9 @@ from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.harness_setup.dispatch import run_setup
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.outcomes import Redactor
 from agentworks.harness_setup.state import read_native_setup
 from agentworks.linux_users import managed_home
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.package_sources import PackageCapture
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.sites import site_platform_name
@@ -41,8 +41,8 @@ if TYPE_CHECKING:
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
     from agentworks.harness_setup.model import NativeSetupState, SetupComponent
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
     from agentworks.vms.admin import AdminConfig

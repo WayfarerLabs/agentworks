@@ -64,8 +64,8 @@ def execute_start(
 ) -> SessionBatchResult:
     """Use only an owned value projection, DB facade, graph, set and log."""
     from agentworks.bootstrap import load_request_registry
-    from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
     from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
+    from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
     from agentworks.resources.declaration_inputs import declaration_inputs
     from agentworks.vms.nodes import live_vm_node
 
