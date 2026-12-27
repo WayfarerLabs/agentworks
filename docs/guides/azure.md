@@ -136,8 +136,14 @@ spec:
 ```
 
 `tenant` and `client_id` are the tenant ID and the service principal's application (client) ID.
-`subscription` is optional: a subscription ID or name to make the default. `auth.method` names the
-credential:
+`subscription` is optional: a subscription ID or name to make the default.
+
+A service principal that can see no subscription is signed in with access to the tenant only. Set
+`require_subscriptions: true`, at the same level as `auth`, to make setup fail instead. That also
+catches a subscription list that Azure returned empty by mistake. It does not end an existing
+sign-in: a service principal that an earlier setup signed in stays signed in, and setup reports it.
+
+`auth.method` names the credential:
 
 - `client-secret` takes `client_secret`, a declared secret that holds the client secret.
 - `client-certificate` takes `certificate`, a declared secret that holds a PEM with the certificate
@@ -208,7 +214,7 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
 2. Signs in as the service principal. A client secret is sent on the sign-in command's standard
    input, so it is in no command line and no environment; a certificate is named by its path. The
    command's output is kept out of the operation log. A service principal with no subscription signs
-   in at tenant level.
+   in at tenant level, unless `require_subscriptions` is set.
 3. Selects `subscription` as the default, when one is configured.
 4. Verifies with `az account show` that the active account is that service principal in that tenant.
    Setup fails, naming the account it found, if selecting the subscription activated a different
@@ -249,7 +255,7 @@ What a failed reinit leaves depends on what changed:
   environment are withdrawn as the reinit starts, before the certificate file is replaced or
   removed, and return when a reinit succeeds. If that reinit stops before it reaches the harness
   integrations, a copy of the hint that one of them placed on the VM stays until the next reinit. An
-  earlier identity whose certificate file was replaced or removed can get no new tokens until then,
+  earlier identity whose certificate file was replaced or removed may get no new tokens until then,
   which setup also reports.
 - **The config changed between two client secrets.** The hint is kept. If the new sign-in was
   refused, the earlier identity stays as it was before that reinit. If a later step failed, such as
