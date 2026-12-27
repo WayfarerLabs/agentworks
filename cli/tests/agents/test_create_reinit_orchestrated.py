@@ -409,7 +409,7 @@ def test_create_mutation_failure_cleans_up_and_leaves_no_row(
         lambda vm, config_, linux_user, **k: deletes.append(linux_user),
     )
 
-    with pytest.raises(ExternalError, match="creating agent: RuntimeError: ssh exploded"):
+    with pytest.raises(ExternalError, match="creating agent: ssh exploded"):
         agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
 
     assert deletes == ["agt-dev"]  # the body's partial-state cleanup ran
@@ -565,7 +565,7 @@ def test_reinit_mutation_failure_wraps_and_keeps_the_agent(
 
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
 
-    with pytest.raises(ExternalError, match="reinitializing agent: RuntimeError: ssh exploded"):
+    with pytest.raises(ExternalError, match="reinitializing agent: ssh exploded"):
         agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
     assert db.get_agent("dev") is not None  # re-runnable, as before
@@ -883,7 +883,7 @@ def test_reinit_update_template_persists_before_convergence_so_a_mid_failure_kee
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(_boom))
     monkeypatch.setattr("agentworks.ssh_config.sync_ssh_config", lambda *a, **k: None)
 
-    with pytest.raises(ExternalError, match="reinitializing agent: RuntimeError: ssh exploded"):
+    with pytest.raises(ExternalError, match="reinitializing agent: ssh exploded"):
         agent_manager.reinit_agent(
             db, config, name="dev", update_template="other", interaction=TtyInteractionPolicy.REFUSE
         )

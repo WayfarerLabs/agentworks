@@ -82,7 +82,7 @@ def test_create_rollback_removes_the_fresh_workspace_group(
     reachable(monkeypatch, True)
     _boom_after_create(monkeypatch)
 
-    with pytest.raises(ExternalError, match="creating workspace: RuntimeError: stub exploded"):
+    with pytest.raises(ExternalError, match="creating workspace: stub exploded"):
         _create(db, make_config())
 
     assert fake.index(starts(*REMOVE_GROUP)) > fake.index(_removes_the_directory)
@@ -103,7 +103,7 @@ def test_create_rollback_warns_on_a_group_removal_failure_without_masking_the_cr
     reachable(monkeypatch, True)
     _boom_after_create(monkeypatch)
 
-    with pytest.raises(ExternalError, match="creating workspace: RuntimeError: stub exploded"):
+    with pytest.raises(ExternalError, match="creating workspace: stub exploded"):
         _create(db, make_config())
 
     assert REMOVE_GROUP in fake.argvs()

@@ -75,7 +75,7 @@ def realize_agent(
     setup_failures: list[SetupFailure],
     setup_inputs: SetupInputs | None = None,
     declared_files: PreparedFiles,
-    setup_values: Mapping[str, str] | None = None,
+    setup_values: Mapping[str, str],
     held: NativeLockSet,
 ) -> AgentRow:
     """Make agent ``name`` real on ``vm``: create and configure the
@@ -113,7 +113,7 @@ def realize_agent(
         try:
             delete_agent_on_vm(vm, config, linux_user, agent_name=name, logger=log)
         except Exception as cleanup_err:
-            reason = Redactor(values.values()).sanitize(str(cleanup_err))
+            reason = Redactor(setup_values.values()).sanitize(str(cleanup_err))
             output.warn(
                 f"rollback during agent create failed: {reason}. "
                 f"VM may have residual user/files for '{linux_user}'. "
@@ -125,10 +125,10 @@ def realize_agent(
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_inputs is None else (setup_inputs,))
-    values = setup_values or {}
     # Closing the log writes a "Finished" footer, so the block holds it open
-    # until rollback commands are logged.
-    with operation_log(vm.name, "agent-create", redactions=tuple(values.values())) as log:
+    # until rollback commands are logged. The overlay is reported inside it, so
+    # a log that cannot close does not leave a created agent's overlay unreported.
+    with operation_log(vm.name, "agent-create", redactions=tuple(setup_values.values())) as log:
         create_new_agent_user(vm, config, linux_user, shell=template.shell, logger=log)
         try:
             from agentworks.declared_files.apply import buffered_checkpoint
@@ -153,7 +153,7 @@ def realize_agent(
                 ).git_force_safe_directory,
                 mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
                 declared_files=declared_files,
-                values=values,
+                values=setup_values,
                 files_checkpoint=buffered_checkpoint,
             )
 
@@ -169,7 +169,7 @@ def realize_agent(
                     failures=setup_failures,
                     vm=vm,
                     username=linux_user,
-                    values=values,
+                    values=setup_values,
                     logger=log,
                     held=held,
                     operation="agent-create",
@@ -216,7 +216,7 @@ def realize_agent(
         except Exception as e:
             _safe_rollback()
             raise ExternalError(
-                f"creating agent: {type(e).__name__}: {e}",
+                f"creating agent: {e}",
                 entity_kind="agent",
                 entity_name=name,
                 hint=f"Operation log: {log.display_path}",

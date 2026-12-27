@@ -335,6 +335,7 @@ def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm
             vm=vm,
             template=ResolvedAgentTemplate("default"),
             credential_requests=(),
+            setup_values={},
             declared_files=no_files("agent"),
             held=held,
         )
@@ -442,6 +443,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
             template=template,
             credential_requests=(),
             setup_inputs=prepared,
+            setup_values={},
             declared_files=no_files("agent"),
             held=held,
         )

@@ -226,6 +226,7 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
                 template=template,
                 credential_requests=(),
                 setup_inputs=inputs,
+                setup_values={},
                 declared_files=no_files("agent"),
                 held=held,
             )
@@ -243,6 +244,7 @@ def test_buffered_capture_commits_atomically_with_realized_owner(owner, monkeypa
                 vm=owner.vm,
                 template=workspace_template,
                 setup_inputs=inputs,
+                setup_values={},
                 declared_files=no_files("workspace"),
                 held=held,
             )

@@ -16,7 +16,7 @@ from agentworks.execution.requests import Command
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
-from tests.secret_support import FAILURE, assert_hidden, resolve_secret
+from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
 from tests.workspaces._lifecycle_support import (
     FailingGuest,
     Guest,
@@ -83,6 +83,7 @@ def test_a_failed_rehome_shows_no_secret_it_resolved(
     db: Database,
     make_config,
     monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
+    captured_output: CapturedOutput,
     tmp_path: Path,
 ) -> None:
     _ready(db, monkeypatch)
@@ -100,6 +101,7 @@ def test_a_failed_rehome_shows_no_secret_it_resolved(
         )
 
     assert_hidden(caught.value, "box", "workspace-rehome")
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_a_failed_create_names_its_log(

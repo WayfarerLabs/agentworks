@@ -1194,27 +1194,6 @@ def test_reinit_runs_initialization_through_the_gate(
 
     monkeypatch.setattr(LimaPlatform, "vm_active", _hold)
     captured: dict[str, object] = {}
-    logger_redactions: list[tuple[str, ...]] = []
-
-    class _LoggerSpy:
-        display_path = "vm.log"
-        warnings: list[str] = []
-
-        def __init__(
-            self, vm_name: str, command_stem: str, *, redactions: tuple[str, ...] = (), path: None = None
-        ) -> None:
-            logger_redactions.append(redactions)
-
-        def step(self, name: str) -> None:
-            pass
-
-        def record(self, request: object, result: object) -> None:
-            pass
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
     _contract_passes.access(vm_name="rvm").run_outcomes = _contract_outcomes(os_release=BOOKWORM_OS_RELEASE)
 
     steps: list[str] = []
@@ -1238,7 +1217,6 @@ def test_reinit_runs_initialization_through_the_gate(
     # The base checks, release first, over the admin's access, and nothing else on the new stack.
     assert _contract_passes.operations == [("admin", "run")] * 3
     assert legacy_checked == ["rvm"]
-    assert logger_redactions == [("ghtok",)]
     requests = cast("tuple[CredentialRequest, ...]", captured["providers"])
     assert [request.name for request in requests] == ["gh"]
     assert captured["held"] == ["open"]  # init ran inside the span

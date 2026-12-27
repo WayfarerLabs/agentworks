@@ -375,7 +375,7 @@ def _rehome_vm(
                 raise
             except Exception as e:
                 raise ExternalError(
-                    f"during rehome: {type(e).__name__}: {e}",
+                    f"during rehome: {e}",
                     entity_kind="workspace",
                     entity_name=ws_name,
                     hint=(
