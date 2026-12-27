@@ -28,10 +28,11 @@ the operator's instruction covers installing software there; otherwise describe 
 the template unchanged.
 
 Activated on an `agent-template` or `admin-template`, the feature signs the Azure CLI in for that
-agent or the VM's admin as a service principal, at that user's create and reinit, and tells that
-user's sessions so through an `azure-cli` hint. Its `client-secret` and `client-certificate` methods
-both keep the credential out of every environment, Agentworks' state and its logs, but not off the
-VM: the Azure CLI stores a client secret in plaintext in the user's
+agent or the VM's admin as a service principal, at that user's create and reinit, and emits an
+`azure-cli` hint that says so. The user's sessions receive the hint when their harness integration
+is active on that user too. The feature's `client-secret` and `client-certificate` methods both keep
+the credential out of every environment, Agentworks' state and its logs, but not off the VM: the
+Azure CLI stores a client secret in plaintext in the user's
 `~/.azure/service_principal_entries.json`, and a certificate with its private key stays in
 `~/.config/agentworks/azure/client.pem`. The agent's sessions can read either. The certificate
 method also sets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_CERTIFICATE_PATH` for that
