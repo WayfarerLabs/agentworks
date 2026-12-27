@@ -77,7 +77,7 @@ def logged_redactions(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
         has_warnings = False
         warnings: list[str] = []
 
-        def __init__(self, vm_name: str, stem: str, *, redactions: tuple[str, ...] = ()) -> None:
+        def __init__(self, vm_name: str, stem: str, *, redactions: tuple[str, ...] = (), path: None = None) -> None:
             logged.append(redactions)
 
         def step(self, name: str) -> None:

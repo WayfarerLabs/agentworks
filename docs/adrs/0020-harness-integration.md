@@ -64,6 +64,9 @@ contract it relies on (validate / construct / preflight / runup / ops) is docume
 > brace placeholders as deprecated aliases under the
 > [runtime context contract](../arch/runtime-context.md). This supersedes the earlier postprocessing
 > and post-kill rendering description below.
+>
+> Note (2026-12-26): the two brace placeholders are removed in 0.22.0. Only `${agw:NAME}` is
+> substituted.
 
 ## Context
 

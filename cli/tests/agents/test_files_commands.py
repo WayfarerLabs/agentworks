@@ -92,7 +92,7 @@ def logged_redactions(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
         path = "/dev/null"
         display_path = "agent.log"
 
-        def __init__(self, vm_name: str, stem: str, *, redactions: tuple[str, ...] = ()) -> None:
+        def __init__(self, vm_name: str, stem: str, *, redactions: tuple[str, ...] = (), path: None = None) -> None:
             logged.append(redactions)
 
         def close(self) -> None:
