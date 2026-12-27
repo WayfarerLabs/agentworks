@@ -485,7 +485,7 @@ class PendingVMNode:
             self._db.delete_vm(self._name)
         except Exception as exc:
             # The teardown contract: a raised error names the artifact
-            # left standing (the unwind warning surfaces it verbatim).
+            # left standing (the unwind warning shows its message).
             raise StateError(
                 f"the DB record for VM '{self._name}' could not be deleted and is left standing: {exc}",
                 entity_kind="vm",

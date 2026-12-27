@@ -774,8 +774,22 @@ A managed restart prepares the next run before replacing the old runtime. Old pr
 remain available through failed preparation and retire only after the old runtime is torn down. If a
 later run omits an unavailable input, its incomplete/unhandled evidence reports that omission.
 
-This delivery includes declared bundles and harness handling, including MCP registration. Core hint
-emission, features and hooks remain future work.
+This delivery includes declared bundles and harness handling, including MCP registration, and hints
+that features emit. Hooks remain future work.
+
+## Hints emitted by features
+
+A feature activated on an owner can emit hints (see the
+[features guide](https://github.com/WayfarerLabs/agentworks/blob/main/docs/guides/features.md)).
+After the owner's features run, core adds each emitted hint to that owner's capture as a hint
+artifact whose producer is `feature/<name>`, and persists and routes from that capture. From there
+an emitted hint is handled exactly as a declared one: the owner's active integrations deliver it, an
+owner with none defers it to its users or sessions, and removing it retires what was delivered.
+
+A hint declared on the same owner under the same name replaces the emitted one. Between two features
+of one owner the later declared wins, and the operation warns when their texts differ. The capture's
+declaration fingerprint covers declarations only, so emitting never makes a capture read stale. A
+hint whose text changes is a changed input, as a changed declared hint is.
 
 ## Session workarounds
 
@@ -889,11 +903,15 @@ agw artifact show --session review --integration codex
 
 Inspection includes applicable ancestor content, even artifacts already handled upstream. It shows
 current declarations, captured revisions, activation, recorded handling and deferral, and native
-placement, current winning provenance and compact replacement evidence. Each type/key row includes
-all current contributing bundle IDs in selection order, with the last selected. This declaration
-selection is separate from captured provenance and replacement digests, including when capture is
-missing or stale. Missing captures remain unknown. Stale, interrupted, or malformed evidence cannot
-become an empty successful result. Selectors must describe one actual lineage.
+placement, current winning provenance and compact replacement evidence. A captured entry that a
+feature emitted is listed under its producer, as `feature/<name>/<entry>`, with the state `emitted`
+in place of `declared` or `removed declaration`; a replaced one is listed as an emission by that
+producer. In JSON output every artifact carries `producer`: `core` for a declaration, or
+`feature/<name>`. Each type/key row includes all current contributing bundle IDs in selection order,
+with the last selected. This declaration selection is separate from captured provenance and
+replacement digests, including when capture is missing or stale. Missing captures remain unknown.
+Stale, interrupted, or malformed evidence cannot become an empty successful result. Selectors must
+describe one actual lineage.
 
 The command reads existing state and declarations. It does not fetch sources, apply integrations,
 resolve secrets, or attest to the current filesystem or model context. Artifact bodies are omitted.

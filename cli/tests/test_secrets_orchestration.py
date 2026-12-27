@@ -21,6 +21,7 @@ import pytest
 from agentworks.bootstrap import build_registry
 from agentworks.config import load_config
 from agentworks.env import EnvEntry
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import StateError, ValidationError
 from agentworks.secrets import (
     SecretTarget,
@@ -383,6 +384,7 @@ def test_a_multiline_secret_and_plaintext_compose_into_the_environment_exactly(
         values=values,
         ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
         vm=vm_env,
+        emitted=EmittedEnv(),
     )
 
     assert values == {"api-key": value}
@@ -419,6 +421,7 @@ def test_resolved_values_are_plain_data(
         values=values,
         ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
         vm={"K": EnvEntry({"secret": "api-key"})},
+        emitted=EmittedEnv(),
     )
     assert env["K"] == "first"
 
@@ -520,13 +523,13 @@ def test_absent_identity_context_does_not_discard_authored_entries(tmp_path: Pat
     assert [decl.name for decl in needed] == ["still-needed"]
 
 
-def test_session_legacy_context_validation_needs_no_secret_values_and_preserves_field_identity() -> None:
+def test_session_context_validation_needs_no_secret_values_and_preserves_field_identity() -> None:
     from agentworks.interpolation import context_values
 
     target = SecretTarget(
-        vm={"VM_LITERAL": EnvEntry("{{workspace_name}}")},
+        vm={},
         session={
-            "SESSION_LABEL": EnvEntry("{{workspace_name}}"),
+            "SESSION_LABEL": EnvEntry("${agw:workspace_name}"),
             "SECRET": EnvEntry({"secret": "unavailable"}),
         },
         label="session=work",
@@ -537,56 +540,3 @@ def test_session_legacy_context_validation_needs_no_secret_values_and_preserves_
 
     assert caught.value.entity_kind == "template"
     assert caught.value.entity_name == "session=work.env.SESSION_LABEL"
-
-
-def test_session_validation_execution_and_shell_share_one_legacy_warning(warnings: list[str]) -> None:
-    from agentworks.capabilities.base import RunContext
-    from agentworks.capabilities.harness_integration import HarnessLaunchIntent, HarnessStart, ShellIntegration
-    from agentworks.env import ResourceContext, compose_env
-    from agentworks.interpolation import runtime_values
-
-    ctx = ResourceContext(
-        vm_name="box", platform="lima", site="local", user="operator", workspace_name="project", session_name="work"
-    )
-    target = SecretTarget(
-        vm={"VM_LITERAL": EnvEntry("{{session_name}}")},
-        session={
-            "LABEL": EnvEntry("{{session_name}}/{{workspace_name}}"),
-            "AGENTWORKS_SESSION": EnvEntry("{{workspace_name}}"),
-            "SECRET": EnvEntry({"secret": "credential"}),
-        },
-    )
-
-    target.validate_context(runtime_values(ctx))
-    assert len(warnings) == 1
-    out = compose_env(values={"credential": "{{workspace_name}}"}, ctx=ctx, vm=target.vm, session=target.session)
-
-    assert out["LABEL"] == "work/project"
-    assert out["VM_LITERAL"] == "{{session_name}}"
-    assert out["SECRET"] == "{{workspace_name}}"
-    integration = ShellIntegration(
-        "fixture",
-        {"command": "{{session_name}}/{{workspace_name}}"},
-        session_name="work",
-        vm_name="box",
-        workspace_name="project",
-        workspace_path="/srv/project",
-        target=None,
-        admin=True,
-        state={},
-    )
-    integration.prepare_context(runtime_values(ctx), intent=HarnessLaunchIntent.CREATE)
-    launch = integration.start(RunContext(), intent=HarnessLaunchIntent.CREATE)
-    assert isinstance(launch, HarnessStart)
-    assert launch.command == "work/project"
-    assert len(warnings) == 1
-
-
-def test_empty_session_scope_does_not_enable_legacy_lower_scope_validation(warnings: list[str]) -> None:
-    from agentworks.interpolation import context_values
-
-    target = SecretTarget(vm={"VM_LITERAL": EnvEntry("{{workspace_name}}")}, session={})
-
-    target.validate_context(context_values(vm_name="box", user="operator", session_name="work"))
-
-    assert warnings == []

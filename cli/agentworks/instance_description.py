@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -16,7 +16,13 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from agentworks.config import Config
-    from agentworks.db import Database, DesiredOverlayRecord, InstanceKind, InstanceStateInspection
+    from agentworks.db import (
+        AppliedStateSlice,
+        Database,
+        DesiredOverlayRecord,
+        InstanceKind,
+        InstanceStateInspection,
+    )
     from agentworks.db.instance_state import JsonObject, JsonValue
     from agentworks.declared_files.inspection import DeclaredFiles
     from agentworks.resources.access import ResourceIdentity
@@ -152,6 +158,33 @@ class InstanceStateDescription:
     comparisons: tuple[InstanceComparison, ...] = ()
     unconsumed_records: tuple[UnconsumedRecord, ...] = ()
     issues: tuple[InstanceStateIssue, ...] = ()
+
+
+def with_unreadable_applied_record(
+    state: InstanceStateDescription, record: AppliedStateSlice, *, unsupported: bool
+) -> InstanceStateDescription:
+    """Report an applied slice this release cannot read: too new (``unsupported``) or malformed.
+
+    Its evidence is unavailable either way. A too-new record is also listed
+    as unconsumed, since a newer release wrote it.
+    """
+    key = record.key.value
+    code = (
+        InstanceStateIssueCode.APPLIED_RECORD_UNSUPPORTED
+        if unsupported
+        else InstanceStateIssueCode.APPLIED_RECORD_MALFORMED
+    )
+    unconsumed = (
+        (UnconsumedRecord("applied-state", key, record.payload.payload_version, record.recorded_at),)
+        if unsupported
+        else ()
+    )
+    return replace(
+        state,
+        lifecycle_evidence=(*state.lifecycle_evidence, LifecycleEvidence(key, "unavailable")),
+        unconsumed_records=(*state.unconsumed_records, *unconsumed),
+        issues=(*state.issues, InstanceStateIssue(code, record_key=key)),
+    )
 
 
 def load_instance_description_registry(
@@ -352,6 +385,7 @@ def single_declaration_instance_state[T: BaseModel, R](
                 )
             )
 
+    from agentworks.feature_setup.inspection import include_feature_setup
     from agentworks.harness_setup.inspection import include_native_setup
 
     state = InstanceStateDescription(
@@ -367,7 +401,7 @@ def single_declaration_instance_state[T: BaseModel, R](
         issues=tuple(issues),
     )
 
-    state = include_native_setup(state, inspection)
+    state = include_native_setup(include_feature_setup(state, inspection), inspection)
     if files is None:
         return state
     from agentworks.declared_files.inspection import include_declared_files

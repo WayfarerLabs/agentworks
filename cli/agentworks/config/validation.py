@@ -103,7 +103,7 @@ class MiseSettingsErrorKind(StrEnum):
     """Stable categories for mise model-validation failures."""
 
     PACKAGE_SYNTAX = "package-syntax"
-    INSTALL_BEFORE = "install-before"
+    MINIMUM_RELEASE_AGE = "minimum-release-age"
 
 
 class MiseSettingsError(ValueError):
@@ -118,7 +118,7 @@ def _has_unsafe_mise_component_char(value: str) -> bool:
     return any(char.isspace() or ord(char) < 32 or ord(char) == 127 or char in {'"', "\\"} for char in value)
 
 
-def check_mise_settings(packages: list[str], lockfile: str | None, install_before: str) -> None:
+def check_mise_settings(packages: list[str], lockfile: str | None, minimum_release_age: str) -> None:
     """Validate mise inputs before they reach config rendering or
     provisioning, raising ``ValueError`` with a FIELD-relative message.
 
@@ -147,12 +147,12 @@ def check_mise_settings(packages: list[str], lockfile: str | None, install_befor
     if lockfile is not None:
         check_source_ref(lockfile, field="mise_lockfile")
 
-    if _MISE_DURATION_RE.fullmatch(install_before):
+    if _MISE_DURATION_RE.fullmatch(minimum_release_age):
         return
     try:
-        date.fromisoformat(install_before)
+        date.fromisoformat(minimum_release_age)
     except ValueError as exc:
         raise MiseSettingsError(
-            MiseSettingsErrorKind.INSTALL_BEFORE,
-            "mise_install_before must be a positive duration such as '7d' or an ISO date",
+            MiseSettingsErrorKind.MINIMUM_RELEASE_AGE,
+            "mise_minimum_release_age must be a positive duration such as '7d' or an ISO date",
         ) from exc

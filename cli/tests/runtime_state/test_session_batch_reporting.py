@@ -276,7 +276,8 @@ def test_forced_stdout_close_failure_does_not_change_a_worker_outcome_or_lose_re
     assert not batch_result.coordinator_errors
     assert [item.value.status for item in batch_result.outcomes if item.value is not None] == ["success", "success"]
     targets = [output.Target(1, 2, "session:long-first"), output.Target(2, 2, "session:two")]
-    assert [line.target for line in final_lines if line.role is output.Role.RESULT] == targets
+    # Each target warned, so its summary line is a warning.
+    assert [(line.target, line.role) for line in final_lines] == [(target, output.Role.WARNING) for target in targets]
     assert [line.target for line in captured_output.emissions if line.message == "healthy-stderr-sentinel"] == targets
     [reporter] = [line for line in captured_output.emissions if "forced-close-sentinel" in line.message]
     assert reporter.target is None and reporter.batch and reporter.role is output.Role.WARNING
@@ -315,7 +316,12 @@ def test_coordinator_fault_preserves_frozen_stop_receipt_and_attempts_peers(
     monkeypatch.setattr(stopping, "notify", notify)
     monkeypatch.setattr(stopping, "release", release)
     monkeypatch.setattr(_teardown, "execute_dedicated_teardown", teardown)
-    monkeypatch.setattr(batch, "render", lambda results: rendered.extend(results))
+
+    def render(results):
+        rendered.extend(results)
+        render_session_results(results)
+
+    monkeypatch.setattr(batch, "render", render)
     with pytest.raises(StateError):
         manager.stop_sessions(db, make_config(), names=["one", "two"], jobs=1, yes=True, interaction=REFUSE)
     assert attempted == ["one", "two"] and cleanup == ["one", "two"]
@@ -328,6 +334,9 @@ def test_coordinator_fault_preserves_frozen_stop_receipt_and_attempts_peers(
     assert all("pve-token" not in message for _, _, message in captured_output.lines)
     [diagnostic] = [line for line in captured_output.emissions if "callback-sentinel" in line.message]
     assert diagnostic.target == output.Target(1, 2, "session:one") and diagnostic.batch
+    summary = [line for line in captured_output.emissions if line.target == diagnostic.target][-1]
+    assert summary.role is (output.Role.ERROR if failure else output.Role.WARNING)
+    assert summary is not diagnostic
 
 
 @pytest.mark.parametrize("phase", ["admit", "submit", "complete", "release"])
@@ -397,3 +406,33 @@ def test_pooled_status_keeps_row_and_vm_warning_ownership_distinct(db, make_conf
     assert "row-sentinel" in row_line.message and row_line.target == output.Target(2, 2, "session:row")
     assert "vm-sentinel" in vm_line.message and vm_line.target is None
     assert all(line.batch and line.role is output.Role.WARNING for line in (row_line, vm_line))
+
+
+def test_only_the_sessions_that_failed_or_warned_are_summarized_as_such(
+    db, make_config, runtime, monkeypatch, captured_output
+):
+    seed_vm(db, "box")
+    for name in ("fails", "fine", "warns"):
+        seed_session(db, name, "box")
+    original_execute = manager.execute_session_start
+
+    def execute(prepared, **kwargs):
+        name = prepared.definition.session.name
+        if name == "fails":
+            raise StateError("no start")
+        if name == "warns":
+            output.warn("startup file failed")
+        return original_execute(prepared, **kwargs)
+
+    monkeypatch.setattr(manager, "execute_session_start", execute)
+    with pytest.raises(StateError):
+        manager.start_sessions(
+            db, make_config(), names=["fails", "fine", "warns"], jobs=3, yes=True, interaction=REFUSE
+        )
+
+    summaries = [line for line in captured_output.emissions if line.target is not None][-3:]
+    assert [(line.target and line.target.label, line.role) for line in summaries] == [
+        ("session:fails", output.Role.ERROR),
+        ("session:fine", output.Role.RESULT),
+        ("session:warns", output.Role.WARNING),
+    ]

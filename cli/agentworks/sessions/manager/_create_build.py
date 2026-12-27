@@ -257,6 +257,7 @@ def _build_session_graph(
     # this call site (not inside ``pending_session_node``, which threads no
     # registry); a drift guard pins that every caller of the node factory gates.
     from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled
+    from agentworks.feature_setup.session import bind_session_features, validate_session_feature_context
     from agentworks.resources.access import ensure_recipe_enabled
 
     ensure_harness_integration_enabled(registry, template.harness_integration)
@@ -279,6 +280,9 @@ def _build_session_graph(
         admin=plan.is_admin_mode,
         workspace=workspace_node,
         vm=vm_node,
+        # Binding gates each feature's plugin, validates its config and refuses a feature
+        # without a session facet, all before the secret boundary.
+        features=bind_session_features(registry, name, template.features),
     )
     from agentworks.agents.manager import derive_linux_user
     from agentworks.capabilities.harness_integration import HarnessLaunchIntent
@@ -300,6 +304,7 @@ def _build_session_graph(
         session_name=name,
     )
     session_node.harness_integration.prepare_context(template_values, intent=HarnessLaunchIntent.CREATE)
+    validate_session_feature_context(session_node.features, template_values)
     nodes = walk(session_node)
 
     # The walk supplies the boundary union, and the session's
@@ -336,11 +341,11 @@ def _build_session_graph(
         allow_transient_auto_declare=True,
     )
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
+    from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_workspace_setup
 
     if pending_workspace is not None:
         assert workspace_tmpl is not None
-        pending_workspace.setup_inputs = prepare_workspace_setup(
+        pending_workspace.setup_plan = prepare_workspace_setup(
             db,
             registry,
             vm=vm,
@@ -348,19 +353,19 @@ def _build_session_graph(
             template=workspace_tmpl,
             root=pending_workspace.workspace_path,
         )
-        if pending_workspace.setup_inputs is not None:
-            pending_workspace.setup_inputs.register(resolver, registry)
+        if pending_workspace.setup_plan is not None:
+            pending_workspace.setup_plan.register(resolver, registry)
     if pending_agent is not None:
         assert agent_tmpl is not None and agent_name is not None
-        pending_agent.setup_inputs = prepare_agent_setup(
+        pending_agent.setup_plan = prepare_agent_setup(
             db,
             registry,
             vm=vm,
             name=agent_name,
             template=agent_tmpl,
         )
-        if pending_agent.setup_inputs is not None:
-            pending_agent.setup_inputs.register(resolver, registry)
+        if pending_agent.setup_plan is not None:
+            pending_agent.setup_plan.register(resolver, registry)
     from agentworks.declared_files.prepare import prepare_files
 
     # A workspace's files hold no secret, so they join neither the prompt nor the log's redactions.

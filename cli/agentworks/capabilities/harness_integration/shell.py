@@ -17,11 +17,6 @@ from agentworks.capabilities.harness_integration.base import (
     HarnessStartResult,
     require_commands,
 )
-from agentworks.interpolation_compat import (
-    LEGACY_PLACEHOLDERS,
-    uses_legacy_placeholders,
-    warn_legacy_placeholders,
-)
 from agentworks.interpolation_fields import render_list_field, render_scalar_field
 from agentworks.schema import AgwModel, Interpolated
 from agentworks.topics import TopicProse
@@ -62,14 +57,11 @@ class ShellConfig(AgwModel):
     command: Annotated[str, Interpolated()] = Field(default="", examples=["htop"])
     """The command the session's pane runs. Empty (the default) is a bare
     login shell. Supports ${agw:NAME} context substitution; ordinary shell
-    expressions and Go templates retain their own syntax. The legacy
-    {{session_name}} and {{workspace_name}} placeholders remain accepted
-    with a deprecation warning until removal in 0.22.0."""
+    expressions and Go templates retain their own syntax."""
 
     resume_command: Annotated[str, Interpolated()] = ""
     """The command a resumed session's pane runs. Empty (the default)
-    reruns ``command``. Supports ${agw:NAME} context substitution. Legacy
-    {{session_name}} and {{workspace_name}} are deprecated for removal in 0.22.0."""
+    reruns ``command``. Supports ${agw:NAME} context substitution."""
 
     required_commands: list[Annotated[str, Interpolated()]] = Field(default_factory=list, examples=[["htop"]])
     """Commands that must exist on the session's target before it starts.
@@ -158,17 +150,13 @@ class ShellIntegration(HarnessIntegration):
             field, command = "resume_command", config.resume_command
         else:
             field, command = "command", config.command
-        rendered = render_scalar_field(
+        return render_scalar_field(
             type(config),
             field,
             command,
             self._session_binding.context_values,
             location=f"session={self._session_name}.{field}",
-            legacy_placeholders=LEGACY_PLACEHOLDERS,
         )
-        if uses_legacy_placeholders(command):
-            warn_legacy_placeholders()
-        return rendered
 
     def _render_required_commands(self) -> list[str]:
         return render_list_field(

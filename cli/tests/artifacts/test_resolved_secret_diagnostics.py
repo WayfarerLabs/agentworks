@@ -14,6 +14,7 @@ from agentworks.artifacts.native.probe import probe_native
 from agentworks.errors import ExternalError
 from agentworks.execution.oplog import OperationLogFile
 from agentworks.execution.results import Completed, Result
+from tests.owner_setup_support import harness_plan
 from tests.reachable_data_support import reachable_data
 from tests.vm_access_support import Admin, RecordingVMAccess
 
@@ -47,9 +48,6 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
     ancestor = OwnedArtifactFile(path=path, sha256="a" * 64, origins=("b" * 64,))
     group = ArtifactGroup(ArtifactOwner("session", "session", "fixture"))
     monkeypatch.setattr(
-        "agentworks.artifacts.session.capture_owner", lambda *a, **k: CapturedArtifacts("c" * 64, group)
-    )
-    monkeypatch.setattr(
         "agentworks.artifacts.routing.session_artifacts",
         lambda *a, **k: RoutingResult(
             ArtifactInputs(local=group), ancestor_files=(ancestor,) if delivery == "ancestor" else ()
@@ -72,6 +70,8 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
         environment={"TOKEN": secret},
         secret_target=SecretTarget(vm={}),
         linux_user="worker",
+        declared=CapturedArtifacts("c" * 64, group),
+        emitted_hints=(),
         redactions=(secret,),
     )
     plan = NativeSessionArtifacts(
@@ -112,8 +112,8 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
     """A secret only the operation log registered reaches the setup probe, which removes it from its error."""
     from agentworks.artifacts.model import ArtifactType
     from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.lifecycle import apply_agent_setup
     from agentworks.harness_setup.model import NativeSetupState
+    from agentworks.owner_setup.lifecycle import apply_agent_setup
     from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
     from agentworks.secrets.orchestration import SecretTarget
     from tests.artifacts._fixtures import received
@@ -125,19 +125,19 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
     path = "/home/worker/.claude/skills/review/SKILL.md"
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path / "logs")
     install_access_recorder(monkeypatch)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.site_platform_name", lambda *args: "fixture")
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.site_platform_name", lambda *args: "fixture")
     invocations = []
 
     def capture(db, registry, inputs, invocation, **kwargs):
         invocations.append(invocation)
         return NativeSetupState()
 
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.run_setup", capture)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.run_setup", capture)
     apply_agent_setup(
         db,
         Mock(),
         Mock(),
-        inputs=SetupInputs("agent", "agent", "agent", {}, SecretTarget(vm={})),
+        plan=harness_plan(SetupInputs("agent", "agent", "agent", {}, SecretTarget(vm={}))),
         vm=db.insert_vm("vm", "site", "host"),
         username="worker",
         values={"TOKEN": "resolved-value"},
@@ -183,10 +183,6 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
 
     environment, undeclared, logged = (f"{label}-{uuid4().hex}" for label in ("environment", "undeclared", "logged"))
     monkeypatch.setattr(
-        "agentworks.artifacts.session.capture_owner",
-        lambda *a, **k: CapturedArtifacts("c" * 64, ArtifactGroup(ArtifactOwner("session", "session", "fixture"))),
-    )
-    monkeypatch.setattr(
         "agentworks.artifacts.routing.session_artifacts", lambda *a, **k: RoutingResult(ArtifactInputs())
     )
     monkeypatch.setattr("agentworks.artifacts.session.read_native_setup", lambda *a: Mock(records=()))
@@ -202,6 +198,8 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
         environment={"OWNER_VALUE": environment},
         secret_target=SecretTarget(vm={}),
         linux_user="worker",
+        declared=CapturedArtifacts("c" * 64, ArtifactGroup(ArtifactOwner("session", "session", "fixture"))),
+        emitted_hints=(),
         redactions=(environment, undeclared, logged),
     )
 

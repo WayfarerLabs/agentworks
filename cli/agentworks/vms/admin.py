@@ -10,14 +10,14 @@ ownership follows who provisions and consumes it.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, ClassVar
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from agentworks.artifacts.declarations import ArtifactsConfig, artifact_references
 from agentworks.declared_files.entry import AccountFiles, file_references
-from agentworks.declared_resource import DeclaredResource
+from agentworks.declared_resource import DeclaredResource, Rename
 from agentworks.env.entry import EnvTable, env_references
 from agentworks.execution.requests import AccountShell, account_shell_basename
 from agentworks.git_credentials.credential import credential_references
@@ -39,7 +39,7 @@ def effective_references(
     provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]],
 ) -> tuple[ResourceReference, ...]:
     """References required by one effective VM admin declaration."""
-    from agentworks.capabilities.harness_integration.activations import activation_references
+    from agentworks.capabilities.activations import host_activation_references
     from agentworks.resources.reference import ResourceReference as _ResourceReq
     from agentworks.value_provenance import longest_prefix_value
 
@@ -68,9 +68,7 @@ def effective_references(
         )
         for index, name in enumerate(effective.user_install_commands)
     )
-    refs.extend(
-        activation_references(effective.active_harness_integrations, facet="user", source=source, provenance=provenance)
-    )
+    refs.extend(host_activation_references(effective, facet="user", source=source, provenance=provenance))
     return tuple(refs)
 
 
@@ -89,6 +87,10 @@ class AdminConfig(DeclaredResource):
     the VM DB column; that work can land without re-touching the
     framework.
     """
+
+    RENAMED_FIELDS: ClassVar[dict[str, Rename]] = {
+        "mise_install_before": Rename("mise_minimum_release_age", removal_release="0.24.0")
+    }
 
     # Override the base's required ``name``: the admin-template surface is a
     # singleton today, so an omitted-name construction defaults to "default".
@@ -158,7 +160,7 @@ class AdminConfig(DeclaredResource):
     """Whether to install ``mise_packages`` with no lockfile present.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
-    mise_install_before: str = "7d"
+    mise_minimum_release_age: str = "7d"
     """Minimum age for fuzzy mise versions such as ``latest`` or ``node@20``:
     a positive duration such as ``7d``, or an ISO date. Explicitly pinned
     versions install regardless."""
@@ -185,6 +187,11 @@ class AdminConfig(DeclaredResource):
     """Whether to mark checkouts as git ``safe.directory`` for this user.
     Write booleans unquoted; quoted strings such as ``"no"`` are invalid."""
 
+    features: dict[NonEmptyStr, CapabilityConfig | None] = Field(default_factory=dict)
+    """Features explicitly activated for user setup, run in the order declared and
+    before harness integrations. Entries merge by feature name and facet config; an
+    empty map inherits. A null entry disables that feature."""
+
     harness_integrations: dict[NonEmptyStr, CapabilityConfig | None] = Field(default_factory=dict)
     """Integrations explicitly activated for native user setup.
     Entries merge by integration name and facet config; an empty map inherits.
@@ -204,6 +211,11 @@ class AdminConfig(DeclaredResource):
     reinit applies changes and removes files no longer declared."""
 
     @property
+    def active_features(self) -> dict[str, CapabilityConfig]:
+        """Extract enabled entries from an authored or resolved admin declaration."""
+        return {name: config for name, config in self.features.items() if config is not None}
+
+    @property
     def active_harness_integrations(self) -> dict[str, CapabilityConfig]:
         """Extract enabled entries from an authored or resolved admin declaration."""
         return {name: config for name, config in self.harness_integrations.items() if config is not None}
@@ -217,17 +229,17 @@ class AdminConfig(DeclaredResource):
         # the kind registry.
         from agentworks.config.validation import check_mise_settings
 
-        check_mise_settings(self.mise_packages, self.mise_lockfile, self.mise_install_before)
+        check_mise_settings(self.mise_packages, self.mise_lockfile, self.mise_minimum_release_age)
         return self
 
     def dependencies(self, context: FinalizeContext) -> list[ResourceReference]:
         return list(effective_references(self, ("admin-template", self.name), {}))
 
     def validate_config(self, context: FinalizeContext) -> None:
-        from agentworks.capabilities.harness_integration.activations import validate_activations
+        from agentworks.capabilities.activations import validate_host_activations
 
-        validate_activations(
-            self.active_harness_integrations,
+        validate_host_activations(
+            self,
             facet="user",
             source=("admin-template", self.name),
             provenance={},

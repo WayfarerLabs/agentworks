@@ -380,7 +380,7 @@ class Capability(ABC):
         actually offers rather than to its ``config_model`` declaration.
         ``owner_kind`` can identify the actual config host for a facet; the
         capability kind supplies the ordinary default. Absent config binds a
-        retiring integration activation only and never derives new defaults.
+        retiring activation only and never derives new defaults.
         """
         from agentworks.capabilities.config import config_model_for, validate_own_config
         from agentworks.schema import extract_references, filled_defaults
@@ -395,7 +395,7 @@ class Capability(ABC):
 
             descriptor = descriptor_for_impl(type(self))
             if descriptor is None or not descriptor.config_facets or facet not in ("vm", "user", "workspace"):
-                raise StateError("absent config is reserved for retiring integration activations")
+                raise StateError("absent config is reserved for retiring activations")
             return
         owner = RefOwner(kind=self.owner_kind, name=owner_name)
         model = config_model_for(type(self), facet=facet)
@@ -423,7 +423,7 @@ class Capability(ABC):
     def _require_config(self) -> BaseModel:
         """Read bound config without invoking a subclass's narrowing property."""
         if self._config is None:
-            raise StateError("a retiring integration has no desired config")
+            raise StateError("a retiring activation has no desired config")
         return self._config
 
     def _config_as[M: BaseModel](self, model: type[M]) -> M:

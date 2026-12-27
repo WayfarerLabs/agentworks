@@ -17,8 +17,8 @@ from agentworks.artifacts.state import (
 )
 from agentworks.errors import ConfigError, StateError
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.secrets.orchestration import SecretTarget
 
 if TYPE_CHECKING:

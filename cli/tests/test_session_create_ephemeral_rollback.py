@@ -18,7 +18,7 @@ import pytest
 
 from agentworks import output
 from agentworks.db import Database, InitStatus
-from agentworks.errors import StateError, ValidationError
+from agentworks.errors import ExternalError, ValidationError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
 
@@ -96,7 +96,7 @@ def test_eager_resolve_fires_exactly_once_for_new_workspace_and_new_agent(
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
 
-    with pytest.raises(StateError, match="_Stop"):
+    with pytest.raises(ExternalError, match="_Stop"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -162,7 +162,7 @@ def test_session_create_frames_phases_like_a_plan(
     )
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
-    with pytest.raises(StateError, match="_Stop"):
+    with pytest.raises(ExternalError, match="_Stop"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -208,8 +208,10 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
 ) -> None:
     """Pending setup joins the eager boundary and reaches the realizer unchanged."""
     from agentworks.harness_setup.inputs import SetupInputs
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.secrets.orchestration import SecretTarget
     from agentworks.sessions.manager import create_session
+    from tests.owner_setup_support import harness_plan
 
     db = Database(tmp_path / "test.db")
     db.insert_vm("vm1", "lima", "h", admin_username="admin")
@@ -218,15 +220,18 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
     db._conn.commit()
     _install_session_prep_stubs(monkeypatch)
 
-    prepared = {kind: SetupInputs(kind, "s1", kind, {}, SecretTarget(vm={})) for kind in ("agent", "workspace")}
+    prepared = {
+        kind: harness_plan(SetupInputs(kind, "s1", kind, {}, SecretTarget(vm={})))  # type: ignore[arg-type]
+        for kind in ("agent", "workspace")
+    }
     for kind, inputs in prepared.items():
         monkeypatch.setattr(
-            f"agentworks.harness_setup.lifecycle.prepare_{kind}_setup",
+            f"agentworks.owner_setup.lifecycle.prepare_{kind}_setup",
             lambda *args, selected=inputs, **kwargs: selected,
         )
     registered = []
     resolved: list[dict[str, str]] = []
-    original_register = SetupInputs.register
+    original_register = OwnerSetupPlan.register
     original_resolve = Resolver.resolve
 
     def register(self, resolver, registry):
@@ -239,7 +244,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
         original_resolve(self)
         resolved.append(self.values)
 
-    monkeypatch.setattr(SetupInputs, "register", register)
+    monkeypatch.setattr(OwnerSetupPlan, "register", register)
     monkeypatch.setattr(Resolver, "resolve", resolve)
     seam_kwargs: dict[str, dict[str, object]] = {}
 
@@ -270,7 +275,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
     )
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
-    with pytest.raises(StateError, match="_Stop"):
+    with pytest.raises(ExternalError, match="_Stop"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -282,7 +287,7 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
         )
 
     for kind, kwargs in seam_kwargs.items():
-        assert kwargs["setup_inputs"] is prepared[kind]
+        assert kwargs["setup_plan"] is prepared[kind]
         assert kwargs["setup_values"] == resolved[0]
         assert "resolver" not in kwargs
     assert set(seam_kwargs) == {"agent", "workspace"}
@@ -332,7 +337,7 @@ def test_failure_after_ephemeral_create_rolls_back_ephemerals(tmp_path: Path, mo
 
     config = SimpleNamespace(session=SimpleNamespace(history_limit=50000), paths=SimpleNamespace(vm_workspaces="/srv"))
 
-    with pytest.raises(StateError, match="simulated"):
+    with pytest.raises(ExternalError, match="simulated"):
         create_session(
             db,
             config,  # type: ignore[arg-type]
@@ -365,7 +370,7 @@ def test_new_agent_inherits_vm_from_existing_workspace(tmp_path: Path, monkeypat
 
     monkeypatch.setattr("agentworks.agents.realize.realize_agent", _spy)
 
-    with pytest.raises(StateError, match="stop after agent realize"):
+    with pytest.raises(ExternalError, match="stop after agent realize"):
         create_session(
             db,
             config,  # type: ignore[arg-type]

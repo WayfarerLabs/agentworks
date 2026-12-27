@@ -95,7 +95,6 @@ def test_shared_value_and_next_operation_rotation_reach_env_and_file_consumers(
             prepared = PreparedFiles(plan, {}).with_selected_identifiers(resolver.selected_identifiers)
             assert env["TOOL_CONFIG"] == delivered
             assert prepared.contents(resolver.values) == {".config/tool": delivered.encode()}
-            assert set(prepared.redactions(resolver.values)) == {delivered}
             assert resolver.selected_identifiers == {}  # Explicit addresses do not select an item dynamically.
         finally:
             resolver.close()

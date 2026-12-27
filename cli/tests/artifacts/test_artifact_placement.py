@@ -9,7 +9,7 @@ import pytest
 
 from agentworks.artifacts.model import ArtifactOrigin, ArtifactType
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
 from agentworks.plugins.codex import artifacts as codex
 from agentworks.plugins.codex.harness_integration import CodexIntegration
