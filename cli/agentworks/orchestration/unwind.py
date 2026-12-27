@@ -23,8 +23,8 @@ from agentworks import output
 from agentworks.errors import AgentworksError, UserAbort
 
 if TYPE_CHECKING:
-    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.orchestration.node import CreatableNode
+    from agentworks.owner_setup.outcomes import Redactor
 
 
 class RealizationLog:

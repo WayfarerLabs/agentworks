@@ -39,8 +39,8 @@ if TYPE_CHECKING:
     from agentworks.capabilities.harness_integration import HarnessIntegration
     from agentworks.config import Config
     from agentworks.db import Database, SessionRow
-    from agentworks.harness_setup.outcomes import Redactor
     from agentworks.orchestration.node import Node
+    from agentworks.owner_setup.outcomes import Redactor
     from agentworks.resources.reference import ResourceReference
     from agentworks.vms.nodes import LiveVMNode
     from agentworks.workspaces.nodes import LiveWorkspaceNode, PendingWorkspaceNode

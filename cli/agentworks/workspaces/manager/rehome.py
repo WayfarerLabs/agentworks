@@ -16,7 +16,7 @@ from agentworks.errors import (
 )
 from agentworks.execution.files import guest_path
 from agentworks.execution.requests import Command
-from agentworks.harness_setup.outcomes import redacted_errors
+from agentworks.owner_setup.outcomes import redacted_errors
 from agentworks.path_predicates import conflicts
 from agentworks.path_rendering import format_host_path
 from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields

@@ -101,7 +101,7 @@ runtime-evaluated-base-classes = [
 # Immutable values, safe as argument defaults.
 extend-immutable-calls = [
     "agentworks.execution.requests.CaptureOutput",
-    "agentworks.harness_setup.outcomes.Redactor",
+    "agentworks.owner_setup.outcomes.Redactor",
 ]
 
 [tool.ruff.lint.per-file-ignores]

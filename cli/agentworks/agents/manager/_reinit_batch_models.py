@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from agentworks.errors import AgentworksError, StateError, UserAbort
-from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.native_locks import NativeLockBusyError
 from agentworks.orchestration.batch import TargetStatus, summarize_target
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.recheck import agent_fields, require_unchanged, vm_fields
 
 if TYPE_CHECKING:

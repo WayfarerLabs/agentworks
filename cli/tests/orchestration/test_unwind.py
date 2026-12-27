@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 import pytest
 
 from agentworks.errors import StateError, UserAbort
-from agentworks.harness_setup.outcomes import Redactor
 from agentworks.orchestration.unwind import RealizationLog
+from agentworks.owner_setup.outcomes import Redactor
 
 
 @dataclass
