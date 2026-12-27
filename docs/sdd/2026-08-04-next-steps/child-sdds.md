@@ -12,8 +12,9 @@ locked.
 What still gates the saga lock, per the remaining scope in `target-state.md` and in the order
 `phasing.md` gives. Everything under Ledger below is history unless it is named here.
 
-- [ ] **Features** (`docs/sdd/2026-12-09-features/`). The SDD merged on 2026-12-27 (PR #1031). Nine
-      stacked implementation PRs are open: #1032 to #1036, #1093, #1094, #1099 and #1112
+- [ ] **Features** (`docs/sdd/2026-12-09-features/`). The SDD (PR #1031) and the first five
+      implementation PRs (#1032 to #1036) merged on 2026-12-27. Four stacked PRs are open: #1093,
+      #1094, #1099 and #1112
 - [ ] **Declarative env.** Design in PR #1059, implementation in draft PR #1100
 - [ ] **Verified session stop.** Draft requirements, a proposed architecture and spike results are
       on branch `feat/session-containment`, with no PR yet. Next: a test on real Claude Code and

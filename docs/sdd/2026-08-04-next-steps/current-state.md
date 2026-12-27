@@ -8,7 +8,8 @@
 - **Released:** `agentworks-cli` 0.22.0, on PyPI since 2026-12-27.
 - **Built and locked:** the declarative resource model, the capability descriptor, secret sources,
   instance specs, the harness scope framework, agent artifacts, and the transport rebuild.
-- **Features:** designed on `main`, with the implementation in open PRs.
+- **Features:** not in 0.22.0. The capability kind and its session facet have since merged to
+  `main`; private files, secret-backed emission and the Azure CLI install are in open PRs.
 - **Session stop:** ends the session's tmux server. Nothing confirms that every process a run
   started is gone, and a detached child can outlive the session.
 - **Run identity:** each launch gets a `run_id`, stored before the tmux session is created and
@@ -220,8 +221,8 @@ after the successor landed, because several wave-4-era facts recorded here were 
   as a finding during wave 4, read the successor's design as having moved bytes out, and was wrong
   about the implementation. Whether the bound makes this acceptable is an open operator question,
   not a settled one.
-- **Features are designed, not merged** (2026-12-27): one `feature` kind with four facets, running
-  between core and integrations.
+- **The `feature` kind has since merged** (2026-12-27): one kind with four facets, running between
+  core and integrations.
 
 ## Session runtime (observability groundwork)
 
