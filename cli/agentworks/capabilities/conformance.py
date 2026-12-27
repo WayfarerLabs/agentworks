@@ -175,11 +175,15 @@ def _operations_error(descriptor: CapabilityKindDescriptor, impl: type) -> str |
 
 
 def _focused_operation_error(descriptor: CapabilityKindDescriptor, impl: type) -> str | None:
+    from agentworks.capabilities.feature.base import Feature
+    from agentworks.capabilities.feature.conformance import feature_conformance_error
     from agentworks.capabilities.secret_backend.base import SecretBackend
     from agentworks.capabilities.secret_backend.conformance import _secret_backend_conformance_error
 
     if descriptor.implementation_contract is SecretBackend:
         return _secret_backend_conformance_error(impl)
+    if descriptor.implementation_contract is Feature:
+        return feature_conformance_error(impl)
     return None
 
 

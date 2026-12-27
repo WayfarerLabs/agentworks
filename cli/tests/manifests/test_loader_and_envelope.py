@@ -186,7 +186,7 @@ def test_unknown_kind_gets_kebab_hint(tmp_path: Path) -> None:
 #: WHOLE, through the same ``decode_document`` this path calls, so every
 #: mutation they caught (dropping the check, rewording it) reddens those
 #: too: ``test_spec_admin_and_console.py::test_a_bad_mise_package_says_what
-#: _the_syntax_is`` and ``::test_a_bad_mise_install_before_says_what_it
+#: _the_syntax_is`` and ``::test_a_bad_mise_minimum_release_age_says_what_it
 #: _accepts`` and ``::test_a_bad_mise_lockfile_carries_the_source_refs_own
 #: _message``, plus ``test_spec_templates.py``'s agent-template twin. That
 #: a decode error surfaces THROUGH the loader with its location is pinned
@@ -195,7 +195,7 @@ def test_unknown_kind_gets_kebab_hint(tmp_path: Path) -> None:
     ("kind", "field", "value", "match"),
     [
         ("admin-template", "mise_lockfile", "{path: lock}", "mise_lockfile: must be a string"),
-        ("agent-template", "mise_install_before", "7", "mise_install_before: must be a string"),
+        ("agent-template", "mise_minimum_release_age", "7", "mise_minimum_release_age: must be a string"),
     ],
 )
 def test_mise_inputs_fail_at_manifest_decode(tmp_path: Path, kind: str, field: str, value: str, match: str) -> None:

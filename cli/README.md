@@ -169,11 +169,15 @@ Domain errors (SSH timeouts, validation failures, missing resources, etc.) surfa
 line: `Error: <message>`. Truly unexpected failures (internal bugs, OS-level errors, third-party
 library failures) also get a clean single-line message, plus the full traceback appended to
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
-the traceback to stderr instead. An unexpected failure while `session create` starts its session is
-the exception: its redacted traceback goes only to the operation log that the hint names. Debug mode
-also restores the Azure VM provider's credential-chain log lines, which are otherwise suppressed so
-a credential failure renders once as the typed error. Key Vault lookup diagnostics stay suppressed
-even in debug mode to keep provider values private.
+the traceback to stderr instead. When a command has finished its checks and then fails while
+creating or reinitializing a VM, agent, session or workspace, or while moving a workspace with
+`workspace rehome`, that traceback has the secrets the command resolved redacted. It keeps
+Agentworks' own errors, and leaves out any other underlying exception, usually with a note of its
+type. A session that fails to launch under `session start` or `session restart` writes no traceback
+to either place; its operation log records what ran. Debug mode also restores the Azure VM
+provider's credential-chain log lines, which are otherwise suppressed so a credential failure
+renders once as the typed error. Key Vault lookup diagnostics stay suppressed even in debug mode to
+keep provider values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),
@@ -332,8 +336,9 @@ reference for reading an old `config.toml` and for rewriting it as manifests.
 | `secret-source`                                                               | none; introduced as YAML                    |
 | `apt-source`, `apt-package`, `system-install-command`, `user-install-command` | `[apt_sources.*]` and siblings              |
 
-The four capability kinds (`vm-platform`, `harness-integration`, `git-credential-provider`,
-`secret-backend`) are read-only rows for registered code, never declared and never in TOML.
+The five capability kinds (`vm-platform`, `harness-integration`, `git-credential-provider`,
+`secret-backend`, `feature`) are read-only rows for registered code, never declared and never in
+TOML.
 
 Every `git-credential` provider requires its own structured `source`. The shipped GitHub provider
 accepts `secret` or `gh-cli`; the Azure DevOps provider accepts `secret` or `az-cli`. Secret sources
@@ -419,6 +424,9 @@ Inspect the merged result for any context with `agw env show`:
 agw env show --session my-session              # secrets redacted as <from secret: name>
 agw env show --vm my-vm --resolve              # resolves through the active source chain
 ```
+
+A value a feature emitted shows the feature beside its scope, as `agent (feature/azure)`. See
+[Features](../docs/guides/features.md#emitted-environment).
 
 (The flag was formerly spelled `--reveal-secrets`; it was renamed to `--resolve` as a breaking
 change, the old spelling no longer works.)
@@ -650,11 +658,11 @@ files with what was last applied.
 Agentworks ships optional vendor, tool, and installer catalogs as **system plugins**: separable
 bundles that are installed but off by default. The shipped build installs `apt` (five apt sources
 and their five package sets), `install-command` (six user install commands), `azure` (the `azure-vm`
-VM platform, the `azdo` git-credential provider, the `azure-keyvault` secret backend, and the
-`az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the `aws-ec2` VM platform),
-`gcp` (the `gcp-gce` VM platform, `gcp-secret-manager` secret backend and optional guest
-`gcloud-cli` apt package), `onepassword` (the `onepassword` secret backend), `claude` (the
-`claude-code` harness integration and the `claude` CLI install-command), `codex` (the `codex`
+VM platform, the `azdo` git-credential provider, the `azure-keyvault` secret backend, the `azure`
+feature, and the `az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the
+`aws-ec2` VM platform), `gcp` (the `gcp-gce` VM platform, `gcp-secret-manager` secret backend and
+optional guest `gcloud-cli` apt package), `onepassword` (the `onepassword` secret backend), `claude`
+(the `claude-code` harness integration and the `claude` CLI install-command), `codex` (the `codex`
 harness integration and the `codex` CLI install-command), `grok` (the `grok-build` harness
 integration and the Grok Build CLI install-command), and `antigravity` (the native `agy` harness
 integration and user installer). See the [Antigravity CLI guide](../docs/guides/antigravity-cli.md)

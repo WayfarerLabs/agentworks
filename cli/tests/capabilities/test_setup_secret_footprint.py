@@ -40,7 +40,8 @@ def test_setup_registration_uses_the_same_validated_source_free_footprint(tmp_pa
 
     monkeypatch.setattr(resolver, "register_name", register)
     try:
-        inputs.register(resolver, registry)
+        for secret_name in inputs.secret_names(registry):
+            resolver.register_name(secret_name)
         assert names == ("setup-token",) and tuple(seen) == names
         assert not resolver.resolved
     finally:

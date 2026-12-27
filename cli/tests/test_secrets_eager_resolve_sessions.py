@@ -54,6 +54,7 @@ def test_session_create_eager_resolve_fires_before_db_insert(
         harness_integration = "shell"
         harness_integration_config: dict[str, object] = {}
         env: dict[str, str] = {}
+        features: dict[str, object] = {}
 
     monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _Tmpl())
     # _session_secret_target_pre_create reads config.vm_templates /
@@ -116,6 +117,7 @@ def test_session_create_calls_resolve_with_session_target(
         harness_integration = "shell"
         harness_integration_config: dict[str, object] = {}
         env: dict[str, str] = {}
+        features: dict[str, object] = {}
 
     monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _Tmpl())
 
@@ -272,6 +274,7 @@ def test_session_restart_eager_resolve_fires_before_teardown(
         harness_integration = "shell"
         harness_integration_config: dict[str, object] = {}
         env: dict[str, str] = {}
+        features: dict[str, object] = {}
 
     monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _Tmpl())
     from tests.conftest import empty_secret_target

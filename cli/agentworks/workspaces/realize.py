@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, ExternalError
+from agentworks.owner_setup.outcomes import Redactor, setup_completion_suffix
 from agentworks.path_rendering import format_host_path
 
 if TYPE_CHECKING:
@@ -39,10 +40,10 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
     from agentworks.declared_files.prepare import PreparedFiles
-    from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.workspaces.templates import ResolvedTemplate
 
@@ -58,8 +59,8 @@ def realize_workspace(
     overlay: InstanceOverlay[BaseModel] | None = None,
     defer_overlay_report: bool = False,
     setup_failures: list[SetupFailure],
-    setup_inputs: SetupInputs | None = None,
-    setup_values: Mapping[str, str] | None = None,
+    setup_plan: OwnerSetupPlan | None = None,
+    setup_values: Mapping[str, str],
     declared_files: PreparedFiles,
     held: NativeLockSet,
 ) -> Path:
@@ -129,23 +130,22 @@ def realize_workspace(
         try:
             _cleanup()
         except Exception as cleanup_err:
+            reason = Redactor(setup_values.values()).sanitize(str(cleanup_err))
             output.warn(
-                f"rollback during workspace create '{name}' failed: {cleanup_err}. "
+                f"rollback during workspace create '{name}' failed: {reason}. "
                 f"VM may have residual files or VS Code workspace file. "
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
     from agentworks.workspaces.locks import workspace_create_request
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)
-    require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_inputs is None else (setup_inputs,))
+    require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_plan is None else (setup_plan,))
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the
     # rollback section, making the log misleading.
-    with operation_log(
-        vm.name, "workspace-create", redactions=tuple((setup_values or {}).values()) if setup_inputs else ()
-    ) as log:
+    with operation_log(vm.name, "workspace-create", redactions=tuple(setup_values.values())) as log:
         try:
             output.info(f"Creating workspace '{name}' on VM '{vm.name}' (template: {template.name})...")
             workspace_path = create_vm_workspace(vm, config, name, template, logger=log)
@@ -162,20 +162,20 @@ def realize_workspace(
                 checkpoint=buffered_checkpoint,
             )
 
-            native_setup = None
-            if setup_inputs is not None:
-                from agentworks.harness_setup.lifecycle import apply_workspace_setup
+            applied_setup = None
+            if setup_plan is not None:
+                from agentworks.owner_setup.lifecycle import apply_workspace_setup
 
-                native_setup = apply_workspace_setup(
+                applied_setup = apply_workspace_setup(
                     db,
                     config,
                     registry,
-                    inputs=setup_inputs,
+                    plan=setup_plan,
                     failures=setup_failures,
                     vm=vm,
                     root=workspace_path,
                     linux_group=workspace_group(name),
-                    values=setup_values or {},
+                    values=setup_values,
                     logger=log,
                     held=held,
                     operation="workspace-create",
@@ -201,21 +201,9 @@ def realize_workspace(
                     from agentworks.declared_files.record import write_files
 
                     write_files(db, "workspace", name, "workspace", applied_files.entries, operation="workspace-create")
-                if native_setup is not None:
-                    from agentworks.harness_setup.state import write_native_setup
+                from agentworks.owner_setup.lifecycle import persist_buffered_setup
 
-                    write_native_setup(db, "workspace", name, native_setup, operation="workspace-create")
-                    if setup_inputs is not None and setup_inputs.artifact_snapshot is not None:
-                        from agentworks.artifacts.state import write_capture
-
-                        write_capture(
-                            db,
-                            "workspace",
-                            name,
-                            "workspace",
-                            setup_inputs.artifact_snapshot,
-                            operation="workspace-create",
-                        )
+                persist_buffered_setup(db, setup_plan, applied_setup, operation="workspace-create")
         except KeyboardInterrupt:
             output.warn(f"Cancelling workspace create '{name}'... rolling back.")
             _safe_cleanup()
@@ -242,9 +230,7 @@ def realize_workspace(
             # ordering rationale, and KI handling live with the helper.
             materialize_grant_all_agents(db, config, vm, name, logger=log)
 
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
-
-    setup_suffix = setup_completion_suffix(native_setup)
+    setup_suffix = setup_completion_suffix(applied_setup)
     output.info(f"Workspace '{name}' created{setup_suffix}")
     # vscode_path was assigned inside the try before the row insert;
     # reaching here means the body completed without raising, so it is

@@ -28,11 +28,11 @@ from agentworks.execution.files import Files
 from agentworks.harness_setup import dispatch
 from agentworks.harness_setup.identity import destination_id
 from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.lifecycle import prepare_vm_setup
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.origin import Origin
+from agentworks.owner_setup.lifecycle import prepare_vm_setup
+from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.package_sources import DEFAULT_CAPTURE_LIMITS
 from agentworks.plugins.codex import harness_integration as codex
 from agentworks.plugins.codex.artifacts import session_artifacts
@@ -48,6 +48,7 @@ from tests.artifacts.test_native_delivery import artifact, context, owned
 from tests.conftest import registry_with_shell
 from tests.native_setup_fixtures import LocalFixtureAccount, invocation
 from tests.nested_locks_support import run_setup_held
+from tests.owner_setup_support import harness_inputs
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="local Linux guest filesystem execution")
 
@@ -95,17 +96,19 @@ def test_vm_reinit_replaces_a_same_declaration_codex_catalog(db, monkeypatch, tm
     declaration = CapabilityConfig()
 
     def prepared() -> SetupInputs:
-        return prepare_vm_setup(
-            db,
-            registry,
-            name=vm.name,
-            template=ResolvedVMTemplate(
-                "default",
-                artifacts=ArtifactsConfig(declare=ArtifactDefinitions(rules=rules)),
-                harness_integrations={"codex": declaration},
-            ),
-            admin=AdminConfig(),
-        )[0]
+        return harness_inputs(
+            prepare_vm_setup(
+                db,
+                registry,
+                name=vm.name,
+                template=ResolvedVMTemplate(
+                    "default",
+                    artifacts=ArtifactsConfig(declare=ArtifactDefinitions(rules=rules)),
+                    harness_integrations={"codex": declaration},
+                ),
+                admin=AdminConfig(),
+            )[0]
+        )
 
     baseline = prepared()
     captured = baseline.artifact_snapshot

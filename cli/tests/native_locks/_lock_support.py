@@ -5,14 +5,17 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from agentworks.errors import StateError
 from agentworks.native_locks import (
     Entity,
     LockMode,
     LockRequest,
     account_entity,
+    native_locks,
     operation_label,
     session_entity,
     workspace_entity,
@@ -159,6 +162,23 @@ def holder_process(
         assert process.stdout is not None
         assert process.stdout.readline().strip() == "held"
         yield process
+
+
+def acquire_after_kill(database: Path, request: LockRequest) -> None:
+    """Acquire and release ``request``, whose holder was just killed, within a few seconds.
+
+    Windows may release a terminated process's locks after a short delay, so
+    the first attempts may still be refused.
+    """
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            with native_locks(database, request):
+                return
+        except StateError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
 
 
 @contextmanager

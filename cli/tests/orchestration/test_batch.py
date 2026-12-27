@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Barrier, Event, Lock, get_ident
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -32,6 +32,9 @@ from agentworks.native_locks import (
 from agentworks.orchestration import batch
 from agentworks.orchestration.batch import BatchResult, WorkerOutcome
 from tests.native_locks._lock_support import holder_process
+
+if TYPE_CHECKING:
+    from tests.conftest import CapturedOutput
 
 pytestmark = pytest.mark.windows
 
@@ -457,3 +460,25 @@ def test_fresh_worker_context_has_only_explicit_presentation(tmp_path: Path, cap
     assert captured_output.lines == [(output.Role.NOTICE, 1, "line1"), (output.Role.NOTICE, 1, "line2")]
     assert all(line.target == output.Target(1, 1, "a") and line.batch for line in captured_output.emissions)
     assert not output.presentation_suppressed() and not cancellation.requested()
+
+
+@pytest.mark.parametrize(
+    ("status", "cleanup_errors", "roles"),
+    [
+        ("success", (), [output.Role.RESULT]),
+        ("success", ("left a file",), [output.Role.WARNING, output.Role.WARNING]),
+        ("failed", (), [output.Role.ERROR]),
+        ("blocked", (), [output.Role.ERROR]),
+        ("skipped", (), [output.Role.WARNING]),
+        ("canceled", (), [output.Role.WARNING]),
+    ],
+)
+def test_a_batch_targets_summary_line_has_the_role_of_its_outcome(
+    captured_output: CapturedOutput,
+    status: batch.TargetStatus,
+    cleanup_errors: tuple[str, ...],
+    roles: list[output.Role],
+) -> None:
+    batch.summarize_target("agent", "a", status, "; no log", cleanup_errors=cleanup_errors)
+
+    assert [line.role for line in captured_output.emissions] == roles

@@ -1024,10 +1024,11 @@ def _vm_instance_state(
         issues=tuple(issues),
     )
     from agentworks.declared_files.inspection import include_declared_files
+    from agentworks.feature_setup.inspection import include_feature_setup
     from agentworks.harness_setup.inspection import include_native_setup
 
     state = include_declared_files(
-        include_native_setup(state, inspection),
+        include_native_setup(include_feature_setup(state, inspection), inspection),
         inspection,
         owner_kind="vm",
         owner_name=vm.name,

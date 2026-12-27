@@ -14,6 +14,27 @@ remain, remove the workspaces' `.tmuxinator.yml` files and the admin's
 `~/.config/tmuxinator/ws-<name>-console.yml` links yourself.
 [Named consoles](../../cli/command-reference.md#named-consoles) replace them.
 
+## Replace `{{session_name}}` and `{{workspace_name}}`
+
+These placeholders, deprecated since 0.20, are no longer substituted. They now stay in the text as
+written, without an error, so a command or variable that still uses one receives the literal braces
+instead of the name.
+
+**Who is affected:** session templates and stored session specs that use either placeholder in the
+Shell integration's `command` or `resume_command`, or in a plaintext `env` value.
+
+**What to do:** before you next start or restart those sessions, write `${agw:session_name}` and
+`${agw:workspace_name}` instead. To find them:
+
+1. Run `agw vm list` once with 0.22, which migrates the state database. Until then, `agw doctor`
+   cannot check existing sessions.
+2. Run `agw doctor`. It lists every session template and existing session that still uses an old
+   placeholder. A template's placeholder is listed for its sessions too, so correct the templates
+   first and run it again.
+3. For a session still listed, the placeholder is in its own stored spec. Read that spec with
+   `agw session describe NAME --output json`, then pass the complete corrected one:
+   `agw session restart NAME --spec JSON`.
+
 ## `agw vm backup` on Windows includes instance specs
 
 Backing up a VM from native Windows no longer fails when the VM, or any of its workspaces, agents or
@@ -111,8 +132,10 @@ and the command warns.
 ## Reinitialize VMs that use `mise_packages` before creating or reinitializing agents
 
 Agentworks now writes mise's `minimum_release_age` setting instead of `install_before`, which mise
-has deprecated and warns about in every shell. Templates do not change: the field is still
-`mise_install_before`.
+has deprecated and warns about in every shell. The template field is renamed to match: use
+`mise_minimum_release_age` in place of `mise_install_before`, in templates and in instance specs.
+The old name still works, with a deprecation warning, until 0.24.0 removes it. Setting both in one
+declaration is an error.
 
 **A mise older than 2026.4.22 ignores the new setting.** It then installs the newest matching
 release of a tool whose version is not pinned exactly, however recent that release is.

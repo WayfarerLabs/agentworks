@@ -19,7 +19,7 @@ from agentworks.artifacts.publication import publish_artifacts
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation
 from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.model import SetupRecord
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
 from tests.artifacts._fixtures import received
 from tests.artifacts.test_native_delivery import artifact, owned

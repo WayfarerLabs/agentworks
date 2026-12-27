@@ -19,8 +19,8 @@ from agentworks.errors import (
     StateError,
     UserAbort,
 )
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.naming import validate_name
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures, redacted_errors
 from agentworks.vms.manager import gated_vm_boundary
 
 from ._common import MAX_AGENT_NAME_LENGTH, _require_vm, agent_is_unused, agent_scope
@@ -171,14 +171,14 @@ def create_agent(
     for secret_name in secret_union(nodes):
         resolver.register_name(secret_name)
 
-    from agentworks.harness_setup.lifecycle import prepare_agent_setup
+    from agentworks.owner_setup.lifecycle import prepare_agent_setup
     from agentworks.recheck import layer_inputs
 
     # The VM's layers the setup is prepared from, compared again under the set.
     layers = layer_inputs(db, vm)
-    setup_inputs = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl)
-    if setup_inputs is not None:
-        setup_inputs.register(resolver, registry)
+    setup_plan = prepare_agent_setup(db, registry, vm=vm, name=name, template=agent_tmpl)
+    if setup_plan is not None:
+        setup_plan.register(resolver, registry)
     from agentworks.declared_files.prepare import prepare_files
 
     declared_files = prepare_files(agent_files_plan)
@@ -229,16 +229,16 @@ def create_agent(
                 secrets=ScopedSecrets(resolver.values, secret_names),
             )
 
-        from agentworks.git_credentials import (
-            credential_redactions,
-            credential_requests,
-        )
+        from agentworks.git_credentials import credential_requests
 
         credential_ops = credential_requests(tmpl_node.credentials, scoped_ctx)
-        git_redactions = credential_redactions(tmpl_node.credentials, resolver.values)
 
         setup_failures: list[SetupFailure] = []
-        with vm_node.locked(request) as held, output.section("Agent Initialization"):
+        with (
+            redacted_errors(resolver.values.values(), entity_kind="agent"),
+            vm_node.locked(request) as held,
+            output.section("Agent Initialization"),
+        ):
             from agentworks.agents.realize import realize_agent
             from agentworks.recheck import require_layers_unchanged, require_vm_unchanged
 
@@ -260,9 +260,8 @@ def create_agent(
                 vm=vm,
                 template=agent_tmpl,
                 credential_requests=credential_ops,
-                credential_redactions=git_redactions,
                 setup_failures=setup_failures,
-                setup_inputs=setup_inputs,
+                setup_plan=setup_plan,
                 declared_files=declared_files.with_selected_identifiers(resolver.selected_identifiers),
                 setup_values=resolver.values,
                 grant_all_workspaces=grant_all_workspaces,

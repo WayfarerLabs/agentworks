@@ -14,6 +14,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from textwrap import dedent
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
@@ -848,14 +849,14 @@ def locking_node(db: Database, vm: VMRow, **attributes: object) -> LockingNode:
 
 def admitting_boundary(
     db: Database, _config: object, _registry: object, vm: VMRow, **_kwargs: object
-) -> contextlib.AbstractContextManager[tuple[object, None, None]]:
+) -> contextlib.AbstractContextManager[tuple[object, SimpleNamespace, None]]:
     """A stand-in for ``gated_vm_boundary`` that opens no gate and admits ``vm`` as it was read.
 
     It yields the boundary's shape: a node whose ``row`` is the admitted VM
-    row, which a command compares again under its lock set, and no resolver or
-    context.
+    row, which a command compares again under its lock set, a resolver that
+    resolved nothing, and no context.
     """
-    return contextlib.nullcontext((locking_node(db, vm), None, None))
+    return contextlib.nullcontext((locking_node(db, vm), SimpleNamespace(values={}), None))
 
 
 def stub_vm_gates(monkeypatch: pytest.MonkeyPatch) -> _StubPlatform:
@@ -953,6 +954,7 @@ class _StubSessionTemplate:
     artifacts = ArtifactsConfig()
     harness_integration_config: dict[str, object] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
     env: dict[str, str] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
+    features: dict[str, object] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
 
 
 def empty_secret_target(label: str = "test"):  # noqa: ANN201 - test helper

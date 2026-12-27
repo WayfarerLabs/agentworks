@@ -17,7 +17,7 @@ from agentworks.execution.files import program_source
 from agentworks.execution.requests import PythonProgram
 from agentworks.execution.results import Completed, Result
 from agentworks.harness_setup.model import NativeClaim
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from tests.artifacts.test_native_delivery import owned
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.vm_access_support import Call, RecordingVMAccess
@@ -491,7 +491,7 @@ def test_modified_marker_line_preserves_exclusions_and_evidence_until_repaired(r
 
 
 def test_git_trust_refusal_preserves_its_actual_diagnostic_and_claims(repository):
-    from agentworks.harness_setup.outcomes import normalize_setup_diagnostic
+    from agentworks.owner_setup.outcomes import normalize_setup_diagnostic
 
     target, workspace = repository
     record = file(workspace / ".agents/skills/policy/SKILL.md")
