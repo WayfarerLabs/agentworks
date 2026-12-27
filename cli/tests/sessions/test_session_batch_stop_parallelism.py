@@ -513,9 +513,13 @@ def test_bulk_stop_repairs_dedicated_identity_then_drains_before_exact_legacy_wo
     worker_lines = [line for line in captured_output.emissions if line.message.startswith("worker-sentinel:")]
     assert {line.target for line in worker_lines} == set(identities)
     assert worker_lines[-1].target == identities[1]
-    assert [line.target for line in captured_output.emissions if line.role is output.Role.RESULT] == identities
+    summary = [line for line in captured_output.emissions if line.target is not None][-4:]
+    warned = [identities[1]] if fail_release else []
+    assert [(line.target, line.role) for line in summary] == [
+        (identity, output.Role.WARNING if identity in warned else output.Role.RESULT) for identity in identities
+    ]
     diagnostics = [line for line in captured_output.emissions if "legacy-release-sentinel" in line.message]
-    assert [line.target for line in diagnostics] == ([identities[1]] if fail_release else [])
+    assert [line.target for line in diagnostics] == warned
 
 
 @pytest.mark.windows

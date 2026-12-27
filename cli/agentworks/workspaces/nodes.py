@@ -19,8 +19,8 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import RunContext
     from agentworks.config import Config
     from agentworks.db import Database, WorkspaceRow
-    from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.orchestration.node import Node
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.resources.reference import ResourceReference
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.vms.nodes import LiveVMNode
@@ -99,7 +99,7 @@ class PendingWorkspaceNode:
         self._template = template
         self._interaction = interaction
         self._realized = False
-        self.setup_inputs: SetupInputs | None = None
+        self.setup_plan: OwnerSetupPlan | None = None
 
     @property
     def key(self) -> str:
@@ -166,11 +166,10 @@ class PendingWorkspaceNode:
         except Exception as exc:
             # The teardown contract: name the artifact left standing.
             raise StateError(
-                f"the ephemeral workspace '{self._name}' could not be "
-                f"deleted and is left standing: {exc}. Recover with "
-                f"'agw workspace delete --force {self._name}'.",
+                f"the ephemeral workspace '{self._name}' could not be deleted and is left standing: {exc}",
                 entity_kind="workspace",
                 entity_name=self._name,
+                hint=f"Delete it with 'agw workspace delete --force {self._name}'.",
             ) from exc
 
 

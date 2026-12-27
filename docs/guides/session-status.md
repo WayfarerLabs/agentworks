@@ -125,7 +125,8 @@ a pseudo-terminal of their own rather than on the admin's terminal, where the ag
 processes could reach them. A small relay that runs as root on the VM's `python3` copies between the
 two. When the admin's terminal goes away, because a console stopped or a connection dropped, the
 relay closes the agent's side and types nothing into it, so the client detaches and the session
-keeps running.
+keeps running. The check a console window makes to see whether its session is up runs as the agent
+with no terminal at all, and gives up after 10 seconds without an answer.
 
 If no process identity can be recovered and the same VM boot is still running, preserve the row and
 inspect the guest. `--force` cannot turn missing identity into evidence of absence. A mutating

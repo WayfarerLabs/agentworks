@@ -270,11 +270,14 @@ def _resolve_pane_env(
     identity. ``AGENTWORKS_AGENT`` reaches the pane via the agent's
     per-user profile fragment (static identity), not via the pane's environment.
 
-    Returns ``{}`` when the session's row is missing fields that the env
-    resolution needs (e.g. workspace lookup fails); the caller proceeds
-    without env injection rather than raising mid-pane-split.
+    Returns ``{}`` when the session's workspace or agent row is gone; the
+    caller proceeds without env injection rather than raising
+    mid-pane-split. A feature setup record this release cannot read does
+    raise, naming its owner: a pane does not open without env the owner's
+    setup relies on.
     """
     from agentworks.env import ResourceContext
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.sites import site_platform_name
 
     pane = _pane_scopes(db, registry, vm=vm, session=session, is_admin_pane=is_admin_pane)
@@ -292,7 +295,10 @@ def _resolve_pane_env(
         workspace_dir=pane.workspace.workspace_path,
         agent_name=None if pane.agent is None else pane.agent.name,
     )
-    return pane.scopes.compose(values, ctx)
+    agent_name = None if pane.agent is None else pane.agent.name
+    return pane.scopes.compose(
+        values, ctx, emitted_env(db, vm=vm.name, workspace=pane.workspace.name, agent=agent_name)
+    )
 
 
 def _resolve_admin_env(
@@ -305,6 +311,7 @@ def _resolve_admin_env(
     """Compose the VM/admin environment for a standalone admin shell."""
     from agentworks.env import ResourceContext
     from agentworks.env.applied import applied_scopes
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.sites import site_platform_name
 
     return applied_scopes(db, registry, vm, admin=True).compose(
@@ -315,6 +322,7 @@ def _resolve_admin_env(
             site=vm.site,
             user=vm.admin_username,
         ),
+        emitted_env(db, vm=vm.name, agent=None),
     )
 
 

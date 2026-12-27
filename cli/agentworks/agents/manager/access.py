@@ -142,6 +142,7 @@ def shell_agent(
     vm = _require_vm(db, agent.vm_name)
 
     from agentworks.env import ResourceContext
+    from agentworks.env.scopes import emitted_env
 
     # Resolve workspace upfront (needed for authz check, env scope, AND
     # ctx) before any SSH probe so failures surface as clean validation
@@ -183,7 +184,9 @@ def shell_agent(
             workspace_dir=ws.workspace_path if ws else None,
             agent_name=agent.name,
         )
-        env = scopes.compose(resolver.values, ctx)
+        env = scopes.compose(
+            resolver.values, ctx, emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=agent.name)
+        )
 
         # Direct agent SSH: no admin+sudo detour. The agent's
         # authorized_keys accepts the operator's key set.
@@ -226,6 +229,7 @@ def exec_agent(
     the held-active span covers the streamed remote command.
     """
     from agentworks.env import ResourceContext
+    from agentworks.env.scopes import emitted_env
     from agentworks.exec_validation import normalize_exec_command
 
     # Before any database read or guard: an unsupported client refuses first.
@@ -281,7 +285,9 @@ def exec_agent(
             workspace_dir=ws.workspace_path if ws else None,
             agent_name=agent.name,
         )
-        env = scopes.compose(resolver.values, ctx)
+        env = scopes.compose(
+            resolver.values, ctx, emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=agent.name)
+        )
 
         access = execution.vm_access(vm, config, Agent(agent.name, agent.linux_user))
 

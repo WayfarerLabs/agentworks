@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING, cast
 from agentworks.artifacts.declarations import ArtifactsConfig
 from agentworks.capabilities.config import validate_capability_config
 from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
-from agentworks.env.compose import compose_env
-from agentworks.env.identity import ResourceContext, agentworks_identity_env
 from agentworks.env.record import env_reference
+from agentworks.owner_setup.scope_env import setup_environment, setup_environment_target
 from agentworks.schema import RefOwner
 
 if TYPE_CHECKING:
@@ -20,11 +19,12 @@ if TYPE_CHECKING:
 
     from agentworks.artifacts.state import CapturedArtifacts
     from agentworks.db.instance_state import InstanceKind
+    from agentworks.env.identity import ResourceContext
+    from agentworks.env.merge import EmittedEnv
     from agentworks.harness_setup.model import SetupComponent, SetupFacet
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
     from agentworks.secrets.orchestration import SecretTarget
-    from agentworks.secrets.resolver import Resolver
 
 _FACET: dict[SetupComponent, SetupFacet] = {
     "vm": "vm",
@@ -59,12 +59,7 @@ class SetupInputs:
         scopes on ``target`` for declaration hashes and ancestor ownership.
         """
 
-        from agentworks.secrets.orchestration import SecretTarget
-
-        return SecretTarget(
-            vm={key: entry for key, entry in self.target.effective_env().items() if not key.startswith("AGENTWORKS_")},
-            label=self.target.label,
-        )
+        return setup_environment_target(self.target)
 
     def secret_names(self, registry: Registry) -> tuple[str, ...]:
         """Validate authored setup inputs and collect their source-free footprint.
@@ -72,11 +67,14 @@ class SetupInputs:
         An ancestor's applied ``env`` may name a secret the config no longer
         declares, which still resolves by name.
         """
-        from agentworks.capabilities.harness_integration.activations import activation_references, validate_activations
+        from agentworks.capabilities.activations import activation_references, validate_activations
+        from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
         from agentworks.secrets.orchestration import compute_needed_secrets
 
         source = (self.kind, self.name)
-        validate_activations(self.activations, facet=self.facet, source=source, provenance={})
+        validate_activations(
+            self.activations, field=HARNESS_INTEGRATION_ACTIVATIONS, facet=self.facet, source=source, provenance={}
+        )
         facet = self.facet
         for name in self.activations:
             ensure_harness_integration_enabled(registry, name)
@@ -88,23 +86,21 @@ class SetupInputs:
             decl.name
             for decl in compute_needed_secrets([self.environment_target], registry, allow_transient_auto_declare=True)
         ]
-        for reference in activation_references(self.activations, facet=self.facet, source=source, provenance={}):
+        for reference in activation_references(
+            self.activations, field=HARNESS_INTEGRATION_ACTIVATIONS, facet=self.facet, source=source, provenance={}
+        ):
             if reference.kind == "secret":
                 names.append(reference.name)
         return tuple(dict.fromkeys(names))
 
-    def register(self, resolver: Resolver, registry: Registry) -> None:
-        """Join the operation's eager resolution before mutation or log creation."""
-        for name in self.secret_names(registry):
-            resolver.register_name(name)
+    def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
+        """Render setup's winners and supply its complete managed identity.
 
-    def environment(self, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
-        """Render setup's authored winners and supply its complete managed identity."""
-        merged = compose_env(values=values, ctx=context, vm=self.environment_target.vm)
-        return {
-            **{name: value for name, value in merged.items() if not name.startswith("AGENTWORKS_")},
-            **agentworks_identity_env(context),
-        }
+        ``emitted`` is what features emitted at these scopes. It joins the
+        rendered values only: ``target`` and every hash built from it stay
+        what the operator authored.
+        """
+        return setup_environment(self.target, values, context, emitted)
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
         """Capture config and each env entry's reference, as the ``env`` record's comparison projects it."""

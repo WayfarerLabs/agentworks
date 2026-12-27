@@ -15,8 +15,8 @@ from agentworks.db import AppliedStateKey, InitStatus
 from agentworks.db.instance_state import InstanceStateRepository
 from agentworks.debian import DebianRelease
 from agentworks.errors import ConfigError
-from agentworks.harness_setup.inputs import SetupInputs
-from agentworks.harness_setup.outcomes import SetupFailure
+from agentworks.owner_setup.lifecycle import OwnerSetupPlan
+from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.ssh_identity import VerifiedSSHIdentity, read_private_ssh_identity
 from agentworks.vms.applied_state import (
     VerifiedSSHAppliedState,
@@ -77,7 +77,7 @@ def _run(
     private_key: Path | None = None,
     phase_b: Callable[[], AuthorizedKeysOutcome] | None = None,
     legacy_conversion=None,
-    setup_inputs: tuple[SetupInputs, ...] = (),
+    setup_plans: tuple[OwnerSetupPlan, ...] = (),
     setup_failures: list[SetupFailure] | None = None,
 ) -> _Logger:
     private = private_key or tmp_path / "id_ed25519"
@@ -112,7 +112,7 @@ def _run(
             debian_release=DebianRelease.TRIXIE,
             operation=operation,
             setup_failures=[] if setup_failures is None else setup_failures,
-            setup_inputs=setup_inputs,
+            setup_plans=setup_plans,
             declared_vm_files=no_files("vm"),
             declared_admin_files=no_files("admin"),
             legacy_conversion=legacy_conversion,
@@ -258,15 +258,18 @@ def test_native_failures_still_reconcile_keys_and_checkpoint_partial_ssh_proof(
     def apply_setup(*args, **kwargs) -> None:
         assert kwargs["failures"] is failures
         events.append("native")
-        failures.extend(SetupFailure("vm", "box", facet, "shell", "native fixture failed") for facet in ("vm", "user"))
+        failures.extend(
+            SetupFailure("vm", "box", facet, "harness-integration", "shell", "native fixture failed")
+            for facet in ("vm", "user")
+        )
 
     def reconcile_keys() -> AuthorizedKeysOutcome:
         assert len(failures) == 2
         events.append("keys")
         return outcome
 
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.apply_vm_setup", apply_setup)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.apply_vm_setup", apply_setup)
     logger = _run(
         db,
         monkeypatch,
@@ -275,7 +278,7 @@ def test_native_failures_still_reconcile_keys_and_checkpoint_partial_ssh_proof(
         outcome,
         private_key=private,
         phase_b=reconcile_keys,
-        setup_inputs=(MagicMock(),),
+        setup_plans=(MagicMock(),),
         setup_failures=failures,
     )
 
@@ -301,8 +304,8 @@ def test_fatal_setup_failure_stops_before_terminal_keys(
     db.update_vm_init_status("box", InitStatus.IN_PROGRESS)
     keys = MagicMock(return_value=AuthorizedKeysUnproven())
     apply = MagicMock(side_effect=cause)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
-    monkeypatch.setattr("agentworks.harness_setup.lifecycle.apply_vm_setup", apply)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
+    monkeypatch.setattr("agentworks.owner_setup.lifecycle.apply_vm_setup", apply)
     failures: list[SetupFailure] = []
 
     with pytest.raises(type(cause)) as caught:
@@ -313,7 +316,7 @@ def test_fatal_setup_failure_stops_before_terminal_keys(
             VMInitializationOperation.VM_REINIT,
             AuthorizedKeysUnproven(),
             phase_b=keys,
-            setup_inputs=(MagicMock(),),
+            setup_plans=(MagicMock(),),
             setup_failures=failures,
         )
 
@@ -551,7 +554,7 @@ def test_terminal_checkpoint_failure_rolls_back_status_event_and_slices(
             tmp_path,
             VMInitializationOperation.VM_CREATE,
             AuthorizedKeysApplied(identity, str(private)),
-            setup_failures=[SetupFailure("vm", "box", "user", "shell", "native fixture failed")]
+            setup_failures=[SetupFailure("vm", "box", "user", "harness-integration", "shell", "native fixture failed")]
             if native_failure
             else [],
         )
@@ -589,7 +592,9 @@ def test_legacy_vm_conversion_joins_only_a_complete_terminal_checkpoint(
         AuthorizedKeysApplied(identity, str(private)),
         logger=logger,
         legacy_conversion=(original, canonical),
-        setup_failures=[SetupFailure("vm", "box", "user", "shell", "native fixture failed")] if native_failure else [],
+        setup_failures=[SetupFailure("vm", "box", "user", "harness-integration", "shell", "native fixture failed")]
+        if native_failure
+        else [],
     )
     current = db.instance_state.get_desired_overlay("vm", "box")
     assert current is not None

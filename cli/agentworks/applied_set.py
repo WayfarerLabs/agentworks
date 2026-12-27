@@ -67,7 +67,8 @@ def warn_pending(
     """Warn, once per request, that a composed scope's declared ``kind`` differ from what it last applied.
 
     A command that composes a scope without applying it calls this, and the
-    warning names the command that does apply it.
+    warning names the command that does apply it. The warning belongs to no
+    one batch target, since several may share the scope.
     """
     if comparison.current:
         return
@@ -81,8 +82,9 @@ def warn_pending(
         )
         if keys
     )
-    output.warn_once(
-        f"{scope} has declared {kind} changes that are not applied yet ({counts}); "
-        f"run '{apply_remedy(owner_kind, owner_name)}' to apply them.",
-        key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
-    )
+    with output.target(None):
+        output.warn_once(
+            f"{scope} has declared {kind} changes that are not applied yet ({counts}); "
+            f"run '{apply_remedy(owner_kind, owner_name)}' to apply them.",
+            key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
+        )

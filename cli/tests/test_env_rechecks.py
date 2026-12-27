@@ -13,7 +13,7 @@ from agentworks.db import Database
 from agentworks.env import applied
 from agentworks.env.record import EnvRecord, write_env
 from agentworks.errors import AgentworksError, StateConflictError
-from agentworks.harness_setup import lifecycle
+from agentworks.owner_setup import lifecycle
 from agentworks.secrets.resolver import Resolver
 from agentworks.sessions import manager as sessions
 from agentworks.workspaces import manager as workspaces

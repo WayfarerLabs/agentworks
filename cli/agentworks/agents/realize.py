@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, ExternalError
+from agentworks.owner_setup.outcomes import Redactor, setup_completion_suffix
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -51,10 +52,10 @@ if TYPE_CHECKING:
     from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.env.applied import ScopeTable
     from agentworks.git_credentials import CredentialRequest
-    from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
 
     from .templates import ResolvedAgentTemplate
@@ -69,15 +70,14 @@ def realize_agent(
     vm: VMRow,
     template: ResolvedAgentTemplate,
     credential_requests: tuple[CredentialRequest, ...],
-    credential_redactions: tuple[str, ...],
     grant_all_workspaces: bool = False,
     overlay: InstanceOverlay[BaseModel] | None = None,
     defer_overlay_report: bool = False,
     setup_failures: list[SetupFailure],
-    setup_inputs: SetupInputs | None = None,
+    setup_plan: OwnerSetupPlan | None = None,
     declared_files: PreparedFiles,
     env: ScopeTable,
-    setup_values: Mapping[str, str] | None = None,
+    setup_values: Mapping[str, str],
     held: NativeLockSet,
 ) -> AgentRow:
     """Make agent ``name`` real on ``vm``: create and configure the
@@ -105,12 +105,9 @@ def realize_agent(
     # create --new-agent), before this choreography can perform guest work.
     from agentworks.agents.initializer import create_agent_on_vm, create_new_agent_user, delete_agent_on_vm
     from agentworks.agents.manager import derive_linux_user
-    from agentworks.execution.oplog import OperationLogFile
+    from agentworks.vms.manager import operation_log
 
     linux_user = derive_linux_user(name)
-    # Supply every declared secret input when the logger is constructed. A logger's
-    # redaction set is immutable because adding a secret after the first
-    # incremental write cannot protect bytes already persisted.
 
     def _safe_rollback() -> None:
         # Best-effort: rollback failures must not mask the original KI or
@@ -119,34 +116,22 @@ def realize_agent(
         try:
             delete_agent_on_vm(vm, config, linux_user, agent_name=name, logger=log)
         except Exception as cleanup_err:
+            reason = Redactor(setup_values.values()).sanitize(str(cleanup_err))
             output.warn(
-                f"rollback during agent create failed: {cleanup_err}. "
+                f"rollback during agent create failed: {reason}. "
                 f"VM may have residual user/files for '{linux_user}'. "
                 f"Operation log: {log.display_path}"
             )
 
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
     from agentworks.native_locks import LockRequest, account_entity
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
-    require_prepared_setup(db, "agent", name, ("agent",), () if setup_inputs is None else (setup_inputs,))
-    values = setup_values or {}
-    log = OperationLogFile(
-        vm.name,
-        "agent-create",
-        redactions=tuple(
-            dict.fromkeys(
-                (
-                    *credential_redactions,
-                    *(values.values() if setup_inputs else ()),
-                    *declared_files.redactions(values),
-                )
-            )
-        ),
-    )
-    # The logger's close() writes a "Finished" footer; defer it via finally so
-    # rollback commands are logged BEFORE the footer, not after.
-    try:
+    require_prepared_setup(db, "agent", name, ("agent",), () if setup_plan is None else (setup_plan,))
+    # Closing the log writes a "Finished" footer, so the block holds it open
+    # until rollback commands are logged. The overlay is reported inside it, so
+    # a log that cannot close does not leave a created agent's overlay unreported.
+    with operation_log(vm.name, "agent-create", redactions=tuple(setup_values.values())) as log:
         create_new_agent_user(vm, config, linux_user, shell=template.shell, logger=log)
         try:
             from agentworks.declared_files.apply import buffered_checkpoint
@@ -171,23 +156,23 @@ def realize_agent(
                 ).git_force_safe_directory,
                 mise_enabled=resolve_vm_template(db, registry, vm.name, vm.template).mise_enabled,
                 declared_files=declared_files,
-                values=values,
+                values=setup_values,
                 files_checkpoint=buffered_checkpoint,
             )
 
-            native_setup = None
-            if setup_inputs is not None:
-                from agentworks.harness_setup.lifecycle import apply_agent_setup
+            applied_setup = None
+            if setup_plan is not None:
+                from agentworks.owner_setup.lifecycle import apply_agent_setup
 
-                native_setup = apply_agent_setup(
+                applied_setup = apply_agent_setup(
                     db,
                     config,
                     registry,
-                    inputs=setup_inputs,
+                    plan=setup_plan,
                     failures=setup_failures,
                     vm=vm,
                     username=linux_user,
-                    values=values,
+                    values=setup_values,
                     logger=log,
                     held=held,
                     operation="agent-create",
@@ -213,16 +198,9 @@ def realize_agent(
                     from agentworks.declared_files.record import write_files
 
                     write_files(db, "agent", name, "agent", applied_files.entries, operation="agent-create")
-                if native_setup is not None:
-                    from agentworks.harness_setup.state import write_native_setup
+                from agentworks.owner_setup.lifecycle import persist_buffered_setup
 
-                    write_native_setup(db, "agent", name, native_setup, operation="agent-create")
-                    if setup_inputs is not None and setup_inputs.artifact_snapshot is not None:
-                        from agentworks.artifacts.state import write_capture
-
-                        write_capture(
-                            db, "agent", name, "agent", setup_inputs.artifact_snapshot, operation="agent-create"
-                        )
+                persist_buffered_setup(db, setup_plan, applied_setup, operation="agent-create")
         except KeyboardInterrupt:
             output.warn(f"Cancelling agent create '{name}'... rolling back.")
             _safe_rollback()
@@ -241,33 +219,22 @@ def realize_agent(
                 entity_name=name,
                 hint=f"Operation log: {log.display_path}",
             ) from e
-    finally:
-        try:
-            log.close()
-        except BaseException:
-            if not defer_overlay_report:
-                from agentworks.instance_specs import render_retained_creation_overlay
 
-                render_retained_creation_overlay(db, "agent", name)
-            raise
+        from agentworks.instance_specs import report_overlay_outcome
 
-    from agentworks.instance_specs import report_overlay_outcome
+        with report_overlay_outcome(None if defer_overlay_report else overlay_outcome):
+            # If grant_all, add to all existing workspace groups
+            if grant_all_workspaces:
+                from agentworks.agents.grants import grant_every_workspace
 
-    with report_overlay_outcome(None if defer_overlay_report else overlay_outcome):
-        # If grant_all, add to all existing workspace groups
-        if grant_all_workspaces:
-            from agentworks.agents.grants import grant_every_workspace
+                grant_every_workspace(db, config, vm, name, linux_user, held)
 
-            grant_every_workspace(db, config, vm, name, linux_user, held)
+            # Refresh operator SSH config so `ssh <prefix><vm>--<agent>` works.
+            # Declarative rebuild from DB state picks up the new agent row.
+            from agentworks.ssh_config import sync_ssh_config
 
-        # Refresh operator SSH config so `ssh <prefix><vm>--<agent>` works.
-        # Declarative rebuild from DB state picks up the new agent row.
-        from agentworks.ssh_config import sync_ssh_config
+            sync_ssh_config(config, db)
 
-        sync_ssh_config(config, db)
-
-        from agentworks.harness_setup.outcomes import setup_completion_suffix
-
-        setup_suffix = setup_completion_suffix(native_setup)
-        output.info(f"Agent '{name}' created on VM '{vm.name}' (user: {agent.linux_user}){setup_suffix}")
+            setup_suffix = setup_completion_suffix(applied_setup)
+            output.info(f"Agent '{name}' created on VM '{vm.name}' (user: {agent.linux_user}){setup_suffix}")
     return agent

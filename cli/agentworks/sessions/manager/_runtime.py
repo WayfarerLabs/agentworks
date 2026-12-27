@@ -169,6 +169,7 @@ def prepare_session_definition(
     from agentworks.agents.nodes import live_agent_node
     from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
     from agentworks.env.applied import applied_scopes, planned_table
+    from agentworks.feature_setup.session import bind_session_features, validate_session_feature_context
     from agentworks.orchestration.walk import walk
     from agentworks.resources.access import ensure_recipe_enabled
     from agentworks.sessions.nodes import live_session_node
@@ -206,9 +207,19 @@ def prepare_session_definition(
     if session.agent_name is not None and agent is None:
         raise NotFoundError("session agent not found", entity_kind="agent", entity_name=session.agent_name)
     agent_node = live_agent_node(agent, vm_node) if agent is not None else None
-    session_node = live_session_node(session, template, agent=agent_node, workspace=workspace_node, vm=vm_node)
+    session_node = live_session_node(
+        session,
+        template,
+        agent=agent_node,
+        workspace=workspace_node,
+        vm=vm_node,
+        # Binding gates each feature's plugin, validates its config and refuses a feature
+        # without a session facet, all before the secret boundary.
+        features=bind_session_features(registry, session.name, template.features),
+    )
     context = _mgr._session_context_values(db, vm, workspace, session.name, mode, session.agent_name)
     session_node.harness_integration.prepare_context(context, intent=intent)
+    validate_session_feature_context(session_node.features, context)
     nodes = tuple(walk(session_node))
     _mgr._check_session_env(
         db, registry, env_scopes, session_name=session.name, context=context, vm=vm, workspace=workspace, agent=agent
@@ -518,10 +529,18 @@ def validate_session_values(prepared: PreparedSessionLaunch, values: Mapping[str
     """Validate the complete rendered environment before any deferred mutation."""
     if not prepared.requires_launch:
         return
+    from agentworks.env.scopes import emitted_env
+
     definition = prepared.definition
     _mgr._compose_session_env(
         definition.registry,
         definition.env_scopes,
+        emitted_env(
+            definition.db,
+            vm=definition.vm.name,
+            workspace=definition.workspace.name,
+            agent=definition.session.agent_name,
+        ),
         values=values,
         vm=definition.vm,
         ws=definition.workspace,

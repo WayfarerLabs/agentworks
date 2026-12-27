@@ -97,9 +97,7 @@ def show_env(
     # identity is applied last with its own scope label.
     winners = scopes.winners()
     authored = {key: var.entry for key, (_, var) in winners.items()}
-    plaintext = render_plaintext(
-        authored, runtime_values(resource_ctx), legacy_keys={} if scopes.session is None else scopes.session.entries
-    )
+    plaintext = render_plaintext(authored, runtime_values(resource_ctx))
 
     # Reveal mode resolves each referenced secret exactly once (deduped
     # by name; several keys may reference one secret), per-secret so one

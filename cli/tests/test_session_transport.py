@@ -545,6 +545,7 @@ def test_create_session_aborts_on_missing_required_command(
             name="claude",
             harness_integration="shell",
             harness_integration_config={"command": "claude", "required_commands": ["claude"]},
+            features={},
             env={},
         ),
     )

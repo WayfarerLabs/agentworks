@@ -12,11 +12,16 @@ from agentworks.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
+    from agentworks.capabilities.feature import Feature
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
     from agentworks.env.applied import EnvScopes
+    from agentworks.env.identity import ResourceContext
+    from agentworks.env.merge import EmittedEnv
+    from agentworks.execution.access import VMAccess
+    from agentworks.feature_setup.session import SessionEmission
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
     from agentworks.sessions.template import SessionTemplate
@@ -169,6 +174,7 @@ def _session_context_values(
 def _compose_session_env(
     registry: Registry,
     scopes: EnvScopes,
+    emitted: EmittedEnv,
     *,
     values: Mapping[str, str],
     vm: VMRow,
@@ -179,10 +185,38 @@ def _compose_session_env(
     linux_user: str,
 ) -> dict[str, str]:
     """Compose the env a session launches with from its scopes and the command's pre-resolved secret ``values``."""
+    from agentworks.env.identity import LAUNCH_IDENTITY_ENV
+
+    ctx = _session_resource_context(
+        registry, vm=vm, ws=ws, session_name=session_name, mode=mode, agent_name=agent_name, linux_user=linux_user
+    )
+    resolved = scopes.compose(values, ctx, emitted)
+    reserved = (LAUNCH_IDENTITY_ENV | {"AGENTWORKS_SESSION_UUID", "AGENTWORKS_RUN_ID"}).intersection(resolved)
+    if reserved:
+        raise ValidationError(
+            "session environment conflicts with managed launch identity",
+            entity_kind="session",
+            entity_name=session_name,
+            hint=f"Remove {', '.join(sorted(reserved))} from the session environment.",
+        )
+    return resolved
+
+
+def _session_resource_context(
+    registry: Registry,
+    *,
+    vm: VMRow,
+    ws: WorkspaceRow,
+    session_name: str,
+    mode: SessionMode,
+    agent_name: str | None,
+    linux_user: str,
+) -> ResourceContext:
+    """The identity a session's launch renders env and templates for."""
     from agentworks.env import ResourceContext
     from agentworks.vms.sites import site_platform_name
 
-    ctx = ResourceContext(
+    return ResourceContext(
         vm_name=vm.name,
         platform=site_platform_name(vm.site, registry),
         site=vm.site,
@@ -193,15 +227,49 @@ def _compose_session_env(
         session_name=session_name,
         session_kind="admin" if mode == SessionMode.ADMIN else "agent",
     )
-    resolved = scopes.compose(values, ctx)
-    reserved = {"_AGW_SESSION_UUID", "_AGW_RUN_ID", "AGENTWORKS_SESSION_UUID", "AGENTWORKS_RUN_ID"}.intersection(
-        resolved
+
+
+def _run_session_features(
+    registry: Registry,
+    features: tuple[Feature, ...],
+    *,
+    session_env: dict[str, str],
+    values: Mapping[str, str],
+    vm: VMRow,
+    ws: WorkspaceRow,
+    session_name: str,
+    session_template: ResolvedSessionTemplate,
+    mode: SessionMode,
+    agent_name: str | None,
+    linux_user: str,
+    access: VMAccess,
+    redactions: Iterable[str],
+) -> SessionEmission:
+    """Run a session's features before its launch, as the session's user, on its composed env.
+
+    Called after the session env is composed and before artifact
+    preparation and the harness ``start``: nothing of the new launch
+    exists yet, and on a restart the running session has not been touched.
+    A feature that fails raises, which refuses the launch.
+    """
+    from agentworks.capabilities.feature.setup import SessionFeatureInvocation
+    from agentworks.feature_setup.session import run_session_features
+    from agentworks.linux_users import managed_home
+    from agentworks.owner_setup.outcomes import Redactor
+
+    invocation = SessionFeatureInvocation(
+        vm=vm,
+        access=access,
+        files=access.files(),
+        environment=session_env,
+        redactor=Redactor(redactions),
+        session_name=session_name,
+        username=linux_user,
+        home=managed_home(linux_user),
+        workspace_name=ws.name,
+        root=ws.workspace_path,
     )
-    if reserved:
-        raise ValidationError(
-            "session environment conflicts with managed launch identity",
-            entity_kind="session",
-            entity_name=session_name,
-            hint=f"Remove {', '.join(sorted(reserved))} from the session environment.",
-        )
-    return resolved
+    context = _session_resource_context(
+        registry, vm=vm, ws=ws, session_name=session_name, mode=mode, agent_name=agent_name, linux_user=linux_user
+    )
+    return run_session_features(features, invocation, values=values, context=context, authored=session_template.env)

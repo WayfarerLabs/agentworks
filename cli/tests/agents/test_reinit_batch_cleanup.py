@@ -10,7 +10,7 @@ import pytest
 from agentworks.agents import initializer, manager
 from agentworks.agents.locks import agent_reinit_request
 from agentworks.agents.manager import _reinit_worker
-from agentworks.agents.manager._reinit_batch_models import AgentBatchResult, render
+from agentworks.agents.manager._reinit_batch_models import AgentBatchResult
 from agentworks.db import Database
 from agentworks.errors import StateError
 from agentworks.native_locks import probe_locks
@@ -96,7 +96,6 @@ def test_after_real_release_and_close_failures_preserve_primary_metadata_and_att
     # independent access remains usable after these controlled fault points.
     with closing(Database(db.path)) as independent:
         assert [row.name for row in independent.list_agents()] == ["first", "second"]
-    render(tuple(outcomes))
     warnings = [message for role, _, message in captured_output.lines if role is Role.WARNING]
     # A success whose cleanup failed is itself reported as a warning.
     assert len(warnings) == len(outcomes[0].cleanup_errors) + (not primary_failure)

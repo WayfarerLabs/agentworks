@@ -37,6 +37,33 @@ def is_batch_request(names: Sequence[str] | None, *, all_targets: bool, jobs: in
     )
 
 
+type TargetStatus = Literal["success", "failed", "blocked", "skipped", "canceled"]
+"""How one target of a batch ended."""
+
+
+def summarize_target(
+    kind: str, name: str, status: TargetStatus, detail: str, *, cleanup_errors: tuple[str, ...] = ()
+) -> None:
+    """Emit a batch target's one summary line, in the role its outcome calls for, then its cleanup errors.
+
+    A success counts as one with warnings when its cleanup failed or when
+    anything warned under the target's identity while the batch ran.
+    """
+    selected = output.selected_target(f"{kind}:{name}")
+    warned = bool(cleanup_errors) or (selected is not None and selected.warned.is_set())
+    if status in ("failed", "blocked"):
+        emit = output.error
+    elif status != "success" or warned:
+        emit = output.warn
+    else:
+        emit = output.result
+    shown = "success with warnings" if status == "success" and warned else status
+    with output.target(selected):
+        emit(f"{kind} '{name}': {shown}{detail}")
+        for diagnostic in cleanup_errors:
+            output.warn(f"{kind} '{name}' cleanup: {diagnostic}")
+
+
 @dataclass(frozen=True)
 class WorkerOutcome[R]:
     """Internal execution evidence, not a public or serialized domain result.

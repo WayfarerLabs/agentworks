@@ -43,6 +43,7 @@ class AppliedStateKey(StrEnum):
     ARTIFACT_INPUTS = "artifact-inputs"
     FILES = "files"
     ENV = "env"
+    FEATURE_SETUP = "feature-setup"
 
 
 class InstanceRecordDiagnostic(StrEnum):
@@ -72,6 +73,7 @@ _APPLIED_KEYS_BY_KIND: dict[InstanceKind, frozenset[AppliedStateKey]] = {
             AppliedStateKey.ARTIFACT_INPUTS,
             AppliedStateKey.FILES,
             AppliedStateKey.ENV,
+            AppliedStateKey.FEATURE_SETUP,
         }
     ),
     "workspace": frozenset(
@@ -80,6 +82,7 @@ _APPLIED_KEYS_BY_KIND: dict[InstanceKind, frozenset[AppliedStateKey]] = {
             AppliedStateKey.ARTIFACT_INPUTS,
             AppliedStateKey.FILES,
             AppliedStateKey.ENV,
+            AppliedStateKey.FEATURE_SETUP,
         }
     ),
     "agent": frozenset(
@@ -88,6 +91,7 @@ _APPLIED_KEYS_BY_KIND: dict[InstanceKind, frozenset[AppliedStateKey]] = {
             AppliedStateKey.ARTIFACT_INPUTS,
             AppliedStateKey.FILES,
             AppliedStateKey.ENV,
+            AppliedStateKey.FEATURE_SETUP,
         }
     ),
     "session": frozenset(
@@ -240,11 +244,11 @@ def _validate_json_value(value: object) -> None:
 
 def _encode_payload(payload: VersionedPayload) -> str:
     _validate_json_value(payload.value)
+    # Keys stay in the order they were written: features run in the order a saved spec declares them.
     return json.dumps(
         payload.value,
         ensure_ascii=False,
         allow_nan=False,
-        sort_keys=True,
         separators=(",", ":"),
     )
 

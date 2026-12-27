@@ -14,8 +14,8 @@ from agentworks.artifacts.state import capture_owner, write_capture
 from agentworks.capabilities.harness_integration import ShellIntegration
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation, WorkspaceSetupInvocation
-from agentworks.harness_setup.outcomes import SetupFailure
 from agentworks.origin import Origin
+from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.schema import CapabilityConfig
 from tests.artifacts.test_routing import Graph, graph
 from tests.native_setup_fixtures import LocalFixtureAccount

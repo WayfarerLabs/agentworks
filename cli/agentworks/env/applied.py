@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
+    from agentworks.env.merge import EmittedEnv
     from agentworks.env.record import EnvScope, Winners
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -91,7 +92,7 @@ class EnvScopes:
             label=label,
         )
 
-    def compose(self, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]:
+    def compose(self, values: Mapping[str, str], ctx: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
         """Render the environment from the secret ``values`` resolved for :meth:`target`."""
         target = self.target()
         return compose_env(
@@ -102,6 +103,7 @@ class EnvScopes:
             admin=target.admin,
             agent=target.agent,
             session=target.session,
+            emitted=emitted,
         )
 
     def winners(self) -> Winners:

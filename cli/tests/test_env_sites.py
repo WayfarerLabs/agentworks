@@ -17,7 +17,8 @@ from agentworks.artifacts import inspection, routing
 from agentworks.env.record import EnvRecord, write_env
 from agentworks.env.show import show_env
 from agentworks.errors import AgentworksError
-from agentworks.harness_setup import lifecycle, readiness
+from agentworks.harness_setup import readiness
+from agentworks.owner_setup import lifecycle
 from agentworks.sessions import manager as sessions
 from agentworks.sessions import multi_console as consoles
 from agentworks.vms import manager as vms
@@ -28,6 +29,7 @@ from tests.env_support import recorded
 from tests.env_world import SCOPES, SECRETS, World, apply_then_edit
 from tests.env_world import runtime as runtime
 from tests.env_world import world as world
+from tests.owner_setup_support import harness_inputs
 from tests.runtime_state.runtime_support import REFUSE
 
 if TYPE_CHECKING:
@@ -180,11 +182,11 @@ def _setup(command: Callable[[World], object], *prepares: str) -> Callable[[Worl
             real = getattr(lifecycle, prepare)
 
             def recording(*args: Any, _real: Any = real, _last: bool = prepare == prepares[-1], **kwargs: Any) -> Any:
-                inputs = _real(*args, **kwargs)
-                prepared.append(inputs)
+                plan = _real(*args, **kwargs)
+                prepared.append(harness_inputs(plan))
                 if _last:
                     raise _Prepared
-                return inputs
+                return plan
 
             world.monkeypatch.setattr(lifecycle, prepare, recording)
         with pytest.raises(_Prepared):

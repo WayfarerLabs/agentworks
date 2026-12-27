@@ -7,7 +7,7 @@ import os
 import time
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, assert_never
 
 import agentworks.execution as execution
 from agentworks import output
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.config import Config
-    from agentworks.db import Database, WorkspaceRow
+    from agentworks.db import AppliedStateSlice, Database, VersionedPayload, WorkspaceRow
     from agentworks.execution.access import VMAccess
     from agentworks.execution.detached import Detached, Launch, Observation
     from agentworks.secrets.policy import TtyInteractionPolicy
@@ -180,21 +180,9 @@ def _back_up(db: Database, access: VMAccess, vm_name: str, timestamp: str, backu
         # 7. Applied-state evidence is non-secret, but still passes
         # through its domain codec so corrupt persisted JSON cannot
         # be laundered into an apparently valid archive.
-        from agentworks.artifacts.state import canonicalize_captures
-        from agentworks.db import AppliedStateKey
-        from agentworks.declared_files.record import canonicalize_files
-        from agentworks.env.record import canonicalize_env
-        from agentworks.harness_setup.state import canonicalize_native_setup
-
-        canonicalizers = {
-            AppliedStateKey.HARNESS_NATIVE_SETUP: canonicalize_native_setup,
-            AppliedStateKey.ARTIFACT_INPUTS: canonicalize_captures,
-            AppliedStateKey.FILES: canonicalize_files,
-            AppliedStateKey.ENV: canonicalize_env,
-        }
         applied_state_data = []
         for record in applied_slices:
-            payload = canonicalizers.get(record.key, canonicalize_vm_applied_slice)(record)
+            payload = canonicalize_applied_slice(record)
             applied_state_data.append(
                 {
                     "instance_kind": record.instance_kind,
@@ -250,6 +238,35 @@ POLL_SECONDS = 5
 
 REPORT_SECONDS = 30
 """How often the archive's size, a transfer's progress or a lost connection is reported."""
+
+
+def canonicalize_applied_slice(record: AppliedStateSlice) -> VersionedPayload:
+    """Pass one applied slice through its own domain codec for export.
+
+    Every closed key has a branch, so the type checker refuses a new key
+    this function does not handle.
+    """
+    from agentworks.artifacts.state import canonicalize_captures
+    from agentworks.db import AppliedStateKey
+    from agentworks.declared_files.record import canonicalize_files
+    from agentworks.env.record import canonicalize_env
+    from agentworks.feature_setup.state import canonicalize_feature_setup
+    from agentworks.harness_setup.state import canonicalize_native_setup
+
+    match record.key:
+        case AppliedStateKey.HARNESS_NATIVE_SETUP:
+            return canonicalize_native_setup(record)
+        case AppliedStateKey.ARTIFACT_INPUTS:
+            return canonicalize_captures(record)
+        case AppliedStateKey.FEATURE_SETUP:
+            return canonicalize_feature_setup(record)
+        case AppliedStateKey.FILES:
+            return canonicalize_files(record)
+        case AppliedStateKey.ENV:
+            return canonicalize_env(record)
+        case AppliedStateKey.HARDWARE_PROVENANCE | AppliedStateKey.SSH_IDENTITY:
+            return canonicalize_vm_applied_slice(record)
+    assert_never(record.key)
 
 
 def _archive_workspaces(

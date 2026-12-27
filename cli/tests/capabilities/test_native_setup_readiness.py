@@ -1,5 +1,6 @@
 """Readiness selects actual owners and applies integration-chosen severity."""
 
+import json
 from dataclasses import replace
 from unittest.mock import Mock
 
@@ -236,7 +237,8 @@ def test_a_persisted_setup_declaration_encodes_unchanged_and_reads_as_current(db
         complete=True,
     )
     write_native_setup(db, "session", "run", NativeSetupState(records=(record,)), operation="session-start")
-    assert db._conn.execute("SELECT value_json FROM instance_records").fetchone()[0] == PERSISTED_SETUP
+    stored = db._conn.execute("SELECT value_json FROM instance_records").fetchone()[0]
+    assert json.loads(stored) == json.loads(PERSISTED_SETUP)
 
     vm = db.insert_vm("vm", site="local", hostname="vm")
     monkeypatch.setattr("agentworks.harness_setup.readiness.destination_id", lambda *args, **kwargs: "a" * 64)

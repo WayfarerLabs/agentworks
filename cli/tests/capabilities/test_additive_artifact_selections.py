@@ -143,7 +143,8 @@ def test_native_config_rejects_ambiguous_entries_before_setup(field, values):
 @pytest.mark.parametrize("invalid", [" ", "nul\x00entry"])
 @pytest.mark.parametrize("bad_layer", ["base", "child"])
 def test_invalid_native_entry_retains_its_declaring_layer(integration, field, invalid, bad_layer):
-    from agentworks.capabilities.harness_integration.activations import validate_activations
+    from agentworks.capabilities.activations import validate_activations
+    from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
     from agentworks.config import ConfigError
 
     parent = AgentTemplate.model_validate(
@@ -163,6 +164,7 @@ def test_invalid_native_entry_retains_its_declaring_layer(integration, field, in
     with pytest.raises(ConfigError) as invalid_activation:
         validate_activations(
             result.value.harness_integrations,
+            field=HARNESS_INTEGRATION_ACTIVATIONS,
             facet="user",
             source=("agent-template", "child"),
             provenance=result.provenance,

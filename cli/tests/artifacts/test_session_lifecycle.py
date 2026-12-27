@@ -72,6 +72,7 @@ def lifecycle(tmp_path, monkeypatch):
         name="shell-artifacts",
         artifacts=ArtifactsConfig(bundles=["team"]),
         harness_integration_config={},
+        features={},
     )
     stub_session_template(monkeypatch, template)
     config = SimpleNamespace(

@@ -12,9 +12,9 @@ from agentworks.db import PID_STOPPED, SessionMode, SessionStatus
 from agentworks.env.record import write_env
 from agentworks.errors import ExternalError, StateError
 from agentworks.orchestration.secrets import ScopedSecrets
+from agentworks.owner_setup.outcomes import redacted_errors
 from agentworks.sessions.manager._lifecycle import (
     _mark_runtime_unknown,
-    _redacted_launch_errors,
 )
 from agentworks.sessions.manager._tmux_server import resolve_session_tmux_server
 from agentworks.sessions.tmux import access_run_command
@@ -43,7 +43,7 @@ def execute_session_start(
     redactions = tuple(dict.fromkeys((*graph_secret_values.values(), *secret_values.values())))
     operation = "restart" if definition.replace_running else "start"
     if logger is not None:
-        with _redacted_launch_errors(redactions):
+        with redacted_errors(redactions, entity_kind="session"):
             return _execute_session_start(
                 prepared,
                 secret_values=secret_values,
@@ -52,7 +52,7 @@ def execute_session_start(
                 operation=operation,
             )
     with (
-        _redacted_launch_errors(redactions),
+        redacted_errors(redactions, entity_kind="session"),
         operation_log(definition.vm.name, f"session-{operation}", redactions=redactions) as logger,
     ):
         return _execute_session_start(
@@ -190,11 +190,15 @@ def _execute_session_start(
         stage_session_artifacts,
         validate_session_application,
     )
+    from agentworks.artifacts.state import capture_owner
 
     linux_user = _mgr._resolve_session_linux_user(db, session, vm)
+    from agentworks.env.scopes import emitted_env
+
     session_env = _mgr._compose_session_env(
         registry,
         definition.env_scopes,
+        emitted_env(db, vm=vm.name, workspace=ws.name, agent=session.agent_name),
         values=secret_values,
         vm=vm,
         ws=ws,
@@ -203,6 +207,25 @@ def _execute_session_start(
         agent_name=session.agent_name,
         linux_user=linux_user,
     )
+    declared_artifacts = capture_owner(registry, "session", name, "session", template.artifacts)
+    # Before the new launch has anything and before the old runtime is touched: a feature that
+    # refuses the launch leaves a running session as it was.
+    launch = _mgr._run_session_features(
+        registry,
+        session_node.features,
+        session_env=session_env,
+        values=secret_values,
+        vm=vm,
+        ws=ws,
+        session_name=name,
+        session_template=template,
+        mode=SessionMode(session.mode),
+        agent_name=session.agent_name,
+        linux_user=linux_user,
+        access=session_access,
+        redactions=logger.redactions,
+    )
+    session_env = launch.environment
 
     prepared_artifacts = prepare_session_artifacts(
         db,
@@ -214,11 +237,13 @@ def _execute_session_start(
         agent_name=session.agent_name,
         access=session_access,
         environment=session_env,
+        declared=declared_artifacts,
+        emitted_hints=launch.hints,
         # The start stages sanitize probe diagnostics with everything the operation log redacts.
         redactions=logger.redactions,
         session_uuid=session.session_uuid,
         linux_user=linux_user,
-        secret_target=definition.env_target,
+        secret_target=definition.env_scopes.target(),
     )
     session_node.harness_integration.prepare_artifacts(prepared_artifacts.context)
     # Ask the harness for its launch decision before any teardown. A
@@ -232,7 +257,10 @@ def _execute_session_start(
         operation_scope=scope,
         admin_access=admin_access,
         agent_access=None if is_admin else session_access,
-        secrets=ScopedSecrets(graph_secret_values, session_node.secret_refs()),
+        # The harness integration's own secrets: a session feature's never reach it.
+        secrets=ScopedSecrets(
+            graph_secret_values, tuple(ref.name for ref in session_node.harness_integration.config_secret_refs())
+        ),
     )
     template_values = _mgr._session_context_values(db, vm, ws, name, SessionMode(session.mode), session.agent_name)
     session_node.harness_integration.prepare_context(template_values, intent=intent)
@@ -372,9 +400,9 @@ def _execute_session_start(
             redactions=logger.redactions,
         )
 
-    from agentworks.harness_setup.outcomes import setup_completion_suffix
     from agentworks.harness_setup.state import read_native_setup
+    from agentworks.owner_setup.outcomes import AppliedSetup, setup_completion_suffix
 
-    suffix = setup_completion_suffix(read_native_setup(db, "session", name))
+    suffix = setup_completion_suffix(AppliedSetup(harness=read_native_setup(db, "session", name)))
     output.result(f"Session '{name}' {operation}ed{suffix}")
     return True

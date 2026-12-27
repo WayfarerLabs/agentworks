@@ -55,6 +55,7 @@ def test_session_create_eager_resolve_fires_before_db_insert(
         harness_integration = "shell"
         harness_integration_config: dict[str, object] = {}
         env: dict[str, str] = {}
+        features: dict[str, object] = {}
 
     stub_session_template(monkeypatch, _Tmpl())
 
@@ -108,6 +109,7 @@ def test_session_create_calls_resolve_with_session_target(
         harness_integration = "shell"
         harness_integration_config: dict[str, object] = {}
         env = {"CONFIG": EnvEntry("text")}
+        features: dict[str, object] = {}
 
     stub_session_template(monkeypatch, _Tmpl())
 
@@ -259,6 +261,7 @@ def test_session_restart_eager_resolve_fires_before_teardown(
         harness_integration = "shell"
         harness_integration_config: dict[str, object] = {}
         env: dict[str, str] = {}
+        features: dict[str, object] = {}
 
     stub_session_template(monkeypatch, _Tmpl())
 

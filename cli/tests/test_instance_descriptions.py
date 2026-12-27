@@ -152,7 +152,7 @@ def test_workspace_and_agent_descriptions_retain_database_facts_when_registry_is
 
     _seed_vm(db)
     db.insert_vm("bad-box", "proxmox", "bad-box")
-    invalid_admin = parse_vm_instance_specs(None, '{"mise_install_before":"operator-value-marker"}')
+    invalid_admin = parse_vm_instance_specs(None, '{"mise_minimum_release_age":"operator-value-marker"}')
     assert invalid_admin is not None
     db.instance_state.put_desired_overlay("vm", "bad-box", invalid_admin.payload)
 

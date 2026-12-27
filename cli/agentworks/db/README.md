@@ -28,7 +28,8 @@ The `instance_records` table is a storage envelope, not a public record API. Cal
 desired-overlay and applied-state methods on `InstanceStateRepository`. They cannot choose a record
 type or caller-authored record key, provide raw JSON or SQL, or issue arbitrary filters. The
 repository owns canonical JSON object encoding and treats a malformed persisted envelope as
-`StateError`, never as an absent record.
+`StateError`, never as an absent record. Keys keep the order they were written in, because order can
+carry meaning: features run in the order a saved spec declares them.
 
 Owner-existence guards use the narrow `has_instance_records` query before an insert so orphaned
 desired or applied state cannot silently acquire a new owner. VM backup uses the equally narrow
@@ -60,13 +61,14 @@ checkpoints; native setup also records confirmed partial mutations and pending c
 repository-owned closed key type whose valid instance-kind/key pairs are checked on writes and
 persisted reads. The keys `hardware-provenance` and `ssh-identity` are VM-only.
 `harness-native-setup`, `artifact-inputs` and `env` are valid for VM, agent, workspace and session
-owners, and `files` for VM, agent and workspace owners. VM slices contain distinct `vm` and `admin`
-components; other owners contain their matching component. `replace_applied_slices` replaces only
-the supplied slice keys, with one operation and one timestamp, and preserves all unrelated evidence.
-Empty replacement is a no-op. Existing instances have no synthesized records: absence means not
-recorded until a lifecycle operation establishes evidence. `get_applied_slice` reads one key, so an
-owner's other rows cannot fail it. `get_stored_payload` returns one key's version and text without
-decoding it, a malformed row included, for a re-check that asks only whether the row changed.
+owners, and `files` and `feature-setup` for VM, agent and workspace owners. VM slices contain
+distinct `vm` and `admin` components; other owners contain their matching component.
+`replace_applied_slices` replaces only the supplied slice keys, with one operation and one
+timestamp, and preserves all unrelated evidence. Empty replacement is a no-op. Existing instances
+have no synthesized records: absence means not recorded until a lifecycle operation establishes
+evidence. `get_applied_slice` reads one key, so an owner's other rows cannot fail it.
+`get_stored_payload` returns one key's version and text without decoding it, a malformed row
+included, for a re-check that asks only whether the row changed.
 
 Operator-facing inspection groups these records under `lifecycle_evidence`. The `applied-state`
 record type and `hardware-provenance` key are private storage vocabulary and do not become public

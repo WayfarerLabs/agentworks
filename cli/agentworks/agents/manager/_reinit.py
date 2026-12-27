@@ -41,17 +41,16 @@ if TYPE_CHECKING:
     from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
     from agentworks.env.applied import ScopeTable
     from agentworks.execution.access import VMAccess
-    from agentworks.execution.oplog import OperationLogFile
-    from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.model import NativeSetupState
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
     from agentworks.manifests import ManifestSet
     from agentworks.native_locks import NativeLockSet
     from agentworks.orchestration.node import Node
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
+    from agentworks.owner_setup.outcomes import AppliedSetup, SetupFailure
     from agentworks.recheck import LayerInputs
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
+    from agentworks.vms.initializer.steps import InitLog
     from agentworks.vms.nodes import LiveVMNode
 
 
@@ -90,14 +89,14 @@ class ReinitSetup:
     nodes: tuple[Node, ...]
     scope: OperationScope
     layers: LayerInputs
-    inputs: SetupInputs | None
+    plan: OwnerSetupPlan | None
     secret_names: tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class ReinitExecution:
     failures: tuple[SetupFailure, ...]
-    native_setup: NativeSetupState | None
+    applied: AppliedSetup | None
     converted_overlay: DesiredOverlayRecord | None
     env: StoredPayload | None
     """The ``env`` record this setup wrote, as stored."""
@@ -224,8 +223,8 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
     """Build this flow's local graph and source-free required-name footprint."""
     from agentworks.agents.nodes import agent_template_node, live_agent_node
     from agentworks.env.applied import applied_scopes
-    from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup
     from agentworks.orchestration.walk import walk
+    from agentworks.owner_setup.lifecycle import needs_setup, prepare_agent_setup
     from agentworks.vms.nodes import live_vm_node
 
     agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
@@ -239,12 +238,12 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
             if needs_setup(db, "agent", agent.name, candidate.template)
             else None
         )
-    inputs = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template, scopes=scopes)
+    plan = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template, scopes=scopes)
     names = tuple(
         dict.fromkeys(
             (
                 *secret_union(nodes),
-                *(() if inputs is None else inputs.secret_names(registry)),
+                *(() if plan is None else plan.secret_names(registry)),
                 *candidate.files.secret_names,
             )
         )
@@ -256,7 +255,7 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
         nodes,
         agent_scope(db, agent.vm_name, agent.name),
         layers,
-        inputs,
+        plan,
         names,
     )
 
@@ -311,7 +310,7 @@ def execute_setup(
     declared_files: PreparedFiles,
     values: Mapping[str, str],
     held: NativeLockSet,
-    log: OperationLogFile,
+    log: InitLog,
 ) -> ReinitExecution:
     """Apply one prepared setup using supplied values and existing target authority.
 
@@ -324,7 +323,7 @@ def execute_setup(
     from agentworks.capabilities.base import RunContext
     from agentworks.env.record import EnvRecord, write_env
     from agentworks.git_credentials import credential_requests
-    from agentworks.harness_setup.lifecycle import apply_agent_setup, require_prepared_setup
+    from agentworks.owner_setup.lifecycle import apply_agent_setup, require_prepared_setup
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
@@ -344,12 +343,12 @@ def execute_setup(
         )
 
     credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
-    require_prepared_setup(db, "agent", name, ("agent",), () if setup.inputs is None else (setup.inputs,))
+    require_prepared_setup(db, "agent", name, ("agent",), () if setup.plan is None else (setup.plan,))
     with db.transaction():
         write_env(db, "agent", name, EnvRecord({"agent": candidate.env.entries}), operation="agent-reinit")
         env = stored_env(db, "agent", name)
     failures: list[SetupFailure] = []
-    native = None
+    applied = None
     converted = None
     try:
         from agentworks.declared_files.apply import direct_checkpoint
@@ -372,12 +371,12 @@ def execute_setup(
             values=values,
             files_checkpoint=direct_checkpoint(db, "agent", name, "agent", operation="agent-reinit"),
         )
-        if setup.inputs is not None:
-            native = apply_agent_setup(
+        if setup.plan is not None:
+            applied = apply_agent_setup(
                 db,
                 config,
                 registry,
-                inputs=setup.inputs,
+                plan=setup.plan,
                 failures=failures,
                 vm=vm,
                 username=agent.linux_user,
@@ -417,12 +416,10 @@ def execute_setup(
             entity_name=name,
             hint=f"Operation log: {log.display_path}",
         ) from error
-    return ReinitExecution(tuple(failures), native, converted, env)
+    return ReinitExecution(tuple(failures), applied, converted, env)
 
 
-def _replay_grants(
-    db: Database, config: Config, setup: ReinitSetup, *, held: NativeLockSet, log: OperationLogFile
-) -> None:
+def _replay_grants(db: Database, config: Config, setup: ReinitSetup, *, held: NativeLockSet, log: InitLog) -> None:
     """Reconcile the recorded ledger; a newly observed uncovered group is joined only."""
     from agentworks.agents.grants import join_workspace_group
     from agentworks.workspaces.backends.vm import admin_access

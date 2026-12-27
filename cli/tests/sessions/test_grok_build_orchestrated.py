@@ -78,6 +78,7 @@ def _template(monkeypatch: pytest.MonkeyPatch, config: dict[str, object] | None 
         name="grok",
         harness_integration="grok-build",
         harness_integration_config=config or {},
+        features={},
         env={},
         artifacts=ArtifactsConfig(),
     )

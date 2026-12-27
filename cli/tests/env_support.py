@@ -8,8 +8,8 @@ from agentworks.db import SessionMode, VersionedPayload
 from agentworks.env import EnvEntry
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
 from agentworks.env.record import RecordedVar
-from agentworks.harness_setup.lifecycle import needs_setup, prepare_agent_setup, prepare_workspace_setup
 from agentworks.instance_specs import parse_instance_spec, parse_vm_instance_specs
+from agentworks.owner_setup.lifecycle import needs_setup, prepare_agent_setup, prepare_workspace_setup
 from tests.conftest import ManifestDoc
 
 if TYPE_CHECKING:
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.env.record import EnvScope
-    from agentworks.harness_setup.inputs import SetupInputs
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.resources.registry import Registry
     from agentworks.workspaces.templates import ResolvedTemplate
 
@@ -143,7 +143,7 @@ def prepare_agent(
     name: str,
     template: ResolvedAgentTemplate,
     vm_env: Mapping[str, EnvEntry] | None = None,
-) -> SetupInputs | None:
+) -> OwnerSetupPlan | None:
     """An agent's setup as its verbs prepare it, applying ``template``'s env over the VM's, or over ``vm_env``."""
     scopes = _setup_scopes(db, registry, vm, "agent", name, template, vm_env)
     return prepare_agent_setup(db, registry, vm=vm, name=name, template=template, scopes=scopes)
@@ -158,7 +158,7 @@ def prepare_workspace(
     template: ResolvedTemplate,
     root: str | None = None,
     vm_env: Mapping[str, EnvEntry] | None = None,
-) -> SetupInputs | None:
+) -> OwnerSetupPlan | None:
     """:func:`prepare_agent`'s counterpart for a workspace."""
     scopes = _setup_scopes(db, registry, vm, "workspace", name, template, vm_env)
     return prepare_workspace_setup(db, registry, vm=vm, name=name, template=template, scopes=scopes, root=root)
