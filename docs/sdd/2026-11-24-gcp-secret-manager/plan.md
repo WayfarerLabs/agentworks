@@ -385,3 +385,7 @@ required gates precede the renewed handoff. Earlier installed and native reports
 tested heads; they do not establish acceptance of this composition. The standard Ready pipeline
 supplies the next independent disposition. Working and completion confirmation remain separate, and
 no SDD closeout lock is added.
+
+The existing provider consumer test now passes an explicit empty `EmittedEnv` to the shared
+`compose_env` call, whose upstream signature requires that choice. This fixture activates no
+features; its secret value, encoding, file and selection checks remain unchanged.

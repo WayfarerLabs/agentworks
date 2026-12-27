@@ -18,6 +18,7 @@ from agentworks.capabilities.secret_backend import (
 from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.declared_files.record import encode_files
 from agentworks.env import EnvEntry, ResourceContext, compose_env
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import AuthorizationError, SecretMappingError
 from agentworks.plugins.gcp.secrets import GcpSecretManagerBackend
 from agentworks.plugins.gcp.secrets_config import GcpSecretSourceConfig
@@ -130,6 +131,7 @@ def test_environment_and_file_share_exact_value_once_encoding_and_historical_sel
         values=values,
         ctx=ResourceContext(vm_name="synthetic", platform="gcp-gce", site="synthetic", user="synthetic"),
         vm={"TOKEN": EnvEntry({"secret": "token"})},
+        emitted=EmittedEnv(),
     )
     assert env["TOKEN"] == expected
     declared = plan("vm", {"/etc/test/token": {"secret": "token"}})
