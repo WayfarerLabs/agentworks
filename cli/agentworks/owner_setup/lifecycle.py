@@ -332,14 +332,17 @@ def prepare_agent_setup(
 
     Its secrets include those the VM's features emitted by name. The agent's
     own record does not count: the operation is about to replace it, so a
-    secret it still names must not stop the operation. A VM record this
-    release cannot read is refused here, before the operation changes anything.
+    secret it still names must not stop the operation.
     """
     from agentworks.vms.templates import resolve_live_template
 
+    # Refuse a VM record this release cannot read before the operation changes the VM, even with
+    # no setup to run: nothing this owner runs could compose its env.
+    emitted = _vm_emitted(db, vm)
+
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-        return SecretTarget(vm=ancestor.env, agent=template.env, emitted=_vm_emitted(db, vm))
+        return SecretTarget(vm=ancestor.env, agent=template.env, emitted=emitted)
 
     plan = _plan(
         db,
@@ -374,14 +377,17 @@ def prepare_workspace_setup(
 ) -> OwnerSetupPlan | None:
     """Prepare this project's VM + workspace chain, without either user env.
 
-    Its secrets include those the VM's features emitted by name. A VM record
-    this release cannot read is refused here, before anything is created.
+    Its secrets include those the VM's features emitted by name.
     """
     from agentworks.vms.templates import resolve_live_template
 
+    # Refuse a VM record this release cannot read before the operation changes the VM, even with
+    # no setup to run: nothing this owner runs could compose its env.
+    emitted = _vm_emitted(db, vm)
+
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
-        return SecretTarget(vm=ancestor.env, workspace=template.env, emitted=_vm_emitted(db, vm))
+        return SecretTarget(vm=ancestor.env, workspace=template.env, emitted=emitted)
 
     plan = _plan(
         db,
