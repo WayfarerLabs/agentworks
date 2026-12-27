@@ -129,8 +129,8 @@ def ensure_active(target: GateTarget, resolve_secret: Callable[[str], str]) -> d
     value to its later boundary as it lands; a post-boundary caller
     (rekey) serves its completed cache and resolves nothing more.
 
-    A failed observation or start leaves with those values redacted: most
-    callers open the gate before their own redaction begins.
+    A failed observation or start leaves with those values redacted: callers
+    open the gate before any redaction of their own.
     """
     if target.confirmed_active():
         return {}
