@@ -38,7 +38,6 @@ from agentworks.execution.requests import Script
 from agentworks.execution.results import Completed, NotDelivered, NotDeliveredReason, Result
 from agentworks.output import Role
 from agentworks.secrets.policy import TtyInteractionPolicy
-from agentworks.secrets.resolver import Resolver
 from agentworks.vms import manager as vm_manager
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.contract import ACCOUNTS_VARIABLE
@@ -52,6 +51,7 @@ from tests.conftest import (
     write_manifests,
 )
 from tests.orchestrated_fixtures import proxmox_site
+from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
 from tests.ssh_fixtures import write_test_ssh_keypair
 from tests.vm_access_support import AccessRecorder, Admin, install_access_recorder
 
@@ -373,13 +373,15 @@ def test_create_failure_closes_logger_once_without_replacing_primary(
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,
+    tmp_path: Path,
     failure: BaseException,
 ) -> None:
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
     from agentworks.errors import ProvisioningError
 
     closes: list[str] = []
-    close_interrupt = KeyboardInterrupt("close interrupted")
+    close_interrupt = KeyboardInterrupt(f"close interrupted {SECRET}")
+    resolve_secret(monkeypatch, tmp_path / "logs")
 
     class _LoggerSpy:
         display_path = "~/.config/agentworks/logs/failvm-vm-create.log"
@@ -419,6 +421,7 @@ def test_create_failure_closes_logger_once_without_replacing_primary(
         "could not close provisioning log ~/.config/agentworks/logs/failvm-vm-create.log: close interrupted" in warning
         for warning in captured_output.warnings
     )
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_successful_create_propagates_fresh_logger_close_interrupt(
@@ -583,8 +586,8 @@ def test_a_failed_create_shows_no_secret_it_resolved(
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
     from agentworks.db import Database as _Db
 
-    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
-    said = f"{stage}-sentinel vm-secret"
+    resolve_secret(monkeypatch, tmp_path / "logs")
+    said = f"{stage}-sentinel {SECRET}"
     failure = {
         "typed": StateError(said, hint=said),
         "retained": RetainedProvisioningError(
@@ -607,21 +610,47 @@ def test_a_failed_create_shows_no_secret_it_resolved(
     if stage == "phase-b":
         monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *args, **kwargs: (None, "/home/x", None))
     monkeypatch.setattr(target, name, fail)
-    resolved = vars(Resolver)["values"].fget
-    monkeypatch.setattr(Resolver, "values", property(lambda self: {**resolved(self), "probe": "vm-secret"}))
 
     with pytest.raises(AgentworksError) as caught:
         vm_manager.create_vm(db, make_config(), name="svm", interaction=TtyInteractionPolicy.REFUSE)
 
     shown = "".join(traceback.format_exception(caught.value)) + str(caught.value.hint) + repr(captured_output.lines)
     assert f"{stage}-sentinel" in str(caught.value)
-    assert "vm-secret" not in shown
+    assert SECRET not in shown
     # The CLI records a traceback for every failure but a typed refusal.
     assert isinstance(caught.value, ExternalError) is (stage != "typed")
     logs = oplog.vm_logs("svm", stem="vm-create")
     assert len(logs) == (stage not in ("runup", "log"))
     for log in logs:
-        assert f"{stage}-sentinel" in log.read_text() and "vm-secret" not in log.read_text()
+        assert f"{stage}-sentinel" in log.read_text() and SECRET not in log.read_text()
+
+
+@pytest.mark.parametrize("phase", ["create", "phase-a", "phase-b"])
+def test_a_long_create_failure_still_names_its_log(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, captured_output, tmp_path: Path, phase: str
+) -> None:
+    from agentworks.capabilities.vm_platform.lima import LimaPlatform
+
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
+    created = ProvisionResult(tailnet_address="100.64.0.9", platform_metadata={"instance_name": "lvm"})
+    monkeypatch.setattr(LimaPlatform, "create", lambda *args, **kwargs: created)
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *args, **kwargs: (None, "/home/x", None))
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("much to say " * 1000)
+
+    target, name = {
+        "create": (LimaPlatform, "create"),
+        "phase-a": (vm_manager, "bootstrap_vm"),
+        "phase-b": (vm_manager, "run_initialization"),
+    }[phase]
+    monkeypatch.setattr(target, name, fail)
+
+    with pytest.raises(ExternalError) as caught:
+        vm_manager.create_vm(db, make_config(), name="lvm", interaction=TtyInteractionPolicy.REFUSE)
+
+    (log,) = oplog.vm_logs("lvm", stem="vm-create")
+    assert log.name in str(caught.value)
 
 
 def test_create_rollback_failure_warns_and_never_masks(
@@ -629,6 +658,7 @@ def test_create_rollback_failure_warns_and_never_masks(
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,
+    tmp_path: Path,
 ) -> None:
     """Best-effort unwind: a teardown failure (DB trouble) warns,
     NAMING the artifact left standing per the teardown contract, and
@@ -642,16 +672,15 @@ def test_create_rollback_failure_warns_and_never_masks(
         raise RuntimeError("backend exploded")
 
     monkeypatch.setattr(LimaPlatform, "create", _boom)
-    monkeypatch.setattr(_Db, "delete_vm", lambda self, name: (_ for _ in ()).throw(OSError("db locked: vm-secret")))
-    resolved = vars(Resolver)["values"].fget
-    monkeypatch.setattr(Resolver, "values", property(lambda self: {**resolved(self), "probe": "vm-secret"}))
+    monkeypatch.setattr(_Db, "delete_vm", lambda self, name: (_ for _ in ()).throw(OSError(f"db locked: {SECRET}")))
+    resolve_secret(monkeypatch, tmp_path / "logs")
     with pytest.raises(ProvisioningError, match="backend exploded"):
         vm_manager.create_vm(db, make_config(), name="wvm", interaction=TtyInteractionPolicy.REFUSE)
     (warning,) = [w for w in captured_output.warnings if "rollback" in w]
     assert warning.startswith("rollback: teardown of vm/wvm failed:")
     assert "the DB record for VM 'wvm'" in warning  # names what survived
     assert "db locked" in warning  # chains the cause
-    assert "vm-secret" not in warning
+    assert SECRET not in warning
 
 
 @contextlib.contextmanager
@@ -1165,25 +1194,6 @@ def test_reinit_runs_initialization_through_the_gate(
 
     monkeypatch.setattr(LimaPlatform, "vm_active", _hold)
     captured: dict[str, object] = {}
-    logger_redactions: list[tuple[str, ...]] = []
-
-    class _LoggerSpy:
-        path = "/dev/null"
-        warnings: list[str] = []
-
-        def __init__(self, vm_name: str, command_stem: str, *, redactions: tuple[str, ...] = ()) -> None:
-            logger_redactions.append(redactions)
-
-        def step(self, name: str) -> None:
-            pass
-
-        def record(self, request: object, result: object) -> None:
-            pass
-
-        def close(self) -> None:
-            pass
-
-    monkeypatch.setattr("agentworks.execution.oplog.OperationLogFile", _LoggerSpy)
     _contract_passes.access(vm_name="rvm").run_outcomes = _contract_outcomes(os_release=BOOKWORM_OS_RELEASE)
 
     steps: list[str] = []
@@ -1207,7 +1217,6 @@ def test_reinit_runs_initialization_through_the_gate(
     # The base checks, release first, over the admin's access, and nothing else on the new stack.
     assert _contract_passes.operations == [("admin", "run")] * 3
     assert legacy_checked == ["rvm"]
-    assert logger_redactions == [("ghtok",)]
     requests = cast("tuple[CredentialRequest, ...]", captured["providers"])
     assert [request.name for request in requests] == ["gh"]
     assert captured["held"] == ["open"]  # init ran inside the span
@@ -1216,6 +1225,31 @@ def test_reinit_runs_initialization_through_the_gate(
     # outcome routes through result() (RESULT role at level 0).
     assert any(role is Role.HEADER and level == 0 for role, level, _ in captured_output.lines)
     assert any(role is Role.RESULT and level == 0 and "rvm" in text for role, level, text in captured_output.lines)
+
+
+def test_a_failed_reinit_shows_no_secret_it_resolved(
+    make_config,
+    db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output,
+    tmp_path: Path,
+    _contract_passes: AccessRecorder,
+) -> None:
+    _seed_provisioned_vm(db)
+    monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)
+    _contract_passes.access(vm_name="rvm").run_outcomes = _contract_outcomes(os_release=BOOKWORM_OS_RELEASE)
+    resolve_secret(monkeypatch, tmp_path / "logs")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(FAILURE)
+
+    monkeypatch.setattr(vm_manager, "run_initialization", fail)
+
+    with pytest.raises(ExternalError) as caught:
+        vm_manager.reinit_vm(db, make_config(), "rvm", interaction=TtyInteractionPolicy.REFUSE)
+
+    assert_hidden(caught.value, "rvm", "vm-reinit")
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_reinit_refuses_invalid_configured_identity_before_activation_or_access(

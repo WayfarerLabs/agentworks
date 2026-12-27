@@ -22,7 +22,6 @@ def render_scalar_field(
     values: Mapping[str, str],
     *,
     location: str,
-    legacy_placeholders: Mapping[str, str] | None = None,
 ) -> str: ...
 
 
@@ -34,7 +33,6 @@ def render_scalar_field(
     values: Mapping[str, str],
     *,
     location: str,
-    legacy_placeholders: Mapping[str, str] | None = None,
 ) -> None: ...
 
 
@@ -45,7 +43,6 @@ def render_scalar_field(
     values: Mapping[str, str],
     *,
     location: str,
-    legacy_placeholders: Mapping[str, str] | None = None,
 ) -> str | None:
     """Render an annotated string field at its consuming boundary.
 
@@ -61,12 +58,7 @@ def render_scalar_field(
         )
     if value is None:
         return None
-    return render_template(
-        value,
-        values,
-        field=location,
-        legacy_placeholders=legacy_placeholders,
-    )
+    return render_template(value, values, field=location)
 
 
 def render_list_field(
@@ -76,7 +68,6 @@ def render_list_field(
     values: Mapping[str, str],
     *,
     location: str,
-    legacy_placeholders: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Render opted-in string elements without changing authored list order."""
     if field_interpolation(model.model_fields[field_name]) != "items":
@@ -85,12 +76,4 @@ def render_list_field(
             entity_kind="template",
             entity_name=location,
         )
-    return [
-        render_template(
-            item,
-            values,
-            field=f"{location}[{index}]",
-            legacy_placeholders=legacy_placeholders,
-        )
-        for index, item in enumerate(value)
-    ]
+    return [render_template(item, values, field=f"{location}[{index}]") for index, item in enumerate(value)]

@@ -150,7 +150,7 @@ def show_env(
         session=session_env,
         identity_keys=identity_env.keys() | emitted.keys(),
     )
-    plaintext = render_plaintext(user_env_merged, runtime_values(resource_ctx), legacy_keys=session_env or {})
+    plaintext = render_plaintext(user_env_merged, runtime_values(resource_ctx))
     user_provenance = _per_key_provenance(
         vm=vm_env,
         workspace=workspace_env,

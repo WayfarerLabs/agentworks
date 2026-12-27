@@ -14,7 +14,7 @@ from agentworks.git_credentials.state import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable
     from typing import Literal
 
     from agentworks.capabilities.base import RunContext
@@ -88,15 +88,6 @@ def credential_requests(
     for request in requests:
         request.provider.validate_inputs(request.context())
     return requests
-
-
-def credential_redactions(
-    nodes: Iterable[GitCredentialNode],
-    resolved_values: Mapping[str, str],
-) -> tuple[str, ...]:
-    """Return declared input values solely for immutable log redaction."""
-    names = dict.fromkeys(name for node in nodes for name in node.secret_refs())
-    return tuple(resolved_values[name] for name in names)
 
 
 def announce_git_credentials(nodes: Iterable[GitCredentialNode]) -> None:
@@ -197,7 +188,6 @@ __all__ = [
     "UserCredentialState",
     "build_user_credential_state",
     "configure_user_git_credentials",
-    "credential_redactions",
     "credential_requests",
     "materialize_credential_state",
     "reconcile_user_git_credentials",
