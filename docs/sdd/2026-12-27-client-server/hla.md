@@ -2,7 +2,7 @@
 
 - Status: draft for the operator's review, 2026-12-27
 - Requirements: [frd.md](frd.md). References such as R6 point there
-- Code facts were read at `d09c3565e`. Timings were taken on a busy development VM
+- Code facts were read on `main` at `ae5128f0d`. Timings were taken on a busy development VM
 
 ## Summary
 
@@ -58,16 +58,18 @@ across code that works, and one operation's crash could take the others with it.
 
 ### D2. A catalog of operations (R5)
 
-An operation is a name, a Pydantic request model, a result model, and the manager function that does
-the work. The CLI turns arguments into a request, runs the operation locally or remotely, and prints
-the result. This is the main refactoring, and it can land one command family at a time.
+An operation is a name, a Pydantic request model, and the manager function that does the work. The
+CLI turns arguments into a request, runs it locally or remotely, and shows the result.
 
+- **Command families move one at a time, as each becomes usable remotely.** Converting all of the
+  roughly 90 commands first would reshape them around a design not yet proven. A command that has
+  not moved says so in remote mode.
+- **A result is "done" or an error** unless something reads more. Operations in the stable API, and
+  commands that already produce JSON, get a result model.
 - Selection and confirmation logic that sits in CLI commands today moves into the operation, so both
   modes behave alike.
-- Operations that change things return a typed result. Most return nothing today.
-- Errors keep their class, message, entity and hint, and gain a stable code, so a client can show
-  and handle them as if they were raised locally.
-- A command with no remote form says so and names the reason. See D9.
+- Errors keep their class, message, entity and hint, so a client can show and handle them as if they
+  were raised locally. Errors in the stable API also carry a stable code.
 
 ### D3. The operation conversation (R8)
 
@@ -80,7 +82,8 @@ the same as in local mode.
   that puts color inside a message today has to change.
 - **Raw output is separate.** Session logs and `vm exec` write bytes, so they use the byte stream in
   D6.
-- **Questions carry an ID, and only the requesting client may answer.** If it disconnects or is not
+- **Questions carry an ID, and only the key that made the request may answer.** A client that drops
+  off briefly can reconnect and answer. After a short grace period, or if the client is not
   interactive, the worker takes the non-interactive path: a confirmation is declined, and a prompt
   fails with an error that says what was needed.
 - **"Can I ask?" becomes a property of the request.** The checks on the process's keyboard are
@@ -88,55 +91,65 @@ the same as in local mode.
 
 ### D4. The record of operations (R6, R7)
 
-The server keeps its own SQLite file, `server.db`, apart from `agentworks.db`, so local installs
-carry none of it. For each operation it stores the ID, who asked, the request without secret values,
-the state, the result, and the events for a limited time.
+The server keeps its own SQLite file, `server.db`, readable only by its user and apart from
+`agentworks.db`. Only the server process writes it.
 
-- The client chooses the operation ID. Sending the same ID and request again returns the existing
-  operation. The same ID with a different request is refused.
-- A client that reconnects continues from the last event it saw.
-- Only the server process writes `server.db`. Workers report over a private pipe.
-- Cancelling an operation, and stopping the server, use the interrupt and cleanup path that Ctrl-C
-  uses today. **A worker also takes that path when its pipe to the server closes,** so a server
-  crash leaves nothing running unseen.
-- If the server or its machine dies, an operation that was running is marked **interrupted, outcome
-  unknown**. It is never retried automatically. The operator inspects the resource, as after a
-  killed command today.
-- Conflicting operations are refused by the existing locks, naming what holds them. The server adds
-  no queue.
+- **Each operation** stores its ID, the key that asked, a digest of the request, its state, and its
+  final result or error. The request itself is not stored, because the operator may have typed a
+  secret into it.
+- **The client chooses the ID,** which is private to its key. The same ID and request returns the
+  existing operation. The same ID with a different request is refused. Records outlive the
+  documented time for retrying, and an ID older than that is refused, never run again.
+- **Progress events stay in memory** and pass through the worker's secret redaction first. A client
+  that reconnects continues from the last one it saw. A server restart loses them but not the
+  outcome. Scoped keys see an operation's state and result, never its messages.
+- **The record is written before the worker starts.** If that fails, for example on a full disk, the
+  operation is refused.
+- **Conflicting operations** are refused by the existing locks, naming what holds them. The server
+  adds no queue.
+
+**Stopping a worker.** Today Ctrl-C reaches a command's whole process group, and only some code
+cleans up after other signals. An experiment showed that a worker can ignore an interrupt, leave a
+child running, or fail its cleanup because its pipe has closed. So:
+
+- Each worker runs in its own process group, starts with interrupts enabled, and turns termination
+  and a lost server pipe into the same interrupt for its whole life. Writing to a lost pipe never
+  fails.
+- To cancel or shut down, the server interrupts the group, waits for a stated time, then kills it.
+- After a crash, a new server first stops any workers left behind, then marks their operations
+  **interrupted, outcome unknown**. They are never retried automatically.
+- Worker and server check that they are the same version. After an upgrade, the server refuses new
+  work and asks to be restarted.
 
 ### D5. Secrets (R12, R13, R14, R18)
 
-A secret source gains one setting: `resolve_on`, `server` or `client`. Prompt sources are always
-`client`. A served install must state it for every other source, and `agw serve` refuses to start
-until it does. A default would turn a laptop-only source into a server lookup that fails. In local
-mode the setting has no effect.
+A new secret backend, `client`, marks a source that resolves on a client. The server's config gives
+the source a name and this backend. The client's config defines a source with the same name and its
+real backend, such as which 1Password account and vault. Every other source resolves on the server.
+Prompts always go to the client.
 
 ```mermaid
 sequenceDiagram
   participant W as worker
   participant S as server
   participant C as requesting client
-  W->>S: need secrets X, Y and Z
+  W->>S: need secrets X and Y
   S-->>W: X, from the cache
   S->>C: resolve Y from a client source
   C-->>S: Y
-  S-->>W: Y
-  W->>W: resolve Z from a server source
-  W-->>S: Z, to cache
+  S-->>W: Y, now cached
 ```
 
-- **All of an operation's secrets are requested together,** before it changes anything, as the
-  existing resolver already does. The operator sees one set of prompts, not a trickle.
-- **The existing source order still decides.** Moving a source to the client changes where a lookup
-  runs, not which source wins.
-- **The cache lives only in the server's memory.** Each entry has a deadline. A secret can opt out.
-  Changing a secret's sources or mapping makes its old entry unusable.
-- **The client defines its own sources.** For a client source, the server's config holds only the
-  name. The client's config says what that name means, such as which 1Password account and vault.
-  The server sends the source name and the item to look up, and the client refuses anything outside
-  what it defined. A compromised server therefore cannot read the rest of the operator's vault.
-- **A request from a scoped key** can use server sources and the cache, and nothing else.
+- **The client refuses anything outside what it defined.** A compromised server can name items to
+  look up, but only within the vault the client's source allows.
+- **All of an operation's secrets are requested together.** The operator sees one set of prompts.
+- **The existing source order still decides** which source wins.
+- **The cache holds only values that came from a client,** in the server's memory. Each has a
+  deadline, measured on a clock that setting the time cannot move. A secret can opt out, a command
+  clears the cache, and changing a secret's sources or mapping makes its entry unusable. The server
+  can always resolve its own sources again, so it does not cache them.
+- **Scoped keys** can use server sources, and cached values for secrets that the operator's own
+  preset needs. When such a value has expired, the operation fails and names the secret.
 
 Values travel between worker and server over the private pipe, never in arguments, the environment,
 a file, an event or a log.
@@ -149,6 +162,10 @@ worker on a pseudo-terminal. The worker runs today's attach code unchanged, SSH 
 copies bytes between that terminal and the client over a WebSocket, and passes on window size
 changes and the exit code. The client puts the operator's own terminal in raw mode, as SSH does now.
 
+The connection is checked regularly, so a sleeping laptop is dropped rather than left attached and
+holding the window size. A slow client slows the terminal instead of filling the server's memory,
+and a client that never opens its terminal times out.
+
 This one path serves sessions, consoles and shells, and later a UI. If the connection drops, the
 worker's SSH ends as it would today and tmux keeps the session running. `vm exec` and logs use the
 same connection without a pseudo-terminal, so output and errors stay separate. The server never
@@ -160,59 +177,74 @@ can run on any platform `agw` supports.
 ### D7. Noticing changes (R20, R27)
 
 On a timer, the server starts an ordinary worker that observes sessions, using the existing batched
-check that costs about one SSH request per VM. The server compares the result with the last one and
-adds what changed to a numbered list in `server.db`. Changes made by operations join the same list.
+check that costs about one SSH request per VM. The server compares what it finds, together with the
+stored state, against the last picture it saved in `server.db`. Every difference becomes one entry
+in a numbered list.
 
-- A consumer opens a stream from the last number it handled, or long-polls and acknowledges. Both
-  read the same list, so switching between them loses nothing.
+This comparison is the only source of entries. Finishing an operation triggers one straight away, so
+a change is neither missed after a crash nor reported twice.
+
+- **A consumer** opens a stream from the last number it handled, or long-polls. Asking with a number
+  acknowledges everything up to it. The server remembers that number for each key, so a consumer
+  that lost its place can resume.
 - Each consumer sees only what its grants allow.
 - Entries are kept for a limited time. A consumer that falls further behind is told there is a gap
   and reads current state instead.
-- **Unknown is not stopped.** Losing contact with a VM is reported as that, never as its sessions
-  ending.
+- **Entries name the session by UUID and run,** so a session that restarted between two checks, or
+  was recreated under the same name, is not mistaken for the old one.
+- **Unknown is not stopped.** Losing contact with a VM is reported as that. So is a server that
+  cannot authenticate to it.
+- One observation runs at a time. Results for a session that an operation touched meanwhile are
+  thrown away.
 - Observing never starts a VM and changes nothing.
 - **Status answers come from the last observation** and say when it was made. A client can ask for a
   fresh check.
 
-Polling means a stopped session is noticed within one interval, not at once. Harness status can
-later write to the same list without changing its consumers. Status is therefore an object with room
-for more fields, not a single word.
+Polling means a stopped session is noticed within one interval, not at once. Harness status, such as
+an agent that has ended its turn or is waiting at a permission prompt, later feeds the same
+comparison. Status is therefore an object with room for more fields, not a single word.
 
 ### D8. Keys and grants (R15 to R19, R23, R26)
 
 A new resource kind, `api-client`, declares a named client: the person it belongs to and its grants.
-Grants are reviewed and versioned like other config. The key itself is issued by a command, shown
-once, and stored only as a hash in `server.db`, with its expiry. A client keeps its key in a file
-that only its user can read, or in a secret source, never in its config file.
+Grants are reviewed and versioned like other config. The key is issued by a command, shown once, and
+stored only as a hash in `server.db`, with its expiry. A client keeps its key in a file that only
+its user can read.
 
-- **Limits.** A grant can cap how many live sessions the key has created and how often it may be
-  used.
-- **Removing an `api-client` revokes its keys.** Declaring the same name again needs a new key.
-- **Each use is recorded** with the operation it started. Refused uses are recorded too.
+- **Creating sessions.** The grant itself lists named presets. Each fixes the VM, workspace, agent
+  and template. The caller sends only a preset's name, and the server generates the session's name.
+- **Limits.** A grant caps how many sessions created by the key may exist at once, running or
+  stopped.
+- **"Sessions this key created"** is recorded by session UUID, so a reused name never grants access.
+- **Deleting** never overrides a refusal that would need the operator's confirmation.
 - **Full access** is a separate marking for the operator's own `agw` clients. It is needed for every
   operation that is not grantable: config, keys, terminals and commands.
-- **A second kind, `session-preset`,** fixes the VM, workspace, agent and template for sessions that
-  a scoped key creates. The caller sends only the preset's name. The server generates the session's
-  name.
-- **"Sessions this key created"** is recorded by session UUID, so a reused name never grants access.
 - **All checks happen in one function** in the server, before a worker starts. The default is
-  refusal.
+  refusal, and unknown fields in a request are refused.
+- **Config changes.** A worker reads and validates config, and hands the grants to the server as
+  data. The server notices an edited file within seconds. If the new config is invalid, it keeps the
+  last valid grants and says so. Removing an `api-client` revokes its keys, and declaring the name
+  again needs a new key. A command also revokes a key at once.
+- **Each use is an operation record.** A refused use is recorded as a refused operation.
 - **Room for instructions.** If sending predefined messages is added, it is its own grant. It is
   never implied by, or a form of, permission to send free text.
-- The first key is made on the server's machine, where access to the files already implies control.
+- Keys are issued through the running server, on its own machine.
 
 ### D9. Local, remote and served installs (R1 to R4, R10, R24)
 
-Config records the mode. An existing state database with no recorded mode means local. With neither,
-commands that need state stop and explain the two choices. A remote client that cannot reach its
-server fails and never uses local state. `agw config` and `agw doctor` show the mode.
+Config records one of three modes: `local`, `remote` or `served`. An existing state database with no
+recorded mode means local. With neither, commands that need state stop and explain the choices. A
+remote client that cannot reach its server fails and never uses local state. `agw doctor` shows the
+mode.
 
-`agw serve` marks its state as owned by the server, and the mark stays while the server is stopped.
-Local operations on that state are refused with a pointer to the server. An explicit command
-releases it. Workers use a separate internal entry point that only runs with the server's pipe
-attached. The mark prevents accidents; it is not a security boundary against someone with access to
-the files. Issuing keys is the one local command that works on served state, and it changes only
-`server.db`. On the server's machine, the operator's own `agw` is an ordinary client.
+A machine in remote mode can also have a local install, for VMs only it can reach. A command uses it
+only when told to by a flag or environment variable.
+
+In `served` mode only `agw serve` and its workers may use the state. Other local commands are
+refused and point to the server. The server holds a lock for its whole life, so two cannot run on
+one state. Workers use an internal entry point that only runs with the server's pipe attached. This
+prevents accidents; it is not a security boundary against someone with access to the files. On the
+server's machine, the operator's own `agw` is an ordinary client.
 
 Commands that act on local files, such as editing config, work on the server's machine and are
 refused remotely. So are these, in the first release:
@@ -226,38 +258,61 @@ refused remotely. So are these, in the first release:
 
 Shell completion of names asks the server and gives up quickly if it does not answer.
 
-**Moving an install** copies the state, config, trusted host keys and the SSH key the VMs already
-accept, or installs a new key on each VM. Copying is simpler and changes no VM, but the key then
-exists in two places until the old copy is deleted. The guide must say so.
+**Moving an install** copies the state, config and trusted host keys, and gives the server its own
+SSH key, installed on each VM from the old machine. Every SSH connection today runs without
+prompting, so a key with a passphrase works only while an SSH agent holds it, and an always-on
+server has none after a reboot. The server's key therefore has no passphrase and is readable only by
+its user. The last step switches the old install to remote mode, because locks do not reach across
+machines and two installs must never manage the same VMs.
+
+**Plugins** run in workers, on the server. The exception is a secret backend that a client source
+uses, which runs on that client. The plugin contract itself does not change.
 
 ### D10. The HTTP API (R20 to R23, R25)
 
 - **One API, two promises.** A small documented part is versioned and stable for other products:
-  status, session create and delete, changes, and transcripts when they exist. The rest serves `agw`
-  itself and requires the client and server to be the same release. The client checks this first and
-  says which side to upgrade.
+  status, session create and delete, and changes. The rest serves `agw` itself and requires the
+  client and server to be the same release. The version check belongs to the stable part, so an old
+  client can understand the refusal.
 - **Plain web technology:** JSON requests, server-sent events for streams, and WebSockets for
-  terminals. Request and response schemas come from the same Pydantic models as the operations.
-- **Listens on the local machine only** unless told otherwise. Agentworks does not manage
-  certificates. A client refuses to send a key over unencrypted HTTP to another machine unless its
-  config says the network is already protected.
+  terminals.
+- **By default the server listens on a Unix socket** in a directory only its user can open. A port
+  on the local machine would be open to every user of that machine, and another program could take
+  the port while the server is down and collect keys.
+- **Over a network it requires TLS.** The operator supplies a certificate, or puts a proxy they
+  already trust in front of the socket. A client refuses to send its key without TLS.
+- **Browsers get no special trust.** The key is accepted only in the authorization header, never in
+  a cookie or an address. Unlisted host names and origins are refused, for WebSockets too.
+- **Text from a VM is untrusted.** Clients remove control characters from messages before showing
+  them.
 - **The server's web libraries are an optional install,** so CLI-only users do not carry them.
 
 ## Order of work
 
-1. **One slice, end to end.** Session operations through the catalog, a server, workers, and a
-   remote client with a terminal. This carries the early proofs below, on an unmerged branch, before
-   the design is spread across the code.
-2. **The catalog, for every command family.** Local mode gains typed results and errors. One family
-   per PR, finishing the whole set before moving on.
-3. **Server and remote CLI:** the conversation, terminals, the operation record, install modes and
-   full-access keys, with server-side secrets.
+1. **One slice, end to end,** on an unmerged branch: session operations, a server, workers and a
+   remote client with a terminal. It carries the early proofs below.
+2. **Server and remote CLI for sessions,** then the other command families one at a time. This
+   includes the operation record, install modes, full-access keys and terminals, with server-side
+   secrets.
+3. **Changes and scoped keys,** which is what other products need first.
 4. **Client secrets and the cache.**
-5. **Changes, scoped keys and presets,** which is what other products need.
-6. **Moving an install,** the ADR changes, guides and live acceptance.
+5. **Moving an install,** the ADR changes, guides and live acceptance.
 
-From step 3 the server is documented as experimental, with what it does not do yet. Step 5 can come
-before step 4 if other products need it sooner.
+From step 2 the server is documented as experimental, with what it does not do yet. **The first
+release is all five steps.** By then every command either works remotely or is in the D9 table,
+because on a served install there is no other way to run it.
+
+## Done when
+
+On live VMs, with a server on one machine and `agw` on another:
+
+- The operator starts a session, attaches, closes the laptop, and attaches again from a second
+  client.
+- A session that stops is reported to a connected product, and to one that reconnects later.
+- A scoped key creates and deletes its own session, and is refused everything else.
+- A secret held only on a client is used, cached, and named clearly once it has expired.
+- Killing the server during an operation leaves no worker running and an honest record.
+- An existing install has been moved, and its VMs and sessions still work.
 
 ## Early proofs
 
@@ -268,18 +323,21 @@ These could change the design, so they come first:
 - **A worker or server killed at a bad moment** must leave no more damage than a killed `agw`
   command does today, and no worker still running.
 - **An install moved to another machine** must reach its existing VMs and sessions.
+- **Command start-up and name completion** through a worker must be quick enough for daily use.
 
 ## Risks
 
-- **Step 2 touches every command.** It is large and mechanical, and it can collide with other work
-  in flight. Moving one family per PR keeps each reviewable.
-- **The server is a high-value target.** It holds SSH access to every VM and cached secrets. ADR
-  0013 must say so plainly.
-- **"Before changing anything" in R14 is stricter than today.** Some operations start a VM before
-  they resolve the rest of their secrets. The detailed design must request them all first, or bring
-  the exception back to the operator.
-- **Client sources need their tools on the client,** such as the 1Password CLI, and the matching
-  Agentworks plugin enabled there.
+- **Every command family is touched before the first release.** It can collide with other work in
+  flight, especially verified session stop, features and declarative env, which change the same
+  session launch code. The saga's order says who goes first.
+- **The server is a high-value target.** It holds SSH access to every VM, and cached secrets in
+  memory. Client-defined sources limit what a compromised server can read from a vault, and nothing
+  else.
+- **R14 is stricter than today.** Some operations record what the operator wants, or start a VM,
+  before they resolve every secret. The detailed design must resolve client secrets first. Otherwise
+  R14 goes back to the operator.
+- **Client sources need their tools on the client,** such as the 1Password CLI and the matching
+  Agentworks plugin.
 
 ## ADR and guide changes
 
@@ -290,10 +348,11 @@ These could change the design, so they come first:
 
 ## Questions for the operator
 
-1. **Is a small amount of config on each client acceptable?** A client that supplies secrets must
-   define its own sources, such as which vault may be read. That keeps a compromised server away
-   from the rest of the vault, but it is an exception to clients having no config.
-2. **How long should cached secrets last by default?** The recommendation is 12 hours, so that a
-   value supplied in the morning covers the day.
-3. **How quickly must a stopped session be noticed?** The recommendation is to check every 30
-   seconds.
+1. **May the server have its own SSH key without a passphrase?** An always-on server cannot type one
+   after a reboot. The alternative is an SSH agent that someone unlocks after each restart.
+2. **Is a small amount of config on each client acceptable?** A client that supplies secrets must
+   define its own sources. That keeps a compromised server away from the rest of the vault, but it
+   is an exception to clients having no config.
+
+Defaults the operator can change: cached secrets last 12 hours, and sessions are checked every 30
+seconds.
