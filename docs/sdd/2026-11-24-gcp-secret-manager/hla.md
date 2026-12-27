@@ -125,13 +125,22 @@ rejected by result construction becomes `UNEXPECTED`; a forged result that bypas
 becomes `BACKEND_PROTOCOL`. This design uses the real shared contract without a contract-version
 bump.
 
-The current integration baseline is main `3c34ef3e346e0f59d09e7be27e6a977794a63579`, including
+The previous integration baseline was main `3c34ef3e346e0f59d09e7be27e6a977794a63579`, including
 [byte-preserving file delivery #1109](https://github.com/WayfarerLabs/agentworks/pull/1109) and
 [session launch error containment #1111](https://github.com/WayfarerLabs/agentworks/pull/1111). The
 shared contract permits either bytes decoded with `surrogateescape` or a malformed-value refusal for
 invalid UTF-8; this backend keeps the latter policy. File delivery, replacement-decoded guest-output
 redaction and session error containment remain shared core responsibilities. No provider decoder,
 fallback rule, selection evidence or dependency changes are needed for this integration.
+
+The current integration baseline is main `61b7217e1c56907b7bc35ddb29e63cef9fd3b4fc`, including
+features PRs 1031 through 1036 and the 0.22 release. Feature activations register their secret
+references with the ordinary resolver before execution; their private environment uses those
+resolved values. Core checks emitted environment entries and hints against the activation's own
+secret values before accepting them. Operation-wide diagnostics redact the complete resolved set,
+rather than asking prepared files for a separate redaction list. These are shared consumer duties;
+this backend's version-3 contract, strict text policy, fallback and selection rules stay unchanged.
+The feature lifecycle and its emitted state remain outside the secret backend.
 
 ## Locked authentication transport boundary
 

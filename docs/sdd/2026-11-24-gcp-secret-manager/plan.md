@@ -368,3 +368,20 @@ source-only probes are not installed-build or live-provider acceptance. Exact-ca
 reviews and complete required gates remain pending before the renewed handoff. Prior independent
 reports retain their tested heads, and the standard Ready pipeline must give the new handoff its own
 disposition. Operator coverage decisions and working/completion confirmation remain separate.
+
+## Features and shared consumer alignment, 2026-12-27
+
+The branch integrates main `61b7217e1c56907b7bc35ddb29e63cef9fd3b4fc`, including the features stack,
+release 0.22 and expanded operation-wide diagnostic redaction. Documentation conflicts retain both
+upstream feature setup and this backend's plugin contribution. Provider implementation, native
+credential handling, payload validation, fallback and selection rules are unchanged. Shared core
+files follow main, including feature secret registration and private environment delivery. The HLA
+records the current consumer boundary without adding a feature implementation to this work.
+
+This is upstream maintenance under the ongoing alignment instruction. All three published
+feedback/fix rounds remain exhausted. The PR returned to Draft before its head changed. The FRD,
+completed plan history and Azure's closed records are preserved. Exact-state private reviews and
+required gates precede the renewed handoff. Earlier installed and native reports retain their actual
+tested heads; they do not establish acceptance of this composition. The standard Ready pipeline
+supplies the next independent disposition. Working and completion confirmation remain separate, and
+no SDD closeout lock is added.
