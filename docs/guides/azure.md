@@ -155,6 +155,14 @@ At `agw agent create` and at every `agw agent reinit` (for the admin, `agw vm cr
    happens only after the new sign-in verified. The Azure CLI signs out by client, so changing only
    the tenant of the same client leaves the old tenant's entry in place.
 
+6. Emits a hint named `azure-cli` for the user's agent. It names the service principal, the tenant
+   and the configured default subscription. It tells the agent to run `az` directly, not to sign in
+   itself, and to tell the operator if `az` reports the sign-in missing or expired, since a reinit
+   of the user is what repeats it. It holds identifiers only. To have the user's sessions receive
+   it, activate their harness integration on the same template: see "Emitted hints" in the
+   [features guide](features.md#emitted-hints). A hint you declare on the same template under that
+   name replaces it.
+
 If any step from the sign-in on fails, the feature signs the new client out again before it reports
 the failure, unless the earlier config named the same client. If that sign-out fails too, setup says
 so.
@@ -163,9 +171,12 @@ Signing in again on every reinit is deliberate, so a rotated secret is picked up
 a transient Microsoft Entra failure marks a working sign-in failed for that reinit, and without
 `subscription` configured a new sign-in resets a default subscription someone changed by hand.
 
-Removing the activation signs the recorded service principal out at the user's next reinit. If `az`
-is missing then, the removal stays pending and the secret `az` stored stays on the VM until `az` is
-back or the user is deleted.
+A reinit that fails keeps the hint from the last successful run, which can then describe a sign-in
+the failure changed. Setup reports that, and the record keeps the note until a reinit succeeds.
+
+Removing the activation signs the recorded service principal out at the user's next reinit and
+removes the hint. If `az` is missing then, the removal stays pending and the secret `az` stored
+stays on the VM until `az` is back or the user is deleted.
 
 ### What this protects, and what it does not
 

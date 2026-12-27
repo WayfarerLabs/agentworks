@@ -14,9 +14,10 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind, JsonObject
 
-# Version 2 added ``emitted_env``; a version 1 record is a version 2 record that emitted nothing.
-_VERSION = 2
-_READABLE_VERSIONS = (1, _VERSION)
+# Version 2 added ``emitted_env`` and version 3 ``emitted_hints``. An older record is a current
+# one that emitted nothing of what its version lacks.
+_VERSION = 3
+_READABLE_VERSIONS = (1, 2, _VERSION)
 _COMPONENTS: dict[str, frozenset[FeatureComponent]] = {
     "vm": frozenset({"vm", "admin"}),
     "agent": frozenset({"agent"}),
@@ -29,7 +30,7 @@ class UnsupportedFeatureSetupVersionError(StateError):
 
 
 def encode_feature_setup(state: FeatureSetupState) -> VersionedPayload:
-    """Encode typed evidence; the env it holds is what features emitted, never a secret or an authored value."""
+    """Encode typed evidence; its env and hints are what features emitted, never a secret or an authored value."""
     return VersionedPayload(_VERSION, cast("JsonObject", state.model_dump(mode="json")))
 
 

@@ -105,6 +105,8 @@ class ArtifactMetadata:
     declared_bundles: tuple[str, ...] = ()
     description: str | None = None
     declared_direct: bool = False
+    producer: str = "core"
+    """What produced the captured entry: ``core`` for a declaration, ``feature/<name>`` for an emitted one."""
 
 
 @dataclass(frozen=True)
@@ -354,6 +356,7 @@ def _artifact_metadata(
                 selected,
                 item.content.description or None,
                 key in direct,
+                item.origin.producer,
             )
         )
     rows.extend(
@@ -455,8 +458,9 @@ def render_artifacts(inspection: ArtifactInspection) -> None:
         for artifact in owner.artifacts:
             content = artifact.input_id[:12] if artifact.input_id is not None else "contents unknown"
             revision = artifact.revision or ("not applicable" if artifact.input_id is not None else "unknown")
-            current = "declared" if artifact.declared else "removed declaration"
-            declaration = artifact.bundle or "direct declaration"
+            emitted = artifact.producer != "core"
+            current = "declared" if artifact.declared else "emitted" if emitted else "removed declaration"
+            declaration = artifact.bundle or (artifact.producer if emitted else "direct declaration")
             output.info(f"  {artifact.type} {declaration}/{artifact.entry}: {content}; {current}; revision {revision}")
             if artifact.declared_bundles:
                 output.info(f"    Declaration bundles: {', '.join(artifact.declared_bundles)}")
@@ -530,6 +534,7 @@ def inspection_data(inspection: ArtifactInspection) -> JsonObject:
                         "declared": item.declared,
                         "declared_bundles": list(item.declared_bundles),
                         "declared_direct": item.declared_direct,
+                        "producer": item.producer,
                         "input_id": item.input_id,
                         "origin_id": item.origin_id,
                         "native_name": item.native_name,
