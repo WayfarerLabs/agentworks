@@ -294,7 +294,6 @@ def decode_stored_overlay(
             readable,
             ensure_ascii=False,
             allow_nan=False,
-            sort_keys=True,
             separators=(",", ":"),
         )
         parsed = _decode_instance_spec(record.instance_kind, encoded)
