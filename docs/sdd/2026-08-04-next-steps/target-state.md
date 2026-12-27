@@ -41,8 +41,11 @@ contract to build on. Six efforts deliver that, followed by closeout:
    - **Closing the escape routes** a malicious process could use to leave its run. One is known: an
      agent account can start a process outside its session's group with `systemd-run --user`. No
      document may claim protection from malicious processes before this step is done.
-4. **Session transcripts.** A persisted transcript with replay, for Claude Code first and Codex
-   second. It records prompts, replies and tool output by default, with a visible off switch.
+4. **Session transcripts and harness status.** A persisted transcript with replay, for Claude Code
+   first and Codex second. It records prompts, replies and tool output by default, with a visible
+   off switch. Session status also grows to include what the harness integration observes. The
+   operator's examples: running but at a permission prompt, running but shut down by a security
+   guardrail, and running but not authenticated.
 5. **A first client-server release.** It must provide always-on operation, more than one client, a
    base for a UI, one owner of state, and "an API for scoped programmatic control". Agentworks
    assumes nothing about where the server runs. The operator will use an always-on machine of their

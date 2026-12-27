@@ -19,9 +19,10 @@ What still gates the saga lock, per the remaining scope in `target-state.md` and
 - [ ] **Verified session stop.** Draft requirements, a proposed architecture and spike results are
       on branch `feat/session-containment`, with no PR yet. Next: a test on real Claude Code and
       Codex sessions, then step 1
-- [ ] **Session transcripts.** Not seeded. PR #1127 is input to the seed
-- [ ] **Client-server, first release.** Not seeded. The saga lead drafts its requirements from the
-      operator's direction, for the operator to review
+- [ ] **Session transcripts and harness status.** Not seeded. PR #1127 is input to the seed
+- [ ] **Client-server, first release.** The operator accepted the requirements on 2026-12-27 (PR
+      #1131). Design is next. Letting an outside product send a session predefined instructions is
+      to be decided: the operator will supply the detail and expects it is likely to join the saga
 - [ ] **External plugin API.** Not seeded
 - [ ] **Security-architecture doc,** with its per-platform inventory of what each provider retains.
       Earlier entries call it a child. The saga lead now proposes writing it as part of closeout's
