@@ -36,7 +36,8 @@ contract to build on. Six efforts deliver that, followed by closeout:
 2. **Declarative env.** Env applied per scope, with secret references. It gates the lock. The
    operator: "I see this an fundamental to features".
 3. **Verified session stop.** Stopping a session ends every process its run started, or reports that
-   it could not confirm that. It lands in two steps:
+   it could not confirm that. It lands in two steps, and it owns the shared
+   [run contract](run-contract.md):
    - **Reliable stop** for ordinary workloads, including detached children.
    - **Closing the escape routes** a malicious process could use to leave its run. One is known: an
      agent account can start a process outside its session's group with `systemd-run --user`. No
@@ -57,10 +58,42 @@ contract to build on. Six efforts deliver that, followed by closeout:
 them:
 
 - The distiller. The agentic artifacts half of destination 6 has shipped.
-- Structured control and the ACP projection.
+- Structured control and the ACP projection. Sending a session predefined instructions is a narrow
+  part of it that may return: the operator is deciding (2026-12-27).
 - The universal event vocabulary beyond what transcripts need, and OpenTelemetry export.
 - VM auto-suspend.
 - Resource limits on sessions.
+
+### The walk-away test
+
+The saga lead proposes this as the test of the whole saga, run on live VMs before closeout:
+
+1. From a laptop, the operator starts Claude Code and Codex sessions through a server, with a
+   feature that signs in to a cloud and env that uses secrets. They close the laptop.
+2. A session ends its turn, and another waits at a permission prompt. A connected product with a
+   scoped key sees both, and can tell them apart.
+3. From a second client, the operator reads what happened in each transcript, attaches, and carries
+   on.
+4. The operator stops one session. Every process it started is gone, and the other session is
+   untouched.
+5. The server is restarted. No session, transcript or reported change is lost.
+
+Transcripts must also show honestly where they are incomplete.
+
+### When each effort is finished
+
+Each effort writes its own "Done when" before implementation starts. These are the least it must
+include:
+
+| Effort                         | Finished when                                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Features                       | Its plan is complete, with `feature/azure` proven on a live VM                                                |
+| Declarative env                | Its plan is complete                                                                                          |
+| Verified stop, step 1          | Real Claude Code and Codex sessions stop completely, on every supported guest or with a clear refusal         |
+| Verified stop, step 2          | Each route on a written list, agreed with the operator, is closed or documented as open                       |
+| Transcripts and harness status | A finished conversation can be replayed after its VM restarts, and status shows the operator's three examples |
+| Client-server                  | The "Done when" in its architecture passes                                                                    |
+| Plugin API                     | A first-party plugin works from its own package, using only the published contract                            |
 
 **Closeout** still gates the lock. The test trim now belongs to the standing simplification loop,
 not to closeout (operator, 2026-12-27). The 2026-09-14 ruling says closeout may wait on that loop

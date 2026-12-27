@@ -13,30 +13,31 @@ stands is `current-state.md`; per-effort status is `child-sdds.md`.
 waves 5 through 8 below, which stay as the record of the earlier plan.
 
 ```text
-features ------------------> declarative env
-features ------------------> external plugin API
+features ------------------> declarative env --> verified stop, step 1 --> server session operations
 verified stop, step 1 -----> verified stop, step 2
-verified stop, step 1 -----> transcripts on the VM
-client-server requirements > first server release
-first server release ------> server collects transcripts   (also needs transcripts on the VM)
+verified stop, step 1 -----> transcripts on the VM, then harness status
+harness status ------------> server reports it to other products
+client-server design ------> external plugin API
+harness status design -----> external plugin API
 all of the above ----------> closeout ----------> saga lock
 ```
 
+The first line is about code that merges into the session launch path, not about design or testing.
+The [run contract](run-contract.md) says why, and settles what the efforts share.
+
 - **Three tracks run at once:** features with declarative env, verified stop with transcripts, and
   client-server.
-- **Transcripts follow the first step of verified stop** because both need the same run identity and
-  the same owner of a run's processes on the VM. There is one installed VM program, not two.
-- **Verified stop owns run identity,** and transcripts use it. Core already creates a run ID before
-  each launch, but keeps only the current one. The run record must leave room for transcripts to
-  identify each foreground conversation within a run.
 - **Verified stop starts with a test on real Claude Code and Codex sessions.** The spike used
   synthetic processes, and Claude's shared background daemon may tie one session's conversation to
-  another's processes.
+  another's processes. This is the cheapest way to learn something that could change the design, so
+  it is the first thing to run on live VMs.
 - **Transcripts live on the VM first.** The server collects them once it exists.
-- **Client-server starts with requirements,** which do not exist yet. Its design must settle where
-  secrets are resolved, because ADR 0013 has the CLI resolve them on the workstation.
-- **The plugin API waits for features,** the last capability contract still changing. Whether it
-  must also wait for client-server is open until that design says what moves to the server.
+- **Client-server has accepted requirements and a draft architecture.** Its first slice proves the
+  design before other work builds on it.
+- **The plugin API comes last of the six.** Client-server adds a resource kind and a secret backend,
+  and harness status adds to the harness integration contract. Publishing the contract waits for
+  those designs, not for their full delivery. Plugins keep running where operations run: on the
+  server for a served install.
 - **Closeout is last,** because its security review covers everything above as one attack surface.
 
 ## Dependency structure
@@ -290,5 +291,5 @@ off whenever bandwidth allows, on its own merits and its own schedule.
 
 ## Open ordering decisions
 
-1. **The plugin API and client-server.** Whether the public plugin contract waits for the
-   client-server design, which may change where plugin code runs.
+1. **Instructions.** Whether sending predefined messages to a stopped session joins the saga, and
+   when its safety test runs. It would follow harness status and the server's scoped keys.

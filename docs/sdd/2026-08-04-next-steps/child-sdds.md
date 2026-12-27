@@ -12,10 +12,12 @@ locked.
 What still gates the saga lock, per the remaining scope in `target-state.md` and in the order
 `phasing.md` gives. Everything under Ledger below is history unless it is named here.
 
-- [ ] **Features** (`docs/sdd/2026-12-09-features/`). The SDD (PR #1031) and the first five
+- [ ] **Features** (`docs/sdd/2026-12-09-features/`). Its requirements say it is not a child of this
+      saga; the operator made it one on 2026-12-27. The SDD (PR #1031) and the first five
       implementation PRs (#1032 to #1036) merged on 2026-12-27. Four stacked PRs are open: #1093,
       #1094, #1099 and #1112
-- [ ] **Declarative env.** Design in PR #1059, implementation in draft PR #1100
+- [ ] **Declarative env** (`docs/sdd/2026-12-20-declarative-env/`). The design merged on 2026-12-27
+      (PR #1059). Implementation is in draft PR #1100
 - [ ] **Verified session stop.** Adopted child (operator, 2026-12-27):
       `docs/sdd/2026-12-26-session-containment/` on branch `feat/session-containment`, with no PR
       yet. It has draft requirements, a proposed architecture and spike results. Next: a design PR
@@ -23,12 +25,15 @@ What still gates the saga lock, per the remaining scope in `target-state.md` and
       Resource limits, which its plan still lists, are outside this saga
 - [ ] **Session transcripts and harness status.** Not seeded. PR #1127 is input to the seed, except
       that it makes sensitive content opt-in. The operator ruled that transcripts record content by
-      default
+      default. The seed must also settle where transcripts rest, who can read or change them, how
+      long they are kept, and the change to ADR 0013: a transcript can hold a secret that a tool
+      printed
 - [ ] **Client-server, first release.** The operator accepted the requirements on 2026-12-27 (PR
-      #1131). Design is next. Letting an outside product send a session predefined instructions is
-      to be decided: the operator expects it is likely to join the saga. PR #1130 is input to that
-      decision
-- [ ] **External plugin API.** Not seeded
+      #1131). The architecture is drafted for review. Letting an outside product send a session
+      predefined instructions is to be decided: the operator expects it is likely to join the saga.
+      PR #1130 is input to that decision
+- [ ] **External plugin API.** Not seeded. Its seed must cover how third-party code is trusted on a
+      machine that holds access to every VM
 - [ ] **Security-architecture doc,** with its per-platform inventory of what each provider retains.
       Earlier entries call it a child. The saga lead now proposes writing it as part of closeout's
       security review instead
