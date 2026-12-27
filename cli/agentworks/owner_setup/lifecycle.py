@@ -248,6 +248,10 @@ def prepare_agent_setup(
     """Prepare this agent's VM + user chain, without admin or workspace env."""
     from agentworks.vms.templates import resolve_live_template
 
+    # Refuse a VM record this release cannot read before the operation changes the VM, even with
+    # no setup to run: nothing this owner runs could compose its env.
+    _vm_emitted(db, vm)
+
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
         return SecretTarget(vm=ancestor.env, agent=template.env)
@@ -265,8 +269,6 @@ def prepare_agent_setup(
     )
     if plan is None:
         return None
-    # Refuse a VM record this release cannot read here, before the operation changes anything.
-    _vm_emitted(db, vm)
     from agentworks.agents.manager import derive_linux_user
     from agentworks.interpolation import context_values
 
@@ -288,6 +290,10 @@ def prepare_workspace_setup(
     """Prepare this project's VM + workspace chain, without either user env."""
     from agentworks.vms.templates import resolve_live_template
 
+    # Refuse a VM record this release cannot read before the operation changes the VM, even with
+    # no setup to run: nothing this owner runs could compose its env.
+    _vm_emitted(db, vm)
+
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
         return SecretTarget(vm=ancestor.env, workspace=template.env)
@@ -305,8 +311,6 @@ def prepare_workspace_setup(
     )
     if plan is None:
         return None
-    # Refuse a VM record this release cannot read here, before the operation changes anything.
-    _vm_emitted(db, vm)
     from agentworks.interpolation import context_values
 
     plan.validate_context(
