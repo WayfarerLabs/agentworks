@@ -1,10 +1,10 @@
 # Client and server
 
-- Status: draft requirements for the operator's review, 2026-12-27. The operator owns this document.
+- Status: accepted by the operator on 2026-12-27, who owns this document.
 - Saga: child of [next-steps](../2026-08-04-next-steps/target-state.md).
 
-Requirements marked **(proposed)** are the saga lead's additions. The rest follow the operator's
-direction of 2026-12-27.
+Requirements marked **(proposed)** began as the saga lead's additions; the operator accepted them
+with the rest.
 
 ## Outcome
 
@@ -156,8 +156,11 @@ them in its cache. The operator expects that to take a new mechanism with two pa
 - **The server watches sessions.** R20 needs that, and Agentworks has no background process today.
 - **Tools that use the workstation's SSH config,** such as remote editors, do not work through R11
   alone.
-- **Richer status depends on transcripts.** Status today says whether a session runs, not whether
-  its agent is working or waiting. That observation belongs to the transcripts effort.
+- **Session status will grow.** Today it says whether a session runs. The operator intends it to
+  carry what the harness integration observes too, such as a harness that is running but waiting at
+  a permission prompt, stopped by a security guardrail, or not signed in. That observation belongs
+  to the saga's transcripts and harness status effort. The API must let status gain such detail
+  without breaking existing clients.
 
 ## Open questions for the operator
 
