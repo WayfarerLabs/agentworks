@@ -69,13 +69,15 @@ flowchart LR
 ### Secrets
 
 - **R12. A source says where it resolves.** Each secret source resolves on the server or on a
-  client, and a secret follows its source. "Client" means any of the operator's clients. Naming
-  specific clients is a possible later addition.
+  client, and a secret follows its source. "Client" does not name a particular one: whichever client
+  makes the request resolves the secret, and no other client is asked. Naming specific clients is a
+  possible later addition.
 - **R13. The server can hold secrets in memory.** A resolved value may be cached for a limited time,
   with a default timeout and an opt-out per secret. The cache is never written to disk or logged,
   and is empty after a restart.
 - **R14. Missing secrets fail clearly (proposed).** When an operation needs a client secret that is
-  not cached and no client can supply it, it fails before changing anything and names the secret.
+  not cached and the requesting client cannot supply it, it fails before changing anything and names
+  the secret.
 
 ### Access for scripts and other products
 
@@ -108,6 +110,10 @@ flowchart LR
 - **R25. Version mismatches are explained (proposed).** An `agw` client and server that cannot work
   together refuse and say which one to upgrade.
 
+- **R27. The server changes nothing on its own.** In the first release it watches sessions and
+  finishes the work it was asked to do. It does not, for example, restart sessions after a VM
+  reboot. The design must leave room for that later; see below.
+
 ### Room for several users
 
 - **R26.** One server serves one operator with many clients. **Proposed,** to leave room for more
@@ -119,6 +125,14 @@ flowchart LR
 The operator wants an outside product to be able to nudge a session that has stopped, by sending a
 predefined message. The operator will supply the detail and expects it is likely to join the saga.
 Nothing about it is designed here, and R15 to R19 must not foreclose it.
+
+## Later: a server that acts on its own
+
+The operator wants this door left open. The hard part is secrets: to act alone, the server needs
+them in its cache. The operator expects that to take a new mechanism with two parts:
+
+- The server alerts clients that it cannot do something it should, and which secrets it lacks.
+- A client command supplies those secrets without changing anything else.
 
 ## Not in the first release
 
@@ -147,15 +161,8 @@ Nothing about it is designed here, and R15 to R19 must not foreclose it.
 
 ## Open questions for the operator
 
-1. **Does the server act on its own?** This draft says it watches sessions and finishes the work it
-   was asked to do, but changes nothing by itself. It would not restart sessions after a VM reboot,
-   for example.
-2. **Which client is asked for a secret?** The recommendation for the first release is only the
-   client that made the request. Asking any connected client would let unattended work and scoped
-   keys use client secrets that are not cached, but prompts could then appear on a client that asked
-   for nothing.
-3. **What can a transcript-reading key see?** The recommendation is a choice per key, with messages
+1. **What can a transcript-reading key see?** The recommendation is a choice per key, with messages
    only by default and tool output as an extra grant, because tool output is where secrets are most
    likely to appear. This can wait for the transcripts effort.
-4. **What should happen to direct SSH tools in remote mode?** They could be left unsupported at
+2. **What should happen to direct SSH tools in remote mode?** They could be left unsupported at
    first, or the server could offer a way to carry SSH.
