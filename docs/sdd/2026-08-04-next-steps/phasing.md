@@ -104,20 +104,21 @@ Two things this graph deliberately does not serialize:
 - **Wave 7: structured control (waits for transport-take2 only if wave 5's investigation finds that
   observability needs a VM-side wrapper; see the waves 5 and 7 ruling in `target-state.md`).**
   Observability phase 2 (validated intents, ACP projection, stale-decision rejection).
-- **Closeout wave (gates the saga lock; operator ruling, 2026-08-06):** after the waves complete and
-  before the saga locks, one comprehensive review of everything the saga changed, in strict priority
-  order: (1) security above all, reviewing the accumulated whole as one attack surface (the
-  trust-based integration discipline, the gated graph projection and guide content channel,
-  secret-source resolution, the event stream) rather than per-change; (2) test consolidation and
-  removal, with the working assumption that the accreted unit-test estate can be cut in half, maybe
-  more, without sacrificing any coverage or quality (the pre-0.14 simplification pass does this
-  early, so what remains here is a verification sweep rather than the trim itself); (3) code
-  cleanup: file-size limits, vestigial code removal, package renaming and refactoring left behind by
-  the waves' moves, and an SDD tombstoning sweep (operator ruling, 2026-08-08): superseded SDDs'
-  contents are deleted down to their `locked.md` tombstones per the sdd skill, with
-  `2026-07-01-resource-manifests` the first identified candidate (its lockfile already carries the
-  supersession record) and individual SDDs tombstoned earlier whenever reading them actively
-  misleads. Findings are fixed before the saga locks.
+- **Closeout wave (gates the saga lock; operator ruling, 2026-08-06; item 2, the test trim, moved to
+  the standing simplification loop on 2026-12-27):** after the waves complete and before the saga
+  locks, one comprehensive review of everything the saga changed, in strict priority order: (1)
+  security above all, reviewing the accumulated whole as one attack surface (the trust-based
+  integration discipline, the gated graph projection and guide content channel, secret-source
+  resolution, the event stream) rather than per-change; (2) test consolidation and removal, with the
+  working assumption that the accreted unit-test estate can be cut in half, maybe more, without
+  sacrificing any coverage or quality (the pre-0.14 simplification pass does this early, so what
+  remains here is a verification sweep rather than the trim itself); (3) code cleanup: file-size
+  limits, vestigial code removal, package renaming and refactoring left behind by the waves' moves,
+  and an SDD tombstoning sweep (operator ruling, 2026-08-08): superseded SDDs' contents are deleted
+  down to their `locked.md` tombstones per the sdd skill, with `2026-07-01-resource-manifests` the
+  first identified candidate (its lockfile already carries the supersession record) and individual
+  SDDs tombstoned earlier whenever reading them actively misleads. Findings are fixed before the
+  saga locks.
 - **Wave 8: external plugin API.** Registration conformance, discovery, namespacing, versioning, and
   the distribution-trust model, promised publicly only once the internal contracts survive
   first-party use.

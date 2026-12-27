@@ -24,6 +24,9 @@ The operator asked for the scope to be "really well defined", so that the saga c
 marching towards completion". This section is that definition. Where an older passage in this
 document disagrees about what remains, this section wins.
 
+The operator approved the list of efforts, what moved out, and everything quoted. The finer detail
+under each effort is the saga lead's, and the effort's own requirements may change it.
+
 The saga is done when an operator can walk away from running sessions, come back from any client,
 see what happened, and stop any session with certainty, and when outside plugins have a stable
 contract to build on. Six efforts deliver that, followed by closeout:
@@ -56,9 +59,10 @@ them:
 - VM auto-suspend.
 - Resource limits on sessions.
 
-**Unchanged:** the closeout wave still gates the lock, and the standing simplification loop must
-exist and be proven before it. The test trim belongs to that loop, not to closeout (operator,
-2026-12-27).
+**Closeout** still gates the lock. The test trim now belongs to the standing simplification loop,
+not to closeout (operator, 2026-12-27). The 2026-09-14 ruling says closeout may wait on that loop
+existing and being proven. Because the loop now carries the trim, the saga lead plans on closeout
+waiting for that, though never for the loop to finish.
 
 ## The destinations
 

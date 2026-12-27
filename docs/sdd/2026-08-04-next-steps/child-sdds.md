@@ -23,7 +23,8 @@ What still gates the saga lock, per the remaining scope in `target-state.md` and
       operator's direction, for the operator to review
 - [ ] **External plugin API.** Not seeded
 - [ ] **Security-architecture doc,** with its per-platform inventory of what each provider retains.
-      It is written as part of closeout's security review, not as a separate child
+      Earlier entries call it a child. The saga lead now proposes writing it as part of closeout's
+      security review instead
 - [ ] **Simplification pass** reassessment and lock, which belong to the operator
 - [ ] **Standing simplification loop** exists and is proven. It carries the test trim (operator,
       2026-12-27), so closeout does not inherit it. That answers the question the simplification

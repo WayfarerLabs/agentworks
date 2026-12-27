@@ -175,7 +175,7 @@ and the manifest surface has no warn-window channel (the standing consequence re
 ## Harness integration surface (wave 4 and agent artifacts, both merged)
 
 Wave 4 merged 2026-09-12 as `7c744828`. Its agent-artifacts successor merged 2026-09-14 as
-`908258a9`. Both SDDs locked on 2026-11-12 (PR #887). Everything below was re-derived from `main`
+`908258a9`. Both SDDs are locked (PR #887, 2026-11-12). Everything below was re-derived from `main`
 after the successor landed, because several wave-4-era facts recorded here were changed by it.
 
 - **The capability spans four facets.** `required_operations` is
