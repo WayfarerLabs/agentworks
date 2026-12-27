@@ -57,7 +57,7 @@ def sanitize_setup_diagnostic(text: str, *, redactions: Iterable[str] = ()) -> s
 
 
 def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = ()) -> None:
-    """Keep guest-derived error text safe without changing its type or identity."""
+    """Keep the text of ``error`` and its domain causes safe to show, without changing its type or identity."""
     values = tuple(redactions)
     seen: set[int] = set()
     current: BaseException | None = error
@@ -71,11 +71,13 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
             current.__notes__ = [sanitize_setup_diagnostic(str(note), redactions=values) for note in notes]
         # Provider exception attributes can embed SSH argv and resolved values.
         # Keep safe domain causes, but do not expose raw provider chains in logs
-        # or --debug output after sanitizing only their outer message.
+        # or --debug output after sanitizing only their outer message. A note
+        # keeps the type of the cause dropped.
         current.__context__ = None
         current.__suppress_context__ = True
         cause = current.__cause__
-        if not isinstance(cause, AgentworksError):
+        if cause is not None and not isinstance(cause, AgentworksError):
+            current.add_note(f"Caused by {type(cause).__name__}")
             current.__cause__ = None
             break
         current = cause

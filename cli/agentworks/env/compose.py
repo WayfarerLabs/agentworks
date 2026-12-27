@@ -62,7 +62,7 @@ def compose_env(
         session=session,
         identity_keys=identity.keys(),
     )
-    user_env = render_plaintext(merged, runtime_values(ctx), legacy_keys=session or {})
+    user_env = render_plaintext(merged, runtime_values(ctx))
     for key, entry in merged.items():
         if entry.secret is not None:
             if entry.secret not in values:
