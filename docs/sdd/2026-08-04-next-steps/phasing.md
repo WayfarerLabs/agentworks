@@ -26,6 +26,9 @@ all of the above ----------> closeout ----------> saga lock
   client-server.
 - **Transcripts follow the first step of verified stop** because both need the same run identity and
   the same owner of a run's processes on the VM. There is one installed VM program, not two.
+- **Verified stop owns run identity,** and transcripts use it. Core already creates a run ID before
+  each launch, but keeps only the current one. The run record must leave room for transcripts to
+  identify each foreground conversation within a run.
 - **Verified stop starts with a test on real Claude Code and Codex sessions.** The spike used
   synthetic processes, and Claude's shared background daemon may tie one session's conversation to
   another's processes.

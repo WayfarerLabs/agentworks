@@ -16,13 +16,18 @@ What still gates the saga lock, per the remaining scope in `target-state.md` and
       implementation PRs (#1032 to #1036) merged on 2026-12-27. Four stacked PRs are open: #1093,
       #1094, #1099 and #1112
 - [ ] **Declarative env.** Design in PR #1059, implementation in draft PR #1100
-- [ ] **Verified session stop.** Draft requirements, a proposed architecture and spike results are
-      on branch `feat/session-containment`, with no PR yet. Next: a test on real Claude Code and
-      Codex sessions, then step 1
-- [ ] **Session transcripts and harness status.** Not seeded. PR #1127 is input to the seed
+- [ ] **Verified session stop.** Adopted child (operator, 2026-12-27):
+      `docs/sdd/2026-12-26-session-containment/` on branch `feat/session-containment`, with no PR
+      yet. It has draft requirements, a proposed architecture and spike results. Next: a design PR
+      that follows this saga's two steps, and a test on real Claude Code and Codex sessions.
+      Resource limits, which its plan still lists, are outside this saga
+- [ ] **Session transcripts and harness status.** Not seeded. PR #1127 is input to the seed, except
+      that it makes sensitive content opt-in. The operator ruled that transcripts record content by
+      default
 - [ ] **Client-server, first release.** The operator accepted the requirements on 2026-12-27 (PR
       #1131). Design is next. Letting an outside product send a session predefined instructions is
-      to be decided: the operator will supply the detail and expects it is likely to join the saga
+      to be decided: the operator expects it is likely to join the saga. PR #1130 is input to that
+      decision
 - [ ] **External plugin API.** Not seeded
 - [ ] **Security-architecture doc,** with its per-platform inventory of what each provider retains.
       Earlier entries call it a child. The saga lead now proposes writing it as part of closeout's
