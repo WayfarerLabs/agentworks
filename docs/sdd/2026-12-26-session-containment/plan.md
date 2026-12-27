@@ -6,17 +6,18 @@ this SDD. No live work is implied by a checked-in brief.
 
 ## Evidence before implementation
 
-- [ ] Operator designates tester and disposable guest budget. Tester follows the [brief](spike.md)
-      on the exact handed-off revision.
-- [ ] Add the dated [results](results.md), sanitized reproducer and independent cleanup
-      verification. Account for both candidates and every case, including unknowns.
-- [ ] Compare against [requirements](frd.md) and [prior art](prior-art-research.md). Resolve missing
-      evidence, then record the candidate choice and limitations in [architecture](hla.md).
+- [x] On 2026-12-27 the dispatched tester completed the [brief](spike.md) on seed `2d338b3` with one
+      disposable Remote Lima guest. See the [matrix](results.md#formal-case-matrix),
+      [archival sources](results.md#reproduction-material) and
+      [independent cleanup verification](results.md#independent-lead-closeout). The drivers depend
+      on omitted local files. Reconstruct a runnable fixture before repeating the comparison.
+- [x] Compare the [requirements](frd.md) and [prior art](prior-art-research.md) against the paired
+      results. Record the [service recommendation and its limits](hla.md) on 2026-12-27.
+- [x] Apply the [controller portability test](hla.md#relationship-to-clientserver) to the prototype
+      on 2026-12-27. Guest design can proceed before a server. Repeat through the product below.
 - [ ] Reconcile ownership of run identity with Next Steps and the earlier containment draft. Price
       guest compatibility, same-user assurance, caller identity and companion-shell behavior. Obtain
       operator rulings on scope, requirements and any incompatible changes.
-- [ ] Apply the [controller portability test](hla.md#relationship-to-clientserver). Identify
-      reusable guest operations and any server prerequisites before implementing the lifecycle.
 
 ## Design and delivery
 
@@ -28,7 +29,8 @@ directory across PRs. Use the label `sdd:session-containment` for effort PRs.
       resource limits (including disk usage) will be delivered. Resolve their scope with the
       operator before closing this effort.
 - [ ] Write a lifecycle LLD covering launch identity, guest ownership, terminal readiness, normal
-      and abnormal exit, verification after disconnect, concurrency and recovery.
+      and abnormal exit, verification after disconnect, concurrency, idempotent retries, reboot and
+      recovery.
 - [ ] Write the protection and caller identity LLD. Document supported trust boundaries, explicit
       exclusions and the independent assurance review required for each claim.
 - [ ] Write the migration strategy for running legacy sessions, VM reinitialization, guest

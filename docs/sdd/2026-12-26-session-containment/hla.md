@@ -1,4 +1,4 @@
-# Session containment architecture under investigation
+# Session containment architecture proposal
 
 ## Boundaries
 
@@ -17,18 +17,21 @@ directory, environment and terminal. Do not put secrets in unit properties or di
 by preallocated ID. Its elevated logged payload contract does not match an interactive agent
 session.
 
-## Alternatives to measure
+## Candidate decision, 2026-12-27
 
-A transient system service can track a long-lived owner and clean up the group on owner exit. That
-owner must reflect workload readiness and final exit. A transient scope can preserve more of the
-existing launch path but may require a separate guest watcher after the owner exits. Measure both
-with the [same fixtures](spike.md). Neither choice by itself establishes the untrusted-workload
-guarantee.
+Design around **one transient system service per run**. The service tracks a foreground owner that
+checks startup readiness and follows the workload through the last workload pane. Losing that owner
+must trigger local cleanup. Losing an optional observer or detaching the console must leave the run
+alone. Keep the owner independent of transcript collection, telemetry and any input relay.
 
-Prefer the simplest candidate that preserves normal operations, cleans up locally on owner loss and
-permits independent verification. If neither meets those conditions, record the gap and retest a
-bounded change before choosing. A relay, a new daemon and a separate unit per helper are not
-assumed.
+The [paired comparison](results.md#formal-case-matrix) narrows the
+[prior-art question](prior-art-research.md) for one Remote Lima Trixie guest. The service passed
+nine of nine cases and the scope five. Both preserved the sibling in all cases, supported real PTY
+reattachment and handled exact stop, including forced termination after grace. The deciding cases
+required **no second request**. Startup failure with status 42, ordinary last-pane exit, offline
+owner loss and offline tmux loss all left survivors in the scope. Explicit stops cleared them.
+Reopen the scope option only with a reason to pay for a trusted guest watcher and a retest of those
+four cases. See the [observations](results.md#observations-behind-the-recommendation).
 
 ## Integration points
 
@@ -41,27 +44,38 @@ assumed.
 - Expose workload health, group occupancy and cleanup evidence separately. A dashboard, SSH
   connection or optional observer cannot be the sole lifetime authority.
 
-## Decision record
+## What the evidence leaves open
 
-Pending [results](results.md). Resolve normal multi-pane exit, service versus scope, guest
-authority, same-user compatibility, identity lookup, existing VM migration and capability checks
-before implementation. Record alternatives rejected, observed limitations and operator rulings here.
+The [requirements](frd.md#proposed-contract) remain proposals. The experiment establishes a
+candidate for lifecycle design, with these limits.
+
+- **1 and 4, identity and stop.** Persist the reservation before dispatch. Require trusted lookup by
+  VM and run, matching boot and invocation evidence before acting. A missing unit alone cannot prove
+  cleanup. Specify admission closure, racing starts, retry semantics, durable receipts and reboot
+  reconciliation. Keep unknown outcomes recoverable and block replacement.
+- **2 and 3, ownership and health.** Cooperative fixtures exercised a second pane, detached child
+  and optional helper. Define workload panes, companion shells, early exit and readiness for real
+  harnesses. Verify ownership before any agent-controlled startup through each launch path.
+- **5 and 6, protection and migration.** Sibling survival under one UID shows targeting in the
+  fixture. It says nothing about resistance to an untrusted peer. Resolve trusted caller identity,
+  membership enforcement and the shared-user boundary separately. Review legacy operation, guest
+  capabilities and upgrades across supported platforms before claiming coverage.
 
 ## Relationship to client/server
 
-Run the comparison before the management server exists. Systemd already supplies an always-on guest
-manager. A central server can later coordinate clients, retain operations across disconnects and
-continuously refresh observations. It cannot enforce termination during a network partition. If the
-guest needs a watcher, count its installation, upgrades and failure behavior against the candidate
-that needs it. A per-run service alone may suffice.
+Proceed with guest lifecycle design independently of the management server. In the
+[lost-reply cases](results.md#observations-behind-the-recommendation), the original CLI and SSH
+child were gone. Fresh clients used persisted VM selection, the preallocated run ID and guest
+evidence to look up and stop the original invocation. Neither needed a live controller stream or
+watcher. Each case had one reservation and one observed invocation. No start was retried. Guest
+records lived in `/run` on the same boot. This passes the prototype portability test only.
 
-Before implementing, pass this portability test. Launch from one short-lived controller, end that
-process, then use a new controller with the same persisted state to inspect and stop the same run.
-Simulate a lost reply and verify lookup without launching twice. The eventual server should call the
-same typed operations using the same durable session and run identities. Keep prompting, rendering
-and polling schedules outside those operations. The guest owns membership, local cleanup and
-evidence of termination. The controller owns desired state and records the last verified outcome. A
-stale controller must never stop a replacement.
+Keep one controller writer for desired state, run selection and the last verified outcome. Move that
+responsibility to the server at cutover. Share typed reserve, launch, inspect and conditional stop
+operations across clients. Revalidate the selected run before mutation so a stale request cannot
+stop its successor. Keep presentation and polling outside these operations. The guest owns
+membership, local cleanup through partitions and evidence of termination. Repeat the disconnect test
+through the implemented CLI and cover retries, replacement races and reboot separately.
 
 Record what would change when the server becomes the writer. Moving call sites, presentation and
 scheduling is acceptable. If the design requires a temporary CLI daemon, a second authority for run
