@@ -384,6 +384,7 @@ def test_manifest_resolver_shares_rotating_aws_secret_with_env_and_files(
     from agentworks.config import load_config
     from agentworks.declared_files.prepare import PreparedFiles
     from agentworks.env import EnvEntry, ResourceContext, compose_env
+    from agentworks.env.merge import EmittedEnv
     from agentworks.secrets import SecretTarget
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.secrets.resolver import Resolver
@@ -425,7 +426,9 @@ def test_manifest_resolver_shares_rotating_aws_secret_with_env_and_files(
             resolver.resolve()
             values = resolver.values
             expected = base64.b64encode(text.encode("utf-8")).decode("ascii") if encoding else text
-            assert compose_env(values=values, ctx=ctx, vm={}, agent=entries)["API_KEY"] == expected
+            assert (
+                compose_env(values=values, ctx=ctx, vm={}, agent=entries, emitted=EmittedEnv())["API_KEY"] == expected
+            )
             assert prepared.contents(values) == {".config/token": expected.encode("utf-8")}
             assert resolver.selected_identifiers == ({"token": selected} if tagged else {})
             calls: list[tuple[str, dict[str, object]]] = [("list", {"IncludePlannedDeletion": False})] if tagged else []
