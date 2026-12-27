@@ -16,7 +16,7 @@ from agentworks.capabilities.vm_platform import tailscale_join
 from agentworks.db import DesiredRuntimeState, InitStatus, ProvisioningStatus, VMStatus
 from agentworks.db.instance_state import AppliedStateKey
 from agentworks.errors import ConnectivityError, StateError, UserAbort, ValidationError
-from agentworks.execution import reachability, trust
+from agentworks.execution import oplog, reachability, trust
 from agentworks.execution.root_script import RawRun
 from agentworks.plugins.proxmox.api import ProxmoxAPIError
 from agentworks.plugins.proxmox.platform import ProxmoxPlatform
@@ -27,6 +27,7 @@ from agentworks.vms.applied_state import VMSSHIdentityState, compare_vm_ssh_iden
 from agentworks.vms.manager.boundary import require_vm_ssh_boundary
 from tests._root_channel_fakes import ADDRESS, Answer, FakeGuest
 from tests.conftest import seed_vm_trust
+from tests.secret_support import FAILURE, SECRET, resolve_secret
 from tests.ssh_fixtures import fake_host_key
 
 if TYPE_CHECKING:
@@ -274,8 +275,6 @@ def test_the_operation_log_never_holds_the_key(
     captured_output: CapturedOutput,
     tmp_path: Path,
 ) -> None:
-    from agentworks.execution import oplog
-
     # The suite's log directory is per worker, so this test's log needs one of its own.
     monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
     _seed(db)
@@ -288,6 +287,31 @@ def test_the_operation_log_never_holds_the_key(
     text = log.read_text(encoding="utf-8")
     assert "BackendState" not in text  # the script's source is never written
     assert KEY not in text
+
+
+def test_the_operation_log_holds_no_other_secret_the_recover_resolved(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+    tmp_path: Path,
+) -> None:
+    """Such as the site's API token, which a platform's error could quote."""
+    _seed(db)
+    _guest(monkeypatch)
+    _waits(monkeypatch)
+    resolve_secret(monkeypatch, tmp_path / "logs")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(FAILURE)
+
+    monkeypatch.setattr("agentworks.vms.recovery.repair", fail)
+    with pytest.raises(RuntimeError):
+        _recover(db, make_config())
+
+    (log,) = oplog.vm_logs("box", stem="recover")
+    text = log.read_text(encoding="utf-8")
+    assert "failure-sentinel" in text and SECRET not in text
 
 
 def test_a_join_selects_the_settle_and_the_reconnect_wording(

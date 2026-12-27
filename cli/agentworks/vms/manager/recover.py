@@ -101,7 +101,7 @@ def recover_vm(db: Database, config: Config, name: str, *, interaction: TtyInter
         status = platform.status(vm, ops_ctx)
         _require_known_power_state(status, name)
 
-        with operation_log(name, "recover", redactions=(auth_key,)) as log:
+        with operation_log(name, "recover", redactions=tuple(resolver.values.values())) as log:
             # Started before the hold, as start_vm does: WSL2's keepalive boots a
             # stopped distro as a side effect of holding it.
             if status is not VMStatus.RUNNING:

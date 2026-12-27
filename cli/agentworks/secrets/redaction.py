@@ -1,15 +1,56 @@
-"""Conventional shell and Python representations of resolved secrets."""
+"""Conventional shell and Python representations of resolved secrets, and the CLI's redaction of its own errors."""
 
 from __future__ import annotations
 
 import shlex
 import unicodedata
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # The bytes bash's ``$'...'`` quoting spells as a backslash and a letter.
 _ANSI_C_LETTERS = {0x07: "a", 0x08: "b", 0x09: "t", 0x0A: "n", 0x0B: "v", 0x0C: "f", 0x0D: "r", 0x1B: "E"}
 
 # The categories glibc's UTF-8 ``iswprint`` counts as printable and ``str.isprintable`` does not.
 _GLIBC_PRINTABLE_EXTRA = frozenset({"Zs", "Cf", "Co"})
+
+_remembered: set[str] | None = None
+
+
+@contextmanager
+def remembering_resolved_secrets() -> Iterator[None]:
+    """Remember every secret resolved in this block, for :func:`redact_resolved`, and forget them after it.
+
+    The CLI wraps each invocation in it: an operation discards its own values
+    before its error reaches the code that prints it. Resolution in any thread
+    is remembered. Outside the block nothing is kept.
+    """
+    global _remembered
+    outer, _remembered = _remembered, set()
+    try:
+        yield
+    finally:
+        _remembered = outer
+
+
+def remember_resolved(value: str) -> None:
+    """Have :func:`redact_resolved` remove ``value``, inside :func:`remembering_resolved_secrets`.
+
+    A blank value is no secret, and removing it would take the spaces out of every message.
+    """
+    if _remembered is not None and value.strip():
+        _remembered.add(value)
+
+
+def redact_resolved(text: str) -> str:
+    """``text`` with every form of every remembered secret replaced by ``[REDACTED]``."""
+    forms = {form for value in _remembered or () for form in secret_redaction_forms(value)}
+    # The longest first, so a shorter secret never breaks up a longer one it is part of.
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "[REDACTED]")
+    return text
 
 
 def secret_redaction_forms(value: str) -> tuple[str, ...]:

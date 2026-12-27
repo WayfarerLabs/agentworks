@@ -10,9 +10,10 @@ import click
 import typer
 
 from agentworks.cli._app import _seed_debug_from_pre_callback, debug_enabled
-from agentworks.cli._errors import echo_hint, record_unhandled_error
+from agentworks.cli._errors import echo_hint, print_traceback, record_unhandled_error
 from agentworks.cli._typer_output import TyperHandler
 from agentworks.path_rendering import format_host_path
+from agentworks.secrets.redaction import redact_resolved, remembering_resolved_secrets
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -57,7 +58,7 @@ def main() -> None:
     withhold_carriers()
     _reconfigure_std_streams()
     set_handler(TyperHandler())
-    with command_presentation():
+    with command_presentation(), remembering_resolved_secrets():
         _invoke_app()
 
 
@@ -99,7 +100,7 @@ def _invoke_app() -> None:
     except ConfigError as e:
         # Config errors get their own label since the user is looking at the
         # wrong file, not at a runtime state problem.
-        typer.echo(f"Configuration error: {e}", err=True)
+        typer.echo(redact_resolved(f"Configuration error: {e}"), err=True)
         echo_hint(e)
         raise SystemExit(1) from None
     except UserAbort:
@@ -110,7 +111,7 @@ def _invoke_app() -> None:
         # are user-facing and a traceback adds noise without diagnostic value.
         # The handler owns the (red on a TTY) `Error:` prefix, so pass the
         # message without it.
-        error(str(e))
+        error(redact_resolved(str(e)))
         echo_hint(e)
         raise SystemExit(1) from None
     except (ConnectivityError, ExternalError) as e:
@@ -121,10 +122,11 @@ def _invoke_app() -> None:
         # messages that don't carry the failure category in their text. The
         # handler owns the `Error:` prefix, so the rendered line is
         # `Error: ExecutionIncomplete: ...`.
-        error(f"{type(e).__name__}: {e}")
+        error(redact_resolved(f"{type(e).__name__}: {e}"))
         echo_hint(e)
         if debug_enabled():
-            raise
+            print_traceback(e)
+            raise SystemExit(1) from None
         _echo_traceback_footer(record_unhandled_error(e), rerun=e.rerun_safe)
         raise SystemExit(1) from None
     except AgentworksError as e:
@@ -134,7 +136,7 @@ def _invoke_app() -> None:
         # `raise AgentworksError(...)` from falling into the generic Exception
         # traceback path. Renders as the same clean one-liner the domain
         # categories use.
-        error(str(e))
+        error(redact_resolved(str(e)))
         echo_hint(e)
         raise SystemExit(1) from None
     except (click.exceptions.Exit, typer.Exit) as e:
@@ -173,11 +175,13 @@ def _invoke_app() -> None:
         # Anything else is an unhandled error (third-party library, internal
         # bug, OSError, etc.). Print a clean one-liner, persist the full
         # traceback to the error log for post-hoc debugging, and exit non-zero.
-        # Re-raise under --debug / AGW_DEBUG=1 so devs/CI see the traceback.
+        # Under --debug / AGW_DEBUG=1 the traceback is printed instead. It never
+        # reaches Python's own handler, which would print it unredacted.
         if debug_enabled():
-            raise
+            print_traceback(e)
+            raise SystemExit(1) from None
         log_path = record_unhandled_error(e)
-        error(f"{type(e).__name__}: {e}")
+        error(redact_resolved(f"{type(e).__name__}: {e}"))
         _echo_traceback_footer(log_path, rerun=True)
         raise SystemExit(1) from None
     finally:

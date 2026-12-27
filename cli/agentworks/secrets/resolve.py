@@ -53,6 +53,7 @@ from agentworks.secrets.policy import (
     require_exact_tty_interaction_policy,
     tty_interaction_access,
 )
+from agentworks.secrets.redaction import remember_resolved
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -818,8 +819,10 @@ def _resolve_batch(
                         **identity,
                     )
                     continue
+                remember_resolved(value)
                 if declarations[request.name].encoding == "base64":
                     value = base64.b64encode(encoded).decode("ascii")
+                    remember_resolved(value)
                 values[request.name] = value
                 outcomes[request.name] = _resolution_outcome(
                     request.name, ResolutionResolved(result.selected_identifier), **identity
