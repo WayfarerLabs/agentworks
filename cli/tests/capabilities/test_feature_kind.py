@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import BaseModel
@@ -15,7 +15,14 @@ from agentworks.capabilities.descriptor import descriptor_for
 from agentworks.capabilities.feature import Feature, FeatureEmission
 from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
 from agentworks.errors import ConfigError, StateError
-from agentworks.instance_specs import parse_instance_spec, parse_vm_instance_specs
+from agentworks.instance_specs import (
+    get_instance_overlay,
+    get_vm_instance_overlays,
+    parse_instance_spec,
+    parse_vm_instance_specs,
+    persist_creation_overlay,
+    persist_vm_creation_overlays,
+)
 from agentworks.manifests.reference import implementation_reference, kind_reference
 from agentworks.manifests.spec_model import spec_model
 from agentworks.plugins import Plugin, PluginError, register_plugin
@@ -30,6 +37,9 @@ from agentworks.workspaces.template import WorkspaceTemplate
 from agentworks.workspaces.templates import resolve_from_dict_with_provenance as resolve_workspace
 from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles
 from tests.plugins._fixtures import ConformingFeature
+
+if TYPE_CHECKING:
+    from agentworks.db import Database
 
 __all__ = ["doubles"]
 
@@ -164,6 +174,24 @@ def test_admin_template_carries_both_maps(doubles) -> None:
 def test_instance_overlay_accepts_feature_activations_and_null_opt_out(kind: str) -> None:
     parsed = parse_instance_spec(kind, '{"features": {"double": {"label": "x"}, "second": null}}')  # type: ignore[arg-type]
     assert parsed.payload.value == {"features": {"double": {"label": "x"}, "second": None}}
+
+
+@pytest.mark.parametrize("kind", ["vm", "agent", "workspace"])
+def test_a_saved_spec_keeps_its_features_in_declaration_order(kind: str, db: Database) -> None:
+    spec = '{"features": {"second": {}, "double": {}}}'
+    if kind == "vm":
+        vm_overlays = parse_vm_instance_specs(spec, spec)
+        assert vm_overlays is not None
+        persist_vm_creation_overlays(db, "owner", vm_overlays)
+        saved = get_vm_instance_overlays(db, "owner")
+        assert saved is not None and saved.vm is not None and saved.admin is not None
+        declarations: list[Any] = [saved.vm.declaration, saved.admin]
+    else:
+        persist_creation_overlay(db, kind, "owner", parse_instance_spec(kind, spec))  # type: ignore[arg-type]
+        overlay = get_instance_overlay(db, kind, "owner")  # type: ignore[arg-type]
+        assert overlay is not None
+        declarations = [overlay.declaration]
+    assert [list(declaration.features) for declaration in declarations] == [["second", "double"]] * len(declarations)
 
 
 def test_live_publish_validates_feature_activations(doubles) -> None:
