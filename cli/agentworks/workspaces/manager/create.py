@@ -12,7 +12,7 @@ from agentworks import output
 from agentworks.agents.grants import MAX_WORKSPACE_NAME_LENGTH
 from agentworks.db.projections import project_session_mode
 from agentworks.errors import AlreadyExistsError, NotFoundError
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
+from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures, redacted_errors
 from agentworks.list_sorting import nullable_sort_value, sort_rows
 from agentworks.name_filters import validate_name_filters
 from agentworks.naming import validate_name
@@ -290,7 +290,7 @@ def create_workspace(
         setup_inputs.register(resolver, registry)
     from agentworks.declared_files.prepare import prepare_files
 
-    # A workspace's files hold no secret, so they join neither the prompt nor the log's redactions.
+    # A workspace's files hold no secret, so they do not join the prompt.
     declared_files = prepare_files(workspace_files_plan)
 
     scope = _workspace_scope(db, vm, ws_name)
@@ -332,20 +332,21 @@ def create_workspace(
         _guard_vm_status(current_vm)
 
         setup_failures: list[SetupFailure] = []
-        vscode_path = realize_workspace(
-            db,
-            config,
-            registry,
-            name=ws_name,
-            vm=vm,
-            template=template,
-            setup_failures=setup_failures,
-            setup_inputs=setup_inputs,
-            setup_values=resolver.values,
-            declared_files=declared_files,
-            overlay=overlay,
-            held=held,
-        )
+        with redacted_errors(resolver.values.values(), entity_kind="workspace"):
+            vscode_path = realize_workspace(
+                db,
+                config,
+                registry,
+                name=ws_name,
+                vm=vm,
+                template=template,
+                setup_failures=setup_failures,
+                setup_inputs=setup_inputs,
+                setup_values=resolver.values,
+                declared_files=declared_files,
+                overlay=overlay,
+                held=held,
+            )
         # Bookkeeping only, deliberately not via a realization log:
         # this command never unwinds a realized workspace (a failure
         # after the row exists keeps the workspace, as the imperative

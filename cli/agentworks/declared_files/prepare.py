@@ -153,10 +153,6 @@ class PreparedFiles:
                     result[key] = self.captured[source].data
         return result
 
-    def redactions(self, values: Mapping[str, str]) -> tuple[str, ...]:
-        """The values of the plan's secrets, which every operation log the files step writes into redacts."""
-        return tuple(dict.fromkeys(values[name] for name in self.plan.secret_names))
-
 
 def files_plan(component: FilesComponent, resolution: LayeredResolution[DeclaresFiles]) -> FilesPlan:
     """Plan ``component``'s declared files from its resolved template and that resolution's provenance.

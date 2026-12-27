@@ -9,7 +9,7 @@ from agentworks.agents.manager import delete_agent
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.db import AppliedStateKey, VersionedPayload
-from agentworks.errors import ConnectivityError, StateError
+from agentworks.errors import ConnectivityError, ExternalError, StateError
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
@@ -223,23 +223,20 @@ def test_rehome_holds_its_vm_lock_without_interpreting_applied_state(db, deletio
     previous = db.instance_state.get_applied_slices("workspace", "project")
     locked: list[bool] = []
 
-    class Moved(Exception):
-        pass
-
     def probe_paths(*args, **kwargs):
         try:
             with native_locks(db.path, vm_exclusive("box")):
                 locked.append(False)
         except NativeLockBusyError:
             locked.append(True)
-            raise Moved from None
+            raise RuntimeError("fixture stop") from None
 
     from agentworks.db import InitStatus
 
     db.update_vm_init_status("box", InitStatus.COMPLETE)
     monkeypatch.setattr("agentworks.workspaces.manager.rehome.gated_vm_boundary", admitting_boundary)
     monkeypatch.setattr("agentworks.workspaces.manager.rehome._refuse_unusable_paths", probe_paths)
-    with pytest.raises(Moved):
+    with pytest.raises(ExternalError, match="fixture stop"):
         rehome_workspace(
             db,
             deletion.config,

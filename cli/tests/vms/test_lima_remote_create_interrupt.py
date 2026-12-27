@@ -22,6 +22,7 @@ from agentworks.capabilities.vm_platform.lima import _REBOOT_CLEAR_MARKER, LimaP
 from agentworks.capabilities.vm_platform.lima_host import DetachedResult, LimaCommandFailed, LimaHost, _Completed
 from agentworks.debian import DebianRelease
 from agentworks.errors import ProvisioningError, StateError
+from agentworks.harness_setup.outcomes import Redactor
 from agentworks.vms.system_layout import REBOOT_SENTINEL_PATH
 from tests.conftest import provisioning_trust_for_tests, requires_posix_shell
 
@@ -351,15 +352,18 @@ def test_cleanup_failure_warns_and_retains_the_row_with_the_original_failure(
     monkeypatch.setattr(
         LimaPlatform,
         "_create_local",
-        lambda self, name, yaml: (_ for _ in ()).throw(LimaCommandFailed("original failure")),
+        lambda self, name, yaml: (_ for _ in ()).throw(LimaCommandFailed("original failure " * 1000)),
     )
 
     with pytest.raises(RetainedProvisioningError, match="original failure") as caught:
         LimaPlatform("lima", {"placement": {"mode": "local"}}).create(_request(), RunContext())
 
     assert caught.value.platform_metadata == {"instance_name": "myvm"}
+    # Core redacts the error and cuts it short, and does neither to a warning.
+    assert "cleanup broke" in Redactor().sanitize(str(caught.value))
     assert host.commands.count("limactl delete --force myvm") == 1
     warned = "\n".join(captured_output.warnings)
+    assert "cleanup broke" not in warned
     assert "could not clean up the partial Lima instance 'myvm'" in warned
     assert "'limactl delete --force myvm'" in warned
 

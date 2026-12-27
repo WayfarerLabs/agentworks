@@ -44,6 +44,7 @@ from agentworks.capabilities.vm_platform.tailscale_join import JOIN_FRAGMENT
 from agentworks.capabilities.vm_platform.wsl2 import WSL2Platform
 from agentworks.debian import DebianRelease
 from agentworks.errors import StateError, ValidationError
+from agentworks.harness_setup.outcomes import Redactor
 from tests._root_channel_fakes import ADDRESS, FakeGuest, install_at_run_process, logged_payloads
 from tests.conftest import provisioning_trust_for_tests, requires_posix_shell
 
@@ -300,7 +301,7 @@ def test_cleanup_failure_warns_and_retains_the_row_with_the_original_failure(
     original failure stays in the error."""
     calls = _wire(
         monkeypatch,
-        errors={"apt-get": RuntimeError("original failure"), "--unregister": RuntimeError("cleanup broke")},
+        errors={"apt-get": RuntimeError("original failure " * 1000), "--unregister": RuntimeError("cleanup broke")},
     )
 
     with pytest.raises(RetainedProvisioningError, match="original failure") as caught:
@@ -309,6 +310,9 @@ def test_cleanup_failure_warns_and_retains_the_row_with_the_original_failure(
     assert caught.value.platform_metadata == {"distro_name": "vm1"}
     assert len(calls.wsl("--unregister")) == 1
     warned = "\n".join(captured_output.warnings)
+    # Core redacts the error and cuts it short, and does neither to a warning.
+    assert "cleanup broke" in Redactor().sanitize(str(caught.value))
+    assert "cleanup broke" not in warned
     assert "could not clean up the partial WSL2 distro 'vm1'" in warned
     assert "'wsl --unregister vm1'" in warned
 

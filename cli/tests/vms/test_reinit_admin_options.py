@@ -13,7 +13,7 @@ import pytest
 
 from agentworks.config import load_config
 from agentworks.db import ProvisioningStatus, VersionedPayload
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.execution.results import Completed, Result
 from agentworks.instance_specs import (
     VM_ADMIN_REPLACEMENT_REMEDY,
@@ -231,7 +231,7 @@ def test_the_new_binding_and_layer_remain_when_initialization_fails(
     rendered: list[OverlayOutcome | None] = []
     monkeypatch.setattr("agentworks.instance_specs.render_overlay_outcome", rendered.append)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ExternalError, match="initialization failed"):
         _reinit(db, config, admin_template="work", admin_spec='{"mise_activate":true}')
 
     vm = db.get_vm("rvm")
@@ -425,7 +425,7 @@ def test_a_failed_overlay_write_rolls_the_re_point_back(
 
     monkeypatch.setattr("agentworks.instance_specs.replace_vm_admin_overlay", _fail)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ExternalError, match="overlay write failed"):
         _reinit(db, config, admin_template="work", admin_spec='{"shell":"zsh"}')
 
     vm = db.get_vm("rvm")
