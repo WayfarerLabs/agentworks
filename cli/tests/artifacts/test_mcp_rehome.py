@@ -457,7 +457,7 @@ def test_cancellation_and_internal_failures_escape(db, deletion, move_case, monk
             yes=True,
             interaction=TtyInteractionPolicy.REFUSE,
         )
-    assert observed.value is failure or observed.value.__cause__ is failure
+    assert observed.value is failure or str(failure) in str(observed.value)
     assert db.get_workspace("project").workspace_path == str(old)
     assert old.exists() and new.exists()
 

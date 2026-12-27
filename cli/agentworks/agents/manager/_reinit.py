@@ -37,7 +37,6 @@ if TYPE_CHECKING:
     from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VMRow
     from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
     from agentworks.execution.access import VMAccess
-    from agentworks.execution.oplog import OperationLogFile
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.harness_setup.model import NativeSetupState
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
@@ -47,6 +46,7 @@ if TYPE_CHECKING:
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
+    from agentworks.vms.initializer.steps import InitLog
     from agentworks.vms.nodes import LiveVMNode
 
 
@@ -291,7 +291,7 @@ def execute_setup(
     declared_files: PreparedFiles,
     values: Mapping[str, str],
     held: NativeLockSet,
-    log: OperationLogFile,
+    log: InitLog,
 ) -> ReinitExecution:
     """Apply one prepared setup using supplied values and existing target authority.
 
@@ -395,9 +395,7 @@ def execute_setup(
     return ReinitExecution(tuple(failures), native, converted)
 
 
-def _replay_grants(
-    db: Database, config: Config, setup: ReinitSetup, *, held: NativeLockSet, log: OperationLogFile
-) -> None:
+def _replay_grants(db: Database, config: Config, setup: ReinitSetup, *, held: NativeLockSet, log: InitLog) -> None:
     """Reconcile the recorded ledger; a newly observed uncovered group is joined only."""
     from agentworks.agents.grants import join_workspace_group
     from agentworks.workspaces.backends.vm import admin_access

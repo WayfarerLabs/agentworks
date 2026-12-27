@@ -20,7 +20,7 @@ from agentworks.errors import (
     UserAbort,
 )
 from agentworks.naming import validate_name
-from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures, redacted_errors
 from agentworks.vms.manager import gated_vm_boundary
 
 from ._common import MAX_AGENT_NAME_LENGTH, _require_vm, agent_is_unused, agent_scope
@@ -229,16 +229,16 @@ def create_agent(
                 secrets=ScopedSecrets(resolver.values, secret_names),
             )
 
-        from agentworks.git_credentials import (
-            credential_redactions,
-            credential_requests,
-        )
+        from agentworks.git_credentials import credential_requests
 
         credential_ops = credential_requests(tmpl_node.credentials, scoped_ctx)
-        git_redactions = credential_redactions(tmpl_node.credentials, resolver.values)
 
         setup_failures: list[SetupFailure] = []
-        with vm_node.locked(request) as held, output.section("Agent Initialization"):
+        with (
+            redacted_errors(resolver.values.values(), entity_kind="agent"),
+            vm_node.locked(request) as held,
+            output.section("Agent Initialization"),
+        ):
             from agentworks.agents.realize import realize_agent
             from agentworks.recheck import require_layers_unchanged, require_vm_unchanged
 
@@ -260,7 +260,6 @@ def create_agent(
                 vm=vm,
                 template=agent_tmpl,
                 credential_requests=credential_ops,
-                credential_redactions=git_redactions,
                 setup_failures=setup_failures,
                 setup_inputs=setup_inputs,
                 declared_files=declared_files.with_selected_identifiers(resolver.selected_identifiers),
