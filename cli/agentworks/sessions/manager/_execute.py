@@ -193,12 +193,13 @@ def _execute_session_start(
     from agentworks.artifacts.state import capture_owner
 
     linux_user = _mgr._resolve_session_linux_user(db, session, vm)
-    from agentworks.env.scopes import emitted_env
-
+    # The one read of what the ancestors' features emitted that this launch composes and records.
+    env_scopes = definition.env_scopes.with_current_emission(
+        db, vm=vm.name, workspace=ws.name, agent=session.agent_name
+    )
     session_env = _mgr._compose_session_env(
         registry,
-        definition.env_scopes,
-        emitted_env(db, vm=vm.name, workspace=ws.name, agent=session.agent_name),
+        env_scopes,
         values=secret_values,
         vm=vm,
         ws=ws,
@@ -243,7 +244,7 @@ def _execute_session_start(
         redactions=logger.redactions,
         session_uuid=session.session_uuid,
         linux_user=linux_user,
-        secret_target=definition.env_scopes.target(),
+        secret_target=env_scopes.target(),
     )
     session_node.harness_integration.prepare_artifacts(prepared_artifacts.context)
     # Ask the harness for its launch decision before any teardown. A
@@ -337,7 +338,7 @@ def _execute_session_start(
             # Together, so whatever server startup recovery finds on the socket has the env this record names.
             with db.transaction():
                 _mark_runtime_unknown(db, session, socket_path=expected_socket, boot_id=launch_boot)
-                write_env(db, "session", name, definition.env_scopes.launch_record(), operation=f"session-{operation}")
+                write_env(db, "session", name, env_scopes.launch_record(launch.names), operation=f"session-{operation}")
 
         try:
             new_sock, pid = create_tmux_session(

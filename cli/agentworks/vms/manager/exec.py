@@ -67,7 +67,6 @@ def shell_vm(
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
     from agentworks.env import ResourceContext
-    from agentworks.env.scopes import emitted_env
     from agentworks.execution.access import Admin
     from agentworks.execution.requests import LoginShell
 
@@ -135,9 +134,7 @@ def shell_vm(
             workspace_name=ws.name if ws else None,
             workspace_dir=ws.workspace_path if ws else None,
         )
-        env = scopes.compose(
-            resolver.values, ctx, emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=None)
-        )
+        env = scopes.compose(resolver.values, ctx)
         access = execution.vm_access(vm, config, Admin())
         return access.attach(LoginShell(cwd=ws.workspace_path if ws else None, env=env))
 
@@ -234,7 +231,6 @@ def exec_vm(
     import agentworks.execution as execution
     import agentworks.vms.manager as _mgr
     from agentworks.env import ResourceContext
-    from agentworks.env.scopes import emitted_env
     from agentworks.exec_validation import normalize_exec_command
     from agentworks.execution.access import Admin, stream_to_operator
     from agentworks.execution.requests import Script, Shell, shell_command_line
@@ -292,9 +288,7 @@ def exec_vm(
             workspace_name=ws.name if ws else None,
             workspace_dir=ws.workspace_path if ws else None,
         )
-        env = scopes.compose(
-            resolver.values, ctx, emitted_env(db, vm=vm.name, workspace=ws.name if ws else None, agent=None)
-        )
+        env = scopes.compose(resolver.values, ctx)
 
         access = execution.vm_access(vm, config, Admin())
         cwd = ws.workspace_path if ws else None

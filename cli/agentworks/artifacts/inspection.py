@@ -219,6 +219,7 @@ def _owner_inputs(
         admin=context.admin,
         session=context.session,
         applying=empty,
+        emission=False,
     )
     vm_target = EnvScopes(vm=scopes.vm).target()
     owners = [SetupInputs("vm", context.vm.name, "vm", vm.harness_integrations, vm_target, vm.artifacts)]

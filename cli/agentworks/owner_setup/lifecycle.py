@@ -26,7 +26,6 @@ from agentworks.capabilities.harness_integration.setup import (
 )
 from agentworks.env import ResourceContext
 from agentworks.env.merge import EmittedEnv
-from agentworks.env.scopes import emitted_scope_env
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.feature_setup.dispatch import run_feature_setup
@@ -506,7 +505,7 @@ def _apply(
 
 def _vm_emitted(db: Database, vm: VMRow) -> EmittedEnv:
     """What the VM's own features emitted, the layer outside every other owner on it."""
-    return EmittedEnv(vm=emitted_scope_env(db, "vm", vm.name, "vm"))
+    return EmittedEnv(vm=read_feature_setup(db, "vm", vm.name).emitted_env("vm"))
 
 
 def _vm_feature(shared: _Execution) -> FeatureInvocation:

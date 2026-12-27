@@ -264,12 +264,15 @@ def _start_session_slice(
                 validate_session_application,
             )
             from agentworks.artifacts.state import capture_owner
-            from agentworks.env.scopes import emitted_env
 
+            # The one read of what the ancestors' features emitted that this launch composes and
+            # records, any the owners just realized included.
+            env_scopes = graph.env_scopes.with_current_emission(
+                db, vm=vm.name, workspace=ws.name, agent=resolved_agent_name
+            )
             session_env = _mgr._compose_session_env(
                 registry,
-                graph.env_scopes,
-                emitted_env(db, vm=vm.name, workspace=ws.name, agent=resolved_agent_name),
+                env_scopes,
                 values=secret_values,
                 vm=vm,
                 ws=ws,
@@ -312,7 +315,7 @@ def _start_session_slice(
                 # The start stages sanitize probe diagnostics with everything the operation log redacts.
                 redactions=logger.redactions,
                 linux_user=linux_user,
-                secret_target=graph.env_scopes.target(),
+                secret_target=env_scopes.target(),
             )
             session_node.harness_integration.prepare_artifacts(prepared_artifacts.context)
             # Everything that creates partial session state (on-VM group
@@ -432,7 +435,7 @@ def _start_session_slice(
                     db.update_session_runtime(
                         name, socket_path=expected_socket, pid=None, boot_id=launch_boot, tmux_server_start_ticks=None
                     )
-                    write_env(db, "session", name, graph.env_scopes.launch_record(), operation="session-create")
+                    write_env(db, "session", name, env_scopes.launch_record(launch.names), operation="session-create")
                 retain_unknown_runtime = True
 
             sock, pid = create_tmux_session(

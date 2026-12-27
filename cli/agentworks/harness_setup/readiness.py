@@ -131,7 +131,7 @@ def _applicable_evidence(
             name=vm.name,
             component="vm",
             activations=vm_template.harness_integrations,
-            target=applied_scopes(db, registry, vm).target(),
+            target=applied_scopes(db, registry, vm, emission=False).target(),
         )
         remedy = f"Enable the integration activation and run 'agw vm reinit {vm.name}'."
     elif facet == "user":
@@ -142,7 +142,7 @@ def _applicable_evidence(
                 name=vm.name,
                 component="admin",
                 activations=admin.active_harness_integrations,
-                target=applied_scopes(db, registry, vm, admin=True).target(),
+                target=applied_scopes(db, registry, vm, admin=True, emission=False).target(),
             )
             username = vm.admin_username
             remedy = f"Enable the integration activation and run 'agw vm reinit {vm.name}'."
@@ -156,7 +156,7 @@ def _applicable_evidence(
                 name=agent.name,
                 component="agent",
                 activations=template.harness_integrations,
-                target=applied_scopes(db, registry, vm, agent=agent).target(),
+                target=applied_scopes(db, registry, vm, agent=agent, emission=False).target(),
             )
             username = agent.linux_user
             remedy = f"Enable the integration activation and run 'agw agent reinit {agent.name}'."
@@ -170,7 +170,7 @@ def _applicable_evidence(
             name=workspace.name,
             component="workspace",
             activations=project.harness_integrations,
-            target=applied_scopes(db, registry, vm, workspace=workspace).target(),
+            target=applied_scopes(db, registry, vm, workspace=workspace, emission=False).target(),
         )
         location = workspace.workspace_path
         remedy = f"Inspect {workspace.workspace_path} and explicitly recreate workspace '{workspace.name}' with setup."

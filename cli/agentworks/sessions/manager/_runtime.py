@@ -529,18 +529,10 @@ def validate_session_values(prepared: PreparedSessionLaunch, values: Mapping[str
     """Validate the complete rendered environment before any deferred mutation."""
     if not prepared.requires_launch:
         return
-    from agentworks.env.scopes import emitted_env
-
     definition = prepared.definition
     _mgr._compose_session_env(
         definition.registry,
         definition.env_scopes,
-        emitted_env(
-            definition.db,
-            vm=definition.vm.name,
-            workspace=definition.workspace.name,
-            agent=definition.session.agent_name,
-        ),
         values=values,
         vm=definition.vm,
         ws=definition.workspace,

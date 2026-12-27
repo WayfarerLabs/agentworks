@@ -28,11 +28,11 @@ type RowMark = Literal["changed", "removed", "never-applied"]
 
 @dataclass(frozen=True)
 class ResolvedEnvRow:
-    """One variable a launch would get, its winning scope and the layer that declared it.
+    """One variable a launch would get, its winning scope, and the layer that declared it or feature that emitted it.
 
     ``mark`` says a variable's scope now declares it differently or not at
     all, or never applied it and so reads its current declaration. A managed
-    identity variable has no declaring layer.
+    identity variable has neither source, and an emitted one no mark.
     """
 
     key: str
@@ -41,6 +41,14 @@ class ResolvedEnvRow:
     is_secret: bool
     declared_by: tuple[str, str] | None = None
     mark: RowMark | None = None
+    feature: str | None = None
+
+    @property
+    def source(self) -> str:
+        """Where the value comes from: a resource's kind and name, a feature, or nothing for managed identity."""
+        if self.feature is not None:
+            return f"feature/{self.feature}"
+        return "-" if self.declared_by is None else "/".join(self.declared_by)
 
 
 type ScopeState = Literal["current", "pending", "never-applied", "unresolved", "unreadable", "newer"]
@@ -120,7 +128,7 @@ def print_table(
     columns: dict[str, list[str]] = {
         "KEY": [r.key for r in sorted_rows],
         "SCOPE": [str(r.scope) for r in sorted_rows],
-        "DECLARED BY": ["-" if r.declared_by is None else _table_value("/".join(r.declared_by)) for r in sorted_rows],
+        "SOURCE": [_table_value(r.source) for r in sorted_rows],
     }
     if any(r.mark for r in sorted_rows):
         columns["PENDING"] = [r.mark or "" for r in sorted_rows]

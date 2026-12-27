@@ -6,7 +6,9 @@ secret's value, a digest of one or the source that supplies it, so a rotated
 secret reaches the next launch with nothing to apply.
 
 A session's record is its last launch: its own table as a component, beside
-the variables its ancestors won with.
+the variables its ancestors won with, what their features emitted included.
+Any other owner's record holds declarations alone: what its features emitted
+is applied state already, in its feature setup record.
 """
 
 from __future__ import annotations
@@ -56,7 +58,18 @@ class RecordedVar:
     entry: EnvEntry
 
 
-type Winners = Mapping[str, tuple[EnvScope, RecordedVar]]
+@dataclass(frozen=True)
+class EmittedVar:
+    """One variable a scope's feature emitted: that feature, and the value, which is never interpolated."""
+
+    feature: str
+    value: str
+
+
+type LaunchVar = RecordedVar | EmittedVar
+"""A variable a launch composes, from either producer."""
+
+type Winners = Mapping[str, tuple[EnvScope, LaunchVar]]
 """Each variable a launch gets, with the scope that won it."""
 
 
@@ -65,18 +78,29 @@ class EnvRecord:
     """An owner's whole ``env`` record.
 
     ``components`` holds exactly the owner's scopes, an empty table included,
-    since a present record says what each applied. ``ancestors`` is a
-    session's alone, and ``None`` for any other owner.
+    since a present record says what each applied.
+
+    The rest is a session's alone. ``ancestors``, which is ``None`` for any
+    other owner, holds what the scopes above it won. ``launch_only`` names
+    the variables its own features set for that one launch: their values are
+    kept nowhere, and no ancestor's entry of the same name reached the
+    launch.
     """
 
     components: Mapping[EnvScope, Mapping[str, RecordedVar]]
     ancestors: Winners | None = None
+    launch_only: frozenset[str] = frozenset()
 
 
 class EnvReference(NamedTuple):
-    """What two entries compare by: a digest of the authored text, or a secret's name."""
+    """What two entries compare by: a digest of the text, or a secret's name.
 
-    kind: Literal["sha256", "secret"]
+    An emitted value has a kind of its own. The same text authored may hold
+    a placeholder, which is rendered where an emitted value is not, so the
+    two are never the same entry.
+    """
+
+    kind: Literal["sha256", "secret", "emitted-sha256"]
     value: str
 
     def data(self) -> JsonObject:
@@ -88,7 +112,18 @@ def env_reference(entry: EnvEntry) -> EnvReference:
     """Project an entry to its reference, which moves only when the declaration does."""
     if entry.secret is not None:
         return EnvReference("secret", entry.secret)
-    return EnvReference("sha256", hashlib.sha256((entry.value or "").encode()).hexdigest())
+    return EnvReference("sha256", _digest(entry.value or ""))
+
+
+def launch_reference(var: LaunchVar) -> EnvReference:
+    """Project a variable a launch composes, from either producer, to its reference."""
+    if isinstance(var, EmittedVar):
+        return EnvReference("emitted-sha256", _digest(var.value))
+    return env_reference(var.entry)
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def encode_env(kind: InstanceKind, record: EnvRecord) -> VersionedPayload:
@@ -97,7 +132,12 @@ def encode_env(kind: InstanceKind, record: EnvRecord) -> VersionedPayload:
     Refuses a record without its owner kind's shape: stored, it would not
     decode, and its scopes could no longer compose.
     """
-    if set(record.components) != _COMPONENTS[kind] or (record.ancestors is not None) != (kind == "session"):
+    is_session = kind == "session"
+    if (
+        set(record.components) != _COMPONENTS[kind]
+        or (record.ancestors is not None) != is_session
+        or (record.launch_only and not is_session)
+    ):
         raise StateError("env record does not match its owner")
     payload: JsonObject = {
         "components": {
@@ -107,8 +147,9 @@ def encode_env(kind: InstanceKind, record: EnvRecord) -> VersionedPayload:
     }
     if record.ancestors is not None:
         payload["ancestors"] = [
-            {**_encode_var(key, var), "scope": scope} for key, (scope, var) in sorted(record.ancestors.items())
+            {**_encode_launch_var(key, var), "scope": scope} for key, (scope, var) in sorted(record.ancestors.items())
         ]
+        payload["launch_only"] = [*sorted(record.launch_only)]
     return VersionedPayload(_VERSION, payload)
 
 
@@ -175,9 +216,15 @@ def _encode_var(key: str, var: RecordedVar) -> JsonObject:
     return {"key": key, "declared_by": {"kind": kind, "name": name}, "content": content}
 
 
+def _encode_launch_var(key: str, var: LaunchVar) -> JsonObject:
+    if isinstance(var, EmittedVar):
+        return {"key": key, "emitted_by": var.feature, "content": {"plaintext": var.value}}
+    return _encode_var(key, var)
+
+
 def _decode_payload(owner_kind: InstanceKind, payload: JsonObject) -> EnvRecord:
     is_session = owner_kind == "session"
-    if set(payload) != ({"components", "ancestors"} if is_session else {"components"}):
+    if set(payload) != ({"components", "ancestors", "launch_only"} if is_session else {"components"}):
         raise ValueError
     stored = payload["components"]
     if not isinstance(stored, dict) or set(stored) != _COMPONENTS[owner_kind]:
@@ -186,9 +233,13 @@ def _decode_payload(owner_kind: InstanceKind, payload: JsonObject) -> EnvRecord:
     if not is_session:
         return EnvRecord(components)
     ancestors = _decode_ancestors(payload["ancestors"])
-    if ancestors.keys() & components["session"].keys():
+    launch_only = _decode_names(payload["launch_only"])
+    # Each name reached the launch from one place.
+    if ancestors.keys() & components["session"].keys() or launch_only & (
+        ancestors.keys() | components["session"].keys()
+    ):
         raise ValueError
-    return EnvRecord(components, ancestors)
+    return EnvRecord(components, ancestors, launch_only)
 
 
 def _decode_component(value: JsonValue) -> dict[str, RecordedVar]:
@@ -205,14 +256,23 @@ def _decode_component(value: JsonValue) -> dict[str, RecordedVar]:
     return entries
 
 
-def _decode_ancestors(value: JsonValue) -> dict[str, tuple[EnvScope, RecordedVar]]:
+def _decode_names(value: JsonValue) -> frozenset[str]:
     if not isinstance(value, list):
         raise ValueError
-    ancestors: dict[str, tuple[EnvScope, RecordedVar]] = {}
+    names = frozenset(_ENV_VAR_NAME.validate_python(item) for item in value)
+    if len(names) != len(value):
+        raise ValueError
+    return names
+
+
+def _decode_ancestors(value: JsonValue) -> dict[str, tuple[EnvScope, LaunchVar]]:
+    if not isinstance(value, list):
+        raise ValueError
+    ancestors: dict[str, tuple[EnvScope, LaunchVar]] = {}
     for item in value:
-        if not isinstance(item, dict) or set(item) != {"key", "scope", "declared_by", "content"}:
+        if not isinstance(item, dict):
             raise ValueError
-        key, var = _decode_var(item)
+        key, var = _decode_launch_var(item)
         scope = next((known for known in LADDER[:-1] if known == item["scope"]), None)
         if scope is None or key in ancestors:
             raise ValueError
@@ -228,6 +288,18 @@ def _decode_var(item: JsonObject) -> tuple[str, RecordedVar]:
         raise ValueError
     key = _ENV_VAR_NAME.validate_python(item["key"])
     return key, RecordedVar((_text(declarer["kind"]), _text(declarer["name"])), _decode_content(item["content"]))
+
+
+def _decode_launch_var(item: JsonObject) -> tuple[str, LaunchVar]:
+    """An ancestor's entry, which names the layer that declared it or the feature that emitted it."""
+    if set(item) == {"key", "scope", "declared_by", "content"}:
+        return _decode_var(item)
+    if set(item) != {"key", "scope", "emitted_by", "content"}:
+        raise ValueError
+    match item["content"]:
+        case {"plaintext": str(value), **rest} if not rest:
+            return _ENV_VAR_NAME.validate_python(item["key"]), EmittedVar(_text(item["emitted_by"]), value)
+    raise ValueError
 
 
 def _decode_content(value: JsonValue) -> EnvEntry:

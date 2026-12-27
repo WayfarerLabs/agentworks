@@ -55,7 +55,7 @@ def compose_env(
     ``env=``.
 
     ``emitted`` is what features emitted at the same scopes
-    (``agentworks.env.scopes``), required so that no site composes
+    (``agentworks.env.applied``), required so that no site composes
     without deciding it. An emitted value that wins is used as it
     is: it is never interpolated and never a secret reference, and the
     authored entry it replaces is neither rendered nor resolved.

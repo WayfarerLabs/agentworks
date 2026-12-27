@@ -25,7 +25,7 @@ from agentworks.vms import manager as vms
 from agentworks.workspaces import manager as workspaces
 from tests._tmux_model import TmuxModel
 from tests.console_helpers import create_console_record
-from tests.env_support import recorded
+from tests.env_support import emit, recorded
 from tests.env_world import SCOPES, SECRETS, World, apply_then_edit
 from tests.env_world import runtime as runtime
 from tests.env_world import world as world
@@ -348,6 +348,30 @@ def test_a_site_reads_what_was_recorded_whatever_is_declared_since(
 ) -> None:
     site = SITES[name]
     assert site.run(apply_then_edit(world, make_config, site.applies)) == site.expected
+
+
+@pytest.mark.parametrize("name", SITES)
+def test_a_site_composes_what_features_emitted_and_fingerprints_only_what_is_declared(world: World, name: str) -> None:
+    placeholder = "${agw:vm_name}"
+    emit(
+        world.db,
+        "vm",
+        "box",
+        vm={"cloud": {"FROM_FEATURE": placeholder, "VM_HOME": "beaten"}},
+        admin={"cloud": {"USER_FEATURE": "admin"}},
+    )
+    emit(world.db, "workspace", "work", workspace={"cloud": {"TEAM": "beaten"}})
+    emit(world.db, "agent", "builder", agent={"cloud": {"USER_FEATURE": "agent"}})
+    site = SITES[name]
+
+    given = site.run(world)
+
+    if "SHARED" not in site.expected:
+        # Setup and artifact inputs, whose declarations no emission changes.
+        assert given == site.expected
+        return
+    user = "agent" if "AGENT_TOKEN" in site.expected else "admin"
+    assert given == {**site.expected, "FROM_FEATURE": placeholder, "USER_FEATURE": user}
 
 
 def test_a_console_s_panes_park_the_recorded_env_and_record_nothing(

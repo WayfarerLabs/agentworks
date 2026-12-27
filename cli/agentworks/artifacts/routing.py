@@ -617,7 +617,7 @@ def _vm_inputs(db: Database, registry: Registry, vm: VMRow) -> SetupInputs:
         vm.name,
         "vm",
         template.harness_integrations,
-        applied_scopes(db, registry, vm).target(),
+        applied_scopes(db, registry, vm, emission=False).target(),
         artifacts=template.artifacts,
     )
 
@@ -634,7 +634,7 @@ def _user_inputs(db: Database, registry: Registry, vm: VMRow, agent_name: str | 
             vm.name,
             "admin",
             admin.active_harness_integrations,
-            applied_scopes(db, registry, vm, admin=True).target(),
+            applied_scopes(db, registry, vm, admin=True, emission=False).target(),
             artifacts=admin.artifacts,
         )
     from agentworks.agents.templates import resolve_live_template as resolve_agent
@@ -648,7 +648,7 @@ def _user_inputs(db: Database, registry: Registry, vm: VMRow, agent_name: str | 
         agent.name,
         "agent",
         template.harness_integrations,
-        applied_scopes(db, registry, vm, agent=agent).target(),
+        applied_scopes(db, registry, vm, agent=agent, emission=False).target(),
         artifacts=template.artifacts,
     )
 
@@ -663,6 +663,6 @@ def _workspace_inputs(db: Database, registry: Registry, vm: VMRow, workspace: Wo
         workspace.name,
         "workspace",
         template.harness_integrations,
-        applied_scopes(db, registry, vm, workspace=workspace).target(),
+        applied_scopes(db, registry, vm, workspace=workspace, emission=False).target(),
         artifacts=template.artifacts,
     )

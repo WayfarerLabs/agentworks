@@ -11,7 +11,7 @@ from agentworks.bootstrap import build_registry
 from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.env import ResourceContext
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
-from agentworks.env.record import EnvRecord, write_env
+from agentworks.env.record import EnvRecord, RecordedVar, write_env
 from agentworks.errors import AgentworksError, NotFoundError, StateError
 from tests.env_support import DECLARED, MANIFESTS, Fleet, put_workspace_spec, recorded, seed_fleet
 
@@ -237,14 +237,16 @@ def test_a_managed_identity_key_wins_nowhere_and_its_secret_is_never_needed() ->
     composed = scopes.compose({name: SECRETS[name] for name in needed}, SESSION_CONTEXT)
 
     assert needed == set(SECRETS)
-    assert {key: var.entry for key, (_, var) in scopes.winners().items()} == effective
+    winners = {key: var for key, (_, var) in scopes.winners().items()}
+    assert {key: var.entry for key, var in winners.items() if isinstance(var, RecordedVar)} == effective
+    assert winners.keys() == effective.keys()
     assert not effective.keys() & set(managed)
     assert (composed["AGENTWORKS_SESSION"], composed["AGENTWORKS_WORKSPACE"]) == ("run", "work")
 
 
 def test_a_launch_records_its_session_s_table_and_what_its_ancestors_won() -> None:
     scopes = EnvScopes(vm=_table("vm"), workspace=_table("workspace"), agent=_table("agent"), session=_table("session"))
-    assert scopes.launch_record() == EnvRecord(
+    assert scopes.launch_record(()) == EnvRecord(
         {"session": DECLARED["session"]},
         {
             "VM_HOME": ("vm", DECLARED["vm"]["VM_HOME"]),

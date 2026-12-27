@@ -277,7 +277,6 @@ def _resolve_pane_env(
     setup relies on.
     """
     from agentworks.env import ResourceContext
-    from agentworks.env.scopes import emitted_env
     from agentworks.vms.sites import site_platform_name
 
     pane = _pane_scopes(db, registry, vm=vm, session=session, is_admin_pane=is_admin_pane)
@@ -295,10 +294,7 @@ def _resolve_pane_env(
         workspace_dir=pane.workspace.workspace_path,
         agent_name=None if pane.agent is None else pane.agent.name,
     )
-    agent_name = None if pane.agent is None else pane.agent.name
-    return pane.scopes.compose(
-        values, ctx, emitted_env(db, vm=vm.name, workspace=pane.workspace.name, agent=agent_name)
-    )
+    return pane.scopes.compose(values, ctx)
 
 
 def _resolve_admin_env(
@@ -311,7 +307,6 @@ def _resolve_admin_env(
     """Compose the VM/admin environment for a standalone admin shell."""
     from agentworks.env import ResourceContext
     from agentworks.env.applied import applied_scopes
-    from agentworks.env.scopes import emitted_env
     from agentworks.vms.sites import site_platform_name
 
     return applied_scopes(db, registry, vm, admin=True).compose(
@@ -322,7 +317,6 @@ def _resolve_admin_env(
             site=vm.site,
             user=vm.admin_username,
         ),
-        emitted_env(db, vm=vm.name, agent=None),
     )
 
 

@@ -16,8 +16,16 @@ from agentworks.applied_inspection import NoRecord, compared, include_applied_re
 from agentworks.applied_set import apply_remedy, compare
 from agentworks.db import AppliedStateKey, SessionMode
 from agentworks.env.applied import ScopeTable, applied_scopes
-from agentworks.env.record import UnsupportedEnvVersionError, decode_env, env_reference, read_env
+from agentworks.env.record import (
+    EmittedVar,
+    UnsupportedEnvVersionError,
+    decode_env,
+    env_reference,
+    launch_reference,
+    read_env,
+)
 from agentworks.errors import AgentworksError, StateError
+from agentworks.feature_setup.state import UnsupportedFeatureSetupVersionError, read_feature_setup
 from agentworks.instance_description import InstanceComparison, InstanceStateDescription, InstanceStateIssue
 
 if TYPE_CHECKING:
@@ -34,7 +42,7 @@ if TYPE_CHECKING:
         WorkspaceRow,
     )
     from agentworks.env.entry import EnvEntry
-    from agentworks.env.record import EnvRecord, EnvReference, EnvScope, RecordedVar
+    from agentworks.env.record import EnvRecord, EnvReference, EnvScope, LaunchVar, RecordedVar, Winners
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
 
@@ -124,6 +132,10 @@ def include_launch_env(
 ) -> InstanceStateDescription:
     """Add whether a running session still has the ``env`` its ancestors have applied since it launched.
 
+    What an ancestor's features emitted is applied like what it declared. A
+    variable the session's own features set for the launch is left out: no
+    ancestor's entry reached the session under that name.
+
     Recomposes the launch from the ancestors' current applied tables and the
     session's own recorded one, so a variable the session itself won matches
     and an edit to the session's declaration is left to its own comparison.
@@ -148,11 +160,18 @@ def include_launch_env(
     )
     issues = []
     for kind, owner in owners:
+        if owner is None:
+            continue
         try:
-            if owner is not None:
-                read_env(db, kind, owner.name)
+            read_env(db, kind, owner.name)
         except StateError as error:
             issues.append(record_issue(AppliedStateKey.ENV, error, UnsupportedEnvVersionError, slot=kind))
+        try:
+            read_feature_setup(db, kind, owner.name)
+        except StateError as error:
+            issues.append(
+                record_issue(AppliedStateKey.FEATURE_SETUP, error, UnsupportedFeatureSetupVersionError, slot=kind)
+            )
     is_admin = session.mode == SessionMode.ADMIN.value
     if issues:
         return concluded(unverifiable, *issues)
@@ -169,10 +188,9 @@ def include_launch_env(
     except AgentworksError:
         # An ancestor with no record whose declaration does not resolve.
         return concluded(unverifiable)
-    ancestors = {key: var for key, (scope, var) in current.winners().items() if scope != "session"}
-    recorded = {key: var for key, (_, var) in (launched.ancestors or {}).items()}
+    ancestors = current.launch_record(launched.launch_only).ancestors
     return concluded(
-        compared(_LAUNCH_KEY, _recorded_references(ancestors), _recorded_references(recorded), remedy=remedy)
+        compared(_LAUNCH_KEY, _ancestor_references(ancestors), _ancestor_references(launched.ancestors), remedy=remedy)
     )
 
 
@@ -186,11 +204,14 @@ def _record_data(record: EnvRecord) -> JsonObject:
         value["ancestors"] = [
             {**_listed(key, var), "scope": scope} for key, (scope, var) in sorted(record.ancestors.items())
         ]
+        value["launch_only"] = [*sorted(record.launch_only)]
     return value
 
 
-def _listed(key: str, var: RecordedVar) -> JsonObject:
+def _listed(key: str, var: LaunchVar) -> JsonObject:
     """A recorded variable as describe lists it: a secret by name, and never a plaintext's text."""
+    if isinstance(var, EmittedVar):
+        return {"key": key, "emitted_by": f"feature/{var.feature}", "kind": "plaintext"}
     listed: JsonObject = {"key": key, "declared_by": "/".join(var.declared_by)}
     if var.entry.secret is None:
         return {**listed, "kind": "plaintext"}
@@ -203,3 +224,7 @@ def _declared_references(env: DeclaredEnv) -> dict[str, EnvReference]:
 
 def _recorded_references(entries: Mapping[str, RecordedVar]) -> dict[str, EnvReference]:
     return {key: env_reference(var.entry) for key, var in entries.items()}
+
+
+def _ancestor_references(ancestors: Winners | None) -> dict[str, EnvReference]:
+    return {key: launch_reference(var) for key, (_, var) in (ancestors or {}).items()}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -18,7 +18,9 @@ from tests.test_env_show import _all_platforms_supported, _seed_db, _write_confi
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from agentworks.config import Config
     from agentworks.db import Database
+    from agentworks.env.view import ResolvedEnvRow
 
 __all__ = ["_all_platforms_supported"]
 
@@ -29,6 +31,11 @@ def _emit(db: Database, kind: str, name: str, component: str, **features: dict[s
         for feature, env in features.items()
     )
     write_feature_setup(db, kind, name, FeatureSetupState(records=records), operation="fixture")  # type: ignore[arg-type]
+
+
+def _rows(db: Database, config: Config, **context: Any) -> dict[str, ResolvedEnvRow]:
+    view = show_env(db, config, interaction=TtyInteractionPolicy.REFUSE, **context)
+    return {row.key: row for row in view.rows}
 
 
 def test_rows_name_the_emitting_feature_at_each_scope_and_authored_rows_name_none(db: Database, tmp_path: Path) -> None:
@@ -43,7 +50,7 @@ def test_rows_name_the_emitting_feature_at_each_scope_and_authored_rows_name_non
     _emit(db, "workspace", "ws-a", "workspace", repo={"FROM_WS": "two", "OUTER": "inner"})
     _emit(db, "agent", "claude", "agent", first={"SHARED": "first"}, second={"SHARED": "second", "FROM_AGENT": "three"})
 
-    rows = {row.key: row for row in show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE)}
+    rows = _rows(db, config, session_name="s1")
 
     def shown(key: str) -> tuple[str, str, str | None]:
         return rows[key].rendered_value, rows[key].scope, rows[key].feature
@@ -55,6 +62,9 @@ def test_rows_name_the_emitting_feature_at_each_scope_and_authored_rows_name_non
     assert shown("FROM_AGENT") == ("three", "agent", "second")
     assert shown("SHARED") == ("second", "agent", "second")
     assert not any(row.is_secret for row in rows.values())
+    # An emission is applied, so nothing about it is pending, and it is no scope's declaration.
+    assert not any(row.mark for row in rows.values() if row.feature)
+    assert not any(row.feature for row in _rows(db, config, session_name="s1", declared=True).values())
 
 
 def test_the_admins_emission_shows_without_an_agent_and_an_agents_never_does(db: Database, tmp_path: Path) -> None:
@@ -75,12 +85,10 @@ def test_the_admins_emission_shows_without_an_agent_and_an_agents_never_does(db:
     )
     _emit(db, "agent", "claude", "agent", cloud={"WHO": "agent", "AGENT_ONLY": "x"})
 
-    as_admin = {row.key: row for row in show_env(db, config, vm_name="vm-1", interaction=TtyInteractionPolicy.REFUSE)}
+    as_admin = _rows(db, config, vm_name="vm-1")
     assert (as_admin["WHO"].rendered_value, as_admin["WHO"].scope) == ("admin", "admin")
     assert "AGENT_ONLY" not in as_admin
-    as_agent = {
-        row.key: row for row in show_env(db, config, agent_name="claude", interaction=TtyInteractionPolicy.REFUSE)
-    }
+    as_agent = _rows(db, config, agent_name="claude")
     assert (as_agent["WHO"].rendered_value, as_agent["WHO"].scope) == ("agent", "agent")
 
 
@@ -96,7 +104,7 @@ def test_an_unreadable_record_shows_authored_env_alone_and_says_whose_record_it_
     _emit(db, "vm", "vm-1", "vm", cloud={"FROM_VM": "one"})
     db.instance_state.replace_applied_slices("agent", "claude", "fixture", {AppliedStateKey.FEATURE_SETUP: payload})
 
-    rows = {row.key: row for row in show_env(db, config, agent_name="claude", interaction=TtyInteractionPolicy.REFUSE)}
+    rows = _rows(db, config, agent_name="claude")
 
     assert rows["AUTHORED"].rendered_value == "vm"
     assert not any(row.feature for row in rows.values())

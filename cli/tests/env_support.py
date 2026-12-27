@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 from agentworks.db import SessionMode, VersionedPayload
 from agentworks.env import EnvEntry
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
 from agentworks.env.record import RecordedVar
+from agentworks.feature_setup.model import FeatureComponent, FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.state import write_feature_setup
 from agentworks.instance_specs import parse_instance_spec, parse_vm_instance_specs
 from agentworks.owner_setup.lifecycle import needs_setup, prepare_agent_setup, prepare_workspace_setup
 from tests.conftest import ManifestDoc
@@ -17,6 +19,7 @@ if TYPE_CHECKING:
 
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.db.instance_state import InstanceKind
     from agentworks.env.record import EnvScope
     from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.resources.registry import Registry
@@ -116,6 +119,18 @@ def put_workspace_spec(db: Database, spec: str | VersionedPayload) -> None:
 def table(env: Mapping[str, EnvEntry]) -> ScopeTable:
     """``env`` as a table one template declares."""
     return ScopeTable({key: RecordedVar(("vm-template", "fixture"), entry) for key, entry in env.items()})
+
+
+def emit(db: Database, kind: InstanceKind, name: str, **components: dict[str, dict[str, str]]) -> None:
+    """Record what each feature of an owner emitted, by component, in place of its whole feature setup record."""
+    records = tuple(
+        FeatureRecord(
+            component=cast("FeatureComponent", component), feature=feature, config={}, complete=True, emitted_env=env
+        )
+        for component, features in components.items()
+        for feature, env in features.items()
+    )
+    write_feature_setup(db, kind, name, FeatureSetupState(records=records), operation="fixture")
 
 
 def _setup_scopes(

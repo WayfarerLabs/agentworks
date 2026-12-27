@@ -15,12 +15,14 @@ from agentworks.applied_set import SetComparison, apply_remedy, compare
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
 from agentworks.env import EnvEntry
 from agentworks.env.record import (
+    EmittedVar,
     EnvRecord,
     UnsupportedEnvVersionError,
     canonicalize_env,
     decode_env,
     encode_env,
     env_reference,
+    launch_reference,
     read_env,
     write_env,
 )
@@ -48,7 +50,9 @@ SESSION_RECORD = EnvRecord(
     {
         "EDITOR": ("vm", recorded("vm-template", "default", "vim")),
         "CARGO_HOME": ("agent", recorded("agent", "builder", "/srv/cargo")),
+        "REGION": ("vm", EmittedVar("cloud", "${agw:vm_name}")),
     },
+    frozenset({"SESSION_ONLY"}),
 )
 
 
@@ -96,7 +100,14 @@ def test_the_payload_holds_authored_text_and_a_secret_s_name_alone() -> None:
                     "declared_by": {"kind": "vm-template", "name": "default"},
                     "content": {"plaintext": "vim"},
                 },
+                {
+                    "key": "REGION",
+                    "scope": "vm",
+                    "emitted_by": "cloud",
+                    "content": {"plaintext": "${agw:vm_name}"},
+                },
             ],
+            "launch_only": ["SESSION_ONLY"],
         },
     )
 
@@ -158,6 +169,20 @@ SESSION_DAMAGE: dict[str, Any] = {
     "duplicate-ancestor": lambda p: p["ancestors"].append(copy.deepcopy(p["ancestors"][0])),
     "both-user-scopes": lambda p: p["ancestors"][1].update(scope="admin"),
     "key-in-both-parts": lambda p: p["ancestors"][0].update(key="NPM_TOKEN"),
+    "both-producers": lambda p: p["ancestors"][2].update(declared_by={"kind": SENTINEL, "name": "x"}),
+    "emitted-secret": lambda p: p["ancestors"][2].update(content={"secret": SENTINEL}),
+    "emitted-non-string": lambda p: p["ancestors"][2].update(content={"plaintext": [SENTINEL]}),
+    "emitted-extra-content": lambda p: p["ancestors"][2]["content"].update(extra=SENTINEL),
+    "blank-emitter": lambda p: p["ancestors"][2].update(emitted_by=""),
+    "emitted-in-a-component": lambda p: p["components"]["session"]["entries"].append(
+        {"key": "OTHER", "emitted_by": SENTINEL, "content": {"plaintext": "x"}}
+    ),
+    "missing-launch-only": lambda p: p.pop("launch_only"),
+    "non-list-launch-only": lambda p: p.update(launch_only=SENTINEL),
+    "invalid-launch-only": lambda p: p.update(launch_only=[f"{SENTINEL} "]),
+    "duplicate-launch-only": lambda p: p.update(launch_only=["TWICE", "TWICE"]),
+    "launch-only-ancestor": lambda p: p.update(launch_only=["EDITOR"]),
+    "launch-only-own": lambda p: p.update(launch_only=["NPM_TOKEN"]),
 }
 
 
@@ -193,9 +218,17 @@ def test_a_malformed_record_names_the_command_that_replaces_it(kind: InstanceKin
         ("agent", EnvRecord({"agent": {}, "vm": {}})),
         ("workspace", EnvRecord({"agent": {}})),
         ("agent", EnvRecord({"agent": {}}, {})),
+        ("agent", EnvRecord({"agent": {}}, launch_only=frozenset({"X"}))),
         ("session", EnvRecord({"session": {}})),
     ],
-    ids=["missing-component", "extra-component", "foreign-component", "ancestors-off-a-session", "no-ancestors"],
+    ids=[
+        "missing-component",
+        "extra-component",
+        "foreign-component",
+        "ancestors-off-a-session",
+        "launch-only-off-a-session",
+        "no-ancestors",
+    ],
 )
 def test_a_record_without_its_owner_s_shape_is_never_stored(
     db: Database, kind: InstanceKind, record: EnvRecord
@@ -247,3 +280,12 @@ def test_each_change_to_what_a_scope_asks_for_moves_its_reference() -> None:
     assert compare(references(after), references(before)) == SetComparison(
         added=("ADDED",), changed=("ARM", "EDITED", "RENAMED"), removed=("REMOVED",)
     )
+
+
+def test_an_emitted_value_and_the_same_text_authored_are_different_entries() -> None:
+    """The authored text renders its placeholder where the emitted value does not."""
+    authored = recorded("vm-template", "base", "${agw:vm_name}")
+    emitted = EmittedVar("cloud", "${agw:vm_name}")
+    assert launch_reference(authored) == env_reference(authored.entry) != launch_reference(emitted)
+    # What carries the value is its text, whichever feature emits it.
+    assert launch_reference(emitted) == launch_reference(EmittedVar("other", "${agw:vm_name}"))

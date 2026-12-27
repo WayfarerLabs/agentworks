@@ -15,10 +15,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from agentworks import output
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes, planned_table
 from agentworks.env.identity import ResourceContext, per_context_identity_env
 from agentworks.env.inspection import compare_env
-from agentworks.env.record import LADDER, EnvScope, UnsupportedEnvVersionError, read_env
+from agentworks.env.record import LADDER, EmittedVar, EnvScope, RecordedVar, UnsupportedEnvVersionError, read_env
 from agentworks.env.render import render_plaintext
 from agentworks.env.view import EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError
@@ -63,9 +64,9 @@ def show_env(
     """Show the env a launch in the context would get, and what each scope has yet to apply.
 
     The variables come from what each scope last applied, or with
-    ``declared`` from what each now declares. A session's own are always its
-    current declaration, which its next launch applies. Returns what it
-    prints through ``agentworks.output``.
+    ``declared`` from what each now declares, which leaves out what features
+    emitted. A session's own are always its current declaration, which its
+    next launch applies. Returns what it prints through ``agentworks.output``.
 
     Raises ``ValidationError`` when no context flag is provided.
     """
@@ -93,10 +94,10 @@ def show_env(
     resource_ctx = _build_resource_context(ctx, registry)
     identity_env = per_context_identity_env(resource_ctx)
 
-    # The authored variables a launch gets, each with its winning scope;
-    # identity is applied last with its own scope label.
+    # The variables a launch gets, authored or emitted, each with its winning
+    # scope; identity is applied last with its own scope label.
     winners = scopes.winners()
-    authored = {key: var.entry for key, (_, var) in winners.items()}
+    authored = {key: var.entry for key, (_, var) in winners.items() if isinstance(var, RecordedVar)}
     plaintext = render_plaintext(authored, runtime_values(resource_ctx))
 
     # Reveal mode resolves each referenced secret exactly once (deduped
@@ -111,7 +112,7 @@ def show_env(
     )
 
     rows: list[ResolvedEnvRow] = []
-    for key in sorted(authored.keys() | identity_env.keys()):
+    for key in sorted(winners.keys() | identity_env.keys()):
         if key in identity_env:
             # Identity wins on collision; rendered as the identity row.
             rows.append(
@@ -124,6 +125,9 @@ def show_env(
             )
             continue
         scope, var = winners[key]
+        if isinstance(var, EmittedVar):
+            rows.append(ResolvedEnvRow(key, var.value, scope, is_secret=False, feature=var.feature))
+            continue
         if var.entry.secret is None:
             rendered, is_secret = plaintext[key], False
         else:
@@ -266,9 +270,13 @@ def _launch_scopes(
     """The scopes a launch in ``ctx`` composes: the applied ones, and a session's current declaration.
 
     A session's own scope is what its next launch applies.
+
+    This display stays usable when a feature setup record cannot be read: it
+    then warns and shows no emitted env at all, since what the others won
+    against the missing one is unknown.
     """
     session = declarations.get("session")
-    return applied_scopes(
+    scopes = applied_scopes(
         db,
         registry,
         ctx.vm,
@@ -277,7 +285,19 @@ def _launch_scopes(
         admin=ctx.agent is None,
         applying={} if session is None else {"session": session},
         tolerant_workspace=True,
+        emission=False,
     )
+    try:
+        return scopes.with_current_emission(
+            db,
+            vm=ctx.vm.name,
+            workspace=None if ctx.workspace is None else ctx.workspace.name,
+            agent=None if ctx.agent is None else ctx.agent.name,
+        )
+    except StateError as error:
+        detail = ". ".join(part for part in (str(error).rstrip("."), error.hint) if part)
+        output.warn(f"Env that features emitted is not shown: {detail.rstrip('.')}")
+        return scopes
 
 
 def _scope_statuses(

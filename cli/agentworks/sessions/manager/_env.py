@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
     from agentworks.env.applied import EnvScopes
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv
     from agentworks.execution.access import VMAccess
     from agentworks.feature_setup.session import SessionEmission
     from agentworks.resources.inheritance import LayeredResolution
@@ -174,7 +173,6 @@ def _session_context_values(
 def _compose_session_env(
     registry: Registry,
     scopes: EnvScopes,
-    emitted: EmittedEnv,
     *,
     values: Mapping[str, str],
     vm: VMRow,
@@ -190,7 +188,7 @@ def _compose_session_env(
     ctx = _session_resource_context(
         registry, vm=vm, ws=ws, session_name=session_name, mode=mode, agent_name=agent_name, linux_user=linux_user
     )
-    resolved = scopes.compose(values, ctx, emitted)
+    resolved = scopes.compose(values, ctx)
     reserved = (LAUNCH_IDENTITY_ENV | {"AGENTWORKS_SESSION_UUID", "AGENTWORKS_RUN_ID"}).intersection(resolved)
     if reserved:
         raise ValidationError(
