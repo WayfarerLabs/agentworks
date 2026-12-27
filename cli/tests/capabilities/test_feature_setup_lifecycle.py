@@ -151,7 +151,6 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
                 vm=vm,
                 template=ResolvedAgentTemplate("default"),
                 credential_requests=(),
-                credential_redactions=(),
                 setup_plan=plan,
                 setup_values=_VALUES,
                 declared_files=no_files("agent"),
@@ -444,8 +443,8 @@ def test_a_feature_record_appearing_after_an_empty_preparation_refuses_before_co
             vm=vm,
             template=template,
             credential_requests=(),
-            credential_redactions=(),
             setup_plan=None,
+            setup_values={},
             declared_files=no_files("agent"),
             held=held,
         )

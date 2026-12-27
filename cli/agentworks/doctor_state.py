@@ -25,6 +25,11 @@ if TYPE_CHECKING:
     from agentworks.vms.sites import VMSiteDecl
 
 
+# Agentworks substituted these before 0.22. They now reach the session as literal
+# text without an error, so doctor points them out.
+_RETIRED_PLACEHOLDERS = ("{{session_name}}", "{{workspace_name}}")
+
+
 @contextmanager
 def _current_database() -> Iterator[tuple[bool, int, int, Database | None]]:
     """Open current state read-only, or report its absent/stale version."""
@@ -39,8 +44,8 @@ def _current_database() -> Iterator[tuple[bool, int, int, Database | None]]:
             database.close()
 
 
-def append_session_template_deprecation_checks(group: HealthGroup, registry: Registry) -> None:
-    """Inspect session declarations without rendering or resolving secrets.
+def append_session_template_placeholder_checks(group: HealthGroup, registry: Registry) -> None:
+    """Find retired context placeholders without rendering or resolving secrets.
 
     Declared templates are always available from this registry. Persisted session
     overlays are inspected only through the ordinary current, read-only database;
@@ -104,7 +109,7 @@ def _append_session_template_fields(group: HealthGroup, owner: str, template: Re
     )
     for key, entry in session_env.items():
         if entry.value is not None:
-            _append_legacy_placeholder_check(group, f"{owner}.env.{key}", entry.value)
+            _append_retired_placeholder_check(group, f"{owner}.env.{key}", entry.value)
     if template.harness_integration != "shell":
         return
     try:
@@ -113,19 +118,15 @@ def _append_session_template_fields(group: HealthGroup, owner: str, template: Re
         group.fail(owner, "Shell compatibility could not be checked for this declaration")
         return
     for field, command in (("command", config.command), ("resume_command", config.resume_command)):
-        _append_legacy_placeholder_check(group, f"{owner}.{field}", command)
+        _append_retired_placeholder_check(group, f"{owner}.{field}", command)
 
 
-def _append_legacy_placeholder_check(group: HealthGroup, field: str, value: str) -> None:
-    from agentworks.interpolation_compat import LEGACY_PLACEHOLDER_REMOVAL, uses_legacy_placeholders
-
-    if uses_legacy_placeholders(value):
+def _append_retired_placeholder_check(group: HealthGroup, field: str, value: str) -> None:
+    if any(token in value for token in _RETIRED_PLACEHOLDERS):
         group.warn(
             field,
-            "Deprecated session context placeholders",
-            hint=(
-                f"Use ${{agw:session_name}} and ${{agw:workspace_name}} before release {LEGACY_PLACEHOLDER_REMOVAL}."
-            ),
+            "{{session_name}} and {{workspace_name}} are no longer substituted",
+            hint="Use ${agw:session_name} and ${agw:workspace_name}.",
         )
 
 
