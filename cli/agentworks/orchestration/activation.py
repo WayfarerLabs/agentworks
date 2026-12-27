@@ -61,8 +61,8 @@ from __future__ import annotations
 import contextlib
 from typing import TYPE_CHECKING, Protocol
 
-from agentworks.harness_setup.outcomes import redacted_errors
 from agentworks.orchestration.secrets import ScopedSecrets
+from agentworks.owner_setup.outcomes import redacted_errors
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
