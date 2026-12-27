@@ -41,12 +41,21 @@ contract to build on. Six efforts deliver that, followed by closeout:
    - **Reliable stop** for ordinary workloads, including detached children.
    - **Closing the escape routes** a malicious process could use to leave its run. One is known: an
      agent account can start a process outside its session's group with `systemd-run --user`. No
-     document may claim protection from malicious processes before this step is done.
+     document may claim protection from malicious processes before this step is done. The work
+     closes a written list of routes, which the operator approves, and documents the rest as open
+     (operator, 2026-12-27). The list should be comprehensive from the start. The operator expects
+     it to grow substantially, some of it before this saga closes and much of it afterwards, so
+     later additions do not reopen the step. The [run contract](run-contract.md) has a starting
+     list.
 4. **Session transcripts and harness status.** A persisted transcript with replay, for Claude Code
    first and Codex second. It records prompts, replies and tool output by default, with a visible
-   off switch. Session status also grows to include what the harness integration observes. The
-   operator's examples: running but at a permission prompt, running but shut down by a security
-   guardrail, and running but not authenticated.
+   off switch. A transcript can therefore hold a secret that a tool printed. The operator accepted
+   that with protections (2026-12-27): agents cannot read or change stored transcripts, secrets that
+   Agentworks knows are masked, and transcripts expire. The operator, and only the operator, can
+   also rewrite a transcript to remove a secret. That tool should stay simple. Session status also
+   grows to include what the harness integration observes. The operator's examples: running but at a
+   permission prompt, running but shut down by a security guardrail, and running but not
+   authenticated.
 5. **A first client-server release.** It must provide always-on operation, more than one client, a
    base for a UI, one owner of state, and "an API for scoped programmatic control". Agentworks
    assumes nothing about where the server runs. The operator will use an always-on machine of their
@@ -90,7 +99,7 @@ include:
 | Features                       | Its plan is complete, with `feature/azure` proven on a live VM                                                |
 | Declarative env                | Its plan is complete                                                                                          |
 | Verified stop, step 1          | Real Claude Code and Codex sessions stop completely, on every supported guest or with a clear refusal         |
-| Verified stop, step 2          | Each route on a written list, agreed with the operator, is closed or documented as open                       |
+| Verified stop, step 2          | Each route on the list the operator approved is closed or documented as open                                  |
 | Transcripts and harness status | A finished conversation can be replayed after its VM restarts, and status shows the operator's three examples |
 | Client-server                  | The "Done when" in its architecture passes                                                                    |
 | Plugin API                     | A first-party plugin works from its own package, using only the published contract                            |

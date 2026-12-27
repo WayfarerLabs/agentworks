@@ -45,3 +45,24 @@ order:
 Design, tests on live sessions, and code outside the launch path can go ahead in parallel. Verified
 stop shapes its reserve, launch, inspect and stop steps as typed operations, so that the server can
 use them unchanged.
+
+## Ways out of a run: a starting list
+
+Verified stop, step 2 owns this list and brings it to the operator for approval. This is the saga
+lead's starting point. Only the first route has been tried; the rest come from general knowledge of
+Linux and must be tested.
+
+- **The user's own service manager:** `systemd-run --user`, user services, timers and sockets, and
+  lingering. An agent account did start a process outside its session's group this way.
+- **Scheduled work:** cron, `at`, and anything a login shell or profile starts later.
+- **Another session's processes:** a tmux server, shell or agent under the same account that can be
+  told, or tricked, to run something.
+- **Shared background programs:** a harness daemon, language server, build daemon or container
+  engine that starts work for whoever asks.
+- **A new login:** SSH back to the same VM, `su`, `sudo` where it is granted, or `machinectl shell`.
+- **Service activation:** D-Bus or socket-activated services that start on request.
+- **Moving between groups:** writing to a control group the account is allowed to change.
+- **Leaving something behind:** changed startup files, hooks or binaries that the next session runs.
+  Stopping processes does not undo these.
+- **Off the VM:** work started on another machine with the session's credentials. No VM-side stop
+  can reach it.

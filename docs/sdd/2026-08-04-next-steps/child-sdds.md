@@ -25,9 +25,9 @@ What still gates the saga lock, per the remaining scope in `target-state.md` and
       Resource limits, which its plan still lists, are outside this saga
 - [ ] **Session transcripts and harness status.** Not seeded. PR #1127 is input to the seed, except
       that it makes sensitive content opt-in. The operator ruled that transcripts record content by
-      default. The seed must also settle where transcripts rest, who can read or change them, how
-      long they are kept, and the change to ADR 0013: a transcript can hold a secret that a tool
-      printed
+      default. The seed must also settle where transcripts rest, how the protections in
+      `target-state.md` are met, how the operator rewrites a transcript to remove a secret, and the
+      exception to ADR 0013
 - [ ] **Client-server, first release.** The operator accepted the requirements on 2026-12-27 (PR
       #1131). The architecture is drafted for review. Letting an outside product send a session
       predefined instructions is to be decided: the operator expects it is likely to join the saga.
