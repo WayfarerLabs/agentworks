@@ -336,21 +336,20 @@ input require one logical line, while environment injection, which travels in th
 structured SDK credentials take multiline values whole. Preview or verification proves existence,
 not suitability for every sink.
 
-The CLI redacts every secret an invocation resolved, unless it is blank, from the final error, its
-hints, `error.log` and the `--debug` traceback. Warnings and other output a command prints while it
-runs redact only what that command registers.
+The CLI redacts every secret an invocation resolved from the final error, its hints, `error.log` and
+the `--debug` traceback. Operation logs, guest diagnostics, warnings and other output a command
+produces while it runs redact only the secrets that the operation registers with them.
 
-Operation logs, guest diagnostics and those errors redact each secret as a whole: the delivered
-value (encoded when configured), its shell-quoted and Python `repr` spellings, the value without
-leading or trailing line breaks, and bash's `$'...'` spelling (`printf %q`, `declare -p`) in the C
-locale and in the guest's `C.UTF-8`. Undecodable bytes are also matched as the replacement
-characters captured guest output shows in their place. In `C.UTF-8` bash prints a printable
-non-ASCII character raw, and printable is glibc's `iswprint`, which the redaction approximates as
-Python's `str.isprintable` plus space, format and private-use characters; a code point one side's
-Unicode tables assign and the other's do not can still be spelled differently. One line of a
-multi-line secret shown on its own is not redacted: matching each line would also redact common
-lines such as a PEM `-----END` line. Redaction does not decode base64 or cover arbitrary derived
-values printed by workloads.
+A blank secret is never redacted. Any other is redacted as a whole: the delivered value (encoded
+when configured), its shell-quoted and Python `repr` spellings, the value without leading or
+trailing line breaks, and bash's `$'...'` spelling (`printf %q`, `declare -p`) in the C locale and
+in the guest's `C.UTF-8`. Undecodable bytes are also matched as the replacement characters captured
+guest output shows in their place. In `C.UTF-8` bash prints a printable non-ASCII character raw, and
+printable is glibc's `iswprint`, which the redaction approximates as Python's `str.isprintable` plus
+space, format and private-use characters; a code point one side's Unicode tables assign and the
+other's do not can still be spelled differently. One line of a multi-line secret shown on its own is
+not redacted: matching each line would also redact common lines such as a PEM `-----END` line.
+Redaction does not decode base64 or cover arbitrary derived values printed by workloads.
 
 Factory construction and context entry perform no provider or broker work. Cleanup always runs;
 cleanup failure emits fixed source-only warning text and never masks the primary result or

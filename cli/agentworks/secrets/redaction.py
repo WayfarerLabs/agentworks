@@ -28,25 +28,24 @@ def remembering_resolved_secrets() -> Iterator[None]:
     is remembered. Outside the block nothing is kept.
     """
     global _remembered
-    outer, _remembered = _remembered, set()
+    _remembered = set()
     try:
         yield
     finally:
-        _remembered = outer
+        _remembered = None
 
 
 def remember_resolved(value: str) -> None:
-    """Have :func:`redact_resolved` remove ``value``, inside :func:`remembering_resolved_secrets`.
-
-    A blank value is no secret, and removing it would take the spaces out of every message.
-    """
-    if _remembered is not None and value.strip():
+    """Have :func:`redact_resolved` remove ``value``, inside :func:`remembering_resolved_secrets`."""
+    if _remembered is not None:
         _remembered.add(value)
 
 
 def redact_resolved(text: str) -> str:
     """``text`` with every form of every remembered secret replaced by ``[REDACTED]``."""
-    forms = {form for value in _remembered or () for form in secret_redaction_forms(value)}
+    # A copy, since another thread may still be resolving.
+    values = tuple(_remembered or ())
+    forms = {form for value in values for form in secret_redaction_forms(value)}
     # The longest first, so a shorter secret never breaks up a longer one it is part of.
     for form in sorted(forms, key=len, reverse=True):
         text = text.replace(form, "[REDACTED]")
@@ -55,6 +54,9 @@ def redact_resolved(text: str) -> str:
 
 def secret_redaction_forms(value: str) -> tuple[str, ...]:
     """Include the escaped interior of a quoted assignment or larger argument.
+
+    A blank value has none: it is no secret, and removing it would take the
+    spaces out of everything redacted.
 
     Quoting ``KEY=value`` puts the surrounding quotes before the key, so a
     separately quoted ``value`` is not necessarily a substring of the command.
@@ -66,7 +68,7 @@ def secret_redaction_forms(value: str) -> tuple[str, ...]:
     UTF-8 one. Each spelling with undecodable bytes is also matched as captured
     guest output shows it, with replacement characters in their place.
     """
-    if not value:
+    if not value.strip():
         return ()
     trimmed = value.strip("\r\n")
     extra = (trimmed,) if trimmed and trimmed != value else ()

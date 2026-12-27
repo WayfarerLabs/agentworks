@@ -64,7 +64,7 @@ def record_unhandled_error(exc: BaseException) -> Path | None:
     argv = shlex.join(sys.argv)
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as f:
+        with log_path.open("a", encoding="utf-8", errors="replace") as f:
             f.write(f"\n{'=' * 72}\n")
             f.write(f"{ts}\n")
             f.write(redact_resolved(f"argv: {argv}\n\n{tb}"))

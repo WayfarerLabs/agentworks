@@ -71,15 +71,10 @@ def _invoke_app() -> None:
     from agentworks import cli as _cli
     from agentworks.errors import (
         AgentworksError,
-        AlreadyExistsError,
-        AuthorizationError,
         ConfigError,
         ConnectivityError,
         ExternalError,
-        NotFoundError,
-        StateError,
         UserAbort,
-        ValidationError,
     )
     from agentworks.output import error
 
@@ -106,14 +101,6 @@ def _invoke_app() -> None:
     except UserAbort:
         typer.echo("Aborted.", err=True)
         raise SystemExit(1) from None
-    except (NotFoundError, AlreadyExistsError, ValidationError, StateError, AuthorizationError) as e:
-        # Clean domain errors: render as a one-liner with no traceback. These
-        # are user-facing and a traceback adds noise without diagnostic value.
-        # The handler owns the (red on a TTY) `Error:` prefix, so pass the
-        # message without it.
-        error(redact_resolved(str(e)))
-        echo_hint(e)
-        raise SystemExit(1) from None
     except (ConnectivityError, ExternalError) as e:
         # External-system failures: render the one-liner AND persist the
         # full traceback to the error log so postmortem diagnosis can see
@@ -130,12 +117,10 @@ def _invoke_app() -> None:
         _echo_traceback_footer(record_unhandled_error(e), rerun=e.rerun_safe)
         raise SystemExit(1) from None
     except AgentworksError as e:
-        # Safety net for any AgentworksError subclass that doesn't match the
-        # specific clauses above. Should not normally fire (every raise site
-        # uses a kind-based type), but keeps an accidental
-        # `raise AgentworksError(...)` from falling into the generic Exception
-        # traceback path. Renders as the same clean one-liner the domain
-        # categories use.
+        # Every other domain error: render as a one-liner with no traceback.
+        # These are user-facing and a traceback adds noise without diagnostic
+        # value. The handler owns the (red on a TTY) `Error:` prefix, so pass
+        # the message without it.
         error(redact_resolved(str(e)))
         echo_hint(e)
         raise SystemExit(1) from None
@@ -152,7 +137,7 @@ def _invoke_app() -> None:
         # main() to Python's default unhandled-exception handler (a traceback,
         # exit code 1), and falling through would hit the generic Exception
         # clause and pollute error.log. A deliberate exit is not a bug, so,
-        # as with native usage errors, there is no debug-mode re-raise here.
+        # as with native usage errors, debug mode prints no traceback here.
         raise SystemExit(e.exit_code) from None
     except (click.exceptions.Abort, typer.Abort):
         # Defensive, same vendored-vs-real story as Exit above: typer's

@@ -10,6 +10,7 @@ import typer
 
 from agentworks import cli
 from agentworks.capabilities.secret_backend import BackendResolved, TtyInteractionAccess
+from agentworks.cli._errors import record_unhandled_error
 from agentworks.errors import ConfigError, ExternalError, NotFoundError
 from agentworks.secrets import SecretDecl
 from agentworks.secrets.redaction import redact_resolved, remembering_resolved_secrets
@@ -104,6 +105,14 @@ def test_an_encoded_secret_is_redacted_in_both_forms() -> None:
         encoded = _resolve(SECRET, encoding="base64")
         assert encoded == base64.b64encode(SECRET.encode()).decode()
         assert redact_resolved(f"{SECRET} {encoded}") == "[REDACTED] [REDACTED]"
+
+
+def test_an_error_log_takes_a_command_line_that_is_not_utf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Failing to write it would let Python print the original error, unredacted."""
+    monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path)
+    monkeypatch.setattr("sys.argv", ["agentworks", "\udcff"])
+    written = record_unhandled_error(RuntimeError("fixture failure"))
+    assert written is not None and "fixture failure" in written.read_text(encoding="utf-8")
 
 
 def test_a_blank_secret_leaves_messages_alone() -> None:
