@@ -1,11 +1,40 @@
 # Phasing
 
 - Status: Active sequencing
-- Last updated: 2026-09-06
+- Last updated: 2026-12-27
 
 This document records only ordering: the dependency structure that forces the sequence, the waves,
 and the release mapping. What each wave builds is defined by `target-state.md`; where the system
 stands is `current-state.md`; per-effort status is `child-sdds.md`.
+
+## Remaining order (2026-12-27)
+
+`target-state.md`'s remaining scope says what each effort delivers. This is their order. It replaces
+waves 5 through 8 below, which stay as the record of the earlier plan.
+
+```text
+features ------------------> declarative env
+features ------------------> external plugin API
+verified stop, step 1 -----> verified stop, step 2
+verified stop, step 1 -----> transcripts on the VM
+client-server requirements > first server release
+first server release ------> server collects transcripts   (also needs transcripts on the VM)
+all of the above ----------> closeout ----------> saga lock
+```
+
+- **Three tracks run at once:** features with declarative env, verified stop with transcripts, and
+  client-server.
+- **Transcripts follow the first step of verified stop** because both need the same run identity and
+  the same owner of a run's processes on the VM. There is one installed VM program, not two.
+- **Verified stop starts with a test on real Claude Code and Codex sessions.** The spike used
+  synthetic processes, and Claude's shared background daemon may tie one session's conversation to
+  another's processes.
+- **Transcripts live on the VM first.** The server collects them once it exists.
+- **Client-server starts with requirements,** which do not exist yet. Its design must settle where
+  secrets are resolved, because ADR 0013 has the CLI resolve them on the workstation.
+- **The plugin API waits for features,** the last capability contract still changing. Whether it
+  must also wait for client-server is open until that design says what moves to the server.
+- **Closeout is last,** because its security review covers everything above as one attack surface.
 
 ## Dependency structure
 
@@ -57,6 +86,9 @@ Two things this graph deliberately does not serialize:
   features, integrations), attachments at every ownership point, applied state, one vertical
   integration proving create/reinit semantics, workspace create-time materialization, upstream
   prerequisite reporting without implicit remediation, and the Claude template-field migration.
+- **Waves 5 through 8 as first planned.** Replaced on 2026-12-27 by the remaining order above.
+  Transcripts continue wave 5, and the external plugin API continues wave 8. Wave 6's artifacts
+  shipped; its distiller, and all of wave 7, left the saga.
 - **Wave 5: observability phase 1 (may start alongside waves 2 through 4; its input-interception
   investigation runs first and decides whether the rest waits for transport-take2, see the waves 5
   and 7 ruling in `target-state.md`).** Event vocabulary and session/run identity, session-level PTY
@@ -254,5 +286,5 @@ off whenever bandwidth allows, on its own merits and its own schedule.
 
 ## Open ordering decisions
 
-1. **Observability parallelism.** Whether wave 5 truly runs alongside waves 2 through 4 is a
-   bandwidth call, not a dependency call. The design track's contract work keeps the option open.
+1. **The plugin API and client-server.** Whether the public plugin contract waits for the
+   client-server design, which may change where plugin code runs.

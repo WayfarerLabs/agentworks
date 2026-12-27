@@ -1,7 +1,28 @@
 # Current State
 
-- Snapshot date: 2026-09-14, post-agent-artifacts-merge (PR #794, `908258a9`), which followed wave 4
-  (PR #761, `7c744828`) (update at wave boundaries)
+- Snapshot date: 2026-12-27, at the 0.22.0 release, for the summary directly below. The sections
+  after it were verified on 2026-09-14 and have not been re-derived since, except where marked
+
+## Summary at 0.22.0
+
+- **Released:** `agentworks-cli` 0.22.0, on PyPI since 2026-12-27.
+- **Built and locked:** the declarative resource model, the capability descriptor, secret sources,
+  instance specs, the harness scope framework, agent artifacts, and the transport rebuild.
+- **Features:** designed on `main`, with the implementation in open PRs.
+- **Session stop:** ends the session's tmux server. Nothing confirms that every process a run
+  started is gone, and a detached child can outlive the session.
+- **Run identity:** each launch gets a `run_id`, stored before the tmux session is created and
+  exported to the workload with the `session_uuid`. Only the current run is stored, so there is no
+  run history.
+- **Transcripts:** none kept by Agentworks.
+- **Client-server:** none. The CLI owns state and runs every operation, with no background
+  controller.
+- **Plugins:** first-party integrations use the internal contracts. There is no public promise.
+
+## Earlier baseline (2026-09-14)
+
+- That snapshot followed the agent-artifacts merge (PR #794, `908258a9`), which followed wave 4 (PR
+  #761, `7c744828`)
 - Baseline: released Agentworks 0.14.0 (2026-08-18, live on PyPI; see `phasing.md`'s release map for
   the cut's trail) plus post-release `main`. The release itself carries everything the previous
   baseline enumerated (the phase 1 TOML sunset, the 0.14 expired-compat removals, declarative-schema
@@ -154,9 +175,8 @@ and the manifest surface has no warn-window channel (the standing consequence re
 ## Harness integration surface (wave 4 and agent artifacts, both merged)
 
 Wave 4 merged 2026-09-12 as `7c744828`. Its agent-artifacts successor merged 2026-09-14 as
-`908258a9`. Neither SDD is locked: both retain open live-acceptance items. Everything below was
-re-derived from `main` after the successor landed, because several wave-4-era facts recorded here
-were changed by it.
+`908258a9`. Both SDDs locked on 2026-11-12 (PR #887). Everything below was re-derived from `main`
+after the successor landed, because several wave-4-era facts recorded here were changed by it.
 
 - **The capability spans four facets.** `required_operations` is
   `frozenset({"start", "vm_init", "user_init", "workspace_init"})`
@@ -200,8 +220,8 @@ were changed by it.
   as a finding during wave 4, read the successor's design as having moved bytes out, and was wrong
   about the implementation. Whether the bound makes this acceptable is an open operator question,
   not a settled one.
-- **Feature capability kinds remain future work**, with their pipeline position between core and
-  integrations preserved as guidance only.
+- **Features are designed, not merged** (2026-12-27): one `feature` kind with four facets, running
+  between core and integrations.
 
 ## Session runtime (observability groundwork)
 
