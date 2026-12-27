@@ -24,8 +24,9 @@ are done.
 connectivity error raised by an entry fails that entry only. Anything else aborts the operation, and
 so does one of those four types when core's own work inside the entry raises it (persisting state,
 reporting a warning): the engine wraps such an error in `SetupInfrastructureFailure`, catches that
-ahead of the tuple and raises the original. An engine catches this tuple and does not keep its own
-list of error types.
+ahead of the tuple and raises the original. Publishing an entry's own files on the guest is that
+entry's work, so a recoverable failure there fails the entry only. An engine catches this tuple and
+does not keep its own list of error types.
 
 `setup_repair_hint` names the operation that reruns one owner component's setup.
 `collect_setup_failure` is how an engine turns an entry's recoverable error into a `SetupFailure`:
@@ -52,19 +53,21 @@ holds the feature engine's inputs, the harness engine's inputs, or both; a part 
 engine has no activation, no declared artifact and no prior record for the component. The command
 registers the plan's secrets with its resolver, so they join that resolution.
 
-Under the lock set it already holds and before its first change, the command calls
-`require_prepared_setup`. A reinit then calls `withdraw_outdated_emissions`, which ends what a
-dropped feature, or one whose kept files a changed config replaces, last emitted, since the declared
-files change before any feature runs. After its core mutation the command calls the matching
-`apply_*` function with the plan and the resolved values. `apply_*` runs the component's features,
-then its harness integrations, as one identity and on one access. That order is a property of this
-one function. A failed feature is collected and does not stop the harness integrations.
+Under the lock set it holds, and before it changes the owner on the VM, the command calls
+`require_prepared_setup`, which refuses if setup records appeared for a part the plan skipped. A
+reinit then calls `withdraw_outdated_emissions`, which ends what a dropped feature, or one whose
+kept files a changed config replaces, last emitted, since the declared files change before any
+feature runs. After its core mutation the command calls the matching `apply_*` function with the
+plan and the resolved values. `apply_*` runs the component's features, then its harness
+integrations, as one identity and on one access. That order is a property of this one function. A
+failed feature is collected and does not stop the harness integrations.
 
-`apply_*` returns an `AppliedSetup`: the records each engine produced. An operation creating a fresh
-owner passes `buffered`, so nothing is written until `persist_buffered_setup` commits those records
-in the transaction that inserts the owner's row. `read_applied_setup` reads an existing owner's
-records, and `setup_completion_suffix` turns either into the note a command adds to its result when
-setup is unfinished.
+`apply_*` returns an `AppliedSetup`: the records each engine produced. Agent and workspace creation
+insert the owner's row last, so they run setup buffered: nothing is written until
+`persist_buffered_setup` commits those records in the transaction that inserts the row. A VM's row
+exists before its setup runs, so its records are written as each entry settles, as on reinit.
+`read_applied_setup` reads an existing owner's records, and `setup_completion_suffix` turns either
+into the note a command adds to its result when setup is unfinished.
 
 The owning command builds its operation log with every value it resolved in the log's redaction set,
 whether or not a plan was prepared, so guest output that echoes a secret is redacted.
