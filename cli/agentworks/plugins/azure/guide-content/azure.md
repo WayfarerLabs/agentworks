@@ -17,7 +17,8 @@ manifest for a Key Vault source. Sources select the vault and authentication; ea
 source name to its lookup.
 
 The `azure` feature signs the Azure CLI in for an agent or a VM's admin as a service principal, at
-that user's create and reinit, and tells that user's sessions so through an `azure-cli` hint. Its
+that user's create and reinit, and emits an `azure-cli` hint that says so. The user's sessions
+receive the hint when their harness integration is active on that user too. The feature's
 `client-secret` and `client-certificate` methods both keep the credential out of every environment,
 Agentworks' state and its logs, but not off the VM: the Azure CLI stores a client secret in
 plaintext in the user's `~/.azure/service_principal_entries.json`, and a certificate with its
