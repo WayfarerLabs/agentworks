@@ -228,11 +228,11 @@ Each step is complete and useful by itself.
    operation record, install modes and full-access keys. Secrets resolve on the server only.
 3. **Secrets** on the client, and the cache.
 4. **Terminals.**
-5. **Changes, scoped keys and presets,** which is what Agention needs.
+5. **Changes, scoped keys and presets,** which is what other products need.
 6. **Moving an install,** the ADR changes, guides and live acceptance.
 
 Steps 2 to 5 stay out of the documented feature set until the operator can use them together. Step 5
-can come before 3 or 4 if Agention's needs are more urgent.
+can come before 3 or 4 if other products need it sooner.
 
 ## Early proofs
 
