@@ -19,6 +19,7 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
 from agentworks.workspaces.guest import ensure_group
 from tests.conftest import ManifestDoc
+from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
 from tests.workspaces._lifecycle_support import (
     Guest,
     argv,
@@ -108,6 +109,30 @@ def test_create_rollback_warns_on_a_group_removal_failure_without_masking_the_cr
     assert REMOVE_GROUP in fake.argvs()
     assert db.get_workspace("ws1") is None
     assert captured_output.warnings
+
+
+def test_a_failed_create_shows_no_secret_it_resolved(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+    tmp_path: Path,
+) -> None:
+    route(monkeypatch, Guest(fails=(is_occupancy_probe,)))
+    seed_vm_only(db)
+    reachable(monkeypatch, True)
+    resolve_secret(monkeypatch, tmp_path / "logs")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(FAILURE)
+
+    monkeypatch.setattr("agentworks.workspaces.backends.vm.generate_vscode_workspace", fail)
+
+    with pytest.raises(ExternalError) as caught:
+        _create(db, make_config())
+
+    assert_hidden(caught.value, "box", "workspace-create")
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_create_rollback_removes_the_vscode_stub_when_the_group_removal_fails(
