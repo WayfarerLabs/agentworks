@@ -97,17 +97,13 @@ def _realize_ephemerals(
                 log.mark_realized(graph.pending_workspace)
     if graph.pending_agent is not None:
         from agentworks.agents.realize import realize_agent
-        from agentworks.git_credentials import (
-            credential_redactions,
-            credential_requests,
-        )
+        from agentworks.git_credentials import credential_requests
 
         assert plan.agent_name is not None  # defaulted to ``name`` above
         assert graph.agent_tmpl is not None and graph.agent_tmpl_node is not None and graph.agent_files is not None
         with output.section("Creating Agent"):
             output.info(f"Creating agent '{plan.agent_name}' on VM '{vm.name}' (template: {graph.agent_tmpl.name})...")
             credential_ops = credential_requests(graph.agent_tmpl_node.credentials, scoped_ctx)
-            git_redactions = credential_redactions(graph.agent_tmpl_node.credentials, secret_values)
             try:
                 realize_agent(
                     db,
@@ -117,7 +113,6 @@ def _realize_ephemerals(
                     vm=vm,
                     template=graph.agent_tmpl,
                     credential_requests=credential_ops,
-                    credential_redactions=git_redactions,
                     setup_failures=setup_failures,
                     setup_plan=graph.pending_agent.setup_plan,
                     declared_files=graph.agent_files.with_selected_identifiers(graph.resolver.selected_identifiers),
