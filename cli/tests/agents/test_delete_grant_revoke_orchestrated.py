@@ -899,7 +899,8 @@ def test_revoke_all_leaves_no_grant_from_a_workspace_create_beside_it(
         _seed_workspace(db, vm_name="box", name="late")
         vm = db.get_vm("box")
         assert vm is not None
-        agent_grants.materialize_grant_all_agents(db, config, vm, "late")
+        with vm_manager.operation_log("box", "workspace-create") as log:
+            agent_grants.materialize_grant_all_agents(db, config, vm, "late", logger=log)
         return granted
 
     monkeypatch.setattr(db, "list_granted_workspaces", list_then_create)
