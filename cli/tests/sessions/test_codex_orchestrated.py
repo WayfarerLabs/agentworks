@@ -142,6 +142,7 @@ def _harness_integration_template(monkeypatch: pytest.MonkeyPatch, config: dict[
         name="codex",
         harness_integration="codex",
         harness_integration_config=config or {},
+        features={},
         env={},
         artifacts=ArtifactsConfig(),
     )

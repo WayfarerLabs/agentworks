@@ -143,6 +143,7 @@ def _requiring_template(monkeypatch: pytest.MonkeyPatch, *commands: str) -> None
             name="claude",
             harness_integration="shell",
             harness_integration_config={"command": "claude", "required_commands": list(commands)},
+            features={},
             env={},
             artifacts=ArtifactsConfig(),
         ),
@@ -1521,6 +1522,7 @@ def _template(
         name="claude",
         harness_integration="shell",
         harness_integration_config=config,
+        features={},
         env={},
         artifacts=ArtifactsConfig(),
     )

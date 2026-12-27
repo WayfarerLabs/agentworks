@@ -55,6 +55,22 @@ class WorkspaceFeatureInvocation(FeatureInvocation):
 
 
 @dataclass(frozen=True, kw_only=True)
+class SessionFeatureInvocation(FeatureInvocation):
+    """Preparation of one launch of a session, as the session's user.
+
+    ``environment`` is the session's composed env as the launch has it so
+    far, with what earlier session features emitted. ``prior_config`` is
+    always ``None``: a session facet keeps no record.
+    """
+
+    session_name: str
+    username: str
+    home: str
+    workspace_name: str
+    root: str
+
+
+@dataclass(frozen=True, kw_only=True)
 class FeatureRetirement(FacetInvocation):
     """A retirement: the owner dropped an activation that previously applied.
 

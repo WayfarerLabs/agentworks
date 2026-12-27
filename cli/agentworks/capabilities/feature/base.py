@@ -24,14 +24,16 @@ if TYPE_CHECKING:
 
     from agentworks.capabilities.descriptor import Facet
     from agentworks.capabilities.feature.setup import (
+        SessionFeatureInvocation,
         UserFeatureInvocation,
         UserFeatureRetirement,
         VMFeatureInvocation,
         VMFeatureRetirement,
         WorkspaceFeatureInvocation,
     )
+    from agentworks.resources.reference import ResourceReference
 
-FeatureFacet = Literal["vm", "user", "workspace"]
+FeatureFacet = Literal["vm", "user", "workspace", "session"]
 """The facets a feature can implement."""
 
 FEATURE_FACETS: tuple[FeatureFacet, ...] = get_args(FeatureFacet)
@@ -40,7 +42,7 @@ RETIRED_FEATURE_FACETS: tuple[FeatureFacet, ...] = ("vm", "user")
 """The facets whose owner can drop an activation later and so retire it.
 
 A workspace has no reinit, so nothing ever runs for a dropped workspace
-activation.
+activation. A session facet keeps no record and leaves nothing to undo.
 """
 
 
@@ -60,10 +62,12 @@ class FeatureFacetConfig(AgwModel):
 class FeatureEmission:
     """What a facet hands back to its own scope: env entries and hints, by name.
 
-    Values are literal and never secret. Core stores ``env`` in the owner's
-    record and composes it below the authored env of the same scope, for
-    later features, harness integrations, sessions and shells. This release
-    does not deliver hints, so core refuses a facet that returns any.
+    Values are literal and never secret. For a vm, user or workspace
+    facet, core stores both parts in the owner's record: ``env`` is
+    composed below the authored env of the same scope, for later features,
+    harness integrations, sessions and shells, and ``hints`` join the
+    owner's captured artifacts. A session facet's emission is used for the
+    one launch it ran before and is not stored.
     """
 
     env: Mapping[str, str] = field(default_factory=dict)
@@ -79,7 +83,9 @@ class Feature(Capability):
 
     An init operation is idempotent, and one that fails undoes what that
     attempt added: core keeps the config that last completed in the owner's
-    record until a new attempt completes.
+    record until a new attempt completes. The session facet has no record
+    and no retirement, so ``session_init`` leaves nothing that would need
+    cleanup; see the feature README for its contract.
     """
 
     @classmethod
@@ -118,6 +124,22 @@ class Feature(Capability):
         """The secrets this activation's config references, those of its private env among them."""
         return tuple(dict.fromkeys(reference.name for reference in self._secret_refs))
 
+    def config_secret_refs(self) -> tuple[ResourceReference, ...]:
+        """This activation's secret references, sourced to its owner, for the node that holds it.
+
+        A session's node exposes them so the launch resolves them at its
+        one boundary and preflight can predict them.
+        """
+        from dataclasses import replace
+
+        from agentworks.resources.reference import sourced_references
+
+        enriched = tuple(
+            replace(ref, usage=f"{ref.usage}, from feature '{self.name}' of {self.owner_kind} '{self.owner_name}'")
+            for ref in self._secret_refs
+        )
+        return tuple(sourced_references(enriched, (self.owner_kind, self.owner_name)))
+
     def vm_init(self, invocation: VMFeatureInvocation) -> FeatureEmission:
         """Apply this feature to the VM, idempotently. Refuses unless overridden."""
         raise self._unimplemented("vm", owner_kind=self.owner_kind, owner_name=self.owner_name)
@@ -129,6 +151,16 @@ class Feature(Capability):
     def workspace_init(self, invocation: WorkspaceFeatureInvocation) -> FeatureEmission:
         """Apply this feature to one workspace at its creation. Refuses unless overridden."""
         raise self._unimplemented("workspace", owner_kind=self.owner_kind, owner_name=self.owner_name)
+
+    def session_init(self, invocation: SessionFeatureInvocation) -> FeatureEmission:
+        """Prepare one launch of a session, before its harness starts. Refuses unless overridden.
+
+        Runs at every create, start and restart of a session that activates
+        the feature, possibly at the same time as another session's for the
+        same user, and on a restart while the previous runtime is still
+        running. It keeps no record and has no retirement.
+        """
+        raise self._unimplemented("session", owner_kind=self.owner_kind, owner_name=self.owner_name)
 
     def vm_retire(self, invocation: VMFeatureRetirement) -> None:
         """Undo what ``vm_init`` left on the VM once its owner drops the activation.

@@ -45,18 +45,19 @@ class _FeatureKind:
     """Implementation of ``ResourceKind`` for ``"feature"``."""
 
     kind: str = "feature"
-    description: str = "Capability for harness-agnostic setup of a VM, user or workspace"
+    description: str = "Capability for harness-agnostic setup of a VM, user, workspace or session launch"
     prose: TopicProse = TopicProse(
         title="Features",
         overview="""
         A feature is a named unit of setup that does not depend on any harness: signing a
         command-line tool in, for example. One feature can act at several levels, called
-        facets: the VM, a user (the VM's admin or an agent) and a workspace.
+        facets: the VM, a user (the VM's admin or an agent), a workspace and a session.
 
-        Features are code. A vm-template, admin-template, agent-template or
-        workspace-template activates one by naming it under `spec.features`, and the value
-        is that facet's config. The owning operation runs activated features in the order
-        they are declared, before harness integrations.
+        Features are code. A vm-template, admin-template, agent-template,
+        workspace-template or session-template activates one by naming it under
+        `spec.features`, and the value is that facet's config. The owning operation runs
+        activated features in the order they are declared, before harness integrations. A
+        session's features run before each launch of the session.
         """,
     )
     miss_policy: Literal["auto-declare", "error"] = "error"
@@ -89,7 +90,7 @@ def _readiness(name: str, impl: Any) -> Readiness:
 
 
 FEATURE_ACTIVATIONS = ActivationField(kind="feature", name="features")
-"""The template-host field that activates features for the vm, user and workspace facets."""
+"""The template-host field that activates features, for every facet."""
 
 
 FEATURE_DESCRIPTOR = CapabilityKindDescriptor(
@@ -97,7 +98,9 @@ FEATURE_DESCRIPTOR = CapabilityKindDescriptor(
     contract_version=1,
     implementation_contract=Feature,
     registry=_registry,
-    required_operations=frozenset({"vm_init", "user_init", "workspace_init", "vm_retire", "user_retire"}),
+    required_operations=frozenset(
+        {"vm_init", "user_init", "workspace_init", "session_init", "vm_retire", "user_retire"}
+    ),
     # Empty: Feature supplies every non-operation member a subclass needs.
     required_attributes=frozenset(),
     entry_factory=_entry,
@@ -118,6 +121,9 @@ FEATURE_DESCRIPTOR = CapabilityKindDescriptor(
             naming_field=FEATURE_ACTIVATIONS.name,
             facet="workspace",
             cardinality="mapping",
+        ),
+        HostSurface(
+            host_kind="session-template", naming_field=FEATURE_ACTIVATIONS.name, facet="session", cardinality="mapping"
         ),
     ),
 )
