@@ -60,7 +60,7 @@ def realize_workspace(
     defer_overlay_report: bool = False,
     setup_failures: list[SetupFailure],
     setup_plan: OwnerSetupPlan | None = None,
-    setup_values: Mapping[str, str] | None = None,
+    setup_values: Mapping[str, str],
     declared_files: PreparedFiles,
     held: NativeLockSet,
 ) -> Path:
@@ -130,7 +130,7 @@ def realize_workspace(
         try:
             _cleanup()
         except Exception as cleanup_err:
-            reason = Redactor((setup_values or {}).values()).sanitize(str(cleanup_err))
+            reason = Redactor(setup_values.values()).sanitize(str(cleanup_err))
             output.warn(
                 f"rollback during workspace create '{name}' failed: {reason}. "
                 f"VM may have residual files or VS Code workspace file. "
@@ -142,11 +142,11 @@ def realize_workspace(
 
     held.require(workspace_create_request(config, vm, name), database_path=db.path)
     require_prepared_setup(db, "workspace", name, ("workspace",), () if setup_plan is None else (setup_plan,))
-    require_setup_secrets_resolved(db, vm, setup_plan, setup_values or {})
+    require_setup_secrets_resolved(db, vm, setup_plan, setup_values)
     # The log closes exactly once, AFTER any rollback requests have been
     # logged. Closing earlier would write the "Finished" footer before the
     # rollback section, making the log misleading.
-    with operation_log(vm.name, "workspace-create", redactions=tuple((setup_values or {}).values())) as log:
+    with operation_log(vm.name, "workspace-create", redactions=tuple(setup_values.values())) as log:
         try:
             output.info(f"Creating workspace '{name}' on VM '{vm.name}' (template: {template.name})...")
             workspace_path = create_vm_workspace(vm, config, name, template, logger=log)
@@ -176,7 +176,7 @@ def realize_workspace(
                     vm=vm,
                     root=workspace_path,
                     linux_group=workspace_group(name),
-                    values=setup_values or {},
+                    values=setup_values,
                     logger=log,
                     held=held,
                     operation="workspace-create",

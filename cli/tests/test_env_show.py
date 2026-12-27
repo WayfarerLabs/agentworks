@@ -704,7 +704,7 @@ def test_admin_preview_discards_identity_collisions_before_render_or_reveal(
     assert actual["AGENTWORKS_WORKSPACE"] == ResolvedEnvRow("AGENTWORKS_WORKSPACE", "ws-a", "identity", False)
 
 
-def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_overlays(
+def test_session_preview_matches_execution_after_inheritance_and_stored_overlays(
     db: Database,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -713,7 +713,7 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
     from agentworks.sessions.templates import resolve_live_template
 
     opaque = "opaque:{{session_name}}/${agw:session_name}"
-    monkeypatch.setenv("AW_SECRET_LEGACY_TOKEN", opaque)
+    monkeypatch.setenv("AW_SECRET_SAMPLE_TOKEN", opaque)
     vm_env = {"VM_LITERAL": "{{session_name}}/{{workspace_name}}"}
     config = load_config(
         _write_config(
@@ -727,9 +727,9 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
                     {
                         "inherits": ["default"],
                         "env": {
-                            "INHERITED": "{{session_name}}/{{workspace_name}}",
-                            "OVERRIDDEN": "{{workspace_name}}",
-                            "SECRET": {"secret": "legacy-token"},
+                            "INHERITED": "${agw:session_name}/${agw:workspace_name}",
+                            "OVERRIDDEN": "${agw:workspace_name}",
+                            "SECRET": {"secret": "sample-token"},
                         },
                     },
                 ),
@@ -738,7 +738,7 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
                     "child",
                     {"inherits": ["parent"], "env": {"OVERRIDDEN": "modern-${agw:session_name}"}},
                 ),
-                ManifestDoc("secret", "legacy-token", description="public fixture"),
+                ManifestDoc("secret", "sample-token", description="public fixture"),
             ],
         ),
         warn_issues=False,
@@ -747,7 +747,7 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
     db._conn.execute("UPDATE sessions SET template = 'child' WHERE name = 's1'")
     db._conn.commit()
     db.instance_state.put_desired_overlay(
-        "session", "s1", VersionedPayload(1, {"env": {"INSTANCE": "${{session_name}}/${agw:workspace_name}"}})
+        "session", "s1", VersionedPayload(1, {"env": {"INSTANCE": "{{session_name}}/${agw:workspace_name}"}})
     )
     overlay_before = db.instance_state.get_desired_overlay("session", "s1")
 
@@ -760,7 +760,7 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
 
     session_env = resolve_live_template(db, build_registry(config), "s1", "child").env
     expected = compose_env(
-        values={"legacy-token": opaque},
+        values={"sample-token": opaque},
         vm={key: EnvEntry(value) for key, value in vm_env.items()},
         session=session_env,
         ctx=ResourceContext(
@@ -780,7 +780,7 @@ def test_session_legacy_preview_matches_execution_after_inheritance_and_stored_o
     assert actual == expected
     assert actual["INHERITED"] == "s1/ws-a"
     assert actual["OVERRIDDEN"] == "modern-s1"
-    assert actual["INSTANCE"] == "$s1/ws-a"
+    assert actual["INSTANCE"] == "{{session_name}}/ws-a"
     assert actual["VM_LITERAL"] == "{{session_name}}/{{workspace_name}}"
     assert actual["SECRET"] == opaque
     assert {row.scope for row in rows if row.key in session_env} == {"session"}
