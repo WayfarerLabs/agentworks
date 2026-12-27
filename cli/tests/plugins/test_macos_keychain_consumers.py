@@ -17,6 +17,7 @@ from agentworks.declared_files.prepare import PreparedFiles, files_plan
 from agentworks.env.compose import compose_env
 from agentworks.env.entry import EnvEntry
 from agentworks.env.identity import ResourceContext
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ExternalError, StateError
 from agentworks.plugins.macos_keychain import backend, worker
 from agentworks.plugins.macos_keychain.config import MacOSKeychainLookup, MacOSKeychainSourceConfig
@@ -91,6 +92,7 @@ def test_shared_value_and_next_operation_rotation_reach_env_and_file_consumers(
                 values=resolver.values,
                 ctx=ResourceContext("vm", "lima", "local", "agent"),
                 vm={"TOOL_CONFIG": EnvEntry.model_validate({"secret": "token"})},
+                emitted=EmittedEnv(),
             )
             prepared = PreparedFiles(plan, {}).with_selected_identifiers(resolver.selected_identifiers)
             assert env["TOOL_CONFIG"] == delivered
