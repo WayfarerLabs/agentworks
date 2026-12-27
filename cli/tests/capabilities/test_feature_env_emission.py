@@ -271,11 +271,12 @@ def test_session_evidence_is_built_from_authored_env_whatever_its_ancestors_emit
 
 @pytest.mark.parametrize("kind", ["agent", "workspace"])
 @pytest.mark.parametrize("payload", [VersionedPayload(99, {"records": []}), VersionedPayload(2, {"records": 7})])
+@pytest.mark.parametrize("activations", [{}, {"double": {}}], ids=["no-setup", "with-setup"])
 def test_preparation_refuses_a_vm_record_it_cannot_read_before_the_owner_is_created(
-    db, registry, vm, parent, kind, payload
+    db, registry, vm, parent, kind, payload, activations
 ):
     db.instance_state.replace_applied_slices("vm", vm.name, "fixture", {AppliedStateKey.FEATURE_SETUP: payload})
-    features = _features(double={})
+    features = _features(**activations)
     with pytest.raises(StateError) as refused:
         if kind == "agent":
             prepare_agent_setup(
