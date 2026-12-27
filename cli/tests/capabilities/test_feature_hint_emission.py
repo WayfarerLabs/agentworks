@@ -133,7 +133,6 @@ def _create(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) ->
             vm=vm,
             template=ResolvedAgentTemplate("default"),
             credential_requests=(),
-            credential_redactions=(),
             setup_plan=plan,
             setup_values={"vm-secret": "vm-private"},
             declared_files=no_files("agent"),

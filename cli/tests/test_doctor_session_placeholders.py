@@ -1,4 +1,4 @@
-"""Read-only health checks for temporary session context placeholders."""
+"""Read-only health checks for retired session context placeholders."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import pytest
 from agentworks import output
 from agentworks.db import LATEST_VERSION, Database, SessionMode, VersionedPayload
 from agentworks.doctor import HealthGroup, Status, _check_config
-from agentworks.doctor_state import append_session_template_deprecation_checks
+from agentworks.doctor_state import append_session_template_placeholder_checks
 from agentworks.env import EnvEntry
 from agentworks.origin import Origin
 from agentworks.schema import CapabilityBlock
@@ -60,7 +60,7 @@ def test_doctor_reports_only_winning_shell_command_fields() -> None:
     registry = _registry(parent, child, modern, unrelated, env_only)
     group = HealthGroup("Configuration")
 
-    append_session_template_deprecation_checks(group, registry)
+    append_session_template_placeholder_checks(group, registry)
 
     assert {(check.name, check.status) for check in group.checks} == {
         ("session-template/parent.command", Status.WARN),
@@ -92,7 +92,7 @@ def test_session_env_health_uses_inherited_winners_for_non_shell_integrations() 
     output.set_suppress_deprecations(True)
     group = HealthGroup("Configuration")
 
-    append_session_template_deprecation_checks(group, _registry(parent, child))
+    append_session_template_placeholder_checks(group, _registry(parent, child))
 
     assert {(check.name, check.status) for check in group.checks} == {
         ("session-template/parent.env.INHERITED", Status.WARN),
@@ -101,7 +101,7 @@ def test_session_env_health_uses_inherited_winners_for_non_shell_integrations() 
     }
 
 
-def test_lower_scope_env_aliases_are_not_reported_as_session_compatibility() -> None:
+def test_lower_scope_env_is_not_reported() -> None:
     from agentworks.agents.template import AgentTemplate
     from agentworks.vms.admin import AdminConfig
     from agentworks.vms.template import VMTemplate
@@ -118,7 +118,7 @@ def test_lower_scope_env_aliases_are_not_reported_as_session_compatibility() -> 
         registry.add(kind, declaration.name, declaration, Origin.built_in(source="test"))
     group = HealthGroup("Configuration")
 
-    append_session_template_deprecation_checks(group, registry)
+    append_session_template_placeholder_checks(group, registry)
 
     assert group.checks == []
 
@@ -169,7 +169,7 @@ def test_doctor_reads_stored_session_overlays_without_mutating_them(
         monkeypatch.setattr(Database, "__init__", observe_open)
         group = HealthGroup("Configuration")
 
-        append_session_template_deprecation_checks(group, registry)
+        append_session_template_placeholder_checks(group, registry)
 
         assert [(check.name, check.status) for check in group.checks] == [
             ("session/old.env.CACHE", Status.WARN),
@@ -184,7 +184,7 @@ def test_doctor_reads_stored_session_overlays_without_mutating_them(
         assert "private-env" not in json.dumps([check.__dict__ for check in group.checks], default=str)
 
 
-def test_configuration_group_includes_shell_deprecation_health(
+def test_configuration_group_includes_placeholder_health(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -216,7 +216,7 @@ def test_missing_database_is_not_created() -> None:
     assert not DB_PATH.exists()
     group = HealthGroup("Configuration")
 
-    append_session_template_deprecation_checks(group, _registry(_shell("old", command="{{session_name}}")))
+    append_session_template_placeholder_checks(group, _registry(_shell("old", command="{{session_name}}")))
 
     assert not DB_PATH.exists()
     assert [(check.name, check.status) for check in group.checks] == [("session-template/old.command", Status.WARN)]
@@ -231,7 +231,7 @@ def test_stale_database_preserves_declared_checks_and_reports_live_coverage() ->
     original_bytes = DB_PATH.read_bytes()
     group = HealthGroup("Configuration")
 
-    append_session_template_deprecation_checks(group, _registry(_shell("old", command="{{session_name}}")))
+    append_session_template_placeholder_checks(group, _registry(_shell("old", command="{{session_name}}")))
 
     assert [(check.name, check.status) for check in group.checks] == [
         ("session-template/old.command", Status.WARN),
@@ -246,7 +246,7 @@ def test_malformed_database_preserves_declared_checks_and_reports_live_failure()
     DB_PATH.write_bytes(b"malformed fixture database")
     group = HealthGroup("Configuration")
 
-    append_session_template_deprecation_checks(group, _registry(_shell("old", command="{{session_name}}")))
+    append_session_template_placeholder_checks(group, _registry(_shell("old", command="{{session_name}}")))
 
     assert [(check.name, check.status) for check in group.checks] == [
         ("session-template/old.command", Status.WARN),
@@ -270,7 +270,7 @@ def test_unreadable_overlay_preserves_other_session_health_checks() -> None:
         )
         group = HealthGroup("Configuration")
 
-        append_session_template_deprecation_checks(group, registry)
+        append_session_template_placeholder_checks(group, registry)
 
         assert {(check.name, check.status) for check in group.checks} == {
             ("session/broken", Status.FAIL),

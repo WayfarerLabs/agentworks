@@ -46,9 +46,7 @@ class PlaintextEnvEntry(AgwModel):
     value: Annotated[str, Interpolated()]
     """The plaintext value to export. Supports ${agw:NAME} references to the
     consuming invocation's managed context, such as ${agw:user_home_dir}.
-    Use $${agw:NAME} to preserve a literal reference. Session-scope values
-    also accept the deprecated {{session_name}} and {{workspace_name}}
-    aliases until removal in 0.22.0."""
+    Use $${agw:NAME} to preserve a literal reference."""
 
 
 class SecretEnvEntry(AgwModel):
