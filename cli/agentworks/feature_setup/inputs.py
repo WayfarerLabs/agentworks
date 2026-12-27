@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
+    from agentworks.env.merge import EmittedEnv
     from agentworks.feature_setup.model import FeatureComponent
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
@@ -83,9 +84,9 @@ class FeatureInputs:
             names.extend(feature.secret_names())
         return tuple(dict.fromkeys(names))
 
-    def environment(self, values: Mapping[str, str], context: ResourceContext) -> dict[str, str]:
-        """The scope env every facet operation of this component inherits."""
-        return setup_environment(self.target, values, context)
+    def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
+        """The scope env a facet operation of this component inherits, with what features ``emitted`` below it."""
+        return setup_environment(self.target, values, context, emitted)
 
     def private_environment(
         self, name: str, feature: Feature, values: Mapping[str, str], context: ResourceContext

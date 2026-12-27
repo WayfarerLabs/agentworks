@@ -16,6 +16,8 @@ SessionKind = Literal["admin", "agent"]
 
 WORKSPACE_IDENTITY_KEYS = frozenset({"AGENTWORKS_WORKSPACE", "AGENTWORKS_WORKSPACE_DIR"})
 SESSION_IDENTITY_KEYS = frozenset({"AGENTWORKS_SESSION", "AGENTWORKS_SESSION_KIND"})
+LAUNCH_IDENTITY_ENV = frozenset({"_AGW_SESSION_UUID", "_AGW_RUN_ID"})
+"""The names outside ``AGENTWORKS_*`` that a session launch sets itself and refuses in a session's env."""
 
 
 @dataclass(frozen=True)

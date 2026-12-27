@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import Field, JsonValue, model_validator
 
+from agentworks.env.entry import EnvVarName
 from agentworks.schema import AgwModel
 
+if TYPE_CHECKING:
+    from agentworks.env.merge import EmittedScope
+
 type FeatureComponent = Literal["vm", "admin", "agent", "workspace"]
+
+EMITTED_SCOPE: dict[FeatureComponent, EmittedScope] = {
+    "vm": "vm",
+    "admin": "user",
+    "agent": "user",
+    "workspace": "workspace",
+}
+"""The env layer each component's features emit into."""
 
 _Text = Annotated[str, Field(min_length=1)]
 
@@ -28,6 +40,9 @@ class FeatureRecord(AgwModel):
     # attempt's. The next init and a retirement receive it. Secret fields hold
     # secret names, never values.
     config: dict[str, JsonValue]
+    # The literal env the facet returned when it last succeeded, which its scope
+    # composes below authored env. A failed attempt keeps it; retirement clears it.
+    emitted_env: dict[EnvVarName, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _consistent(self) -> FeatureRecord:
@@ -38,6 +53,8 @@ class FeatureRecord(AgwModel):
             raise ValueError("incomplete reasons cannot be complete setup")
         if "env" in self.config:
             raise ValueError("applied feature config cannot hold private env")
+        if self.pending_retirement and self.emitted_env:
+            raise ValueError("pending retirement cannot keep emitting")
         return self
 
 
@@ -57,3 +74,14 @@ class FeatureSetupState(AgwModel):
     def of(self, component: FeatureComponent) -> tuple[FeatureRecord, ...]:
         """This component's records, in order."""
         return tuple(record for record in self.records if record.component == component)
+
+    def emitters(self, component: FeatureComponent) -> dict[str, FeatureRecord]:
+        """For each env name this component's features emitted, the record whose value wins.
+
+        Records are in declaration order and a later one wins.
+        """
+        return {name: record for record in self.of(component) for name in record.emitted_env}
+
+    def emitted_env(self, component: FeatureComponent) -> dict[str, str]:
+        """The env this component's features emitted, as its scope composes it."""
+        return {name: record.emitted_env[name] for name, record in self.emitters(component).items()}

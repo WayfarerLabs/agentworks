@@ -25,10 +25,13 @@ from agentworks.capabilities.harness_integration.setup import (
     WorkspaceSetupInvocation,
 )
 from agentworks.env import ResourceContext
+from agentworks.env.merge import EmittedEnv
+from agentworks.env.scopes import emitted_scope_env
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.feature_setup.dispatch import run_feature_setup
 from agentworks.feature_setup.inputs import FeatureInputs
+from agentworks.feature_setup.model import EMITTED_SCOPE
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.harness_setup.dispatch import run_setup
 from agentworks.harness_setup.inputs import SetupInputs
@@ -245,6 +248,10 @@ def prepare_agent_setup(
     """Prepare this agent's VM + user chain, without admin or workspace env."""
     from agentworks.vms.templates import resolve_live_template
 
+    # Refuse a VM record this release cannot read before the operation changes the VM, even with
+    # no setup to run: nothing this owner runs could compose its env.
+    _vm_emitted(db, vm)
+
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
         return SecretTarget(vm=ancestor.env, agent=template.env)
@@ -282,6 +289,10 @@ def prepare_workspace_setup(
 ) -> OwnerSetupPlan | None:
     """Prepare this project's VM + workspace chain, without either user env."""
     from agentworks.vms.templates import resolve_live_template
+
+    # Refuse a VM record this release cannot read before the operation changes the VM, even with
+    # no setup to run: nothing this owner runs could compose its env.
+    _vm_emitted(db, vm)
 
     def target() -> SecretTarget:
         ancestor = resolve_live_template(db, registry, vm.name, vm.template)
@@ -345,6 +356,7 @@ def _apply(
     access: VMAccess,
     files: Files,
     context: ResourceContext,
+    ancestors: EmittedEnv,
     feature: Callable[[_Execution], FeatureInvocation],
     harness: Callable[[_Execution], SetupInvocation],
     values: Mapping[str, str],
@@ -359,8 +371,14 @@ def _apply(
 
     ``feature`` and ``harness`` build the facet's invocation of each kind
     from what the two share. A failed feature is collected and does not stop
-    the harness integrations: facets are independent. ``reserved`` holds the
-    absolute paths of the owner's declared files, which setup leaves alone.
+    the harness integrations: facets are independent.
+
+    ``ancestors`` is the env features emitted at the scopes outside this
+    component's. The harness integrations also receive what this
+    component's own features emitted, in this run or as their records keep it.
+
+    ``reserved`` holds the absolute paths of the owner's declared files,
+    which setup leaves alone.
     """
     redactor = Redactor(logger.redactions)
     feature_state = None
@@ -369,18 +387,13 @@ def _apply(
             db,
             registry,
             plan.features,
+            # The feature engine composes each entry's own environment.
             feature(
-                _Execution(
-                    vm=vm,
-                    access=access,
-                    files=files,
-                    environment=plan.features.environment(values, context),
-                    redactor=redactor,
-                    reserved=reserved,
-                )
+                _Execution(vm=vm, access=access, files=files, environment={}, redactor=redactor, reserved=reserved)
             ),
             values=values,
             context=context,
+            ancestors=ancestors,
             operation=operation,
             failures=failures,
             buffered=buffered,
@@ -389,6 +402,9 @@ def _apply(
         )
     harness_state = None
     if plan.harness is not None:
+        # A component without feature inputs has no feature records, so nothing emitted of its own.
+        own = {} if feature_state is None else feature_state.emitted_env(plan.component)
+        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own)
         harness_state = run_setup(
             db,
             registry,
@@ -400,7 +416,7 @@ def _apply(
                         vm=vm,
                         access=access,
                         files=files,
-                        environment=plan.harness.environment(values, context),
+                        environment=plan.harness.environment(values, context, emitted),
                         redactor=redactor,
                         reserved=reserved,
                     )
@@ -414,6 +430,11 @@ def _apply(
             log_warning=logger.warning,
         )
     return AppliedSetup(feature_state, harness_state)
+
+
+def _vm_emitted(db: Database, vm: VMRow) -> EmittedEnv:
+    """What the VM's own features emitted, the layer outside every other owner on it."""
+    return EmittedEnv(vm=emitted_scope_env(db, "vm", vm.name, "vm"))
 
 
 def _vm_feature(shared: _Execution) -> FeatureInvocation:
@@ -459,6 +480,8 @@ def apply_vm_setup(
             access=files.access,
             files=files,
             context=context,
+            # The admin's VM layer is what the VM facet's features emitted, in this run included.
+            ancestors=EmittedEnv() if for_vm else _vm_emitted(db, vm),
             feature=_vm_feature if for_vm else lambda shared: UserFeatureInvocation(**shared, **admin),
             harness=_vm_harness if for_vm else lambda shared: UserSetupInvocation(**shared, **admin),
             values=values,
@@ -509,6 +532,7 @@ def apply_agent_setup(
         access=access,
         files=access.files(),
         context=context,
+        ancestors=_vm_emitted(db, vm),
         feature=lambda shared: UserFeatureInvocation(**shared, **user),
         harness=lambda shared: UserSetupInvocation(**shared, **user),
         values=values,
@@ -561,6 +585,7 @@ def apply_workspace_setup(
         access=access,
         files=access.files(),
         context=context,
+        ancestors=_vm_emitted(db, vm),
         feature=lambda shared: WorkspaceFeatureInvocation(**shared, **workspace),
         harness=lambda shared: WorkspaceSetupInvocation(**shared, **workspace),
         values=values,
