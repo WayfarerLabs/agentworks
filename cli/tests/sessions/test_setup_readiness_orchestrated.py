@@ -20,6 +20,7 @@ from agentworks.owner_setup.outcomes import SetupFailure, describe_setup_failure
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
 from agentworks.sessions import manager
+from tests.owner_setup_support import harness_inputs
 
 from ..conftest import stub_build_registry, stub_vm_ssh_identity
 from .test_create_start_restart_orchestrated import _create_stubs, _restart_fixture
@@ -201,10 +202,10 @@ def test_pending_owners_check_fresh_applied_setup_before_launch(
     monkeypatch.setattr("agentworks.sessions.manager._create_roll.describe_setup_failures", describe)
 
     def realize(db_: Database, config: Any, registry: Any, **kwargs: Any) -> None:
-        inputs = kwargs["setup_inputs"]
+        inputs = harness_inputs(kwargs["setup_plan"])
         collectors.append(kwargs["setup_failures"])
         if not complete:
-            failure = SetupFailure(inputs.kind, inputs.name, inputs.facet, "shell", uuid4().hex)
+            failure = SetupFailure(inputs.kind, inputs.name, inputs.facet, "harness-integration", "shell", uuid4().hex)
             kwargs["setup_failures"].append(failure)
             failures.append(failure)
         events.append(f"realize_{inputs.kind}")
@@ -314,9 +315,11 @@ def test_optional_setup_failure_does_not_disable_core_failure_unwind(
     collectors = []
 
     def realize(db_: Database, config: Any, registry: Any, **kwargs: Any) -> None:
-        inputs = kwargs["setup_inputs"]
+        inputs = harness_inputs(kwargs["setup_plan"])
         collectors.append(kwargs["setup_failures"])
-        kwargs["setup_failures"].append(SetupFailure(inputs.kind, inputs.name, inputs.facet, "shell", uuid4().hex))
+        kwargs["setup_failures"].append(
+            SetupFailure(inputs.kind, inputs.name, inputs.facet, "harness-integration", "shell", uuid4().hex)
+        )
         events.append(f"realize_{inputs.kind}")
         if inputs.kind == "agent":
             db_.insert_agent(inputs.name, "vm1", f"agt-{inputs.name}")

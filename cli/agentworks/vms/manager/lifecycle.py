@@ -333,9 +333,9 @@ def create_vm(
 
     from agentworks.owner_setup.lifecycle import prepare_vm_setup
 
-    setup_inputs = prepare_vm_setup(db, registry, name=vm_name, template=vm_tmpl, admin=admin)
-    for setup_input in setup_inputs:
-        setup_input.register(resolver, registry)
+    setup_plans = prepare_vm_setup(db, registry, name=vm_name, template=vm_tmpl, admin=admin)
+    for setup_plan in setup_plans:
+        setup_plan.register(resolver, registry)
     from agentworks.declared_files.prepare import prepare_files
 
     declared_vm_files = prepare_files(vm_files_plan)
@@ -403,7 +403,7 @@ def create_vm(
         vm_lock = init_stack.enter_context(native_locks(db.path, vm_exclusive(vm_name)))
         from agentworks.owner_setup.lifecycle import require_prepared_setup
 
-        require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_inputs)
+        require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_plans)
         with output.section("Provisioning"):
             # Provisioning-phase runup: the platform's own authenticated
             # pre-check before create() mutates anything (proxmox authenticates
@@ -692,7 +692,7 @@ def create_vm(
                 accept_routes=accept_routes,
                 requested_hostname=tailscale_hostname,
                 setup_failures=setup_failures,
-                setup_inputs=setup_inputs,
+                setup_plans=setup_plans,
                 declared_vm_files=declared_vm_files.with_selected_identifiers(resolver.selected_identifiers),
                 declared_admin_files=declared_admin_files.with_selected_identifiers(resolver.selected_identifiers),
                 held=vm_lock,
@@ -726,8 +726,8 @@ def create_vm(
     if vm.init_status == InitStatus.PARTIAL.value:
         output.result(f"VM '{vm_name}' is ready (with warnings, see above)")
     else:
-        from agentworks.harness_setup.state import read_native_setup
+        from agentworks.owner_setup.lifecycle import read_applied_setup
         from agentworks.owner_setup.outcomes import setup_completion_suffix
 
-        suffix = setup_completion_suffix(read_native_setup(db, "vm", vm_name))
+        suffix = setup_completion_suffix(read_applied_setup(db, "vm", vm_name))
         output.result(f"VM '{vm_name}' is ready{suffix}.")

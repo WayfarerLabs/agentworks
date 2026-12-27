@@ -1,12 +1,12 @@
-"""Preparing a component's declared files before its lock: the plan, its captured sources, its redactions.
+"""Preparing a component's declared files before its lock: the plan and its captured sources.
 
 A command builds one :class:`FilesPlan` per component from the resolved
 template and its provenance, then, before it locks, registers the plan's
 secrets on its resolver and captures its sources with :func:`prepare_files`
 (:func:`capture_files` for a batch, which carries the bytes to its workers).
 After the operation's one resolve pass, :meth:`PreparedFiles.contents` gives
-each key's bytes and :meth:`PreparedFiles.redactions` the values its operation
-log redacts. Nothing here connects to a VM.
+each key's bytes. The operation's log redacts every value that pass resolved.
+Nothing here connects to a VM.
 """
 
 from __future__ import annotations

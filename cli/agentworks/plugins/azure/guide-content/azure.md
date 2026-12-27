@@ -5,16 +5,26 @@ description: Find Azure capabilities, Key Vault setup, and provider documentatio
 # Azure
 
 Enable the `azure` system plugin in the operator's configuration to use its VM platform, Key Vault
-secret backend, Azure DevOps git credentials, and Azure CLI installation resource. Enabling the
-plugin makes its capabilities available; it does not create Azure resources or grant permissions.
+secret backend, Azure DevOps git credentials, Azure CLI sign-in feature, and Azure CLI installation
+resource. Enabling the plugin makes its capabilities available; it does not create Azure resources,
+grant permissions, or sign anyone in.
 
 Use `agw resource explain vm-platform/azure-vm`,
-`agw resource explain secret-backend/azure-keyvault`, and
-`agw resource explain git-credential-provider/azdo` for the installed configuration contracts.
-`agw resource sample secret-source` provides a starting manifest for a Key Vault source. Sources
-select the vault and authentication; each secret maps a source name to its lookup.
+`agw resource explain secret-backend/azure-keyvault`,
+`agw resource explain git-credential-provider/azdo`, and `agw resource explain feature/azure` for
+the installed configuration contracts. `agw resource sample secret-source` provides a starting
+manifest for a Key Vault source. Sources select the vault and authentication; each secret maps a
+source name to its lookup.
 
-For Agentworks VM setup, see
+The `azure` feature signs the Azure CLI in for an agent or a VM's admin as a service principal, at
+that user's create and reinit. Agentworks keeps the client secret out of every environment, its own
+state and its logs, but the Azure CLI then stores that secret in plaintext in the user's
+`~/.azure/service_principal_entries.json`, which the agent's sessions can read. Activate it only
+when the operator's instruction covers giving that user the service principal's access; otherwise
+describe this effect and leave the template unchanged. `agw guide show concept-features` covers
+activation, repair and removal.
+
+For Agentworks VM setup and the sign-in feature, see
 [Using Azure Virtual Machines](https://github.com/WayfarerLabs/agentworks/blob/main/docs/guides/azure.md).
 For Key Vault configuration examples, see the
 [secret-source documentation](https://github.com/WayfarerLabs/agentworks/blob/main/cli/agentworks/secrets/README.md).

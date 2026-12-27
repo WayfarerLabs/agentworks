@@ -1,4 +1,4 @@
-"""Preparation before the lock: the plan, its captured sources, its secrets and its redactions.
+"""Preparation before the lock: the plan, its captured sources and its secrets.
 
 Building a plan takes only a resolved declaration, so it resolves, prompts
 for and requests nothing; capture reads only the workstation.

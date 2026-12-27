@@ -336,8 +336,9 @@ reference for reading an old `config.toml` and for rewriting it as manifests.
 | `secret-source`                                                               | none; introduced as YAML                    |
 | `apt-source`, `apt-package`, `system-install-command`, `user-install-command` | `[apt_sources.*]` and siblings              |
 
-The four capability kinds (`vm-platform`, `harness-integration`, `git-credential-provider`,
-`secret-backend`) are read-only rows for registered code, never declared and never in TOML.
+The five capability kinds (`vm-platform`, `harness-integration`, `git-credential-provider`,
+`secret-backend`, `feature`) are read-only rows for registered code, never declared and never in
+TOML.
 
 Every `git-credential` provider requires its own structured `source`. The shipped GitHub provider
 accepts `secret` or `gh-cli`; the Azure DevOps provider accepts `secret` or `az-cli`. Secret sources
@@ -654,16 +655,16 @@ files with what was last applied.
 Agentworks ships optional vendor, tool, and installer catalogs as **system plugins**: separable
 bundles that are installed but off by default. The shipped build installs `apt` (five apt sources
 and their five package sets), `install-command` (six user install commands), `azure` (the `azure-vm`
-VM platform, the `azdo` git-credential provider, the `azure-keyvault` secret backend, and the
-`az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the `aws-ec2` VM platform),
-`gcp` (the `gcp-gce` VM platform and optional guest `gcloud-cli` apt package), `onepassword` (the
-`onepassword` secret backend), `claude` (the `claude-code` harness integration and the `claude` CLI
-install-command), `codex` (the `codex` harness integration and the `codex` CLI install-command),
-`grok` (the `grok-build` harness integration and the Grok Build CLI install-command), and
-`antigravity` (the native `agy` harness integration and user installer). See the
-[Antigravity CLI guide](../docs/guides/antigravity-cli.md) for configuration and per-user sign-in.
-This is a different sense of "plugin" from [Claude Code Plugins](#claude-code-plugins) below, which
-installs marketplace plugins into Claude Code itself.
+VM platform, the `azdo` git-credential provider, the `azure-keyvault` secret backend, the `azure`
+feature, and the `az-cli` install-command), `proxmox` (the `proxmox` VM platform), `aws` (the
+`aws-ec2` VM platform), `gcp` (the `gcp-gce` VM platform and optional guest `gcloud-cli` apt
+package), `onepassword` (the `onepassword` secret backend), `claude` (the `claude-code` harness
+integration and the `claude` CLI install-command), `codex` (the `codex` harness integration and the
+`codex` CLI install-command), `grok` (the `grok-build` harness integration and the Grok Build CLI
+install-command), and `antigravity` (the native `agy` harness integration and user installer). See
+the [Antigravity CLI guide](../docs/guides/antigravity-cli.md) for configuration and per-user
+sign-in. This is a different sense of "plugin" from [Claude Code Plugins](#claude-code-plugins)
+below, which installs marketplace plugins into Claude Code itself.
 
 Opt in by name in `config.toml`:
 

@@ -1,7 +1,8 @@
 """The capability-kind descriptor table: one frozen record per kind.
 
 This table enumerates ``vm-platform``, ``harness-integration``,
-``git-credential-provider``, and ``secret-backend`` for framework consumers.
+``git-credential-provider``, ``secret-backend``, and ``feature`` for framework
+consumers.
 
 Two structural rules make the table safe to consume from anywhere:
 
@@ -167,9 +168,9 @@ class CapabilityKindDescriptor:
 
     entry_factory: Callable[[str, Any, Origin | None], Any]
     """Builds the kind's read-only resource row from ``(name, seated impl,
-    origin)``. Per-kind rather than one generic row because today's four
-    rows differ (vm-platform and secret-backend carry ``description``,
-    harness-integration and git-credential-provider do not); unifying them
+    origin)``. Per-kind rather than one generic row because the rows differ
+    (vm-platform and secret-backend carry ``description``; harness-integration,
+    git-credential-provider and feature do not); unifying them
     would change row content, which is row-semantics work, not switchboard
     work."""
 
@@ -215,18 +216,19 @@ class CapabilityKindDescriptor:
 
 @cache
 def capability_descriptors() -> tuple[CapabilityKindDescriptor, ...]:
-    """The four capability-kind records: the switchboard's single
+    """The five capability-kind records: the switchboard's single
     enumeration.
 
     Order is the historical registry order (vm-platform,
-    harness-integration, git-credential-provider, secret-backend), which the
-    plugin snapshot/restore tuple preserves.
+    harness-integration, git-credential-provider, secret-backend, feature),
+    which the plugin snapshot/restore tuple preserves.
 
     Imports its contributors lazily (inside the function) so this module
     stays importable from the early framework modules; call it inside your
     own functions for the same reason. Cached because the records are frozen
     module-level constants, so collecting them once is enough.
     """
+    from agentworks.capabilities.feature.kinds import FEATURE_DESCRIPTOR
     from agentworks.capabilities.git_credential.kinds import GIT_CREDENTIAL_PROVIDER_DESCRIPTOR
     from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_DESCRIPTOR
     from agentworks.capabilities.secret_backend.kinds import SECRET_BACKEND_DESCRIPTOR
@@ -237,6 +239,7 @@ def capability_descriptors() -> tuple[CapabilityKindDescriptor, ...]:
         HARNESS_INTEGRATION_DESCRIPTOR,
         GIT_CREDENTIAL_PROVIDER_DESCRIPTOR,
         SECRET_BACKEND_DESCRIPTOR,
+        FEATURE_DESCRIPTOR,
     )
 
 

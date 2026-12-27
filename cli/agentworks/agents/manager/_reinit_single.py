@@ -96,4 +96,4 @@ def reinit_one(
                 sync_ssh_config(config, db)
             raise_setup_failures(list(result.failures))
             validate_completion(db, config, setup, result)
-            output.result(f"Agent '{name}' reinitialized{setup_completion_suffix(result.native_setup)}")
+            output.result(f"Agent '{name}' reinitialized{setup_completion_suffix(result.applied)}")

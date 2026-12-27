@@ -21,19 +21,16 @@ class SetupInvocation(FacetInvocation):
     Checkpoint the complete remaining claim set after each ownership change.
     Returning from the callback means persistence succeeded; an exception
     stops further writes. Initial creation may buffer until the owning row
-    is inserted.
-
-    ``reserved`` holds the absolute paths of the owner's declared files,
-    which its files step writes before setup runs: ``publish_config``
-    refuses them and artifact publication leaves them alone.
+    is inserted. ``publish_config`` refuses a ``reserved`` path and artifact
+    publication leaves it alone.
     """
 
-    prior: SetupRecord | None
-    checkpoint: Callable[[tuple[NativeClaim, ...]], None]
+    # The engine fills both for each entry; an invocation built before dispatch has neither.
+    prior: SetupRecord | None = None
+    checkpoint: Callable[[tuple[NativeClaim, ...]], None] = field(default=lambda claims: None, repr=False)
     artifacts: ArtifactInputs = field(default_factory=ArtifactInputs)
     # Unavailable ancestor routing must not retire its previously applied effects.
     retain_artifact_origins: frozenset[str] = field(default_factory=frozenset, repr=False)
-    reserved: frozenset[str] = field(default_factory=frozenset, repr=False)
 
 
 @dataclass(frozen=True, kw_only=True)

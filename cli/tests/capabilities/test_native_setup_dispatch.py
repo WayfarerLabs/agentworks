@@ -28,6 +28,7 @@ from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.orchestration import SecretTarget
 from tests.nested_locks_support import holding_vm, run_setup_held
+from tests.owner_setup_support import harness_plan
 from tests.plugins._fixtures import ConformingHarnessIntegration
 from tests.reachable_data_support import reachable_data
 from tests.vm_access_support import Admin, RecordingVMAccess
@@ -701,7 +702,7 @@ def test_a_failed_integration_reaches_the_operation_log_through_a_lifecycle_entr
             db,
             Mock(),
             Mock(),
-            inputs=inputs,
+            plan=harness_plan(inputs),
             vm=db.get_vm("vm"),
             username="user",
             values={},

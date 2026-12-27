@@ -263,9 +263,9 @@ def reinit_vm(
 
     from agentworks.owner_setup.lifecycle import prepare_vm_setup
 
-    setup_inputs = prepare_vm_setup(db, registry, name=name, template=reinit_vm_tmpl, admin=admin)
-    for setup_input in setup_inputs:
-        setup_input.register(resolver, registry)
+    setup_plans = prepare_vm_setup(db, registry, name=name, template=reinit_vm_tmpl, admin=admin)
+    for setup_plan in setup_plans:
+        setup_plan.register(resolver, registry)
     from agentworks.declared_files.prepare import prepare_files
 
     declared_vm_files = prepare_files(vm_files_plan)
@@ -410,7 +410,7 @@ def reinit_vm(
                         accept_routes=accept_routes,
                         setup_failures=setup_failures,
                         legacy_conversion=legacy_conversion,
-                        setup_inputs=setup_inputs,
+                        setup_plans=setup_plans,
                         declared_vm_files=declared_vm_files.with_selected_identifiers(resolver.selected_identifiers),
                         declared_admin_files=declared_admin_files.with_selected_identifiers(
                             resolver.selected_identifiers
@@ -446,10 +446,10 @@ def reinit_vm(
         output.result(f"VM '{name}' reinitialized (with warnings, see above)")
         output.info(f"Log: {logger.display_path}")
     else:
-        from agentworks.harness_setup.state import read_native_setup
+        from agentworks.owner_setup.lifecycle import read_applied_setup
         from agentworks.owner_setup.outcomes import setup_completion_suffix
 
-        suffix = setup_completion_suffix(read_native_setup(db, "vm", name))
+        suffix = setup_completion_suffix(read_applied_setup(db, "vm", name))
         output.result(f"VM '{name}' reinitialized{suffix}.")
 
 

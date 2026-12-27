@@ -89,8 +89,8 @@ def test_vm_reports_native_failures_only_after_command_completion(
 
     monkeypatch.setattr(vm_manager, "bootstrap_vm", bootstrap)
     expected = [
-        SetupFailure("vm", "box", "vm", "integration-alpha", "failure-alpha", "repair-alpha"),
-        SetupFailure("vm", "box", "user", "integration-beta", "failure-beta", "repair-beta"),
+        SetupFailure("vm", "box", "vm", "harness-integration", "integration-alpha", "failure-alpha", "repair-alpha"),
+        SetupFailure("vm", "box", "user", "harness-integration", "integration-beta", "failure-beta", "repair-beta"),
     ]
 
     def initialize(*args: object, **kwargs: object) -> None:
