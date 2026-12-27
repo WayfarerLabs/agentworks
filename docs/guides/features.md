@@ -150,11 +150,18 @@ a warning. Run `agw doctor` to inspect the record.
 
 A facet can also hand back hints: short pieces of text for an agent, such as "this tool is already
 signed in". An emitted hint joins the owner's artifacts as a hint you had declared on that owner
-would. The owner's harness integrations deliver it or pass it on, and sessions of that owner receive
-it through whichever harness integration they use. When the owner has no harness integration active
-at its own level, the hint is deferred to its sessions, and each create and reinit of the owner
-prints the usual deferral notice. See `agw guide show concept-agent-artifacts` for how hints are
-delivered.
+would. The owner's harness integrations deliver it or pass it on. When the owner has no harness
+integration active at its own level, the hint is deferred to its users or sessions, and each create
+and reinit of the owner prints the usual deferral notice.
+
+To have a user's sessions receive a hint from the VM's features or the user's own, activate their
+harness integration on that user as well, in the agent or admin template, and reinit the user if it
+already exists. For a hint from a workspace's features, activate the integration in the workspace
+template before you create the workspace. A hint that is still deferred when a session starts is not
+always delivered: Claude Code, Codex and Grok Build deliver it only when the session's integration
+config enables the workaround for it, and Antigravity cannot. The session then warns that the hint
+is unhandled. See `agw guide show concept-agent-artifacts` for how hints are delivered and for the
+workarounds.
 
 - A hint you declare on the same owner under the same name replaces the emitted one. Between two
   features, the one declared later wins, and the operation warns when their texts differ.
