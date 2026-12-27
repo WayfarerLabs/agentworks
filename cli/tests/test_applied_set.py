@@ -61,3 +61,13 @@ def test_a_batch_worker_never_warns_and_leaves_the_key_to_its_coordinator(captur
 
     _warn(pending)
     assert len(captured_output.warnings) == 1
+
+
+def test_a_shared_scopes_warning_belongs_to_no_batch_target(captured_output: CapturedOutput) -> None:
+    first = output.Target(1, 2, "session:first")
+
+    with output.target(first):
+        _warn(compare({"a": 1}, {}))
+
+    assert [line.target for line in captured_output.emissions] == [None]
+    assert not first.warned.is_set()

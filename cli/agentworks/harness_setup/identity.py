@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from agentworks.errors import AgentworksError, StateError
 from agentworks.execution.requests import Command
-from agentworks.harness_setup.outcomes import sanitize_setup_error
+from agentworks.owner_setup.outcomes import sanitize_setup_error
 
 if TYPE_CHECKING:
     from agentworks.db import VMRow

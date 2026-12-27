@@ -12,6 +12,7 @@ from agentworks.agents import initializer, manager
 from agentworks.agents.manager import _batch, _reinit_batch, _reinit_worker
 from agentworks.agents.manager._reinit import prepare_setup
 from agentworks.agents.manager._reinit_batch_models import failed as failure_result
+from agentworks.agents.manager._reinit_batch_models import render
 from agentworks.agents.manager._reinit_worker import execute_agent
 from agentworks.db import Database, ProvisioningStatus, VersionedPayload, VMStatus, inspect_schema, open_database_safely
 from agentworks.errors import NotFoundError, StateError, ValidationError
@@ -21,6 +22,7 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.conftest import ManifestDoc, isolate_home, seed_vm_trust, stub_vm_ssh_identity
 from tests.declared_files._apply_support import applying_no_files
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
+from tests.owner_setup_support import harness_inputs
 
 REFUSE = TtyInteractionPolicy.REFUSE
 
@@ -176,7 +178,12 @@ def test_serial_batch_attempts_later_targets_after_a_failure(db, config, fleet, 
 @pytest.fixture
 def outcomes(monkeypatch):
     results = []
-    monkeypatch.setattr(_reinit_batch, "render", lambda items: results.extend(items))
+
+    def record(items):
+        results.extend(items)
+        render(items)
+
+    monkeypatch.setattr(_reinit_batch, "render", record)
     return results
 
 
@@ -964,7 +971,7 @@ def test_incomplete_actual_secret_union_never_dispatches_a_partial_target(db, co
 
 @pytest.mark.windows
 def test_setup_inputs_and_layer_evidence_share_a_read_snapshot(db, config, fleet, monkeypatch):
-    from agentworks.harness_setup import lifecycle
+    from agentworks.owner_setup import lifecycle
 
     before = VersionedPayload(2, {"vm": {"env": {"PARENT_VALUE": {"value": "before"}}}, "admin": {}})
     after = VersionedPayload(2, {"vm": {"env": {"PARENT_VALUE": {"value": "after"}}}, "admin": {}})
@@ -976,7 +983,7 @@ def test_setup_inputs_and_layer_evidence_share_a_read_snapshot(db, config, fleet
     def prepare_inputs(*args, **kwargs):
         inputs = prepare(*args, **kwargs)
         assert inputs is not None
-        seen.append(inputs.target.vm["PARENT_VALUE"].value)
+        seen.append(harness_inputs(inputs).target.vm["PARENT_VALUE"].value)
         with closing(Database(db.path)) as other:
             other.instance_state.put_desired_overlay("vm", "box", after)
         changed.append(True)

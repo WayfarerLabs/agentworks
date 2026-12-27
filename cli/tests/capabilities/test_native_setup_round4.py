@@ -18,9 +18,9 @@ from agentworks.capabilities.harness_integration.setup import UserSetupInvocatio
 from agentworks.errors import ConfigError, ConnectivityError, ExternalError, StateError
 from agentworks.execution.oplog import OperationLogFile
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
-from agentworks.harness_setup.outcomes import SetupFailure, describe_setup_failures, sanitize_setup_diagnostic
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.origin import Origin
+from agentworks.owner_setup.outcomes import SetupFailure, describe_setup_failures, sanitize_setup_diagnostic
 from tests.artifacts.test_routing import graph
 from tests.capabilities.test_native_setup_dispatch import setup_case as setup_case
 from tests.declared_files._apply_support import applying_no_files
@@ -265,7 +265,7 @@ def test_untrusted_large_failure_is_bounded_terminal_safe_and_redacted_before_tr
 def test_rendering_old_failure_text_is_safe_without_mutating_runtime_evidence():
     marker = uuid4().hex
     raw = f"\x1b[2J{marker}\n\r\x9b31m\x1b]0;title\x07" + "z" * (1024 * 1024)
-    failure = SetupFailure("vm", "owner", "user", "fixture", raw, raw)
+    failure = SetupFailure("vm", "owner", "user", "harness-integration", "fixture", raw, raw)
     summary = describe_setup_failures([failure])
     assert len(summary.splitlines()) == 2 and len(summary.encode()) < 4500
     assert marker in summary and "\x1b" not in summary and "\x9b" not in summary

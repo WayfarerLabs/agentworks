@@ -108,7 +108,7 @@ def _split_parked(
     kill did not complete.
     """
     from agentworks.execution.errors import ExecutionIncomplete, RequestRefused
-    from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+    from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 
     with parking.park(request) as handover:
         command = handover.command(switch_user=switch_user)
@@ -166,7 +166,7 @@ def _split_shell_pane(
     return so a partial restore is loud rather than a silent exit-0."""
     from agentworks.execution.errors import ExecutionIncomplete, RequestRefused
     from agentworks.execution.requests import LoginShell
-    from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
+    from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
     from agentworks.sessions.multi_console_layout import SHELL_INDEX_OPTION
     from agentworks.sessions.tmux import access_run_command
 
@@ -596,7 +596,7 @@ def _build_console_tmux(
     cancellation raised while closing it wins. See
     ``_build_console_tmux_unlogged``.
     """
-    from agentworks.harness_setup.outcomes import sanitize_setup_error
+    from agentworks.owner_setup.outcomes import sanitize_setup_error
     from agentworks.vms.manager import operation_log
 
     primary: BaseException | None = None

@@ -15,7 +15,7 @@ from agentworks.artifacts.model import ArtifactType
 from agentworks.artifacts.native.common import MAX_CODEX_PERSONA_BYTES
 from agentworks.artifacts.native.layout import NATIVE_USER_DIRECTORIES
 from agentworks.artifacts.native.probe import _PROBE, _inventory_problems
-from agentworks.harness_setup.outcomes import Redactor
+from agentworks.owner_setup.outcomes import Redactor
 from agentworks.package_sources import CaptureLimits
 from tests.artifacts.test_native_delivery import artifact
 from tests.conftest import requires_posix_shell

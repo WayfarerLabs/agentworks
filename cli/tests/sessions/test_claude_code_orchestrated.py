@@ -121,6 +121,7 @@ def _harness_integration_template(
         name="claude",
         harness_integration=harness_integration,
         harness_integration_config=config or {},
+        features={},
         env={},
         artifacts=ArtifactsConfig(),
     )

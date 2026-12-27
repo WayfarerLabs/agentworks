@@ -53,6 +53,7 @@ def warn_pending(
     A command that composes a scope without applying it calls this, naming
     the command that does apply it as ``remedy``. A batch worker stays
     silent, since its coordinator composes the same scopes and warns for them.
+    The warning belongs to no one batch target, since several may share the scope.
     """
     if comparison.current or output.in_worker():
         return
@@ -66,7 +67,8 @@ def warn_pending(
         )
         if keys
     )
-    output.warn_once(
-        f"Declared {kind} for {scope} differ from what was last applied ({counts}); run '{remedy}' to apply them.",
-        key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
-    )
+    with output.target(None):
+        output.warn_once(
+            f"Declared {kind} for {scope} differ from what was last applied ({counts}); run '{remedy}' to apply them.",
+            key=f"pending:{kind}:{owner_kind}:{owner_name}:{component}",
+        )

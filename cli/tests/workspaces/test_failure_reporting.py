@@ -10,11 +10,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks.errors import ExternalError
 from agentworks.execution.errors import CommandFailed
 from agentworks.execution.requests import Command
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
+from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
 from tests.workspaces._lifecycle_support import (
     FailingGuest,
     Guest,
@@ -28,6 +30,8 @@ from tests.workspaces._lifecycle_support import make_config as make_config
 from tests.workspaces._lifecycle_support import stub_ssh_identity as stub_ssh_identity
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from agentworks.db import Database
     from tests.conftest import CapturedOutput
     from tests.vm_access_support import Call
@@ -73,6 +77,31 @@ def test_a_failed_rehome_names_its_log_and_where_the_workspace_now_is(
 
     assert caught.value.hint is not None
     assert "workspace-rehome" in caught.value.hint and "/srv/ws1" in caught.value.hint
+
+
+def test_a_failed_rehome_shows_no_secret_it_resolved(
+    db: Database,
+    make_config,
+    monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
+    captured_output: CapturedOutput,
+    tmp_path: Path,
+) -> None:
+    _ready(db, monkeypatch)
+    route(monkeypatch, RehomeGuest())
+    resolve_secret(monkeypatch, tmp_path / "logs")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(FAILURE)
+
+    monkeypatch.setattr("agentworks.workspaces.acls.apply_workspace_acls", fail)
+
+    with pytest.raises(ExternalError) as caught:
+        workspace_manager.rehome_workspace(
+            db, make_config(), "ws1", target_path="/dst/ws1", yes=True, interaction=TtyInteractionPolicy.REFUSE
+        )
+
+    assert_hidden(caught.value, "box", "workspace-rehome")
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_a_failed_create_names_its_log(

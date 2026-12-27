@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.capabilities.base import RunContext
-from agentworks.harness_setup.outcomes import raise_setup_failures, setup_completion_suffix
 from agentworks.instance_specs import report_overlay_outcome
 from agentworks.native_locks import probe_locks
+from agentworks.owner_setup.outcomes import raise_setup_failures, redacted_errors, setup_completion_suffix
 from agentworks.recheck import require_vm_unchanged
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
@@ -40,13 +40,12 @@ def reinit_one(
 ) -> None:
     """Preserve ordinary consent, source policy, setup, final refresh and recovery."""
     from agentworks.declared_files.prepare import prepare_files
-    from agentworks.execution.oplog import OperationLogFile
-    from agentworks.git_credentials import announce_git_credentials, credential_redactions
+    from agentworks.git_credentials import announce_git_credentials
     from agentworks.orchestration.activation import activation_gate, gate_secret_resolver
     from agentworks.orchestration.readiness import preflight_all
     from agentworks.secrets.resolver import Resolver
     from agentworks.ssh_config import sync_ssh_config
-    from agentworks.vms.manager import require_vm_ssh_boundary
+    from agentworks.vms.manager import operation_log, require_vm_ssh_boundary
 
     require_exact_tty_interaction_policy(interaction)
     candidate = prepare_candidate(db, config, name=name, update_template=update_template, spec=spec)
@@ -83,18 +82,8 @@ def reinit_one(
         resources.callback(values.clear)
         with setup.vm_node.locked(candidate.request) as held:
             validate_setup(db, config, setup)
-            with output.section("Agent Initialization"):
-                redactions = tuple(
-                    dict.fromkeys(
-                        (
-                            *credential_redactions(setup.template_node.credentials, values),
-                            *(values.values() if setup.inputs is not None else ()),
-                            *declared_files.redactions(values),
-                        )
-                    )
-                )
-                log = OperationLogFile(candidate.vm.name, "agent-reinit", redactions=redactions)
-                try:
+            with redacted_errors(values.values(), entity_kind="agent"), output.section("Agent Initialization"):
+                with operation_log(candidate.vm.name, "agent-reinit", redactions=tuple(values.values())) as log:
                     result = execute_setup(
                         db,
                         config,
@@ -104,9 +93,7 @@ def reinit_one(
                         held=held,
                         log=log,
                     )
-                finally:
-                    log.close()
                 sync_ssh_config(config, db)
             raise_setup_failures(list(result.failures))
             validate_completion(db, config, setup, result)
-            output.result(f"Agent '{name}' reinitialized{setup_completion_suffix(result.native_setup)}")
+            output.result(f"Agent '{name}' reinitialized{setup_completion_suffix(result.applied)}")

@@ -60,7 +60,7 @@ def test_an_empty_admin_spec_is_fully_defaulted() -> None:
 
     assert row == AdminConfig(name="default", declared_at=WHERE)
     assert (row.username, row.shell, row.dotfiles_destination) == ("agentworks", "bash", "~/.dotfiles")
-    assert (row.mise_activate, row.mise_install_before, row.git_force_safe_directory) == (True, "7d", True)
+    assert (row.mise_activate, row.mise_minimum_release_age, row.git_force_safe_directory) == (True, "7d", True)
 
 
 def test_every_admin_field_round_trips() -> None:
@@ -76,7 +76,7 @@ def test_every_admin_field_round_trips() -> None:
         "mise_packages": ["node@22"],
         "mise_lockfile": "git::git@github.com:me/dotfiles.git//mise.lock",
         "mise_allow_unlocked": True,
-        "mise_install_before": "2026-01-01",
+        "mise_minimum_release_age": "2026-01-01",
         "mise_prune_on_reinit": False,
         "git_force_safe_directory": False,
         "env": {"EDITOR": "nvim"},
@@ -96,9 +96,9 @@ def test_a_bad_mise_package_says_what_the_syntax_is() -> None:
     )
 
 
-def test_a_bad_mise_install_before_says_what_it_accepts() -> None:
-    assert rejection("admin-template", "default", {"mise_install_before": "soon"}) == (
-        "res.yaml:7: admin-template/default: mise_install_before must be a positive duration "
+def test_a_bad_mise_minimum_release_age_says_what_it_accepts() -> None:
+    assert rejection("admin-template", "default", {"mise_minimum_release_age": "soon"}) == (
+        "res.yaml:7: admin-template/default: mise_minimum_release_age must be a positive duration "
         "such as '7d' or an ISO date"
     )
 

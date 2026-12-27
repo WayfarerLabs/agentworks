@@ -8,7 +8,7 @@ import agentworks.sessions.manager as _mgr
 from agentworks import output
 from agentworks.db import DesiredRuntimeState
 from agentworks.errors import StateConflictError, StateError
-from agentworks.harness_setup.outcomes import SetupFailure, raise_setup_failures
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 
 from ._create_build import _build_session_graph
 from ._create_plan import _resolve_session_plan
@@ -515,7 +515,7 @@ def create_session(
             # Realize the ephemerals then the session's own slice, unwinding
             # the realized ephemerals on core failures. Required setup retains
             # completed owners for repair. The two-level rollback
-            # (session-slice teardown, then ephemeral unwind) and the emit
+            # (session-slice cleanup, then ephemeral unwind) and the emit
             # order live in _roll_forward. The operation log opens once its
             # redactions are known.
             setup_failures: list[SetupFailure] = []

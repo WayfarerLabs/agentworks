@@ -128,7 +128,7 @@ def test_one_plugin_contributes_all_capabilities_and_manifests() -> None:
     from agentworks.plugins import SYSTEM_PLUGINS
 
     plugin = SYSTEM_PLUGINS["azure"]
-    assert set(plugin.capabilities) == {"vm-platform", "git-credential-provider", "secret-backend"}
+    assert set(plugin.capabilities) == {"vm-platform", "git-credential-provider", "secret-backend", "feature"}
     assert plugin.manifests == "agentworks.plugins.azure"
 
 
@@ -149,17 +149,18 @@ def test_keyvault_source_folds_azure_plugin_enablement(tmp_path: Path, enabled: 
     assert registry.graph.is_ready("secret-source", "work-kv") is enabled
 
 
-# -- all three rows present-but-disabled by default --------------------------
+# -- rows present-but-disabled by default ------------------------------------
 
 
-def test_all_three_rows_disabled_system_plugin_by_default(tmp_path: Path) -> None:
-    """Each of the three azure contributions publishes present-but-disabled
+def test_rows_are_disabled_system_plugin_rows_by_default(tmp_path: Path) -> None:
+    """Each azure contribution checked here publishes present-but-disabled
     with a ``system-plugin`` origin whose plugin is ``azure``, until the
     operator opts in (no longer built-in)."""
     registry = build_registry(_config(tmp_path))
     for kind, name in (
         ("vm-platform", "azure-vm"),
         ("git-credential-provider", "azdo"),
+        ("feature", "azure"),
         ("system-install-command", "az-cli"),
     ):
         row = registry.lookup(kind, name)
@@ -173,6 +174,27 @@ def test_all_three_rows_disabled_system_plugin_by_default(tmp_path: Path) -> Non
     az_cli = registry.lookup("system-install-command", "az-cli")
     assert az_cli.command == "curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash"
     assert az_cli.test_exec == "az"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_an_agent_template_activating_the_azure_feature_is_gated_on_the_plugin(tmp_path: Path, enabled: bool) -> None:
+    from agentworks.resources.access import ensure_reference_enabled
+
+    auth = {
+        "method": "service-principal",
+        "tenant": "00000000-0000-0000-0000-000000000000",
+        "client_id": "11111111-1111-1111-1111-111111111111",
+        "client_secret": "azure-agent-sp",
+    }
+    template = ManifestDoc("agent-template", "cloud", {"features": {"azure": {"auth": auth}}})
+    registry = build_registry(_config(tmp_path, enabled=enabled, manifests=[template]))
+    outbound = {(ref.kind, ref.name) for ref in registry.graph.edges_of("agent-template", "cloud")}
+    assert {("feature", "azure"), ("secret", "azure-agent-sp")} <= outbound
+    if enabled:
+        ensure_reference_enabled(registry, "feature", "azure")
+    else:
+        with pytest.raises(StateError):
+            ensure_reference_enabled(registry, "feature", "azure")
 
 
 def test_core_capabilities_stay_builtin(tmp_path: Path) -> None:

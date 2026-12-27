@@ -416,7 +416,7 @@ def create_agent_on_vm(
     # installers' tools, and a last pass over the source lines. Dotfiles may override the
     # config, and an explicit lockfile overrides the dotfiles'.
     if mise_enabled and agent_tmpl.mise_packages:
-        _write_mise_config(agent_files, agent_tmpl.mise_packages, agent_tmpl.mise_install_before, home, logger)
+        _write_mise_config(agent_files, agent_tmpl.mise_packages, agent_tmpl.mise_minimum_release_age, home, logger)
 
     # Git safe.directory wildcard (agents access repos owned by admin).
     # The caller passes the VM's effective admin declaration, including

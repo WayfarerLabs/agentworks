@@ -20,17 +20,23 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks import output
-from agentworks.errors import UserAbort
+from agentworks.errors import AgentworksError, UserAbort
 
 if TYPE_CHECKING:
     from agentworks.orchestration.node import CreatableNode
+    from agentworks.owner_setup.outcomes import Redactor
 
 
 class RealizationLog:
     """Ordered record of realized nodes; appended on
-    :meth:`mark_realized`, read backwards on :meth:`unwind`."""
+    :meth:`mark_realized`, read backwards on :meth:`unwind`.
 
-    def __init__(self) -> None:
+    ``redactor`` covers the command's resolved secrets, which a failed
+    teardown's error may quote.
+    """
+
+    def __init__(self, redactor: Redactor) -> None:
+        self._redactor = redactor
         self._realized: list[CreatableNode] = []
 
     @property
@@ -67,5 +73,8 @@ class RealizationLog:
             except UserAbort:
                 raise
             except Exception as exc:
-                output.warn(f"rollback: teardown of {node.key} failed: {exc}")
+                warning = f"rollback: teardown of {node.key} failed: {self._redactor.sanitize(str(exc))}"
+                if isinstance(exc, AgentworksError) and exc.hint:
+                    warning += f"\n{self._redactor.sanitize(exc.hint)}"
+                output.warn(warning)
             self._realized.pop()

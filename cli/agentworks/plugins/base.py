@@ -66,7 +66,8 @@ class Plugin:
     fields optional except ``name``.
 
     - ``capabilities`` is keyed by capability kind (``"vm-platform"``,
-      ``"harness-integration"``, ``"git-credential-provider"``, ``"secret-backend"``);
+      ``"harness-integration"``, ``"git-credential-provider"``, ``"secret-backend"``,
+      ``"feature"``);
       each value is a tuple of impl CLASSES, uniformly. Every capability
       registry stores the exact class; adapters validate and seat it without
       construction. Every impl exposes ``name`` / ``description`` as class

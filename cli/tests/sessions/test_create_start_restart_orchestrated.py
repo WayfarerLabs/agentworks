@@ -18,7 +18,6 @@ are driven for real.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -33,7 +32,7 @@ from agentworks.bootstrap import build_registry as _real_build_registry
 from agentworks.bootstrap import load_request_registry as _real_load_request_registry
 from agentworks.capabilities.harness_integration import HarnessLaunchIntent, HarnessStart, ShellIntegration
 from agentworks.db import Database, InitStatus, ProvisioningStatus, SessionMode, SessionRuntimeSnapshot, SessionStatus
-from agentworks.errors import AgentworksError, NotFoundError, StateError, UserAbort, ValidationError
+from agentworks.errors import AgentworksError, ExternalError, NotFoundError, StateError, UserAbort, ValidationError
 from agentworks.execution.requests import PythonProgram
 from agentworks.execution.results import Completed, Result
 from agentworks.secrets.orchestration import (
@@ -144,6 +143,7 @@ def _requiring_template(monkeypatch: pytest.MonkeyPatch, *commands: str) -> None
             name="claude",
             harness_integration="shell",
             harness_integration_config={"command": "claude", "required_commands": list(commands)},
+            features={},
             env={},
             artifacts=ArtifactsConfig(),
         ),
@@ -1121,7 +1121,7 @@ def test_create_failure_cleans_session_slice_then_unwinds_ephemerals(
 
     monkeypatch.setattr(tmux_mod, "deploy_restricted_config", _explode)
 
-    with pytest.raises(StateError, match="tmux exploded"):
+    with pytest.raises(ExternalError, match="tmux exploded"):
         create_session(
             db,
             SimpleNamespace(  # type: ignore[arg-type]
@@ -1271,7 +1271,7 @@ def test_compound_child_post_commit_failure_unwinds_owner_and_overlay_without_ou
             "agent_spec": '{"shell":"zsh"}',
         }
 
-    with pytest.raises(StateError, match="post-commit failure"):
+    with pytest.raises(ExternalError, match="post-commit failure"):
         create_session(
             db,
             SimpleNamespace(
@@ -1522,6 +1522,7 @@ def _template(
         name="claude",
         harness_integration="shell",
         harness_integration_config=config,
+        features={},
         env={},
         artifacts=ArtifactsConfig(),
     )
@@ -2245,14 +2246,8 @@ def test_create_command_preflight_uses_planned_identity_and_workspace_before_row
     rendered: list[str] = []
     original_render = render_template
 
-    def record_render(
-        text: str,
-        values: dict[str, str],
-        *,
-        field: str,
-        legacy_placeholders: Mapping[str, str] | None = None,
-    ) -> str:
-        result = original_render(text, values, field=field, legacy_placeholders=legacy_placeholders)
+    def record_render(text: str, values: dict[str, str], *, field: str) -> str:
+        result = original_render(text, values, field=field)
         rendered.append(result)
         return result
 
@@ -2429,7 +2424,7 @@ def test_a_failed_compound_create_unwinds_through_the_real_deletes_beside_unrela
         exclusive=(elsewhere, bystander, session_entity("busy", workspace=elsewhere, account=bystander))
     )
 
-    with native_locks(db.path, unrelated), pytest.raises(StateError, match="tmux exploded"):
+    with native_locks(db.path, unrelated), pytest.raises(ExternalError, match="tmux exploded"):
         create_session(
             db,
             SimpleNamespace(  # type: ignore[arg-type]

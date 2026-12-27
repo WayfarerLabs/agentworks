@@ -172,12 +172,12 @@ This means:
 
 ## Release age filtering
 
-The `mise_install_before` setting filters out tool versions newer than the specified age. This
+The `mise_minimum_release_age` setting filters out tool versions newer than the specified age. This
 provides defense-in-depth against supply chain attacks on newly published versions.
 
 ```yaml
 spec:
-  mise_install_before: 7d # reject versions less than 7 days old
+  mise_minimum_release_age: 7d # reject versions less than 7 days old
 ```
 
 Supports relative durations (`7d`, `90d`, `6m`, `1y`) and absolute dates (`2024-06-01`). This only

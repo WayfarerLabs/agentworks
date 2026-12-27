@@ -14,7 +14,7 @@ from agentworks import instance_specs, output
 from agentworks.agents import initializer, manager
 from agentworks.agents.locks import agent_reinit_request
 from agentworks.agents.manager import _reinit_batch
-from agentworks.agents.manager._reinit_batch_models import AgentBatchResult, render
+from agentworks.agents.manager._reinit_batch_models import AgentBatchResult
 from agentworks.agents.manager._reinit_worker import execute_agent
 from agentworks.db import Database
 from agentworks.errors import StateError, UserAbort
@@ -228,6 +228,9 @@ def test_late_reporter_exit_preserves_real_drained_results_before_invocation_fai
     if coordinator_phase is not None:
         [diagnostic] = diagnostics
         assert diagnostic.target == output.Target(1, 2, "agent:first") and diagnostic.batch
+        summary = [line for line in captured_output.emissions if line.target == diagnostic.target][-1]
+        assert summary.role is (output.Role.ERROR if primary_failure or blocked else output.Role.WARNING)
+        assert summary is not diagnostic
     else:
         assert not diagnostics
     assert caught.value.__context__ is None and caught.value.__cause__ is None
@@ -308,22 +311,6 @@ def test_agent_preflight_result_and_deferred_overlay_use_the_selected_target(
     [path] = paths
     raw_log = path.read_text()
     assert "oplog-sentinel" in raw_log and "[1/1 agent:first]" not in raw_log and "\x1b" not in raw_log
-
-
-@pytest.mark.parametrize(
-    ("result", "role"),
-    [
-        (AgentBatchResult("a", "success"), output.Role.RESULT),
-        (AgentBatchResult("a", "failed", "why"), output.Role.ERROR),
-        (AgentBatchResult("a", "blocked", "why"), output.Role.ERROR),
-        (AgentBatchResult("a", "skipped", "why"), output.Role.WARNING),
-        (AgentBatchResult("a", "canceled", "why"), output.Role.WARNING),
-    ],
-)
-def test_a_summary_line_has_the_role_of_its_outcome(result, role, captured_output):
-    render((result,))
-
-    assert [line.role for line in captured_output.emissions] == [role]
 
 
 @pytest.mark.parametrize("stage", ["preflight", "worker"])

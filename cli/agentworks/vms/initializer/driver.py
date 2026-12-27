@@ -87,9 +87,9 @@ if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import Files
     from agentworks.git_credentials import CredentialRequest
-    from agentworks.harness_setup.inputs import SetupInputs
-    from agentworks.harness_setup.outcomes import SetupFailure
     from agentworks.native_locks import NativeLockSet
+    from agentworks.owner_setup.lifecycle import OwnerSetupPlan
+    from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.vms.admin import AdminConfig
     from agentworks.vms.templates import ResolvedVMTemplate
@@ -167,7 +167,7 @@ def run_initialization(
     debian_release: DebianRelease,
     operation: VMInitializationOperation,
     setup_failures: list[SetupFailure],
-    setup_inputs: tuple[SetupInputs, ...] = (),
+    setup_plans: tuple[OwnerSetupPlan, ...] = (),
     declared_vm_files: PreparedFiles,
     declared_admin_files: PreparedFiles,
     held: NativeLockSet,
@@ -198,9 +198,9 @@ def run_initialization(
     from agentworks.native_locks.rows import vm_exclusive
 
     held.require(vm_exclusive(vm_name), database_path=db.path)
-    from agentworks.harness_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup
 
-    require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_inputs)
+    require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_plans)
     db.insert_vm_event(vm_name, "init_started")
 
     files = access.files(deadline=STEP_DEADLINE)
@@ -225,8 +225,8 @@ def run_initialization(
             declared_admin_files=declared_admin_files,
             values=setup_values or {},
         )
-        if setup_inputs:
-            from agentworks.harness_setup.lifecycle import apply_vm_setup
+        if setup_plans:
+            from agentworks.owner_setup.lifecycle import apply_vm_setup
 
             vm = db.get_vm(vm_name)
             assert vm is not None
@@ -234,7 +234,7 @@ def run_initialization(
                 db,
                 files,
                 registry,
-                inputs=setup_inputs,
+                plans=setup_plans,
                 vm=vm,
                 values=setup_values or {},
                 logger=logger,
@@ -703,7 +703,7 @@ def _phase_b_setup(
 
         # Non-fatal: mise config (written before dotfiles so dotfiles can override)
         if vm_template.mise_enabled and admin.mise_packages:
-            _write_mise_config(files, admin.mise_packages, admin.mise_install_before, home, logger)
+            _write_mise_config(files, admin.mise_packages, admin.mise_minimum_release_age, home, logger)
 
         # Non-fatal: git safe.directory wildcard (disables ownership checks for the
         # multi-user workspace model where agents access repos owned by admin)

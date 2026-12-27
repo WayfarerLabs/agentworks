@@ -45,8 +45,8 @@ def run_parallel_session_batch(
 ) -> None:
     """Prepare all common prerequisites, attempt every target, then aggregate frozen receipts."""
     from agentworks.bootstrap import load_request_registry
-    from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic
     from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
+    from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
     from agentworks.resources.declaration_inputs import declaration_inputs
     from agentworks.secrets.resolver import Resolver
 
@@ -106,7 +106,7 @@ def run_parallel_session_batch(
                         states=states,
                     )
         except BaseException as error:
-            from agentworks.harness_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
+            from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
 
             redactions: list[str] = []
             resources.callback(redactions.clear)
@@ -243,16 +243,17 @@ def run_parallel_session_batch(
                 diagnostics.append(
                     (
                         coordinator_error.index,
-                        f"Session '{target.name}' coordinator {coordinator_error.phase}: {coordinator_reason}",
+                        f"session '{target.name}' coordinator {coordinator_error.phase}: {coordinator_reason}",
                     )
                 )
             finally:
                 projection.clear()
         results = tuple(restore_advice(db, target, result) for target, result in zip(targets, results, strict=True))
-        render(results)
+        # Before the summary, whose line for a target says whether anything warned about it.
         for index, diagnostic in diagnostics:
             with output.target_output(f"session:{targets[index].name}"):
                 output.warn(diagnostic)
+        render(results)
         if reporter_diagnostic is not None:
             output.warn(reporter_diagnostic)
         reporting_failed = bool(diagnostics) or reporter_diagnostic is not None

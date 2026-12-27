@@ -9,8 +9,8 @@ from agentworks.db import DatabaseOpenPlan, SchemaState, VMStatus, inspect_schem
 from agentworks.declared_files.prepare import PreparedFiles
 from agentworks.errors import StateError
 from agentworks.execution import cancellation
-from agentworks.harness_setup.outcomes import raise_setup_failures, sanitize_setup_diagnostic
 from agentworks.orchestration.secrets import ScopedSecrets
+from agentworks.owner_setup.outcomes import raise_setup_failures, sanitize_setup_diagnostic
 from agentworks.recheck import require_request_unchanged, require_unchanged
 
 from ._reinit import execute_setup, prepare_candidate, prepare_setup, validate_completion, validate_setup
@@ -73,7 +73,6 @@ def _execute_locked(
     work: AgentWork, *, db: Database, config: Config, setup: ReinitSetup, held: NativeLockSet
 ) -> AgentBatchResult:
     """Freeze setup and log-closure outcomes while original authority is retained."""
-    from agentworks.execution.oplog import OperationLogFile
     from agentworks.vms import manager as vms
 
     target, values = work.target, work.values
@@ -86,7 +85,7 @@ def _execute_locked(
         require_request_unchanged("agent", target.name, target.request, candidate.request)
         require_unchanged("agent", target.name, target.template, candidate.template)
         require_unchanged("agent", target.name, target.layers, setup.layers)
-        require_unchanged("agent", target.name, target.inputs, setup.inputs)
+        require_unchanged("agent", target.name, target.plan, setup.plan)
         require_unchanged("agent", target.name, frozenset(target.secret_names), frozenset(setup.secret_names))
         context = vms.prepare_vm_runtime(
             db,
@@ -102,9 +101,8 @@ def _execute_locked(
                     "prepared parent VM is no longer running", entity_kind="agent", entity_name=target.name
                 )
             cancellation.checkpoint()
-            log = OperationLogFile(target.vm.name, "agent-reinit", redactions=tuple(values.values()))
-            path = log.display_path
-            try:
+            with vms.operation_log(target.vm.name, "agent-reinit", redactions=tuple(values.values())) as log:
+                path = log.display_path
                 # The template compared above is the plan's, so the coordinator's bytes are its sources'.
                 declared_files = PreparedFiles(candidate.files, target.captured_files, work.selected_identifiers)
                 execution = execute_setup(
@@ -114,8 +112,6 @@ def _execute_locked(
                 validate_completion(db, config, setup, execution)
                 if vms.observe_vm_runtime(context) is not VMStatus.RUNNING:
                     raise StateError("parent VM stopped before final agent validation")
-            finally:
-                log.close()
             return AgentBatchResult(target.name, "success", log_path=path)
         finally:
             context.clear_values()
