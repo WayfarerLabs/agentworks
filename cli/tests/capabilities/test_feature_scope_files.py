@@ -6,6 +6,7 @@ import hashlib
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from pydantic import Field
 
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict_with_provenance
@@ -14,8 +15,10 @@ from agentworks.capabilities.harness_integration.kinds import HarnessIntegration
 from agentworks.declared_files.entry import FileEntry, TextFileEntry, declared_mode
 from agentworks.declared_files.features import scope_files_table, unavailable_features
 from agentworks.declared_files.prepare import FilesPlan, files_plan
+from agentworks.env.entry import EnvEntry, EnvTable, SecretEnvEntry
 from agentworks.errors import ConfigError, StateError
 from agentworks.feature_setup.inputs import bind_activations
+from agentworks.feature_setup.scope_files import accepted_scope_files
 from agentworks.origin import Origin
 from agentworks.resources.graph import DisabledMark
 from agentworks.resources.registry import Registry
@@ -28,6 +31,7 @@ from tests.orchestrated_fixtures import proxmox_site, write_operator_config
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from agentworks.capabilities.descriptor import Facet
     from agentworks.capabilities.feature import FeatureFacet
     from agentworks.db import Database
     from agentworks.declared_files.features import DeclaresFiles
@@ -123,6 +127,26 @@ def test_scope_files_cannot_read_the_private_env(monkeypatch) -> None:
 
     monkeypatch.setattr(DoubleFeature, "scope_files", from_env)
     assert _plan({}, {"double": {"env": {"NOTES": "x"}}}).files == {}
+
+
+def test_an_env_the_model_defaults_reads_as_empty_and_hands_on_no_secret() -> None:
+    class DefaultedConfig(DoubleConfig):
+        env: EnvTable = Field(default_factory=lambda: {"KEY": EnvEntry(SecretEnvEntry(secret="env-only"))})
+
+    class DefaultedFeature(DoubleFeature):
+        @classmethod
+        def config_for(cls, facet: Facet | None = None) -> type[DefaultedConfig]:
+            return DefaultedConfig
+
+        def scope_files(self) -> dict[str, FileEntry]:
+            assert self._config_as(DefaultedConfig).env == {}
+            return dict(super().scope_files())
+
+    feature = DefaultedFeature("dev", {"token": "tool-key"}, facet="user", owner_kind="agent")
+    assert set(feature.secret_names()) == {"tool-key", "env-only"}
+    config = _keeping(token="tool-key", **{".config/key": {"secret": "env-only"}})
+    with pytest.raises(StateError, match="env-only"):
+        accepted_scope_files(DefaultedFeature, config, facet="user", owner_kind="agent", owner_name="dev")
 
 
 @pytest.mark.parametrize("error", [KeyError("config-value"), None], ids=["key-error", "invalid-entry"])
