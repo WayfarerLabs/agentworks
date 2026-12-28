@@ -19,7 +19,7 @@ from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
 from agentworks.workspaces.guest import ensure_group
 from tests.conftest import ManifestDoc
-from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
+from tests.secret_support import FAILURE, SECRET, assert_log_hides_secret, resolve_secret
 from tests.workspaces._lifecycle_support import (
     Guest,
     argv,
@@ -111,7 +111,7 @@ def test_create_rollback_warns_on_a_group_removal_failure_without_masking_the_cr
     assert captured_output.warnings
 
 
-def test_a_failed_create_shows_no_secret_it_resolved(
+def test_a_failed_create_logs_no_secret_it_resolved(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
@@ -128,10 +128,10 @@ def test_a_failed_create_shows_no_secret_it_resolved(
 
     monkeypatch.setattr("agentworks.workspaces.backends.vm.generate_vscode_workspace", fail)
 
-    with pytest.raises(ExternalError) as caught:
+    with pytest.raises(ExternalError):
         _create(db, make_config())
 
-    assert_hidden(caught.value, "box", "workspace-create")
+    assert_log_hides_secret("box", "workspace-create")
     assert SECRET not in repr(captured_output.lines)
 
 

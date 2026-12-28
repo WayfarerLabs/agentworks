@@ -20,7 +20,7 @@ from agentworks.errors import (
     UserAbort,
 )
 from agentworks.naming import validate_name
-from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures, redacted_errors
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.vms.manager import gated_vm_boundary
 
 from ._common import MAX_AGENT_NAME_LENGTH, _require_vm, agent_is_unused, agent_scope
@@ -235,7 +235,6 @@ def create_agent(
 
         setup_failures: list[SetupFailure] = []
         with (
-            redacted_errors(resolver.values.values(), entity_kind="agent"),
             vm_node.locked(request) as held,
             output.section("Agent Initialization"),
         ):

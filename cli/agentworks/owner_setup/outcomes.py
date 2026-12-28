@@ -87,7 +87,10 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
 
 @contextmanager
 def redacted_errors(redactions: Iterable[str], *, entity_kind: str, hint: str | None = None) -> Iterator[None]:
-    """Sanitize an operation's failures before the CLI renders or logs them.
+    """Sanitize an operation's failures when something other than the CLI prints them, such as a command's own warning.
+
+    An error that only reaches the CLI needs none of this: the CLI redacts
+    every error it renders or logs.
 
     An exception that is not an ``AgentworksError``, such as an integration's own
     bug, leaves as an :class:`ExternalError` naming its type: its message,

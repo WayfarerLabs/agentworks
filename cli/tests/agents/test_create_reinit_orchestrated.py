@@ -31,7 +31,7 @@ from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, seed_vm_trust, stub_vm_ssh_identity
 from tests.declared_files._apply_support import applying_no_files
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
-from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
+from tests.secret_support import FAILURE, SECRET, assert_log_hides_secret, resolve_secret
 from tests.vm_access_support import answer_destination_identity, install_access_recorder
 
 if TYPE_CHECKING:
@@ -417,7 +417,7 @@ def test_create_mutation_failure_cleans_up_and_leaves_no_row(
 
 
 @pytest.mark.parametrize("operation", ["create", "reinit"])
-def test_a_failed_create_or_reinit_shows_no_secret_it_resolved(
+def test_a_failed_create_or_reinit_logs_no_secret_it_resolved(
     db: Database,
     make_config,  # noqa: ANN001
     monkeypatch: pytest.MonkeyPatch,
@@ -436,14 +436,14 @@ def test_a_failed_create_or_reinit_shows_no_secret_it_resolved(
     monkeypatch.setattr(agent_initializer, "create_agent_on_vm", applying_no_files(fail))
     monkeypatch.setattr(agent_initializer, "delete_agent_on_vm", lambda *a, **k: None)
 
-    with pytest.raises(ExternalError) as caught:
+    with pytest.raises(ExternalError):
         if operation == "create":
             agent_manager.create_agent(db, config, name="dev", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
         else:
             db.insert_agent("dev", "box", "agt-dev", template="default")
             agent_manager.reinit_agent(db, config, name="dev", interaction=TtyInteractionPolicy.REFUSE)
 
-    assert_hidden(caught.value, "box", f"agent-{operation}")
+    assert_log_hides_secret("box", f"agent-{operation}")
     assert SECRET not in repr(captured_output.lines)
 
 
@@ -534,7 +534,7 @@ def test_create_logger_close_failure_retains_owner_and_reports_once(
     monkeypatch.setattr("agentworks.instance_specs.render_overlay_outcome", outcomes.append)
     monkeypatch.setattr(OperationLogFile, "close", lambda self: (_ for _ in ()).throw(RuntimeError("close failed")))
 
-    with pytest.raises(ExternalError, match="close failed"):
+    with pytest.raises(RuntimeError, match="close failed"):
         agent_manager.create_agent(
             db,
             config,
