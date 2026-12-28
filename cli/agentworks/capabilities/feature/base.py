@@ -95,6 +95,15 @@ PRIVATE_FIELDS = frozenset(FeatureFacetConfig.model_fields)
 """The config fields an applied record never holds."""
 
 
+def without_private_inputs(config: Mapping[str, object]) -> dict[str, object]:
+    """``config`` with every private input empty.
+
+    Emptied rather than left out: a facet's model may give one a default,
+    which reading the config against that model would fill back in.
+    """
+    return {**config, **{field: {} for field in PRIVATE_FIELDS}}
+
+
 @dataclass(frozen=True)
 class FeatureEmission:
     """What a facet hands back to its own scope: env entries and hints, by name.
@@ -188,7 +197,7 @@ class Feature(Capability):
         """
         from agentworks.schema import extract_references
 
-        shared = self.config.model_dump(mode="json", exclude=set(PRIVATE_FIELDS))
+        shared = without_private_inputs(self.config.model_dump(mode="json"))
         references = extract_references(type(self.config), shared)
         return tuple(dict.fromkeys(reference.name for reference in references if reference.kind == "secret"))
 
