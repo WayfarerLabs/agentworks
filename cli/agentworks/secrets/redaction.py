@@ -1,4 +1,4 @@
-"""Conventional shell and Python representations of resolved secrets, and the CLI's redaction of its own errors."""
+"""Conventional shell and Python representations of secrets, and the redaction of every one a command resolved."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ _ANSI_C_LETTERS = {0x07: "a", 0x08: "b", 0x09: "t", 0x0A: "n", 0x0B: "v", 0x0C: 
 _GLIBC_PRINTABLE_EXTRA = frozenset({"Zs", "Cf", "Co"})
 
 _remembered: set[str] | None = None
+"""Every form of every secret resolved in the current block, or ``None`` outside one."""
 
 
 @contextmanager
@@ -24,8 +25,9 @@ def remembering_resolved_secrets() -> Iterator[None]:
     """Remember every secret resolved in this block, for :func:`redact_resolved`, and forget them after it.
 
     The CLI wraps each invocation in it: an operation discards its own values
-    before its error reaches the code that prints it. Resolution in any thread
-    is remembered. Outside the block nothing is kept.
+    before its error reaches the code that prints it. Every thread shares the
+    memory, which a context variable would not give a worker pool. Outside
+    the block nothing is kept.
     """
     global _remembered
     _remembered = set()
@@ -38,16 +40,14 @@ def remembering_resolved_secrets() -> Iterator[None]:
 def remember_resolved(value: str) -> None:
     """Have :func:`redact_resolved` remove ``value``, inside :func:`remembering_resolved_secrets`."""
     if _remembered is not None:
-        _remembered.add(value)
+        _remembered.update(secret_redaction_forms(value))
 
 
 def redact_resolved(text: str) -> str:
     """``text`` with every form of every remembered secret replaced by ``[REDACTED]``."""
-    # A copy, since another thread may still be resolving.
-    values = tuple(_remembered or ())
-    forms = {form for value in values for form in secret_redaction_forms(value)}
-    # The longest first, so a shorter secret never breaks up a longer one it is part of.
-    for form in sorted(forms, key=len, reverse=True):
+    # A copy, since another thread may still be resolving. The longest first, so
+    # a shorter secret never breaks up a longer one it is part of.
+    for form in sorted(tuple(_remembered or ()), key=len, reverse=True):
         text = text.replace(form, "[REDACTED]")
     return text
 

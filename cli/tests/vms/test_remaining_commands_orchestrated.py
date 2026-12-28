@@ -40,11 +40,8 @@ from agentworks.vms.manager.tailscale import (
 )
 from tests._root_channel_fakes import Answer, FakeGuest
 from tests.conftest import seed_vm_trust, stub_vm_ssh_identity
-from tests.secret_support import FAILURE, SECRET, resolve_secret
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from agentworks.capabilities.base import OperationScope, RunContext
     from agentworks.capabilities.vm_platform import VMPlatform
     from agentworks.db import Database, VMRow
@@ -529,35 +526,6 @@ def test_a_rekey_script_that_does_not_succeed_records_nothing_and_reads_no_addre
     assert len(guest.scripts) == 1
     row = db.get_vm("box")
     assert row is not None and row.tailscale_host == "100.64.0.9"
-
-
-def test_the_operation_log_holds_no_other_secret_the_rekey_resolved(
-    db: Database,
-    make_config,  # noqa: ANN001
-    _ts_key: None,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output,  # noqa: ANN001
-    tmp_path: Path,
-) -> None:
-    """Such as the site's API token, which a platform's error could quote."""
-    from agentworks.execution import oplog
-
-    _seed_vm(db)
-    _reachable(monkeypatch, True)
-    _fake_status(monkeypatch, VMStatus.RUNNING)
-    _fake_rekey_channel(monkeypatch)
-    resolve_secret(monkeypatch, tmp_path / "logs")
-
-    def fail(*args: object, **kwargs: object) -> None:
-        raise RuntimeError(FAILURE)
-
-    monkeypatch.setattr("agentworks.vms.recovery.rekey", fail)
-    with pytest.raises(RuntimeError):
-        vm_manager.rekey_vm(db, make_config(), "box", interaction=TtyInteractionPolicy.REFUSE)
-
-    (log,) = oplog.vm_logs("box", stem="rekey")
-    text = log.read_text(encoding="utf-8")
-    assert "failure-sentinel" in text and SECRET not in text
 
 
 def test_a_rekeyed_vm_that_does_not_answer_raises_and_keeps_the_new_address(

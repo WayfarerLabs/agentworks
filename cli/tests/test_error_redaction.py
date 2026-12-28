@@ -12,9 +12,13 @@ from agentworks import cli
 from agentworks.capabilities.secret_backend import BackendResolved, TtyInteractionAccess
 from agentworks.cli._errors import record_unhandled_error
 from agentworks.errors import ConfigError, ExternalError, NotFoundError
+from agentworks.execution import oplog
+from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
 from agentworks.secrets import SecretDecl
 from agentworks.secrets.redaction import redact_resolved, remembering_resolved_secrets
 from agentworks.secrets.resolve import resolve_batch
+from agentworks.sessions.tmux import _trim_captured_output
+from agentworks.vms.manager import operation_log
 from tests.secret_support import FAILURE, SECRET
 from tests.test_secrets_resolve import _Client, _source
 
@@ -98,6 +102,28 @@ def test_secrets_are_remembered_only_inside_the_block() -> None:
         _resolve(SECRET)
         assert SECRET not in redact_resolved(FAILURE)
     assert redact_resolved(FAILURE) == FAILURE
+
+
+def test_an_operation_log_hides_a_secret_its_command_did_not_register(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path)
+    with remembering_resolved_secrets(), pytest.raises(RuntimeError), operation_log("box", "fixture"):
+        _resolve(SECRET)
+        raise RuntimeError(FAILURE)
+
+    (log,) = oplog.vm_logs("box")
+    text = log.read_text(encoding="utf-8")
+    assert "failure-sentinel" in text and SECRET not in text
+
+
+@pytest.mark.parametrize("render", [sanitize_setup_diagnostic, _trim_captured_output])
+def test_a_secret_is_redacted_before_its_whitespace_is_joined(render: Callable[[str], str]) -> None:
+    """Afterwards the text no longer holds the secret as it was resolved."""
+    secret = "first  part\nlast  part"
+    with remembering_resolved_secrets():
+        _resolve(secret)
+        assert render(f"provider said {secret}") == "provider said [REDACTED]"
 
 
 def test_an_encoded_secret_is_redacted_in_both_forms() -> None:

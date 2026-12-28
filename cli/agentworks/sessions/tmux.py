@@ -848,8 +848,9 @@ def _trim_captured_output(
     ``max_line_chars`` characters.
     """
     from agentworks.owner_setup.outcomes import normalize_setup_diagnostic
-    from agentworks.secrets.redaction import secret_redaction_forms
+    from agentworks.secrets.redaction import redact_resolved, secret_redaction_forms
 
+    text = redact_resolved(text)
     values = tuple(redactions)
     patterns = {form for value in values for form in secret_redaction_forms(value)}
     for pattern in sorted(patterns, key=len, reverse=True):

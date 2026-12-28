@@ -336,9 +336,9 @@ input require one logical line, while environment injection, which travels in th
 structured SDK credentials take multiline values whole. Preview or verification proves existence,
 not suitability for every sink.
 
-The CLI redacts every secret an invocation resolved from the final error, its hints, `error.log` and
-the `--debug` traceback. Operation logs, guest diagnostics, warnings and other output a command
-produces while it runs redact only the secrets that the operation registers with them.
+The CLI redacts every secret an invocation resolved from the final error, its hints, `error.log`,
+the `--debug` traceback, operation logs and guest diagnostics. Other output that a command prints
+while it runs, warnings included, is redacted only where the code that prints it does so.
 
 A blank secret is never redacted. Any other is redacted as a whole: the delivered value (encoded
 when configured), its shell-quoted and Python `repr` spellings, the value without leading or

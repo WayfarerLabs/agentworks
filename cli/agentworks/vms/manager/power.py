@@ -563,7 +563,7 @@ def rekey_vm(
                 platform, name, accept_routes=accept_routes, key_option=key_option, wait_for_share=wait_for_share
             )
 
-            # The log has every resolved secret in its redaction set before its first write. The
+            # The log has the key in its redaction set before its first write. The
             # activation gate converges power state (a race from the running check
             # above), then holds the VM for the rekey's duration (WSL2 anchors the
             # distro against vmIdleTimeout through the script's pauses). A VM whose
@@ -573,7 +573,7 @@ def rekey_vm(
             # values, never resolves or seeds: the union covers the gate secrets, and
             # ``Resolver.get`` refuses anything outside it.
             with (
-                operation_log(name, "rekey", redactions=tuple(resolver.values.values())) as logger,
+                operation_log(name, "rekey", redactions=(auth_key,)) as logger,
                 output.section(f"Rekeying '{name}'"),
                 activation_gate(vm_node, resolver.get),
             ):
