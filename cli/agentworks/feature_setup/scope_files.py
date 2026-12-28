@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter, ValidationError
 
-from agentworks.capabilities.feature.base import PRIVATE_FIELDS
+from agentworks.capabilities.feature.base import without_private_inputs
 from agentworks.declared_files.entry import AccountFiles, FileEntry, SecretFileEntry, VMFiles
 from agentworks.errors import StateError, ValueFreeError
 from agentworks.feature_setup.inputs import applied_config
@@ -51,8 +51,7 @@ def accepted_scope_files(
     def refused(problem: str) -> StateError:
         return StateError(f"feature '{implementation.name}' {problem}", entity_kind=owner_kind, entity_name=owner_name)
 
-    stored = {key: value for key, value in config.items() if key not in PRIVATE_FIELDS}
-    feature = implementation(owner_name, stored, facet=facet, owner_kind=owner_kind)
+    feature = implementation(owner_name, without_private_inputs(config), facet=facet, owner_kind=owner_kind)
     try:
         returned: object = feature.scope_files()
         files = dict(returned) if isinstance(returned, Mapping) else None
