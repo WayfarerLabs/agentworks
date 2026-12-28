@@ -25,6 +25,7 @@ from agentworks.declared_files.record import PlaintextContent, RecordedFile, wri
 from agentworks.errors import ConfigError, ValidationError
 from agentworks.execution.files import Absent, FilesObservation, ObservedPath
 from agentworks.instance_specs import parse_instance_spec
+from agentworks.resources.registry import Registry
 from tests.conftest import ManifestDoc, write_cfg
 from tests.declared_files._apply_support import ModeledGuest, digest, plan
 
@@ -120,7 +121,10 @@ def _agent_plan_modes(template: dict[str, Any], overlay: dict[str, Any]) -> dict
     team = AgentTemplate.model_validate({"name": "team", "files": template})
     instance = AgentTemplate.model_validate({"name": "dev", "files": overlay}, context={"partial_declaration": True})
     resolution = resolve_from_dict_with_provenance({"team": team}, "team", overlay=instance, instance_name="dev")
-    return {key: (planned.mode, planned.declared_by) for key, planned in files_plan("agent", resolution).files.items()}
+    return {
+        key: (planned.mode, planned.declared_by)
+        for key, planned in files_plan(Registry.empty(), "agent", "dev", resolution).files.items()
+    }
 
 
 def test_an_instance_spec_entry_replaces_the_templates_whole_entry_mode_included() -> None:

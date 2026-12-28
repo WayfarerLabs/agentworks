@@ -16,6 +16,8 @@ from agentworks.artifacts.state import (
     read_captures,
 )
 from agentworks.errors import ConfigError, StateError
+from agentworks.feature_setup.hints import without_withdrawn_hints
+from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup
 from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
@@ -74,6 +76,15 @@ class RoutingResult:
         return bool(self.unresolved_routes) or self.routing_unknown
 
 
+def _stored_capture(db: Database, inputs: SetupInputs) -> CapturedArtifacts | None:
+    """The owner's stored capture, less the hints its features have since withdrawn."""
+    captured = read_captures(db, inputs.kind, inputs.name).get(inputs.component)
+    # A session keeps no feature records: its capture holds what its features returned for that launch.
+    if captured is None or inputs.component == "session":
+        return captured
+    return without_withdrawn_hints(captured, read_feature_setup(db, inputs.kind, inputs.name).of(inputs.component))
+
+
 def inspect_owner_artifacts(
     db: Database,
     registry: Registry,
@@ -89,7 +100,7 @@ def inspect_owner_artifacts(
     repair_hint = None
     capture_status: CaptureStatus = "current"
     try:
-        captured = inputs.artifact_snapshot or read_captures(db, inputs.kind, inputs.name).get(inputs.component)
+        captured = inputs.artifact_snapshot or _stored_capture(db, inputs)
         desired = declaration_digest(registry, inputs.artifacts)
         if captured is None and inputs.artifacts:
             capture_status, reason = "missing", "Artifact declarations have not been captured for this owner."

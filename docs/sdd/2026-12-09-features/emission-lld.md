@@ -260,6 +260,14 @@ capture codec before harness setup runs; one that cannot be persisted aborts the
 error naming the owner. Nothing new is read from persisted state to build it: the records are the
 ones this run's feature engine returned.
 
+An operation that stops between the feature records and harness setup leaves a capture older than
+the records. So a read of the stored capture for routing or inspection (`artifacts/routing.py`
+`_stored_capture`) leaves out an emitted hint unless its feature's record still emits that name with
+that text. The stored capture itself keeps it: harness setup uses it to tell which placed files are
+the owner's own to remove. A session's capture is read as stored, since a session keeps no feature
+records. The capture holds only the winner of two features' hints of one name, so withdrawing the
+winner leaves that name out until the next reinit.
+
 ### Consequences handled
 
 - **An owner with only features.** `_needed` (`harness_setup/lifecycle.py:64`, now `_plan` in

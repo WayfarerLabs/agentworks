@@ -54,11 +54,13 @@ engine has no activation, no declared artifact and no prior record for the compo
 registers the plan's secrets with its resolver, so they join that resolution.
 
 Under the lock set it holds, and before it changes the owner on the VM, the command calls
-`require_prepared_setup`, which refuses if setup records appeared for a part the plan skipped. After
-its core mutation it calls the matching `apply_*` function with the plan and the resolved values.
-`apply_*` runs the component's features, then its harness integrations, as one identity and on one
-access. That order is a property of this one function. A failed feature is collected and does not
-stop the harness integrations.
+`require_prepared_setup`, which refuses if setup records appeared for a part the plan skipped. A
+reinit then calls `withdraw_outdated_emissions`, which ends what a dropped feature, or one whose
+kept files a changed config replaces, last emitted, since the declared files change before any
+feature runs. After its core mutation the command calls the matching `apply_*` function with the
+plan and the resolved values. `apply_*` runs the component's features, then its harness
+integrations, as one identity and on one access. That order is a property of this one function. A
+failed feature is collected and does not stop the harness integrations.
 
 `apply_*` returns an `AppliedSetup`: the records each engine produced. Agent and workspace creation
 insert the owner's row last, so they run setup buffered: nothing is written until

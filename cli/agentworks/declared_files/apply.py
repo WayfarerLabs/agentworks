@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from enum import Enum
+from functools import partial
 from typing import TYPE_CHECKING
 
 from agentworks import output
@@ -83,11 +84,27 @@ _HINTS = {
 }
 
 
+def _feature_hint(feature: str, blocker: Blocker) -> str:
+    """The remedy for a file ``feature`` keeps, whose key the operator cannot change."""
+    match blocker:
+        case Blocker.FORBIDDEN:
+            action = "Move what owns that place, such as a dotfiles destination,"
+        case Blocker.DENIED | Blocker.UNREADABLE:
+            action = "Make the path readable to root"
+        case Blocker.FILE | Blocker.DIRECTORY | Blocker.LINK | Blocker.OTHER:
+            action = "Move what is at the path or on the way to it"
+    return f"{action} or remove the activation of feature '{feature}'."
+
+
 class DeclaredFileRefused(StateError):
     """A declared file the files step will not apply, raised before the step writes anything."""
 
-    def __init__(self, label: str, path: str, blocker: Blocker, reason: str) -> None:
-        super().__init__(f"{label} {path} cannot be applied: {reason}", hint=_HINTS[blocker])
+    def __init__(self, label: str, path: str, blocker: Blocker, reason: str, *, feature: str | None = None) -> None:
+        kept = "" if feature is None else f", which feature '{feature}' keeps,"
+        super().__init__(
+            f"{label} {path}{kept} cannot be applied: {reason}",
+            hint=_HINTS[blocker] if feature is None else _feature_hint(feature, blocker),
+        )
         self.path = path
         self.blocker = blocker
 
@@ -368,33 +385,31 @@ def _decide_declared(
     """
     path = place.path(key)
     label = FILE_LABELS[place.component]
+    declarer_kind, declarer = prepared.plan.files[key].declared_by
+    refused = partial(DeclaredFileRefused, label, path, feature=declarer if declarer_kind == "feature" else None)
     forbidden = _forbidden_reason(place, path, seen, declared=True)
     if forbidden is not None:
-        raise DeclaredFileRefused(label, path, Blocker.FORBIDDEN, forbidden)
+        raise refused(Blocker.FORBIDDEN, forbidden)
     match seen.state:
         case Absent():
             return _Write(key, None)
         case ObservedFile() as observed:
             digest = hashlib.sha256(data).hexdigest()
             if not recorded and observed.digest != digest:
-                raise DeclaredFileRefused(
-                    label, path, Blocker.FILE, "a file with other content is there, which Agentworks did not record"
-                )
+                raise refused(Blocker.FILE, "a file with other content is there, which Agentworks did not record")
             if observed.digest == digest and Ownership.of(observed) == target:
                 return _recorded(prepared, key, data, observed.identity)
             return _Write(key, observed.digest)
         case Directory():
-            raise DeclaredFileRefused(label, path, Blocker.DIRECTORY, "a directory is there")
+            raise refused(Blocker.DIRECTORY, "a directory is there")
         case Link():
-            raise DeclaredFileRefused(label, path, Blocker.LINK, "a symbolic link is there or on the way to it")
+            raise refused(Blocker.LINK, "a symbolic link is there or on the way to it")
         case OtherType():
-            raise DeclaredFileRefused(
-                label, path, Blocker.OTHER, "something other than a file is there, or other than a directory on its way"
-            )
+            raise refused(Blocker.OTHER, "something other than a file is there, or other than a directory on its way")
         case Denied():
-            raise DeclaredFileRefused(label, path, Blocker.DENIED, "root may not look there")
+            raise refused(Blocker.DENIED, "root may not look there")
         case Unreadable(error=error):
-            raise DeclaredFileRefused(label, path, Blocker.UNREADABLE, f"root could not read it ({error})")
+            raise refused(Blocker.UNREADABLE, f"root could not read it ({error})")
 
 
 def _kept_reason(place: FilesPlace, path: str, entry: RecordedFile, seen: ObservedPath) -> str | None:

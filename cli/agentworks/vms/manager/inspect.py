@@ -31,7 +31,7 @@ from .boundary import _platform_ops_ctx, _warn_legacy_release
 if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database, DesiredOverlayRecord, InstanceStateInspection, VMRow
-    from agentworks.declared_files.inspection import DeclaredFiles
+    from agentworks.declared_files.features import DeclaresFiles
     from agentworks.declared_files.record import FilesComponent
     from agentworks.instance_description import InstanceSpecUnavailableReason, InstanceStateDescription
     from agentworks.machine_output import JsonObject
@@ -810,7 +810,7 @@ def _vm_instance_state(
 
     current_vm: SpecResolution
     current_admin: SpecResolution
-    declared_files: dict[FilesComponent, DeclaredFiles | None] = {"vm": None, "admin": None}
+    file_declarations: dict[FilesComponent, DeclaresFiles | None] = {"vm": None, "admin": None}
     if desired_unavailable is not None:
         vm_spec = admin_spec = InstanceSpec("unavailable", reason=desired_unavailable)
         current_vm = UnresolvedSpec(vm_selection, "instance-spec-unavailable")
@@ -845,7 +845,7 @@ def _vm_instance_state(
                 overlay=None if vm_overlay is None else vm_overlay.declaration,
                 instance_name=vm.name,
             )
-            declared_files["vm"] = vm_resolution.value.files
+            file_declarations["vm"] = vm_resolution.value
             current_vm = project_resolved_spec(vm_resolution, vm_selection)
         except NotFoundError:
             current_vm = UnresolvedSpec(vm_selection, "missing-selection")
@@ -857,7 +857,7 @@ def _vm_instance_state(
                 overlay=admin_overlay,
                 instance_name=vm.name,
             )
-            declared_files["admin"] = admin_resolution.value.files
+            file_declarations["admin"] = admin_resolution.value
             current_admin = project_resolved_spec(admin_resolution, admin_selection)
         except NotFoundError:
             current_admin = UnresolvedSpec(admin_selection, "missing-selection")
@@ -1030,9 +1030,10 @@ def _vm_instance_state(
     state = include_declared_files(
         include_native_setup(include_feature_setup(state, inspection), inspection),
         inspection,
+        registry=registry,
         owner_kind="vm",
         owner_name=vm.name,
-        declared=declared_files,
+        declared=file_declarations,
     )
     return state, ssh_applied
 
