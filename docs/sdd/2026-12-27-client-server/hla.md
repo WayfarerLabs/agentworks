@@ -242,7 +242,10 @@ server use its SSH key after a restart.
 
 - **Which sessions a grant covers** (operator, 2026-12-28). Most grants can cover all sessions or a
   fixed list. The first release starts with all sessions, the main use, such as a connected product
-  reading the status of every session. A fixed list can follow without changing the grant's shape.
+  reading the status of every session. A fixed list can follow without changing the grant's shape,
+  and so can later selectors the operator has in mind, such as a name pattern like `ifc-*` or
+  labels. A selector is matched when a request is checked, so a session that later matches it is
+  covered, unlike a fixed list, which names sessions by UUID.
 - **Creating sessions.** The grant itself lists named presets. Each fixes the VM, workspace, agent
   and template. The caller sends only a preset's name, and the server generates the session's name.
 - **Limits.** A grant caps how many sessions created by the key may exist at once, running or
