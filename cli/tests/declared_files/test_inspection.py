@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 TEXT_SENTINEL = "text-content-sentinel"
 SOURCE = "file::~/team/settings.json"
 AGENT_LAYER = ("agent-template", "default")
+_LISTED_LAYER = {"kind": "agent-template", "name": "default"}
 
 
 def _sha256(text: str) -> str:
@@ -119,10 +120,10 @@ def test_describe_shows_each_added_changed_and_removed_path_with_the_remedy_and_
     assert evidence.operation == "agent-create"
     assert evidence.value == {
         "agent": [
-            {"path": ".config/edited", "kind": "plaintext", "mode": "0600"},
-            {"path": ".config/removed", "kind": "plaintext", "mode": "0600"},
-            {"path": ".config/same", "kind": "plaintext", "mode": "0600"},
-            {"path": ".kube/config", "kind": "secret", "mode": "0600"},
+            {"path": ".config/edited", "kind": "plaintext", "mode": "0600", "declared_by": _LISTED_LAYER},
+            {"path": ".config/removed", "kind": "plaintext", "mode": "0600", "declared_by": _LISTED_LAYER},
+            {"path": ".config/same", "kind": "plaintext", "mode": "0600", "declared_by": _LISTED_LAYER},
+            {"path": ".kube/config", "kind": "secret", "mode": "0600", "declared_by": _LISTED_LAYER},
         ]
     }
     assert instance_state_data(state)["comparisons"][-1]["remedy"] == comparison.remedy  # type: ignore[index,call-overload]
@@ -178,8 +179,14 @@ def test_describe_shows_what_a_secret_file_was_last_read_from_only_when_recorded
     [fact] = [item for item in data["lifecycle_evidence"] if item["key"] == "files"]
     assert fact["value"] == {
         "agent": [
-            {"path": ".kube/config", "kind": "secret", "mode": "0600", "last_selected_identifier": "kube--20261211"},
-            {"path": ".token", "kind": "secret", "mode": "0600"},
+            {
+                "path": ".kube/config",
+                "kind": "secret",
+                "mode": "0600",
+                "declared_by": _LISTED_LAYER,
+                "last_selected_identifier": "kube--20261211",
+            },
+            {"path": ".token", "kind": "secret", "mode": "0600", "declared_by": _LISTED_LAYER},
         ]
     }
     assert _shown(captured_output).count("kube--20261211") == 1

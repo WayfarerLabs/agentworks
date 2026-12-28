@@ -1,7 +1,7 @@
 # Target State
 
 - Status: North star, accumulating settled rulings
-- Last updated: 2026-09-06
+- Last updated: 2026-12-27
 
 This document describes where Agentworks is going across this saga effort, synthesized from the
 perspectives in `inputs/`. It is the target of these waves, not a forever vision: when
@@ -18,9 +18,101 @@ orchestrates rather than locks, and the whole runs to its lock or is deliberatel
 Historical text in immutable records (checked ledger boxes, locked SDDs, the frozen starting-state)
 keeps the old words.
 
-## The seven destinations
+## Remaining scope (operator, 2026-12-27)
 
-Destination 1 is the priority; the rest are not strictly ordered.
+The operator asked for the scope to be "really well defined", so that the saga can "just start
+marching towards completion". This section is that definition. Where an older passage in this
+document disagrees about what remains, this section wins.
+
+The operator approved the list of efforts, what moved out, and everything quoted. The finer detail
+under each effort is the saga lead's, and the effort's own requirements may change it.
+
+The saga is done when an operator can walk away from running sessions, come back from any client,
+see what happened, and stop any session with certainty, and when outside plugins have a stable
+contract to build on. Six efforts deliver that, followed by closeout:
+
+1. **Features.** One `feature` capability kind with vm, user, workspace and session facets, with
+   `feature/azure` as its first implementation.
+2. **Declarative env.** Env applied per scope, with secret references. It gates the lock. The
+   operator: "I see this an fundamental to features".
+3. **Verified session stop.** Stopping a session ends every process its run started, or reports that
+   it could not confirm that. It lands in two steps, and it owns the shared
+   [run contract](run-contract.md):
+   - **Reliable stop** for ordinary workloads, including detached children.
+   - **Closing the escape routes** a malicious process could use to leave its run. One is known: an
+     agent account can start a process outside its session's group with `systemd-run --user`. No
+     document may claim protection from malicious processes before this step is done. The work
+     closes a written list of routes, which the operator approves, and documents the rest as open
+     (operator, 2026-12-27). The list should be comprehensive from the start. The operator expects
+     it to grow substantially, some of it before this saga closes and much of it afterwards, so
+     later additions do not reopen the step. The [run contract](run-contract.md) has a starting
+     list.
+4. **Session transcripts and harness status.** A persisted transcript with replay, for Claude Code
+   first and Codex second. It records prompts, replies and tool output by default, with a visible
+   off switch. A transcript can therefore hold a secret that a tool printed. The operator accepted
+   that with protections (2026-12-27): agents cannot read or change stored transcripts, secrets that
+   Agentworks knows are masked, and transcripts expire. The operator, and only the operator, can
+   also rewrite a transcript to remove a secret. That tool should stay simple. Session status also
+   grows to include what the harness integration observes. The operator's examples: running but at a
+   permission prompt, running but shut down by a security guardrail, and running but not
+   authenticated.
+5. **A first client-server release.** It must provide always-on operation, more than one client, a
+   base for a UI, one owner of state, and "an API for scoped programmatic control". Agentworks
+   assumes nothing about where the server runs. The operator will use an always-on machine of their
+   own, but "we shouldn't assume anything. Users will have to figure that out for themselves."
+6. **The external plugin API.** Destination 7, on the terms already recorded here. The saga lead had
+   proposed moving it out. The operator: "let's put the plugin API back in".
+
+**Moved out of this saga.** Each can become its own effort later, and nothing here may foreclose
+them:
+
+- The distiller. The agentic artifacts half of destination 6 has shipped.
+- Structured control and the ACP projection. Sending a session predefined instructions is a narrow
+  part of it that may return: the operator is deciding (2026-12-27).
+- The universal event vocabulary beyond what transcripts need, and OpenTelemetry export.
+- VM auto-suspend.
+- Resource limits on sessions.
+
+### The walk-away test
+
+The saga lead proposes this as the test of the whole saga, run on live VMs before closeout:
+
+1. From a laptop, the operator starts Claude Code and Codex sessions through a server, with a
+   feature that signs in to a cloud and env that uses secrets. They close the laptop.
+2. A session ends its turn, and another waits at a permission prompt. A connected product with a
+   scoped key sees both, and can tell them apart.
+3. From a second client, the operator reads what happened in each transcript, attaches, and carries
+   on.
+4. The operator stops one session. Every process it started is gone, and the other session is
+   untouched.
+5. The server is restarted. No session, transcript or reported change is lost.
+
+Transcripts must also show honestly where they are incomplete.
+
+### When each effort is finished
+
+Each effort writes its own "Done when" before implementation starts. These are the least it must
+include:
+
+| Effort                         | Finished when                                                                                                 |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Features                       | Its plan is complete, with `feature/azure` proven on a live VM                                                |
+| Declarative env                | Its plan is complete                                                                                          |
+| Verified stop, step 1          | Real Claude Code and Codex sessions stop completely, on every supported guest or with a clear refusal         |
+| Verified stop, step 2          | Each route on the list the operator approved is closed or documented as open                                  |
+| Transcripts and harness status | A finished conversation can be replayed after its VM restarts, and status shows the operator's three examples |
+| Client-server                  | The "Done when" in its architecture passes                                                                    |
+| Plugin API                     | A first-party plugin works from its own package, using only the published contract                            |
+
+**Closeout** still gates the lock. The test trim now belongs to the standing simplification loop,
+not to closeout (operator, 2026-12-27). The 2026-09-14 ruling says closeout may wait on that loop
+existing and being proven. Because the loop now carries the trim, the saga lead plans on closeout
+waiting for that, though never for the loop to finish.
+
+## The destinations
+
+Destination 1 is the priority; the rest are not strictly ordered. Destinations 5 and 6 were
+narrowed, and 8 and 9 added, by the 2026-12-27 scope above.
 
 1. **An operator experience that scales with the surface.** Onboarding, capability discovery, and
    schema discovery are derived from the same registries, schemas, and samples the framework makes
@@ -36,19 +128,24 @@ Destination 1 is the priority; the rest are not strictly ordered.
 4. **Harness integration as one identity with per-scope contributions.** VM, admin, agent,
    workspace, and session contributions are explicitly selected at their owning level, applied by
    their owning lifecycle, and never smuggled through session operations.
-5. **The session event stream as a platform.** Every integration fuses its best available sources
-   into one Agentworks-owned, best-effort event vocabulary. Transcripts, live frontends, ACP,
-   structured control, audit sinks, the distiller, and the VM auto-suspend idle signal are all
-   downstream consumers of that one representation.
-6. **The memory-learning loop.** Learnings flow out of sessions over the event stream, a high-trust
-   distiller curates them across all sessions and agents, and the agentic-artifacts layer (rules,
-   skills, hooks) is the reviewed write-back path into future sessions. This was present as
-   "distillation" in the harvested harness-transcripts FRD
-   (`inputs/harness-transcripts-harvest.md`), was dropped in the observability reframe, and is
-   restored as a first-class consumer. It is why the event vocabulary must stay analysis-friendly
-   and Agentworks-owned.
+5. **The session event stream as a platform.** This saga delivers its first consumer, transcripts;
+   the rest of this destination is direction for later efforts. Every integration fuses its best
+   available sources into one Agentworks-owned, best-effort event vocabulary. Transcripts, live
+   frontends, ACP, structured control, audit sinks, the distiller, and the VM auto-suspend idle
+   signal are all downstream consumers of that one representation.
+6. **The memory-learning loop.** This saga delivered the artifacts layer; the distiller moved out.
+   Learnings flow out of sessions over the event stream, a high-trust distiller curates them across
+   all sessions and agents, and the agentic-artifacts layer (rules, skills, hooks) is the reviewed
+   write-back path into future sessions. This was present as "distillation" in the harvested
+   harness-transcripts FRD (`inputs/harness-transcripts-harvest.md`), was dropped in the
+   observability reframe, and is restored as a first-class consumer. It is why the event vocabulary
+   must stay analysis-friendly and Agentworks-owned.
 7. **A stable plugin boundary, last.** External plugin promises come only after the internal
    contracts (descriptor, schema, scope participation) have been proven by first-party use.
+8. **A session stop that can be trusted.** The operator can stop one session completely without
+   disturbing another, and can tell confirmed cleanup from an interrupted attempt.
+9. **Agentworks as a service with clients.** A server owns state and runs operations, so work
+   continues with no client connected and every client sees the same thing.
 
 ## Settled contracts and rulings by area
 
@@ -392,6 +489,13 @@ not foreclose. This ruling supersedes the earlier wording, here and in
 `scope-participation-contract.md`, that every session receives all artifact payloads; both artifacts
 are corrected in place. Their other constraints stand.
 
+**One feature kind with four facets (operator, 2026-12-09).** This saga earlier anticipated a
+separate feature kind per scope and no session feature. The operator considered that model and chose
+a single `feature` kind with vm, user, workspace and session facets instead, because one feature's
+contributions at different scopes are often tightly coupled. Features stay harness-agnostic, and the
+order at every scope stays core, then features, then harness integrations. The
+[features requirements](../2026-12-09-features/frd.md) carry the direction.
+
 **Facets are independent and converge (operator, 2026-10-31).** Wave 4 and agent artifacts shipped
 two kinds of hard gate the rulings above did not ask for. Session start refused unless every
 upstream facet's artifact placement was current, so one changed template blocked every descendant
@@ -582,6 +686,8 @@ the execution boundary is an escalating set of protection profiles, recorded in 
 [transport-improv FRD](../2026-09-12-transport-improv/frd.md#operator-rulings-2026-09-18). Resource
 limits are in scope because disks filling with agents' worktrees and caches has been a recurring
 operational problem. When seeded it is an adjacent standalone child, as session-cgroups was.
+(Superseded in part 2026-12-27: verified session stop is saga scope and gates the lock; resource
+limits are not. See the remaining scope above.)
 
 **Waves 5 and 7 wait on transport-take2 only if observability needs a VM-side wrapper (operator,
 2026-10-23).** The operator left the dependency open:
@@ -601,6 +707,8 @@ both waves build on today's transport and migrate with every other consumer. A w
 be an installed VM program, the same kind of thing as `agw-atc`. If both prove necessary they should
 be one program, with one install path and one place in the VM contract, so a wrapper finding is a
 reason to coordinate with the containment effort rather than to build a second guest program.
+(Closed 2026-12-27: transport-take2 merged and locked, so nothing waits on it, and wave 7 left the
+saga. The one-program rule stands for verified stop and transcripts.)
 
 ### Observability (destinations 5 and 6)
 
@@ -609,10 +717,11 @@ never the system of record. Integrations own fusion of every useful source (PTY 
 legitimate); core owns identity, primitives, transport, and persistence. Session/run identity
 distinguishes the stable logical session from one workload incarnation. Heartbeats are liveness, not
 activity: the vocabulary must keep "the workload is alive" and "someone is doing something"
-distinguishable, because VM auto-suspend keys on the latter. The layered threat model (observation
-fidelity, collector survivability, adversarial assurance) frames what any slice may honestly claim.
-The distiller consumes the record store and proposes reviewed PRs, never direct commits; harness
-memory is a cache, the repository is the system of record, and distillation is the flush.
+distinguishable, because VM auto-suspend, now a later effort, keys on the latter. The layered threat
+model (observation fidelity, collector survivability, adversarial assurance) frames what any slice
+may honestly claim. The distiller consumes the record store and proposes reviewed PRs, never direct
+commits; harness memory is a cache, the repository is the system of record, and distillation is the
+flush.
 
 ### Core surface: installer plugins (operator ruling, 2026-08-07)
 

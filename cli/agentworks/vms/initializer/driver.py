@@ -198,9 +198,10 @@ def run_initialization(
     from agentworks.native_locks.rows import vm_exclusive
 
     held.require(vm_exclusive(vm_name), database_path=db.path)
-    from agentworks.owner_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup, withdraw_outdated_emissions
 
     require_prepared_setup(db, "vm", vm_name, ("vm", "admin"), setup_plans)
+    withdraw_outdated_emissions(db, registry, setup_plans, operation=operation.value)
     db.insert_vm_event(vm_name, "init_started")
 
     files = access.files(deadline=STEP_DEADLINE)

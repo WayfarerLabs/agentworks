@@ -78,7 +78,7 @@ def test_shared_value_and_next_operation_rotation_reach_env_and_file_consumers(
     config = _config(tmp_path, encoding=encoding)
     registry = build_registry(config)
     template = AgentTemplate.model_validate({"name": "team", "files": {".config/tool": {"secret": "token"}}})
-    plan = files_plan("agent", resolve_from_dict_with_provenance({"team": template}, "team"))
+    plan = files_plan(registry, "agent", "agent", resolve_from_dict_with_provenance({"team": template}, "team"))
     for value in ("  first\r\n雪\n", "rotated\n\r\n"):
         api.value = value.encode()
         resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)

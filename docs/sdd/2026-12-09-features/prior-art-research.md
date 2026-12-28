@@ -58,8 +58,11 @@ Findings and the decisions they drive:
   works. `az account get-access-token` would prove more, but it prints a bearer token, and setup
   requests log their output. Decision: a sign-in that exits zero has authenticated; verify the
   recorded identity with `az account show` and request no token.
-- **`az logout` fails when nothing is signed in.** Decision: retirement checks the profile first and
-  treats "already signed out" as success.
+- **A bare `az logout` fails when nothing is signed in; `az logout --username` does not.** The named
+  form removes that client's stored credential and any listed account, and succeeds when there is
+  neither (`_profile.py` and `identity.py`, read at 2.66.0 and 2.94.1). The account list is keyed by
+  subscription alone, so it can lack a client whose credential is still stored. Decision: always
+  sign the client out by name, without checking the list.
 - **Repeating a service principal login replaces the matching entry.** Decision: apply is idempotent
   by simply signing in again; no separate "already signed in" path is needed.
 - **Managed identity syntax changed.** `--identity` with `--client-id`, `--object-id` or

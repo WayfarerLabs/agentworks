@@ -1,11 +1,47 @@
 # Child SDDs
 
 - Status: Active ledger
-- Last updated: 2026-09-06
+- Last updated: 2026-12-27
 
 This is the saga's tracking document, the analog of an ordinary SDD's `plan.md`. Completed
 checkboxes are immutable records, per the standard rule. The saga SDD locks when every entry here is
 locked.
+
+## Remaining efforts (2026-12-27)
+
+What still gates the saga lock, per the remaining scope in `target-state.md` and in the order
+`phasing.md` gives. Everything under Ledger below is history unless it is named here.
+
+- [ ] **Features** (`docs/sdd/2026-12-09-features/`). Its requirements say it is not a child of this
+      saga; the operator made it one on 2026-12-27. The SDD (PR #1031) and the first five
+      implementation PRs (#1032 to #1036) merged on 2026-12-27. Four stacked PRs are open: #1093,
+      #1094, #1099 and #1112
+- [ ] **Declarative env** (`docs/sdd/2026-12-20-declarative-env/`). The design merged on 2026-12-27
+      (PR #1059). Implementation is in draft PR #1100
+- [ ] **Verified session stop.** Adopted child (operator, 2026-12-27):
+      `docs/sdd/2026-12-26-session-containment/` on branch `feat/session-containment`, with no PR
+      yet. It has draft requirements, a proposed architecture and spike results. Next: a design PR
+      that follows this saga's two steps, and a test on real Claude Code and Codex sessions.
+      Resource limits, which its plan still lists, are outside this saga
+- [ ] **Session transcripts and harness status.** Not seeded. PR #1127 is input to the seed, except
+      that it makes sensitive content opt-in. The operator ruled that transcripts record content by
+      default. The seed must also settle where transcripts rest, how the protections in
+      `target-state.md` are met, how the operator rewrites a transcript to remove a secret, and the
+      exception to ADR 0013
+- [ ] **Client-server, first release.** The operator accepted the requirements on 2026-12-27 (PR
+      #1131). The architecture is drafted for review. Letting an outside product send a session
+      predefined instructions is to be decided: the operator expects it is likely to join the saga.
+      PR #1130 is input to that decision
+- [ ] **External plugin API.** Not seeded. Its seed must cover how third-party code is trusted on a
+      machine that holds access to every VM
+- [ ] **Security-architecture doc,** with its per-platform inventory of what each provider retains.
+      Earlier entries call it a child. The saga lead now proposes writing it as part of closeout's
+      security review instead
+- [ ] **Simplification pass** reassessment and lock, which belong to the operator
+- [ ] **Standing simplification loop** exists and is proven. It carries the test trim (operator,
+      2026-12-27), so closeout does not inherit it. That answers the question the simplification
+      pass section below leaves open
+- [ ] **Closeout wave:** security review, cleanup, then the saga lock
 
 ## Ledger
 
@@ -954,6 +990,24 @@ Merges and closures since the transport reset entry, recorded from GitHub state.
   underneath this that it would take a colossal effort to bring it up to date. Closing." The
   simplification pass section above records what this leaves open.
 
+### Closure bookkeeping (2026-12-27)
+
+- **transport-take2 closed and locked** (PR #948, merged 2026-12-14 as `e433d8f1`), with its live
+  evidence. Nothing in this saga waits on transport any more.
+- **Secret-delivery containment (issue #516) closed without a child** on the operator's direction,
+  2026-12-27. transport-take2 removed the leak path: environment values no longer travel in command
+  arguments, and the exec surface keeps them out of errors. That rests on reading the code and its
+  tests, not on a live failure.
+- **Scope redefined** (operator, 2026-12-27; `target-state.md`). The ruling adds verified session
+  stop, declarative env and a first client-server release to the lock, keeps the plugin API, and
+  moves out the distiller, structured control, resource limits, telemetry export and VM
+  auto-suspend.
+- **Five releases shipped since the last re-baseline:** 0.20.0 and 0.20.1 on 2026-11-28, 0.20.2 on
+  2026-11-29, 0.21.0 on 2026-12-01 and 0.22.0 on 2026-12-27.
+- **Unlocked SDDs that do not gate the saga,** in the saga lead's reading: the website, the Debian
+  release transition, MCP artifacts, the Antigravity CLI and its native plugins, parallel lifecycle
+  batches, and batch output. Each belongs to its own effort.
+
 ### Efforts that ran without ledger entries (reconstructed 2026-09-06)
 
 Four efforts ran to completion between 2026-08-28 and 2026-09-05 while this ledger was not being
@@ -989,39 +1043,8 @@ and is offered for the operator's confirmation rather than asserted.
 
 ### Not yet spawned
 
-Planned children, seeded when their prerequisites land (see `phasing.md`):
-
-- Wave 4: harness scope framework. **Chartered 2026-09-06**; see its ledger section above.
-- Secret-delivery containment (own child, **operator ruling 2026-08-25**):
-  [issue #516](https://github.com/WayfarerLabs/agentworks/issues/516), resolved secret values
-  reaching `SSHError` messages. Session env values are interpolated into the tmux command as
-  `-e KEY=VAL` argv, and the SSH transport embeds the full command string in its exception text, so
-  any failure of those invocations puts the value in an error message. It is the mirror of what the
-  secret-preview contract settled: that effort made the preview and resolution side rigorous about
-  never letting a value cross a boundary, and this is the same class of leak on the delivery side,
-  which it never covered. Its own child rather than an existing wave's, because the decision spans
-  secret delivery, SSH command errors, and command logging, and because no current wave owns that
-  span: `phasing.md`'s wave 4 is the setup pipeline and one vertical integration, and it places
-  session runtime and tmux on the observability track rather than its own. The fix touches the
-  shared SSH transport contract, so it was filed rather than fixed in passing under Scope
-  discipline. **It overlaps transport-take2** (2026-10-23): that FRD's R3 and R4 require environment
-  values to arrive byte-exact and keep sensitive input and environment out of command arguments,
-  logs, and exceptions, which removes this leak path for any consumer that migrates. Whether this
-  child folds into that migration or still runs first is an operator decision.
-- Wave 5: session observability phase 1 (its input-interception investigation decides whether it
-  waits for transport-take2; see `phasing.md`)
-- Wave 6: agentic artifacts and distillation
-- Wave 7: structured control (follows wave 5's finding on transport-take2; see `phasing.md`)
-- Follow-up containment effort (operator ruling 2026-10-20): session containment, resource limits,
-  and the installed VM program `agw-atc`, taking the session-cgroups snapshot and the 2026-09-18 and
-  2026-09-19 containment rulings as input. An adjacent standalone child when seeded.
-- Wave 8: external plugin API
-- CLI grammar child: spawned, completed, and locked; see its ledger section above.
-- Security-architecture doc child: seeds after wave 3 merges; carries the per-platform
-  durable-surface inventory (what each provider retains) so provider-boundary reviews check a list
-  rather than rediscovering the class incident-by-incident (lesson from wave 3's three-round class
-  discovery)
-- Closeout wave: comprehensive security, test-consolidation, and cleanup review (gates the lock)
+The efforts still to be seeded are listed under Remaining efforts at the top of this document. That
+list replaced the wave-based one here on 2026-12-27.
 
 Not children of this saga (explicitly out of scope, see `target-state.md`): the
 named-console-template selector SDD, the herdr effort, the companion-shell and resilient-attach
@@ -1177,6 +1200,9 @@ platform-specific siblings staying standalone; #362 (codex enhancements) stays s
 open-ended research placeholder.
 
 ## Immediate next actions
+
+Current next actions are under Remaining efforts at the top. The numbered entries below are the
+earlier record.
 
 1. Done (2026-08-05): PR #316 merged; wave 0 complete.
 2. Done (2026-08-05): saga PR #400 and wave 1 seed #401 merged; harvested

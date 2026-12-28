@@ -25,6 +25,8 @@ owner; otherwise report what the change would do and leave it.
 
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Feature environment" -->
 
+<!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Files a feature keeps" -->
+
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Emitted environment" -->
 
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Emitted hints" -->

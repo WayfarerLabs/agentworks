@@ -259,6 +259,7 @@ def _session_instance_state(
             overlay=cast("SessionTemplate | None", overlay),
             instance_name=session.name,
         ),
+        registry=registry,
     )
 
 

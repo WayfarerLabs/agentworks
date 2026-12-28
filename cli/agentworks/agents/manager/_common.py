@@ -181,8 +181,8 @@ def _resolve_agent_direct_env_scopes(
     )
     from agentworks.declared_files.inspection import warn_if_pending, warn_if_workspace_pending
 
-    warn_if_pending(db, "vm", vm.name, {"vm": vm_tmpl.files})
-    warn_if_pending(db, "agent", agent.name, {"agent": agent_tmpl.files})
+    warn_if_pending(db, registry, "vm", vm.name, {"vm": vm_tmpl})
+    warn_if_pending(db, registry, "agent", agent.name, {"agent": agent_tmpl})
     if ws is not None:
         warn_if_workspace_pending(db, registry, ws)
     return scopes

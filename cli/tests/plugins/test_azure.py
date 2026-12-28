@@ -181,7 +181,7 @@ def test_an_agent_template_activating_the_azure_feature_is_gated_on_the_plugin(t
     from agentworks.resources.access import ensure_reference_enabled
 
     auth = {
-        "method": "service-principal",
+        "method": "client-secret",
         "tenant": "00000000-0000-0000-0000-000000000000",
         "client_id": "11111111-1111-1111-1111-111111111111",
         "client_secret": "azure-agent-sp",
