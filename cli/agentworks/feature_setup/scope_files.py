@@ -51,7 +51,8 @@ def accepted_scope_files(
     def refused(problem: str) -> StateError:
         return StateError(f"feature '{implementation.name}' {problem}", entity_kind=owner_kind, entity_name=owner_name)
 
-    stored = {key: value for key, value in config.items() if key not in PRIVATE_FIELDS}
+    # Emptied, not left out: the facet's model may give one a default, which validation would fill back in.
+    stored = {**config, **{field: {} for field in PRIVATE_FIELDS}}
     feature = implementation(owner_name, stored, facet=facet, owner_kind=owner_kind)
     try:
         returned: object = feature.scope_files()
