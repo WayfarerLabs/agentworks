@@ -53,6 +53,10 @@ holds the feature engine's inputs, the harness engine's inputs, or both; a part 
 engine has no activation, no declared artifact and no prior record for the component. The command
 registers the plan's secrets with its resolver, so they join that resolution.
 
+An agent's or a workspace's setup also composes the VM's applied `env`. Its command reads that
+itself, with the layers it compares again under its lock set, and passes it to `prepare_*` as
+`scopes`. It asks `needs_setup` first, so an owner with no setup to run does not read it.
+
 Under the lock set it holds, and before it changes the owner on the VM, the command calls
 `require_prepared_setup`, which refuses if setup records appeared for a part the plan skipped. After
 its core mutation it calls the matching `apply_*` function with the plan and the resolved values.

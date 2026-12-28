@@ -178,7 +178,8 @@ the same scope, wherever that scope's env is rendered: the features declared aft
 owner's harness integrations in the same operation, descendants' setup, sessions, exec and shells. A
 successful init replaces the record's emission, a failed one keeps the previous emission, and
 retirement clears it before the retire operation runs. `invocation.environment` therefore already
-holds what earlier features of the same owner emitted.
+holds what earlier features of the same owner emitted. Emit the same value while nothing has
+changed: a running session that took one which then changes reads as stale until it is restarted.
 
 Emitted env is literal and public within its scope. The contract:
 

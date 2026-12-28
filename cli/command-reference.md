@@ -404,7 +404,9 @@ applied. Its `value` maps each component (`vm`, `admin`, `agent`, `workspace` or
 array of `{key, declared_by, kind, secret?}` entries sorted by key. `declared_by` is the declaring
 resource as `KIND/NAME`, `kind` is `plaintext` or `secret`, and `secret` is a secret's name. A
 session's `value` also has `ancestors`: the variables its last launch took from its VM, admin,
-workspace or agent, each entry with a `scope`. The fact never holds a plaintext's text or a secret's
+workspace or agent, each entry with a `scope`. A variable that a feature emitted there has
+`emitted_by`, as `feature/NAME`, in place of `declared_by`. `launch_only` lists the variables the
+session's own features set for that launch. The fact never holds a plaintext's text or a secret's
 value.
 
 The `env` comparisons are keyed `vm-env` and `admin-env` on a VM, and `env` on an agent, a workspace
@@ -422,17 +424,18 @@ A running session also has a `launch-env` comparison, of the variables it took f
 workspace and agent at launch with what those have applied now:
 
 - `match`: the session has what they last applied.
-- `drift`: they have applied a change since the session launched. `differences` are as above, and
-  `remedy` restarts the session.
+- `drift`: they have applied a change since the session launched, or their features now emit
+  something else. `differences` are as above, with `{emitted-sha256}` for a value a feature emitted,
+  and `remedy` restarts the session.
 - `not-recorded`: the session was launched by a release that does not record its `env`. `remedy`
   restarts it.
 - `unverifiable`: the session's own record or one of theirs cannot be read, or one of them has no
   record and its declaration does not resolve. When the session's own record is readable, each of
   theirs that is not adds an issue whose `slot` is `vm`, `workspace` or `agent` and whose
-  `record_key` is `env`.
+  `record_key` is `env`, or `feature-setup` for the record of what its features emitted.
 
-The session's own pending changes are under `env` alone, and a session that is not running has no
-`launch-env`.
+The session's own pending changes are under `env` alone. A variable its own features set for the
+launch is not compared, and a session that is not running has no `launch-env`.
 
 ```bash
 agw vm list --output json

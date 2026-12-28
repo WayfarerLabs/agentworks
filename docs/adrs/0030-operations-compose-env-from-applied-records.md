@@ -1,4 +1,4 @@
-# 29. Operations Compose Env from Applied Records
+# 30. Operations Compose Env from Applied Records
 
 Date: 2026-12-24
 
@@ -32,6 +32,10 @@ from those records.
 - **A record holds references.** For each variable it holds the layer that declared it and either
   the plaintext as written or a secret's name. It never holds a secret's value, a digest of one or
   the source that supplied it.
+- **What a feature emits is applied state already.** It stays in its owner's feature setup record
+  ([ADR 0029](0029-features-one-kind-with-facets.md)), and one reader takes both records, so every
+  launch composes the two together. It is not a declaration, so it is never pending. It counts for a
+  running session being stale, whose record holds the emitted values its launch took.
 - **Secrets still resolve at each launch.** A value rotated under the same name reaches the next
   launch with nothing to apply. Naming a different secret is a change to the declaration, and waits
   for the scope to be applied.
@@ -49,5 +53,5 @@ composes a scope with pending changes warns.
   or repair.
 - A launch can use a secret, or a workspace template's `env`, that has since left the config. The
   resource registry lists what is declared, so `agw env show` is where to see what a launch gets.
-- A scope last applied by a release without these records has none. Until 0.23.0 it composes from
+- A scope last applied by a release without these records has none. Until 0.24.0 it composes from
   its current declarations. From then on it must be applied first.

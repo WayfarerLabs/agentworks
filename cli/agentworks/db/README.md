@@ -134,11 +134,17 @@ means the scope was never applied. A session's record is its last launch: its ow
 component and `ancestors`, each variable another scope won with and that scope. A key is never in
 both, and `ancestors` never names both `admin` and `agent`.
 
+What an owner's features emitted is not copied into its `env` record: it stays in the
+`feature-setup` slice, and `env.applied` reads the two together. A session's `ancestors` does hold
+the emitted values its launch took, each with `emitted_by`, the feature, in place of its declaring
+layer. `launch_only` names the variables the session's own features set for that launch, without
+their values, so that an ancestor's variable they replaced is never compared.
+
 `write_env` replaces the whole slice without reading it, so applying a scope replaces a record that
 no longer decodes. Composing from such a record refuses.
 
 Until its first apply, a scope with no record composes from its live declarations. That fallback
-ends in 0.23.0 (`env.unrecorded`).
+ends in 0.24.0 (`env.unrecorded`).
 
 ## Harness applied state
 

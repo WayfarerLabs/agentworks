@@ -42,10 +42,13 @@ review finding is left undisposed, and the design PR is merged.
       when the export test runs on Windows in CI and the PR is merged.
 - [ ] Implement `env` as the HLA's Delivery section lists it, in one PR. Done when every row of the
       LLD's test table passes, the collateral is updated, and the PR is merged.
+- [ ] Join the `env` that features emit to the applied reader, as the HLA's
+      [Other producers](./hla.md#other-producers) describes, in the same PR. Done when the LLD's row
+      for it passes and the features and `env` documentation agree.
 
 ## Closeout
 
-- [ ] File an issue for 0.23.0 to remove the upgrade fallback (the operator's 2026-12-20 ruling),
-      once the implementation merges.
+- [ ] File an issue for 0.24.0 to remove the upgrade fallback (the operator's ruling), once the
+      implementation merges.
 
 - [ ] Write `locked.md`.

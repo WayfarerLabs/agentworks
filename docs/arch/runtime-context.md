@@ -96,11 +96,11 @@ selected field again from its declaration before launch or destructive replaceme
 
 `agw env show --session NAME` previews the env that session's next launch gets, from what each scope
 last applied and the session's current declaration, without connecting to the VM. It names each
-variable's scope and declaring template, and lists changes not applied yet. `--vm`, `--workspace`,
-and `--agent` select other contexts. Secrets remain redacted unless `--resolve` is explicit. Each
-value prints on one row, with a backslash as `\\` and line breaks and other control characters
-escaped (`\n`, `\r`, `\t`, `\x1b`). This is a managed-config preview, not an observation of a
-process's live environment or user shell startup effects.
+variable's scope and the template that declares it or feature that emitted it, and lists changes not
+applied yet. `--vm`, `--workspace`, and `--agent` select other contexts. Secrets remain redacted
+unless `--resolve` is explicit. Each value prints on one row, with a backslash as `\\` and line
+breaks and other control characters escaped (`\n`, `\r`, `\t`, `\x1b`). This is a managed-config
+preview, not an observation of a process's live environment or user shell startup effects.
 
 Every consumer that reaches the VM over SSH (VM and agent shell and exec, initialization and setup,
 sessions, and console shells) uses the

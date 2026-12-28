@@ -124,32 +124,43 @@ Applying needs no guest work, but R10 keeps it inside these verbs: there is no `
 
 ## Other producers
 
-The operator's aim is that anything can emit `env`, and a feature is the first planned producer
-([#1031](https://github.com/WayfarerLabs/agentworks/pull/1031)). Emitted `env` that a VM, admin,
-agent or workspace records joins at the [applied reader](#composing), one layer below the same
-scope's declared entries, so a declared entry wins within its scope and the ladder between scopes is
-unchanged. A session's launch record and its stale comparison read the session's ancestors through
-that reader, so a change to an ancestor's emitted `env` reads as stale like any other (R6). Pending
-stays a comparison of declarations (R5).
+The operator's aim is that anything can emit `env`. Features are the first such producer
+([emission design](../2026-12-09-features/emission-lld.md)): a feature hands `env` back to the VM,
+admin, agent or workspace it set up, when that owner is created or reinitialized. What it emitted is
+therefore applied state already. It stays in the owner's feature setup record, and is not copied
+into the owner's `env` record.
 
-Nothing is built for this here. Whichever of the two efforts lands second joins them, and settles
-what the join alone does not:
-
-- the re-check under the lock covers the producer's record as well as the `env` slice;
-- whether emitted text is interpolated, as recorded plaintext is;
-- an owner's apply does not collect the secrets of its own previous emission, and secret collection
-  and composition agree on an entry that another shadows;
-- `env` emitted for one launch and not recorded, as a session's own feature may do, is visible to
-  that launch's record, so an ancestor's entry it replaced never reads as stale;
-- how setup's freshness check treats emitted `env`.
+- **One reader.** The [applied reader](#composing) reads both records for the same owners, and its
+  result carries what features emitted beside what each scope declared. Composition, the session's
+  launch record and `env show` all use that result. An operation that applies an owner runs its
+  features again, so it takes that run's emission, never the earlier one. A feature setup record
+  that cannot be read stops anything that composes from it; `env show` warns and shows declared
+  `env` alone.
+- **Precedence.** A declared entry wins over an emitted one within its scope, and the ladder between
+  scopes is unchanged. An emitted value is literal: it is never interpolated.
+- **Declarations stay apart.** Secret collection, placeholder validation, setup's freshness evidence
+  and pending changes (R5) see declared entries alone. So a secret that an emitted value shadows is
+  resolved all the same, and a changed emission marks no setup out of date.
+- **Stale sessions (R6).** A session's launch record holds the emitted values its ancestors won,
+  each with its feature, so a running session reads as stale when one changes, appears or goes. An
+  emitted value and the same text declared are different entries, since only the declared one
+  renders its placeholders.
+- **A session's own features** emit for one launch. The launch record names those variables, without
+  their values, and holds no ancestor's entry under those names, so a change to an ancestor's entry
+  they replaced never reads as stale.
+- **Under the lock.** The re-check compares no feature setup record: a reinit would refuse the
+  records it had just written. Instead a session launch reads its ancestors' emission again once it
+  holds its set, just before it composes, and composes and records from that one read. Nothing has
+  to be resolved for a literal value, so none is refused. A shell or `exec`, which holds no set,
+  composes from its one read, and an owner's setup reads its VM's emission under the set.
 
 ## Composing
 
 One reader replaces the live resolution at every composition site: given the launch context, it
-returns each scope's applied table, decoded from its record. Both the secret collection
-(`SecretTarget`, `secrets/orchestration.py:72-98`) and `compose_env` are built from that one result,
-so the needed-secret set and the composed set keep agreeing, and `compose_env`'s drift check still
-holds.
+returns each scope's applied table, decoded from its record, with what its features emitted. Both
+the secret collection (`SecretTarget`, `secrets/orchestration.py:72-98`) and `compose_env` are built
+from that one result, so the needed-secret set and the composed set keep agreeing, and
+`compose_env`'s drift check still holds.
 
 - **Under the lock.** The records join `recheck.layer_inputs`, which already holds what every
   environment composed for its entities reads, so every command that compares it under its lock set
@@ -190,7 +201,7 @@ won with, with its scope, declaring layer and content. Each comparison reads one
   running session is stale, naming each variable, with `agw session restart` as the remedy. A
   stopped session is not reported stale: its next start applies everything. An ancestor with no
   record enters the comparison as the live declarations a restart would compose, so it is compared
-  like any other until the fallback's removal in 0.23.0, from which such a session reads as not
+  like any other until the fallback's removal in 0.24.0, from which such a session reads as not
   recorded, naming each ancestor's apply command.
 
 The two words stay distinct in every output.
@@ -228,7 +239,7 @@ over its ancestors' records; describe reports what the running session has. A fl
 declared values instead. Secret values stay redacted unless `--resolve`, which resolves through the
 source chain as today. `env show` takes its winners from the same applied result a session's launch
 record is built from, replacing its own merge (`env/show.py:390-416`), so the two cannot disagree.
-From 0.23.0, when a scope the launch would read from a record has none, the launch would refuse, so
+From 0.24.0, when a scope the launch would read from a record has none, the launch would refuse, so
 `env show` gives each scope's status and remedy and no table, and `--resolve` reveals nothing.
 
 ## Upgrade
@@ -245,7 +256,7 @@ fallback with a fixed end:
   are not listed. A session launched over such a scope records those variables with those layers, so
   its record stays whole through the upgrade.
 - **Any apply records it,** after which the scope is declarative for good.
-- **The fallback is removed in 0.23.0** (the operator's 2026-12-20 ruling), after which an
+- **The fallback is removed in 0.24.0,** the release after the one this ships in, after which an
   unrecorded scope refuses to compose, naming its remedy. Until then this is a known half-migrated
   state, kept visible by the label and the doctor check, and the fallback lives in one module so its
   removal is one small change.
@@ -265,7 +276,7 @@ marker, `copied`, which was never a template. Both get one rule, with no migrati
   removed if unchanged. The warning and the upgrade guide say to declare what should be kept.
 - **With a record,** its `env` keeps composing. The record covers `env` alone, so a session launch
   there still needs the template for its artifacts and harness setup, as today (#946).
-- **Without one,** it is on the fallback like any other scope. From 0.23.0 its shells and launches
+- **Without one,** it is on the fallback like any other scope. From 0.24.0 its shells and launches
   refuse until it is recorded, including those that work today: `vm shell` and `vm exec`, and every
   launch over a workspace that has an instance spec.
 
@@ -274,7 +285,7 @@ marker, `copied`, which was never a template. Both get one rule, with no migrati
 - `cli/README.md` and the `concept-templating` and `concept-secrets` guide topics, which teach
   `env`: when an `env` change takes effect, pending and stale, and the remedies.
 - An upgrade guide entry: `env` edits now wait for the scope's apply, and a workspace whose template
-  is not in config needs one declared before 0.23.0, with the files it should keep.
+  is not in config needs one declared before 0.24.0, with the files it should keep.
 - `db/README.md`: the `env` slice, and its evidence wording qualified for a slice that is authority
   for composition.
 - The sample config's `env` comments.

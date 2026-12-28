@@ -119,7 +119,7 @@ same snapshot.
 - Secret and resource inspection consume the same finalized answer as runtime dependency planning. A
   secret referenced only by a persisted instance spec is no longer operationally usable but
   structurally invisible. The exception is applied `env`
-  ([ADR 0029](0029-operations-compose-env-from-applied-records.md)): a launch resolves a secret its
+  ([ADR 0030](0030-operations-compose-env-from-applied-records.md)): a launch resolves a secret its
   scopes' records name even after the last declaration naming it is gone. `agw env show` lists it;
   the registry does not.
 - Inspection does not add a second post-finalization database scan. Its live facts therefore cannot

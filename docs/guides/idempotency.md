@@ -217,6 +217,8 @@ commands that apply each scope and how to see what is waiting.
   that setup then fails. A create that is rolled back leaves none.
 - A record that cannot be read stops every shell and session that needs it. Applying its scope
   replaces it.
+- What the scope's [features](features.md#emitted-environment) emit is not part of this record. It
+  is kept with their setup, and each run of a feature replaces what that feature emitted.
 - `workspace repair` applies no `env` when the workspace's template is not declared. It keeps what
   was applied before and warns, naming the template to declare.
 

@@ -1,7 +1,7 @@
 """The upgrade fallback: a scope whose owner has no ``env`` record composes from its live declarations.
 
 An instance that predates the record has none until its next apply, and an
-empty table would strip its environment. Removed in 0.23.0, from which such a
+empty table would strip its environment. Removed in 0.24.0, from which such a
 scope must be applied before anything composes from it
 (:data:`UNRECORDED_ENV_REMOVAL`).
 """
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
 
-UNRECORDED_ENV_REMOVAL = "0.23.0"
+UNRECORDED_ENV_REMOVAL = "0.24.0"
 """The release in which an owner with no ``env`` record stops composing."""
 
 
