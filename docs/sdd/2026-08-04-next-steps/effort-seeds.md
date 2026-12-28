@@ -14,12 +14,17 @@ requirements take over once the operator accepts them, and this page then goes a
 **The test.** After disconnecting and coming back, the operator can tell what happened, which
 conversation is active, what needs them, and where evidence is missing.
 
-- **Watch from the side.** Prefer sources that can come and go without harming the session: the
-  harness's own records, its hooks, and an observer of the pane. In a local trial with a stand-in
-  program, losing a relay in the terminal's path hung it up. A relay needs a specific need that
-  nothing else meets, and a demonstrated recovery.
-- **Compare the sources first,** on the same real Claude Code turns, for missing, duplicate and
-  misattributed input. That comparison comes before choosing storage.
+- **A relay owns the harness's terminal** (operator, 2026-12-28): "The full solution here is a relay
+  component that owns the harness' tty. This would be integral both to observing the state of the
+  harness as well as shutting down user input when preparing to execute and executing instructions
+  and other operations." The message had preferred watching from the side.
+- **The relay must not make sessions fragile.** It sits in the path of every keystroke. In a local
+  trial with a stand-in program, losing the only relay hung the program up, and a recovered one
+  could still lose a byte it had already read. So it stays small, does no storage or network work in
+  that path, and shows how it behaves when it crashes, stalls or is upgraded.
+- **The relay sees bytes, not meaning.** The integration combines them with the harness's own
+  records and hooks. Compare those sources on the same real Claude Code turns, for missing,
+  duplicate and misattributed input, before choosing storage.
 - **Do not trust one signal for the active conversation.** In a synthetic trial, Claude's
   continuation record pointed at the wrong conversation long after it had switched back. A late tool
   result or a background child must not change which one counts as active. How real switches,
@@ -82,22 +87,24 @@ point.
   whether the agent then checked in.
 - **It is optional for an integration,** separately from reporting status.
 
-**A way in that is not typing.** Both harnesses document one, so an instruction need not be typed
-into a terminal where a permission prompt might appear at the last moment. This comes from their
-documentation and, for Codex, its source, on 2026-12-28. None of it has been tried:
+**How it is delivered** is the terminal relay above: Agentworks turns the instruction and its
+parameters into text, and the relay puts that text into the session. The steps proposed for one
+delivery:
 
-- **Claude Code**
-  ([cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging), 2.1.224 or
-  later) accepts messages on a local socket and starts a turn if the session is idle. Such a message
-  cannot approve anything. It arrives as a message from another program, not as the operator's own
-  words, and the message format is not documented.
-  [Mods](https://code.claude.com/docs/en/plugins/mods/api) can submit a prompt as the user once the
-  session is idle.
-- **Codex** has [`codex queue`](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
-  (source read at 0.180.0), which adds a message to an existing conversation. It starts a turn only
-  when the conversation is idle, and approvals are separate requests that a message cannot answer.
-  It queues when the session is busy, so refusing means checking first.
-- **Status** has direct sources too. Both harnesses report idle, working and waiting for approval
-  separately.
+1. Hold the operator's keystrokes. Refuse if a draft, a dialog or a running turn is in the way.
+2. Put the text in, and confirm from the screen that it reached the prompt and nothing else
+   appeared.
+3. Press Enter, confirm that a turn started, then release the held keystrokes in order.
 
-**Open, with the operator:** how delivery is judged safe enough, and the rest of the design.
+Holding input removes the race with a person typing. A small one remains: the harness can show a
+prompt by itself between the last look and Enter. The operator expected such a race (2026-12-28).
+The saga lead proposes keeping it small and documenting it, rather than making it a gate.
+
+**Other ways in, considered.** Claude Code's
+[mods](https://code.claude.com/docs/en/plugins/mods/api) and
+[local message socket](https://code.claude.com/docs/en/cross-session-messaging), and
+[`codex queue`](https://learn.chatgpt.com/docs/developer-commands?surface=cli), can each start a
+turn with any text, according to their documentation. None was tried. Each serves one harness, and
+none observes the session or holds the operator's input, so they do not replace the relay.
+
+**Open, with the operator:** the rest of the design.

@@ -27,9 +27,13 @@ identity.
 
 ## On the VM
 
-- **At most one installed Agentworks program.** If verified stop or transcripts need one, it is
-  `agw-atc`, with one installation, one version check and one place in the VM contract. The first
-  effort to need it builds it. If neither does, it is not built.
+- **At most one installed Agentworks program.** It is `agw-atc`, with one installation, one version
+  check and one place in the VM contract. It is needed: the terminal relay (operator, 2026-12-28)
+  runs on the VM. Transcripts and harness status owns the relay. If verified stop needs the program
+  first, it builds the installation, and the relay joins it.
+- **Verified stop leaves a place for the relay** between tmux and the harness, inside the run. If
+  the relay dies, the run ends and is cleaned up like any other. Stopping a run never needs the
+  relay's help.
 - **Stopping a run never depends on** the server, a transcript, or a connection from outside the VM.
 
 ## The launch code
@@ -40,7 +44,8 @@ order:
 
 1. Features' open PRs, then declarative env (#1100).
 2. Verified stop, step 1.
-3. Client-server's session operations.
+3. The terminal relay, which changes what a launch starts.
+4. Client-server's session operations. If the relay is late, these may go first.
 
 Design, tests on live sessions, and code outside the launch path can go ahead in parallel. Verified
 stop shapes its reserve, launch, inspect and stop steps as typed operations, so that the server can

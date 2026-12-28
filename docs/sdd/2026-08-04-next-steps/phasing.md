@@ -15,9 +15,9 @@ waves 5 through 8 below, which stay as the record of the earlier plan.
 ```text
 features ------------------> declarative env --> verified stop, step 1 --> server session operations
 verified stop, step 1 -----> verified stop, step 2
-verified stop, step 1 -----> transcripts on the VM, then harness status
+verified stop, step 1 -----> terminal relay --> transcripts on the VM, then harness status
 harness status ------------> server reports it to other products
-harness status, scoped keys > session instructions
+relay, harness status, scoped keys --> session instructions
 client-server design ------> external plugin API
 harness status design -----> external plugin API
 all of the above ----------> closeout ----------> saga lock
@@ -32,11 +32,14 @@ The [run contract](run-contract.md) says why, and settles what the efforts share
   synthetic processes, and Claude's shared background daemon may tie one session's conversation to
   another's processes. This is the cheapest way to learn something that could change the design, so
   it is the first thing to run on live VMs.
+- **The terminal relay gets an early trial** on real Claude Code and Codex sessions, because it sits
+  in the path of every keystroke. Verified stop's design leaves a place for it.
 - **Transcripts live on the VM first.** The server collects them once it exists.
 - **Client-server has accepted requirements and a draft architecture.** Its first slice proves the
   design before other work builds on it.
-- **Session instructions follow harness status and scoped keys.** They need to know that a session
-  is ready, and that the caller may ask. The design waits for more detail from the operator.
+- **Session instructions follow harness status and scoped keys.** They need the relay to put text
+  in, status to know that a session is ready, and a key to know that the caller may ask. The design
+  waits for more detail from the operator.
 - **The plugin API comes last of the seven.** Client-server adds a resource kind and a secret
   backend, and harness status adds to the harness integration contract. Publishing the contract
   waits for those designs, not for their full delivery. Plugins keep running where operations run:
@@ -294,5 +297,4 @@ off whenever bandwidth allows, on its own merits and its own schedule.
 
 ## Open ordering decisions
 
-1. **When to try delivering an instruction without typing** on real Claude Code and Codex sessions.
-   The saga lead proposes early, alongside verified stop's test. The operator is deciding.
+None at the moment.

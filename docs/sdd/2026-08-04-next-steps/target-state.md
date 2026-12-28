@@ -55,7 +55,9 @@ contract to build on. Seven efforts deliver that, followed by closeout:
    also rewrite a transcript to remove a secret. That tool should stay simple. Session status also
    grows to include what the harness integration observes. The operator's examples: running but at a
    permission prompt, running but shut down by a security guardrail, and running but not
-   authenticated.
+   authenticated. This effort builds the relay that owns the harness's terminal, which the operator
+   called integral both to observing a harness and to holding user input while Agentworks acts
+   (2026-12-28).
 5. **A first client-server release.** It must provide always-on operation, more than one client, a
    base for a UI, one owner of state, and "an API for scoped programmatic control". Agentworks
    assumes nothing about where the server runs. The operator will use an always-on machine of their
@@ -715,7 +717,8 @@ be an installed VM program, the same kind of thing as `agw-atc`. If both prove n
 be one program, with one install path and one place in the VM contract, so a wrapper finding is a
 reason to coordinate with the containment effort rather than to build a second guest program.
 (Closed 2026-12-27: transport-take2 merged and locked, so nothing waits on it, and wave 7 left the
-saga. The one-program rule stands for verified stop and transcripts.)
+saga. The one-program rule stands for verified stop and transcripts. On 2026-12-28 the operator
+settled the wrapper question: a relay on the VM owns the harness's terminal.)
 
 ### Observability (destinations 5 and 6)
 
