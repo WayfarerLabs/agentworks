@@ -1,7 +1,7 @@
 # Phasing
 
 - Status: Active sequencing
-- Last updated: 2026-12-27
+- Last updated: 2026-12-28
 
 This document records only ordering: the dependency structure that forces the sequence, the waves,
 and the release mapping. What each wave builds is defined by `target-state.md`; where the system
@@ -17,6 +17,7 @@ features ------------------> declarative env --> verified stop, step 1 --> serve
 verified stop, step 1 -----> verified stop, step 2
 verified stop, step 1 -----> transcripts on the VM, then harness status
 harness status ------------> server reports it to other products
+harness status, scoped keys > session instructions
 client-server design ------> external plugin API
 harness status design -----> external plugin API
 all of the above ----------> closeout ----------> saga lock
@@ -34,10 +35,12 @@ The [run contract](run-contract.md) says why, and settles what the efforts share
 - **Transcripts live on the VM first.** The server collects them once it exists.
 - **Client-server has accepted requirements and a draft architecture.** Its first slice proves the
   design before other work builds on it.
-- **The plugin API comes last of the six.** Client-server adds a resource kind and a secret backend,
-  and harness status adds to the harness integration contract. Publishing the contract waits for
-  those designs, not for their full delivery. Plugins keep running where operations run: on the
-  server for a served install.
+- **Session instructions follow harness status and scoped keys.** They need to know that a session
+  is ready, and that the caller may ask. The design waits for more detail from the operator.
+- **The plugin API comes last of the seven.** Client-server adds a resource kind and a secret
+  backend, and harness status adds to the harness integration contract. Publishing the contract
+  waits for those designs, not for their full delivery. Plugins keep running where operations run:
+  on the server for a served install.
 - **Closeout is last,** because its security review covers everything above as one attack surface.
 
 ## Dependency structure
