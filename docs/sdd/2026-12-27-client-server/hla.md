@@ -215,9 +215,27 @@ Grants are reviewed and versioned like other config. The key is issued by a comm
 stored only as a hash in `server.db`, with its expiry. A client keeps a scoped key in a file that
 only its user can read.
 
-A full-access key opens terminals on every VM through an unlocked server, so a copy of it is worth
-as much as the SSH key. **Proposed:** `agw` keeps it in the system's credential store, such as the
-macOS Keychain, and uses a file only where there is no such store, saying so.
+**The operator's own clients sign in instead of holding a key** (operator, 2026-12-28). Full access
+opens terminals on every VM through an unlocked server, so a lasting copy of it would be worth as
+much as the SSH key. The operator asked for the usual practice of high-risk services, where you stay
+signed in while you use them:
+
+- **`agw login`** opens a browser, and the operator approves with a passkey. On a machine with no
+  browser, it shows a code to approve from another device. The first passkey is registered from the
+  server's own machine.
+- **The client gets two tokens.** An access token lasts minutes and goes with each request. A
+  refresh token gets a new access token without asking the operator.
+- **Each refresh replaces the refresh token.** If an old one is ever used again, someone has a copy,
+  so the server ends that sign-in at once.
+- **A sign-in ends after a week without use,** and the operator signs in again. Using it keeps it
+  alive. `agw logout`, or revoking the sign-in from another client, ends it at once.
+- **Products keep scoped keys,** since they cannot sign in. A scoped key can never open a terminal.
+- The client keeps its tokens in a file that only its user can read. The page is the server's only
+  browser page and needs the server's proper name and certificate, which network access already
+  requires.
+
+The server's unlock (D11) stays separate. Signing in says who is asking, and unlocking lets the
+server use its SSH key after a restart.
 
 - **Creating sessions.** The grant itself lists named presets. Each fixes the VM, workspace, agent
   and template. The caller sends only a preset's name, and the server generates the session's name.
@@ -225,7 +243,7 @@ macOS Keychain, and uses a file only where there is no such store, saying so.
   stopped.
 - **"Sessions this key created"** is recorded by session UUID, so a reused name never grants access.
 - **Deleting** never overrides a refusal that would need the operator's confirmation.
-- **Full access** is a separate marking for the operator's own `agw` clients. It is needed for every
+- **Full access** belongs to the operator's signed-in `agw` clients. It is needed for every
   operation that is not grantable: config, keys, terminals and commands.
 - **All checks happen in one function** in the server, before a worker starts. The default is
   refusal, and unknown fields in a request are refused.
@@ -337,8 +355,8 @@ VMs keep running.
 1. **One slice, end to end,** on an unmerged branch: session operations, a server, workers and a
    remote client with a terminal. It carries the early proofs below.
 2. **Server and remote CLI for sessions,** then the other command families one at a time. This
-   includes the operation record, install modes, full-access keys and terminals and unlocking, with
-   server-side secrets.
+   includes the operation record, install modes, sign-in, terminals and unlocking, with server-side
+   secrets.
 3. **Changes and scoped keys,** which is what other products need first.
 4. **Client secrets and the cache.**
 5. **Moving an install,** the ADR changes, guides and live acceptance.
@@ -396,4 +414,5 @@ These could change the design, so they come first:
 
 ## Defaults the operator can change
 
-Cached secrets last 12 hours, and sessions are checked every 30 seconds.
+Cached secrets last 12 hours, sessions are checked every 30 seconds, and a sign-in ends after a week
+without use.
