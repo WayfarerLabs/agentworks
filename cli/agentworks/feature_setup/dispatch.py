@@ -15,7 +15,6 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 
 from agentworks import output
-from agentworks.capabilities.config import validate_own_config
 from agentworks.capabilities.feature import feature_for
 from agentworks.capabilities.feature.base import RETIRED_FEATURE_FACETS, Feature
 from agentworks.capabilities.feature.setup import (
@@ -28,6 +27,7 @@ from agentworks.capabilities.feature.setup import (
 )
 from agentworks.errors import AgentworksError, ConfigError, StateError
 from agentworks.feature_setup.emission import accepted_emission
+from agentworks.feature_setup.inputs import applied_config
 from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
@@ -38,12 +38,11 @@ from agentworks.owner_setup.outcomes import (
     collect_setup_failure,
     setup_repair_hint,
 )
-from agentworks.schema import RefOwner
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from pydantic import BaseModel, JsonValue
+    from pydantic import BaseModel
 
     from agentworks.db import Database
     from agentworks.env.identity import ResourceContext
@@ -91,8 +90,8 @@ def run_feature_setup(
     the invocation's: the scope env composed with what features emitted.
     ``ancestors`` is the env emitted at the scopes outside this one. At
     this scope an entry sees the env of the features declared before it,
-    this run's from one that succeeded and the recorded one from one that
-    failed, and never a later feature's from an earlier run, so two
+    this run's from one that succeeded and the one its record still holds
+    from one that failed, and never a later feature's from an earlier run, so two
     identical runs behave alike. A retirement sees every desired
     feature's. ``log_warning`` writes to the operation log, which records
     each failed feature's reason.
@@ -196,11 +195,13 @@ def run_feature_setup(
     try:
         for position, (name, feature) in enumerate(bound.items()):
             previous = prior.get(name)
-            attempted = _applied_config(feature.config)
+            attempted = applied_config(feature.config)
             # Until this attempt completes, an existing record keeps the config and the emission it
             # holds. A failed init undoes what it added, so they still describe what is on the VM. An
             # init that succeeded and then returned an emission core refuses is recorded the same way,
             # although its own effect may be on the VM: the next successful run replaces both.
+            # An emission that a changed scope file may have outdated is already withdrawn from the
+            # record (``owner_setup.lifecycle.withdraw_outdated_emissions``).
             settle(
                 name,
                 FeatureRecord(
@@ -217,7 +218,7 @@ def run_feature_setup(
                 report_incomplete=reporter(name),
                 secrets={secret: values[secret] for secret in feature.secret_names()},
                 private_environment=private[name],
-                prior_config=None if previous is None else _recorded_config(type(feature), inputs, previous),
+                prior_config=None if previous is None else inputs.recorded_config(type(feature), previous),
             )
             try:
                 if isinstance(call, VMFeatureInvocation):
@@ -314,11 +315,6 @@ def run_feature_setup(
     return state
 
 
-def _applied_config(config: BaseModel) -> dict[str, JsonValue]:
-    """The facet config as recorded: without its private env, whose values are never stored."""
-    return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
-
-
 def _shared_names(records: tuple[FeatureRecord, ...]) -> dict[str, tuple[str, ...]]:
     """Each env name several of these records emit, with its emitting features in order: the last one wins."""
     emitting: dict[str, tuple[str, ...]] = {}
@@ -374,22 +370,9 @@ def _bind_retirement(
         raise _RetirementBlocked(
             "This version of the feature cannot undo what an earlier version set up. Use a release whose feature can."
         )
-    prior_config = _recorded_config(implementation, inputs, previous)
+    prior_config = inputs.recorded_config(implementation, previous)
     if prior_config is None:
         raise _RetirementBlocked(
             "Its recorded config no longer fits the feature. Reactivate it with a current config, then remove it."
         )
     return implementation(inputs.name, None, facet=facet, owner_kind=inputs.kind), prior_config
-
-
-def _recorded_config(implementation: type[Feature], inputs: FeatureInputs, record: FeatureRecord) -> BaseModel | None:
-    """A record's config as the facet's model, or ``None`` when it no longer validates.
-
-    Boundary: a config stored by an earlier run, read against the model as it is now.
-    """
-    try:
-        return validate_own_config(
-            implementation, record.config, owner=RefOwner(kind=inputs.kind, name=inputs.name), facet=inputs.facet
-        )
-    except ConfigError:
-        return None

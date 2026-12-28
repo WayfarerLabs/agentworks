@@ -110,7 +110,8 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `antigravity` (the Antigravity CLI harness integration and user installer), `proxmox`
 # (the Proxmox VE VM platform), `azure` (the Azure VM platform, the Azure
 # DevOps git-credential provider, the Azure Key Vault secret backend, the
-# `azure` feature that signs the Azure CLI in for a user, and the `az-cli`
+# `azure` feature that signs the Azure CLI in for a user with a client secret
+# or a client certificate, and the `az-cli`
 # install-command), `aws`
 # (the EC2 VM platform), and `gcp`
 # (the Google Compute Engine VM platform and optional guest `gcloud-cli` apt
@@ -168,7 +169,8 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # declared secret. The chain's configured sources produce the value at command
 # time; agentworks never persists an env secret's value to disk. A VM, admin
 # or agent `files` entry can hold a secret too, which is the declared choice to
-# keep that value at rest on the VM for the life of its scope (see
+# keep that value at rest on the VM for the life of its scope. So can a feature's
+# config field documented to keep one, for as long as the feature is active (see
 # `agw guide show concept-secrets`). A secret manifest can
 # set `spec.encoding: base64` to encode its value after lookup for every consumer.
 # Use `agw resource explain secret` for fields and `agw resource sample secret`

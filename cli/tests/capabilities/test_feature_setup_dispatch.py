@@ -20,13 +20,14 @@ from agentworks.capabilities.harness_integration.kinds import HarnessIntegration
 from agentworks.env.entry import EnvEntry
 from agentworks.env.identity import ResourceContext
 from agentworks.env.merge import EmittedEnv
-from agentworks.errors import ConfigError, StateError
+from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.model import MAX_EMITTED_HINTS, MAX_HINT_BYTES, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.origin import Origin
+from agentworks.owner_setup.lifecycle import OwnerSetupPlan, withdraw_outdated_emissions
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.resources.graph import DisabledMark
 from agentworks.resources.registry import Registry
@@ -123,6 +124,11 @@ class Case:
             failures=self.failures,
             buffered=buffered,
         )
+
+    def withdraw(self, activations: dict[str, CapabilityConfig]) -> None:
+        """What an owning reinit does with ``activations`` under its lock, before its files step."""
+        plan = OwnerSetupPlan(self.kind, "owner", self.component, self.inputs(activations), None)  # type: ignore[arg-type]
+        withdraw_outdated_emissions(self.db, _registry(), (plan,), operation="fixture-setup")
 
     def records(self) -> tuple[FeatureRecord, ...]:
         return read_feature_setup(self.db, self.kind, "owner").of(self.component)  # type: ignore[arg-type]
@@ -465,6 +471,74 @@ def test_a_value_that_only_contains_a_secret_is_the_authors_contract_not_refused
     assert case.records()[0].complete
 
 
+# -- What is withdrawn before the files step ----------------------------------
+
+_KEPT = {"kept.conf": {"text": "one\n"}}
+_MOVED = {"kept.conf": {"text": "two\n"}}
+_EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note": "first"}}
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize(
+    ("before", "after", "withdrawn"),
+    [
+        ({"keep": _KEPT}, {"keep": _KEPT}, False),
+        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}}, False),
+        ({"keep": _KEPT}, {"keep": _MOVED}, True),
+        ({"keep": _KEPT}, {"keep": _KEPT, "label": "changed"}, True),
+        ({"keep": _KEPT}, {}, True),
+        ({}, {"keep": _KEPT}, True),
+        ({}, {"label": "changed"}, False),
+        ({}, None, True),
+    ],
+    ids=[
+        "unchanged",
+        "private-env-changed",
+        "file-changed",
+        "other-field-changed",
+        "file-dropped",
+        "file-added",
+        "never-kept-files",
+        "activation-dropped",
+    ],
+)
+def test_an_emission_a_changed_file_can_outdate_is_withdrawn_and_only_success_restores_it(
+    case: Case, monkeypatch, before: dict[str, Any], after: dict[str, Any] | None, withdrawn: bool
+) -> None:
+    case.run(_activations(double={**before, **_EMISSION}, second=_EMISSION))
+    recorded = case.records()
+    desired = _activations(**({} if after is None else {"double": {**after, **_EMISSION}}), second=_EMISSION)
+
+    case.withdraw(desired)
+
+    first, second = case.records()
+    assert second == recorded[1], "another feature's record stands"
+    if withdrawn:
+        assert not first.complete and (first.emitted_env, first.emitted_hints) == ({}, {})
+    else:
+        assert first == recorded[0]
+    assert first.config == recorded[0].config
+    if after is None:
+        return
+
+    with monkeypatch.context() as patch:
+        # Failing from outside the config, as a rotated secret that is refused does.
+        patch.setattr(DoubleFeature, "_init", Mock(side_effect=ExternalError("refused")))
+        case.run(desired)
+    assert case.records()[0].emitted_env == ({} if withdrawn else {"NAME": "first"})
+    case.run(desired)
+    assert case.records()[0].complete and case.records()[0].emitted_env == {"NAME": "first"}
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_an_emission_whose_recorded_config_no_longer_validates_is_withdrawn(case: Case) -> None:
+    # What it kept at the scope cannot be told, so its emission is not trusted.
+    stored = FeatureRecord(component="agent", feature="double", config={"gone": 1}, emitted_env={"NAME": "old"})
+    write_feature_setup(case.db, "agent", "owner", FeatureSetupState(records=(stored,)), operation="fixture")
+    case.withdraw(_activations(double={}))
+    assert case.records()[0].emitted_env == {}
+
+
 # -- Retirement ---------------------------------------------------------------
 
 
@@ -532,8 +606,9 @@ def test_a_retirement_that_cannot_run_stays_pending_without_failing(
         # A registry whose feature row is disabled, as a plugin the operator turned off leaves it.
         registry = _registry(disabled=True)
     elif obstacle == "no-retire":
-        # A later version of the feature that dropped the retire operation.
-        monkeypatch.setattr(DoubleFeature, "user_retire", Feature.user_retire)
+        # A later version of the feature that dropped its user facet.
+        for operation in ("user_init", "user_retire"):
+            monkeypatch.setattr(DoubleFeature, operation, getattr(Feature, operation))
     else:
         stored = read_feature_setup(case.db, "agent", "owner").records[0]
         write_feature_setup(

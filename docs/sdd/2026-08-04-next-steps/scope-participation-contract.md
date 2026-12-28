@@ -37,13 +37,15 @@ each agent during agent init and reinit.
 At every setup scope, one pipeline runs in one order:
 
 1. **Core runs first.** Core setup may emit env and agent artifacts at this scope.
-2. **Features run next** (`vm-feature`, `agent-feature`, `workspace-feature`), in template
-   declaration order. A feature operates at its scope only: it receives env-to-date (everything
-   emitted before it, including env inherited from higher scopes, which core assembles and delivers)
-   and may emit env and agent artifacts alongside its own side effects. Declared cross-feature
-   dependencies are deferred until a real case demands more than declaration order. Features are
-   harness-agnostic by definition; anything harness-specific is harness-integration config, never a
-   feature (the Claude marketplace and plugin settings are the standing example).
+2. **Features run next**, in template declaration order. A feature operates at its scope only: it
+   receives env-to-date (everything emitted before it, including env inherited from higher scopes,
+   which core assembles and delivers) and may emit env and agent artifacts alongside its own side
+   effects. Declared cross-feature dependencies are deferred until a real case demands more than
+   declaration order. Features are harness-agnostic by definition; anything harness-specific is
+   harness-integration config, never a feature (the Claude marketplace and plugin settings are the
+   standing example). **Correction, 2026-12-27:** this originally named one feature kind per scope.
+   The operator chose one `feature` kind with vm, user, workspace and session facets on 2026-12-09;
+   see `target-state.md`.
 3. **Enabled harness integrations run last**, receiving the completed env for the scope plus its
    local artifacts and the applicable inherited artifacts still deferred for that integration.
    **Correction, 2026-09-06:** this originally said they receive all env and agent artifacts for the
@@ -131,8 +133,8 @@ harness-specific workspace path keyed by `session_uuid`), including deduplicatio
 double-provisioning avoidance. Hoisting is isolation, not security: other sessions being able to see
 user-scope artifacts is expected; the integration's job is that hoisted material only takes effect
 for its own workload. Session-scope env and artifacts come from the session template's own
-declarations; there is deliberately no session-feature initially (one gets added only if real
-pressure emerges).
+declarations and its features. **Correction, 2026-12-27:** this originally said there was
+deliberately no session feature; the single `feature` kind has a session facet.
 
 ### Artifact conduct
 

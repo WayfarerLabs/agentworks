@@ -331,14 +331,16 @@ reference or a retired harness activation list. `current` is the resolved shape 
 operation's configuration-snapshot slice and may include evidence that its corresponding work
 succeeded. Comparisons are `{key, state, differences?}`; differences are
 `{field, recorded, current}`. Unconsumed records carry only safe type, key, version, and timestamp
-metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`; malformed
-future record types use `record-malformed` rather than an applied-state issue code. These explicit
-inspection commands can show authored plaintext declaration values, but never resolved secret
-values; handle their human and JSON output as sensitive. Human describe renders instance specs,
-complete current specs, and lifecycle-evidence value objects as block YAML without the exhaustive
-per-leaf Value sources. Single-line comparison values remain compact JSON. JSON describe and both
-human and JSON template `resource show` retain full provenance. Human describe calls the
-recorded-fact section `Lifecycle evidence`.
+metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`. A
+`feature-unavailable` issue also carries `feature`: that feature is activated in the declaration
+`slot` names but cannot say which files it keeps, as when its plugin is disabled, so the comparison
+of that declaration's files is `unverifiable`. Malformed future record types use `record-malformed`
+rather than an applied-state issue code. These explicit inspection commands can show authored
+plaintext declaration values, but never resolved secret values; handle their human and JSON output
+as sensitive. Human describe renders instance specs, complete current specs, and lifecycle-evidence
+value objects as block YAML without the exhaustive per-leaf Value sources. Single-line comparison
+values remain compact JSON. JSON describe and both human and JSON template `resource show` retain
+full provenance. Human describe calls the recorded-fact section `Lifecycle evidence`.
 
 `agw vm describe NAME --output json` uses command `vm.describe` and data `{vm, issues}`. `vm` has
 this ordered shape:
@@ -391,11 +393,12 @@ does not claim provider-observed realized hardware.
 
 VM, agent and workspace instance state also has a `files` fact once a scope's declared files have
 been applied. Its `value` maps each component (`vm`, `admin`, `agent` or `workspace`) to an array of
-`{path, kind, mode, last_selected_identifier?}` entries sorted by path. `kind` is `plaintext`,
-`secret` or `source`, and `mode` is octal text. `last_selected_identifier` is the name or ID of the
-provider item the last application read a secret from, such as the secret an Azure Key Vault tag
-lookup chose; it is never a value. It is absent when the secret's backend named none. It records the
-past and is not a current lookup.
+`{path, kind, mode, declared_by, last_selected_identifier?}` entries sorted by path. `kind` is
+`plaintext`, `secret` or `source`, and `mode` is octal text. `declared_by` is the `{kind, name}` of
+what declared the file: a template, the instance itself, or a feature that keeps it.
+`last_selected_identifier` is the name or ID of the provider item the last application read a secret
+from, such as the secret an Azure Key Vault tag lookup chose; it is never a value. It is absent when
+the secret's backend named none. It records the past and is not a current lookup.
 
 ```bash
 agw vm list --output json

@@ -62,6 +62,10 @@ class _Logger:
         pass
 
 
+_PLAN = OwnerSetupPlan("vm", "box", "vm", features=None, harness=None)
+"""A plan with no engine work of its own, for a test that stands in for ``apply_vm_setup``."""
+
+
 def _insert_vm(db) -> None:  # noqa: ANN001
     db.insert_vm("box", site="lima-local", hostname="box")
 
@@ -268,7 +272,6 @@ def test_native_failures_still_reconcile_keys_and_checkpoint_partial_ssh_proof(
         events.append("keys")
         return outcome
 
-    monkeypatch.setattr("agentworks.owner_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.owner_setup.lifecycle.apply_vm_setup", apply_setup)
     logger = _run(
         db,
@@ -278,7 +281,7 @@ def test_native_failures_still_reconcile_keys_and_checkpoint_partial_ssh_proof(
         outcome,
         private_key=private,
         phase_b=reconcile_keys,
-        setup_plans=(MagicMock(),),
+        setup_plans=(_PLAN,),
         setup_failures=failures,
     )
 
@@ -304,7 +307,6 @@ def test_fatal_setup_failure_stops_before_terminal_keys(
     db.update_vm_init_status("box", InitStatus.IN_PROGRESS)
     keys = MagicMock(return_value=AuthorizedKeysUnproven())
     apply = MagicMock(side_effect=cause)
-    monkeypatch.setattr("agentworks.owner_setup.lifecycle.require_prepared_setup", lambda *a, **k: None)
     monkeypatch.setattr("agentworks.owner_setup.lifecycle.apply_vm_setup", apply)
     failures: list[SetupFailure] = []
 
@@ -316,7 +318,7 @@ def test_fatal_setup_failure_stops_before_terminal_keys(
             VMInitializationOperation.VM_REINIT,
             AuthorizedKeysUnproven(),
             phase_b=keys,
-            setup_plans=(MagicMock(),),
+            setup_plans=(_PLAN,),
             setup_failures=failures,
         )
 
