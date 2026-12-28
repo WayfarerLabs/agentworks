@@ -1,6 +1,6 @@
 # Client and server: architecture
 
-- Status: draft for the operator's review, 2026-12-27
+- Status: proposed, 2026-12-28. The effort's own lead writes the plan.
 - Requirements: [frd.md](frd.md). References such as R6 point there
 - Code facts were read on `main` at `ae5128f0d`. Timings were taken on a busy development VM
 
