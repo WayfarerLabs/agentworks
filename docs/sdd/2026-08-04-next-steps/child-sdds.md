@@ -27,8 +27,9 @@ What still gates the saga lock, per the remaining scope in `target-state.md` and
       [effort seeds](effort-seeds.md), which takes in the message from PR #1127. They must also
       settle where transcripts rest, how the protections in `target-state.md` are met, how the
       operator rewrites a transcript to remove a secret, and the exception to ADR 0013
-- [ ] **Client-server, first release.** The operator accepted the requirements on 2026-12-27 (PR
-      #1131). The architecture is drafted for review. It must leave room for session instructions
+- [ ] **Client-server, first release.** The requirements merged on 2026-12-28 (PR #1131), and the
+      architecture is in PR #1133. Next: the effort's own lead writes the plan, starting with the
+      end-to-end slice. It must leave room for session instructions
 - [ ] **Session instructions.** Added by the operator on 2026-12-28. Waits for more detail from
       them. [Effort seeds](effort-seeds.md) takes in the message from PR #1130
 - [ ] **External plugin API.** Not seeded. Its seed must cover how third-party code is trusted on a
