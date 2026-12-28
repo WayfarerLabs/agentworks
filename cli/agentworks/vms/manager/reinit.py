@@ -187,8 +187,8 @@ def reinit_vm(
     from agentworks.declared_files.prepare import files_plan
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
-    vm_files_plan = files_plan("vm", layered_reinit_vm_tmpl)
-    admin_files_plan = files_plan("admin", layered_admin)
+    vm_files_plan = files_plan(registry, "vm", name, layered_reinit_vm_tmpl)
+    admin_files_plan = files_plan(registry, "admin", name, layered_admin)
 
     # Publish this VM's candidate before the database's live resources, so the
     # stored layer a supplied admin spec supersedes is never read for it.

@@ -96,6 +96,12 @@ included, the emission is kept as usual. A refusal by the files step itself, whi
 also leaves the emission withdrawn until the next successful reinit: the record claims less than is
 true, never more.
 
+Routing leaves out a withdrawn hint that the stored capture still holds (`emission-lld.md`,
+**Joining the owner's inputs**). Withdrawal changes no file on the VM, so a copy that an active
+integration placed stays until a reinit of the feature's owner reaches its integrations. Where
+another owner's integration placed it, as an agent's does with a hint its VM's integration deferred,
+that owner's reinit then removes it.
+
 ## Private files
 
 ### Contract
