@@ -4,8 +4,8 @@
 - Applies to: session transcripts and harness status, session instructions, and what client-server
   must leave room for
 
-This is what the saga takes from two messages by the ecosystem review session, merged in PR #1127
-and PR #1130. Those PRs hold the full text and the experiments behind it. Each effort's own
+This is what the saga takes from three messages by the ecosystem review session, merged in PR #1127,
+PR #1130 and PR #1138. Those PRs hold the full text and the experiments behind it. Each effort's own
 requirements take over once the operator accepts them, and this page then goes away. Rulings are in
 `target-state.md`, and what a run is lives in the [run contract](run-contract.md).
 
@@ -41,6 +41,31 @@ conversation is active, what needs them, and where evidence is missing.
   to approve, merge or type.
 - **No telemetry needed.** Transcripts work with no exporter configured, and never depend on reading
   history back from an outside service.
+
+**Agention is the first read-only client** (PR #1138). The test: an operator away from the laptop
+opens Agention on a phone and can tell why a session went quiet, with a status grant alone.
+
+- **Observed once.** The harness integration interprets the harness's events, processes, files and
+  terminal once. The CLI and every authorized client see the same status, so Agention needs no
+  Claude Code or Codex parser of its own for a session Agentworks runs. It works with transcripts
+  and telemetry export off.
+- **Each product keeps its own facts.** Agentworks reports the VM, the run and the harness. Agention
+  knows check-ins, its own connection, goals and unread messages. Neither stands in for the other: a
+  harness at a permission prompt and a disconnected Agention can both be true.
+- **A status answer** names the run, the workload's state, the harness's condition, where that came
+  from, when it was seen and since when it has held. Unsupported, missing and out-of-date are each
+  said plainly. Reasons are short, with no prompt text, tool output, credentials or terminal
+  contents.
+- **A snapshot first, then changes** through the server's change list. An old update can never
+  replace a newer run's status. After a disconnect, the last state is shown with its age.
+- **Revoking a grant** ends open streams and long polls, and drops what was queued for it.
+- **A quiet session triggers nothing.** Restoring one is a separate operator action.
+
+The proof: two sessions, one at the end of a turn and one at a permission prompt, watched by a
+status-only client. Disconnect Agention, then the status stream, replace one run during the outage,
+deliver an old update afterwards, and revoke access with an update queued. The client shows the
+right run, keeps its uncertainty, can read no transcript and send no input, and stops receiving once
+revoked.
 
 **First demonstration,** with one Claude Code session: disconnect, then recover a completed turn,
 the active conversation after switching away and back, a pending decision and its resolution, and
