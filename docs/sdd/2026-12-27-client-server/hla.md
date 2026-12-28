@@ -240,6 +240,9 @@ signed in while you use them:
 The server's unlock (D11) stays separate. Signing in says who is asking, and unlocking lets the
 server use its SSH key after a restart.
 
+- **Which sessions a grant covers** (operator, 2026-12-28). Most grants can cover all sessions or a
+  fixed list. The first release starts with all sessions, the main use, such as Agention reading the
+  status of every session. A fixed list can follow without changing the grant's shape.
 - **Creating sessions.** The grant itself lists named presets. Each fixes the VM, workspace, agent
   and template. The caller sends only a preset's name, and the server generates the session's name.
 - **Limits.** A grant caps how many sessions created by the key may exist at once, running or
