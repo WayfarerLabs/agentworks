@@ -206,7 +206,10 @@ a change is neither missed after a crash nor reported twice.
 
 Polling means a stopped session is noticed within one interval, not at once. Harness status, such as
 an agent that has ended its turn or is waiting at a permission prompt, later feeds the same
-comparison. Status is therefore an object with room for more fields, not a single word.
+comparison. Status is therefore an object with room for more fields, not a single word. It carries
+the run, where each fact came from and when, and says when a fact is unsupported, missing or out of
+date. Its reasons are short and never include prompt text, tool output or terminal contents, so a
+status grant reveals no part of a transcript.
 
 ### D8. Keys and grants (R15 to R19, R23, R26)
 
@@ -250,7 +253,8 @@ server use its SSH key after a restart.
 - **Config changes.** A worker reads and validates config, and hands the grants to the server as
   data. The server notices an edited file within seconds. If the new config is invalid, it keeps the
   last valid grants and says so. Removing an `api-client` revokes its keys, and declaring the name
-  again needs a new key. A command also revokes a key at once.
+  again needs a new key. A command also revokes a key at once. Revoking ends the key's open streams
+  and long polls, and drops anything queued for it.
 - **Each use is an operation record.** A refused use is recorded as a refused operation.
 - **Room for instructions.** If sending predefined messages is added, it is its own grant. It is
   never implied by, or a form of, permission to send free text.
