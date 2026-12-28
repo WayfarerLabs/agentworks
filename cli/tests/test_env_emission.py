@@ -12,11 +12,13 @@ from agentworks.db import AppliedStateKey, Database, SessionStatus, VersionedPay
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
 from agentworks.env.identity import ResourceContext
 from agentworks.env.record import EnvRecord, emitted_var, read_env, write_env
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.instance_description import InstanceComparison, InstanceStateDescription, InstanceStateIssueCode
 from agentworks.pending_changes import warn_if_pending
+from agentworks.runtime_state import reconcile_session
 from agentworks.secrets.resolver import Resolver
 from agentworks.sessions import manager as sessions
+from agentworks.sessions import tmux
 from agentworks.vms import manager as vms
 from tests.env_support import DECLARED, emit, recorded
 from tests.env_world import SCOPES, World
@@ -230,6 +232,10 @@ def _start_batch(world: World) -> None:
     _start_both(world)
 
 
+def _reconcile(world: World) -> None:
+    reconcile_session(world.db, world.config, name="run", dry_run=False, interaction=REFUSE)
+
+
 def _elsewhere_before_the_set(
     world: World, launch: Callable[[World], None], change: Callable[[Database], None]
 ) -> None:
@@ -320,6 +326,41 @@ def test_a_launch_over_a_feature_record_it_cannot_read_refuses_before_it_collect
     assert world.launched == []
     assert (world.db.get_session("run-2") is None) == (launch is not _start_batch)
     assert world.applied("session", "run") is None
+
+
+@pytest.mark.parametrize("payload", [UNREADABLE, FUTURE], ids=["malformed", "newer"])
+@pytest.mark.parametrize("command", [_start, _reconcile, _start_both])
+def test_a_command_that_launches_nothing_needs_no_feature_record(
+    world: World, command: Callable[[World], None], payload: VersionedPayload
+) -> None:
+    _start_batch(world)
+    world.monkeypatch.setattr(tmux, "startup_protection_enabled", lambda *a, **k: False)
+    records = [world.applied("session", name) for name in ("run", "run-2")]
+    launched = len(world.launched)
+    for kind, name in (("vm", "box"), ("workspace", "work"), ("agent", "builder")):
+        _damage(world.db, kind, name, payload)
+
+    command(world)
+
+    assert len(world.launched) == launched
+    assert [world.applied("session", name) for name in ("run", "run-2")] == records
+
+
+def test_startup_recovery_needs_no_feature_record(world: World) -> None:
+    def interrupted(*args: Any, **kwargs: Any) -> None:
+        raise ExternalError("the client left before startup finished")
+
+    world.monkeypatch.setattr(tmux, "finalize_session_start", interrupted)
+    with pytest.raises(AgentworksError):
+        _start(world)
+    finalized: list[str] = []
+    world.monkeypatch.setattr(tmux, "startup_protection_enabled", lambda *a, **k: True)
+    world.monkeypatch.setattr(tmux, "finalize_session_start", lambda name, **k: finalized.append(name))
+    _damage(world.db, "vm", "box", UNREADABLE)
+
+    _start(world)
+
+    assert finalized == ["run"] and len(world.launched) == 1
 
 
 def test_a_created_owner_s_emission_reaches_the_session_created_with_it(world: World) -> None:

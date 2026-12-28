@@ -56,7 +56,11 @@ class SessionLaunchDefinition:
     nodes: tuple[Node, ...]
     scope: OperationScope
     env_scopes: EnvScopes
-    """What the launch composes, validates and records: its ancestors' applied env and the session's planned table."""
+    """What the launch composes, validates and records: its ancestors' applied env and the session's planned table.
+
+    What features emitted joins only once a launch is known to be needed
+    (:func:`prepare_session_launch`).
+    """
     replace_running: bool
     running_restart_authorized: bool
     force: bool
@@ -181,7 +185,16 @@ def prepare_session_definition(
     mode = SessionMode(session.mode)
     with db.snapshot():
         inputs = launch_inputs(db, session, vm, workspace, agent)
-        ancestors = applied_scopes(db, registry, vm, workspace=workspace, agent=agent, admin=mode is SessionMode.ADMIN)
+        # What features emitted waits for :func:`prepare_session_launch`, which knows whether anything launches.
+        ancestors = applied_scopes(
+            db,
+            registry,
+            vm,
+            workspace=workspace,
+            agent=agent,
+            admin=mode is SessionMode.ADMIN,
+            emission=False,
+        )
     if vm.vm_uuid != vm_node.row.vm_uuid:
         raise StateError("session parent changed during selection", entity_kind="session", entity_name=session.name)
     from agentworks.vms.manager import require_vm_ssh_boundary
@@ -296,7 +309,15 @@ def require_session_launch_identity(definition: SessionLaunchDefinition) -> Sess
 
 
 def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessionLaunch:
-    """Classify eligibility and preflight this session without writing evidence."""
+    """Classify eligibility and preflight this session without writing evidence.
+
+    The caller holds the session's lock set, and launches what this returns
+    under it or prepares again under the set it launches from. A session that needs a
+    launch takes what its ancestors' features emitted here, in the one read
+    the launch composes and records. A record of it that cannot be read
+    refuses that launch before its secrets are collected, and never a session
+    that needs none.
+    """
     from agentworks.capabilities.base import RunContext
     from agentworks.harness_setup.readiness import require_setup_ready
     from agentworks.sessions.tmux import startup_protection_enabled
@@ -379,6 +400,12 @@ def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessi
         current, vm=definition.vm, config=config, db=db, admin=admin, logger=None
     )
     if not recovered_startup or definition.replace_running:
+        definition = replace(
+            definition,
+            env_scopes=definition.env_scopes.with_current_emission(
+                db, vm=definition.vm.name, workspace=definition.workspace.name, agent=current.agent_name
+            ),
+        )
         context = RunContext(
             config=config,
             operation_scope=definition.scope,

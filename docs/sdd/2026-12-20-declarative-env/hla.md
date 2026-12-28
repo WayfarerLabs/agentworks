@@ -151,9 +151,11 @@ into the owner's `env` record.
   their values, and holds no ancestor's entry under those names, so a change to an ancestor's entry
   they replaced never reads as stale.
 - **Under the lock.** The re-check compares no feature setup record: a reinit would refuse the
-  records it had just written. Instead a session launch reads its ancestors' emission again once it
-  holds its set, just before it composes, and composes and records from that one read. Nothing has
-  to be resolved for a literal value, so none is refused. A shell or `exec`, which holds no set,
+  records it had just written. Instead a session launch reads its ancestors' emission once it holds
+  its set, before it composes, and composes and records from that one read. Nothing has to be
+  resolved for a literal value, so none is refused. A record it cannot read refuses the launch
+  before the launch's secrets are collected. A start, restart or reconcile that finds nothing to
+  launch reads no emission, so it needs no such record. A shell or `exec`, which holds no set,
   composes from its one read, and an owner's setup reads its VM's emission under the set.
 
 ## Composing
