@@ -313,11 +313,12 @@ it. The server runs a private agent of its own.
 - `agw server lock`, or stopping the server, empties the agent and the secret cache.
 - An operator who already runs an SSH agent on that machine can point the server at it instead.
 
-**Every keypair the server uses works this way.** Today that is one keypair for all VMs, but unlock
-does not assume so. It covers each protected key, in any format the installed OpenSSH can load, and
-tries one password on all of them before asking for another. A key that is still locked blocks only
-the VMs that need it. A hardware key that wants a touch for each connection does not suit an
-unattended server, and the guide says so. A local install keeps using the operator's own SSH agent.
+**Every key pair the server uses works this way.** Today that is one key pair for all VMs, but
+unlock does not assume so. It covers each protected key, in any format the installed OpenSSH can
+load, and tries one password on all of them before asking for another. A key that is still locked
+blocks only the VMs that need it. A hardware key that wants a touch for each connection does not
+suit an unattended server, and the guide says so. A local install keeps using the operator's own SSH
+agent.
 
 **No password is a supported choice, made knowingly.** Moving an install asks for a password and
 accepts none after saying what that means. `agw doctor` reports a server key without one.

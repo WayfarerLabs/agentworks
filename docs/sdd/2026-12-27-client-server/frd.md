@@ -112,7 +112,7 @@ flowchart LR
 - **R25. Version mismatches are explained (proposed).** An `agw` client and server that cannot work
   together refuse and say which one to upgrade.
 
-- **R28. SSH keys can have a password.** A password is optional, for every SSH keypair the server
+- **R28. SSH keys can have a password.** A password is optional, for every SSH key pair the server
   uses. With one, a restarted server says that it is locked until a full-access client unlocks it,
   once. Without one, it starts ready.
 - **R27. The server changes nothing on its own.** In the first release it watches sessions and
