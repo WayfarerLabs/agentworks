@@ -18,9 +18,6 @@ what was recorded.
 Creating any of them applies its `env` too. A session picks up a change its VM, workspace or agent
 applied when it is next started or restarted.
 
-**Env that a feature emits is not affected.** It still reaches shells and sessions once the feature
-has run, which the same create and reinit commands do, so the new step adds nothing to it.
-
 **Rotating a secret still needs nothing.** The next shell or session gets the new value. Pointing a
 variable at a different secret is an `env` change, and waits like any other.
 

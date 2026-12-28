@@ -1,9 +1,9 @@
 # Declarative env: high-level architecture
 
-Status: draft. The [FRD](./frd.md) is accepted (2026-12-20), with R1, R6 and R9 amended by the
-operator's rulings of 2026-12-21 and 2026-12-24, which also rule plaintext `env` not sensitive and
-remove `workspace copy`. "Today" below describes the code at `44da527f7`; paths are under
-`cli/agentworks/`.
+Status: merged; implementation in progress. The [FRD](./frd.md) is accepted (2026-12-20), with R1,
+R6 and R9 amended by the operator's rulings of 2026-12-21 and 2026-12-24, which also rule plaintext
+`env` not sensitive and remove `workspace copy`. "Today" below describes the code at `44da527f7`;
+paths are under `cli/agentworks/`.
 
 ## Today
 

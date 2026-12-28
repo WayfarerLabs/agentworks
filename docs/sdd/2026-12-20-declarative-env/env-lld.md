@@ -1,8 +1,9 @@
 # Declarative env: low-level design
 
-Status: draft. Builds on the accepted [FRD](./frd.md) and the [HLA](./hla.md). Code citations are
-`file:line` under `cli/agentworks/` at `867cf42bf`, whose code is `44da527f7`'s, unless a path says
-otherwise. Main has moved since, so the implementation checks each citation again.
+Status: merged; implementation in progress. Builds on the accepted [FRD](./frd.md) and the
+[HLA](./hla.md). Code citations are `file:line` under `cli/agentworks/` at `867cf42bf`, whose code
+is `44da527f7`'s, unless a path says otherwise. Main has moved since, so the implementation checks
+each citation again.
 
 ## 1. Modules
 
@@ -263,8 +264,8 @@ sanctioned to prompt ([section 5](#5-composing), Secrets).
   table the pre-create target used ([section 5](#5-composing)).
 
 **Ordering with harness setup.** Setup inputs are prepared before the lock
-(`harness_setup/lifecycle.py:103-198`), so nothing written under the lock can precede their capture.
-The owner's own scope in its inputs is the planned table the verb writes (`prepare_vm_setup` already
+(`owner_setup/lifecycle.py`), so nothing written under the lock can precede their capture. The
+owner's own scope in its inputs is the planned table the verb writes (`prepare_vm_setup` already
 takes `template.env` and `admin.env`, `:117-130`), and an ancestor scope is the ancestor's record,
 read once and re-checked under the lock ([section 5](#5-composing)), so setup and the record agree
 whichever is written first.
@@ -367,7 +368,7 @@ and stops reading `.env` from them.
 | `_session_secret_target_pre_create`, `sessions/manager/_env.py:239-320`                                             | as above; a new workspace or agent applying     | `session create`                                                             |
 | `_pane_secret_target`, `_resolve_pane_env`, `sessions/multi_console/secrets_env.py:46-133`, `:256-342`              | vm, workspace, admin or agent                   | console panes                                                                |
 | `_admin_only_secret_target`, `_resolve_admin_env`, `secrets_env.py:133-160`, `:345-375`                             | vm, admin                                       | the console's admin shell                                                    |
-| `prepare_agent_setup`, `prepare_workspace_setup`, `harness_setup/lifecycle.py:144-204`                              | vm; the owner applying                          | agent create and reinit, workspace create, nested creates                    |
+| `prepare_agent_setup`, `prepare_workspace_setup`, `owner_setup/lifecycle.py`                                        | vm; the owner applying                          | agent create and reinit, workspace create, nested creates                    |
 | `_applicable_evidence`, `harness_setup/readiness.py:106-173`                                                        | each setup facet's chain                        | setup readiness at session launch                                            |
 | `_vm_inputs`, `_user_inputs`, `_workspace_inputs`, `artifacts/routing.py:605-660`                                   | each setup facet's chain                        | artifact routing                                                             |
 | `_owner_inputs`, `artifacts/inspection.py:157-215`                                                                  | each owner's chain, session included            | artifact inspection                                                          |
@@ -567,13 +568,13 @@ describe reports it. A workspace's declaration resolves by strict selection
 and the remedy (`applied_set.py:42-72`); describe names the variables. Every call site of the files
 warning is replaced, not doubled:
 
-| Site                                                                                                                 | Components                                                             |
-| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `vms/manager/_helpers.py:110-114`                                                                                    | vm, admin, workspace                                                   |
-| `agents/manager/_common.py:182-187`                                                                                  | vm, agent, workspace                                                   |
-| `sessions/manager/_env.py:202-207`, `:312-319`                                                                       | vm, admin, workspace, agent; not the session, which the launch applies |
-| `_pane_secret_target`, `_admin_only_secret_target` (`sessions/multi_console/secrets_env.py:46-160`)                  | vm, admin, workspace, agent                                            |
-| `prepare_agent_setup`, `prepare_workspace_setup` (`harness_setup/lifecycle.py:152`, `:184`), when setup inputs exist | vm, the ancestor their setup composes                                  |
+| Site                                                                                                   | Components                                                             |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| `vms/manager/_helpers.py:110-114`                                                                      | vm, admin, workspace                                                   |
+| `agents/manager/_common.py:182-187`                                                                    | vm, agent, workspace                                                   |
+| `sessions/manager/_env.py:202-207`, `:312-319`                                                         | vm, admin, workspace, agent; not the session, which the launch applies |
+| `_pane_secret_target`, `_admin_only_secret_target` (`sessions/multi_console/secrets_env.py:46-160`)    | vm, admin, workspace, agent                                            |
+| `prepare_agent_setup`, `prepare_workspace_setup` (`owner_setup/lifecycle.py`), when setup inputs exist | vm, the ancestor their setup composes                                  |
 
 A console's warning moves from its pane compositions (`secrets_env.py:317-342`, `:354-373`) to the
 target builders, which every console root calls before it resolves the panes' secrets (for example
