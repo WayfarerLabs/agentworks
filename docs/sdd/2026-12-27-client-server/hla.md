@@ -212,8 +212,12 @@ comparison. Status is therefore an object with room for more fields, not a singl
 
 A new resource kind, `api-client`, declares a named client: the person it belongs to and its grants.
 Grants are reviewed and versioned like other config. The key is issued by a command, shown once, and
-stored only as a hash in `server.db`, with its expiry. A client keeps its key in a file that only
-its user can read.
+stored only as a hash in `server.db`, with its expiry. A client keeps a scoped key in a file that
+only its user can read.
+
+A full-access key opens terminals on every VM through an unlocked server, so a copy of it is worth
+as much as the SSH key. **Proposed:** `agw` keeps it in the system's credential store, such as the
+macOS Keychain, and uses a file only where there is no such store, saying so.
 
 - **Creating sessions.** The grant itself lists named presets. Each fixes the VM, workspace, agent
   and template. The caller sends only a preset's name, and the server generates the session's name.
@@ -263,9 +267,9 @@ refused remotely. So are these, in the first release:
 Shell completion of names asks the server and gives up quickly if it does not answer.
 
 **Moving an install** copies the state, config and trusted host keys, and gives the server its own
-SSH key, installed on each VM from the old machine. The key is protected by a passphrase; see D11.
-The last step switches the old install to remote mode, because locks do not reach across machines
-and two installs must never manage the same VMs.
+SSH key, installed on each VM from the old machine. A password on that key is optional; see D11. The
+last step switches the old install to remote mode, because locks do not reach across machines and
+two installs must never manage the same VMs.
 
 **Plugins** run in workers, on the server. The exception is a secret backend that a client source
 uses, which runs on that client. The plugin contract itself does not change.
@@ -289,20 +293,42 @@ uses, which runs on that client. The plugin contract itself does not change.
   them.
 - **The server's web libraries are an optional install,** so CLI-only users do not carry them.
 
-### D11. A server that starts locked (R28)
+### D11. A server whose SSH keys can have a password (R28)
 
-Every SSH connection runs without prompting, so a key with a passphrase works only while an SSH
-agent holds it. The server runs a private agent of its own.
+A password on an SSH key is optional, and it alone decides how the server starts. With no password
+the server starts ready. With one it starts locked. There is no separate setting.
 
-- **After a start, the server is locked.** It accepts connections and says it is locked. It refuses
-  operations that need a VM, reports session status as unknown, and adds "server locked" to the
-  change list, so a connected product can tell the operator.
-- **`agw server unlock`** from any full-access client sends the passphrase over the encrypted
-  connection. The server loads the key into its agent, forgets the passphrase, and starts observing.
+Every SSH connection runs without prompting, so a protected key works only while an SSH agent holds
+it. The server runs a private agent of its own.
+
+- **While locked,** the server accepts connections and says it is locked. It refuses operations that
+  need a locked key, reports the status of the sessions behind it as unknown, and adds "server
+  locked" to the change list, so a connected product can tell the operator.
+- **`agw server unlock`** from any full-access client sends the password over the encrypted
+  connection. The server loads the key into its agent, forgets the password, and starts observing.
+  Nobody enters it again until the server restarts or is locked.
+- **The agent holds the key, and nothing holds the password.** Keeping the password instead would
+  mean handing it to every SSH process. The agent makes signatures and has no request that returns
+  the key.
 - `agw server lock`, or stopping the server, empties the agent and the secret cache.
 - An operator who already runs an SSH agent on that machine can point the server at it instead.
 
-The cost is that a reboot stops all remote work until someone unlocks the server. Sessions on the
+**Every keypair the server uses works this way.** Today that is one keypair for all VMs, but unlock
+does not assume so. It covers each protected key, in any format the installed OpenSSH can load, and
+tries one password on all of them before asking for another. A key that is still locked blocks only
+the VMs that need it. A hardware key that wants a touch for each connection does not suit an
+unattended server, and the guide says so. A local install keeps using the operator's own SSH agent.
+
+**No password is a supported choice, made knowingly.** Moving an install asks for a password and
+accepts none after saying what that means. `agw doctor` reports a server key without one.
+
+**What a password protects.** It protects the key file: a copied file, a backup, a stolen disk, or
+malware that collects files, as long as the password is strong enough to resist guessing. It does
+not stop code running as the server's user while the server is unlocked. That code can use the
+agent, and could capture the next password. So the guide recommends a separate account for the
+server, used for nothing else: no development, no package installs, no browsing.
+
+With a password, a reboot stops all remote work until someone unlocks the server. Sessions on the
 VMs keep running.
 
 ## Order of work
@@ -330,7 +356,8 @@ On live VMs, with a server on one machine and `agw` on another:
 - A scoped key creates and deletes its own session, and is refused everything else.
 - A secret held only on a client is used, cached, and named clearly once it has expired.
 - Killing the server during an operation leaves no worker running and an honest record.
-- After a restart the server says it is locked, and one unlock from a client restores it.
+- With a password on its key, a restarted server says it is locked, and one unlock from a client
+  restores it. Without one, it starts ready.
 - An existing install has been moved, and its VMs and sessions still work.
 
 ## Early proofs

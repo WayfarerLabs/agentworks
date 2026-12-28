@@ -112,8 +112,9 @@ flowchart LR
 - **R25. Version mismatches are explained (proposed).** An `agw` client and server that cannot work
   together refuse and say which one to upgrade.
 
-- **R28. The server can start locked.** Its SSH key does not have to rest unprotected. After a
-  restart it says that it is locked, and a full-access client can unlock it.
+- **R28. SSH keys can have a password.** A password is optional, for every SSH keypair the server
+  uses. With one, a restarted server says that it is locked until a full-access client unlocks it,
+  once. Without one, it starts ready.
 - **R27. The server changes nothing on its own.** In the first release it watches sessions and
   finishes the work it was asked to do. It does not, for example, restart sessions after a VM
   reboot. The design must leave room for that later; see below.
