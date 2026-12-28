@@ -123,10 +123,13 @@ child running, or fail its cleanup because its pipe has closed. So:
 
 ### D5. Secrets (R12, R13, R14, R18)
 
-A new secret backend, `client`, marks a source that resolves on a client. The server's config gives
-the source a name and this backend. The client's config defines a source with the same name and its
-real backend, such as which 1Password account and vault. Every other source resolves on the server.
-Prompts always go to the client.
+Secrets, sources and their mappings are defined only on the server. A source gains one setting,
+`resolve_on`, which is `server` or `client`. Prompt sources are always `client`. A served install
+must state it for every other source, and the server refuses to start until it does: a default would
+turn a source that only works on a laptop into a server lookup that fails.
+
+A client opts in to resolving secrets, per backend, in its own settings beside the server's address.
+It defines no sources and no mappings. Prompts need no opt-in.
 
 ```mermaid
 sequenceDiagram
@@ -140,8 +143,9 @@ sequenceDiagram
   S-->>W: Y, now cached
 ```
 
-- **The client refuses anything outside what it defined.** A compromised server can name items to
-  look up, but only within the vault the client's source allows.
+- **What the client receives** is the source's backend and settings, and the item to look up. It
+  runs that lookup with its own copy of the backend, and refuses a backend it has not opted in to.
+- **The client shows each lookup** as it happens, naming the secret and the item.
 - **All of an operation's secrets are requested together.** The operator sees one set of prompts.
 - **The existing source order still decides** which source wins.
 - **The cache holds only values that came from a client,** in the server's memory. Each has a
@@ -259,11 +263,9 @@ refused remotely. So are these, in the first release:
 Shell completion of names asks the server and gives up quickly if it does not answer.
 
 **Moving an install** copies the state, config and trusted host keys, and gives the server its own
-SSH key, installed on each VM from the old machine. Every SSH connection today runs without
-prompting, so a key with a passphrase works only while an SSH agent holds it, and an always-on
-server has none after a reboot. The server's key therefore has no passphrase and is readable only by
-its user. The last step switches the old install to remote mode, because locks do not reach across
-machines and two installs must never manage the same VMs.
+SSH key, installed on each VM from the old machine. The key is protected by a passphrase; see D11.
+The last step switches the old install to remote mode, because locks do not reach across machines
+and two installs must never manage the same VMs.
 
 **Plugins** run in workers, on the server. The exception is a secret backend that a client source
 uses, which runs on that client. The plugin contract itself does not change.
@@ -287,13 +289,29 @@ uses, which runs on that client. The plugin contract itself does not change.
   them.
 - **The server's web libraries are an optional install,** so CLI-only users do not carry them.
 
+### D11. A server that starts locked (R28)
+
+Every SSH connection runs without prompting, so a key with a passphrase works only while an SSH
+agent holds it. The server runs a private agent of its own.
+
+- **After a start, the server is locked.** It accepts connections and says it is locked. It refuses
+  operations that need a VM, reports session status as unknown, and adds "server locked" to the
+  change list, so a connected product can tell the operator.
+- **`agw server unlock`** from any full-access client sends the passphrase over the encrypted
+  connection. The server loads the key into its agent, forgets the passphrase, and starts observing.
+- `agw server lock`, or stopping the server, empties the agent and the secret cache.
+- An operator who already runs an SSH agent on that machine can point the server at it instead.
+
+The cost is that a reboot stops all remote work until someone unlocks the server. Sessions on the
+VMs keep running.
+
 ## Order of work
 
 1. **One slice, end to end,** on an unmerged branch: session operations, a server, workers and a
    remote client with a terminal. It carries the early proofs below.
 2. **Server and remote CLI for sessions,** then the other command families one at a time. This
-   includes the operation record, install modes, full-access keys and terminals, with server-side
-   secrets.
+   includes the operation record, install modes, full-access keys and terminals and unlocking, with
+   server-side secrets.
 3. **Changes and scoped keys,** which is what other products need first.
 4. **Client secrets and the cache.**
 5. **Moving an install,** the ADR changes, guides and live acceptance.
@@ -312,6 +330,7 @@ On live VMs, with a server on one machine and `agw` on another:
 - A scoped key creates and deletes its own session, and is refused everything else.
 - A secret held only on a client is used, cached, and named clearly once it has expired.
 - Killing the server during an operation leaves no worker running and an honest record.
+- After a restart the server says it is locked, and one unlock from a client restores it.
 - An existing install has been moved, and its VMs and sessions still work.
 
 ## Early proofs
@@ -331,8 +350,9 @@ These could change the design, so they come first:
   flight, especially verified session stop, features and declarative env, which change the same
   session launch code. The saga's order says who goes first.
 - **The server is a high-value target.** It holds SSH access to every VM, and cached secrets in
-  memory. Client-defined sources limit what a compromised server can read from a vault, and nothing
-  else.
+  memory. A compromised server could also ask an opted-in client for any item that client's vault
+  login can read. The opt-in, the visible lookups, and a vault login limited to what Agentworks
+  needs all reduce that. None of them removes it.
 - **R14 is stricter than today.** Some operations record what the operator wants, or start a VM,
   before they resolve every secret. The detailed design must resolve client secrets first. Otherwise
   R14 goes back to the operator.
@@ -346,13 +366,6 @@ These could change the design, so they come first:
 - **The desired-runtime-state guide** says there is no background process. It must change when
   observation lands, along with the CLI reference.
 
-## Questions for the operator
+## Defaults the operator can change
 
-1. **May the server have its own SSH key without a passphrase?** An always-on server cannot type one
-   after a reboot. The alternative is an SSH agent that someone unlocks after each restart.
-2. **Is a small amount of config on each client acceptable?** A client that supplies secrets must
-   define its own sources. That keeps a compromised server away from the rest of the vault, but it
-   is an exception to clients having no config.
-
-Defaults the operator can change: cached secrets last 12 hours, and sessions are checked every 30
-seconds.
+Cached secrets last 12 hours, and sessions are checked every 30 seconds.

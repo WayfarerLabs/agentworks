@@ -72,7 +72,8 @@ flowchart LR
 - **R12. A source says where it resolves.** Each secret source resolves on the server or on a
   client, and a secret follows its source. "Client" does not name a particular one: whichever client
   makes the request resolves the secret, and no other client is asked. Naming specific clients is a
-  possible later addition.
+  possible later addition. Sources and mappings are managed only on the server. A client can opt in
+  to resolving secrets, but defines none.
 - **R13. The server can hold secrets in memory.** A resolved value may be cached for a limited time,
   with a default timeout and an opt-out per secret. The cache is never written to disk or logged,
   and is empty after a restart.
@@ -111,6 +112,8 @@ flowchart LR
 - **R25. Version mismatches are explained (proposed).** An `agw` client and server that cannot work
   together refuse and say which one to upgrade.
 
+- **R28. The server can start locked.** Its SSH key does not have to rest unprotected. After a
+  restart it says that it is locked, and a full-access client can unlock it.
 - **R27. The server changes nothing on its own.** In the first release it watches sessions and
   finishes the work it was asked to do. It does not, for example, restart sessions after a VM
   reboot. The design must leave room for that later; see below.
