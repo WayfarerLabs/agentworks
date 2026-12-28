@@ -294,5 +294,5 @@ off whenever bandwidth allows, on its own merits and its own schedule.
 
 ## Open ordering decisions
 
-1. **Instructions.** Whether sending predefined messages to a stopped session joins the saga, and
-   when its safety test runs. It would follow harness status and the server's scoped keys.
+1. **When to try delivering an instruction without typing** on real Claude Code and Codex sessions.
+   The saga lead proposes early, alongside verified stop's test. The operator is deciding.

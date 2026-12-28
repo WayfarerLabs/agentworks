@@ -62,9 +62,10 @@ contract to build on. Seven efforts deliver that, followed by closeout:
    own, but "we shouldn't assume anything. Users will have to figure that out for themselves."
 6. **Session instructions.** A connected product, such as Agention, can have a message that the
    operator approved in advance sent to a session, for example to nudge one that has stopped. It
-   cannot send text of its own. The operator put this in the saga on 2026-12-28, having called it
-   what "might be the single biggest culminating value". They will send more detail, so the design
-   waits for that. [Effort seeds](effort-seeds.md) records what is settled.
+   cannot send text of its own. A session that is not ready refuses it and says why, and parameters
+   are typed and validated (operator, 2026-12-27). The operator put this in the saga on 2026-12-28,
+   having called it what "might be the single biggest culminating value". They will send more
+   detail, so the design waits for that. [Effort seeds](effort-seeds.md) records what is settled.
 7. **The external plugin API.** Destination 7, on the terms already recorded here. The saga lead had
    proposed moving it out. The operator: "let's put the plugin API back in".
 

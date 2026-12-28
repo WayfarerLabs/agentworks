@@ -1,8 +1,8 @@
 # Run contract
 
 - Status: saga-owned constraints, written 2026-12-27 by the saga lead
-- Applies to: verified session stop, transcripts and harness status, client-server, features,
-  declarative env
+- Applies to: verified session stop, transcripts and harness status, client-server, session
+  instructions, features, declarative env
 
 Several efforts depend on what a session's run is and who may act on it, and several change the same
 launch code. This page settles only what they share. Each effort designs the rest.
