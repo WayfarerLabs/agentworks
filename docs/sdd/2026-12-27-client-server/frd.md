@@ -33,7 +33,8 @@ flowchart LR
 - **R1. The choice is explicit and recorded.** An install is either local or remote, and config
   records which. The operator chooses by giving a server's endpoint or by asking for a local
   install. With no recorded choice, a command that needs state creates nothing, stops, and explains
-  both choices. A missing endpoint never means local.
+  both choices. A missing endpoint never means local. A remote install may also keep a local one,
+  used only when a command is told to.
 - **R2. Existing installs keep working (proposed).** An install that already has local state counts
   as local, and commands make the mode easy to see.
 - **R3. No silent fallback.** When the server cannot be reached, a remote client fails and says so.
@@ -71,7 +72,8 @@ flowchart LR
 - **R12. A source says where it resolves.** Each secret source resolves on the server or on a
   client, and a secret follows its source. "Client" does not name a particular one: whichever client
   makes the request resolves the secret, and no other client is asked. Naming specific clients is a
-  possible later addition.
+  possible later addition. Sources and mappings are managed only on the server. A client can opt in
+  to resolving secrets, but defines none.
 - **R13. The server can hold secrets in memory.** A resolved value may be cached for a limited time,
   with a default timeout and an opt-out per secret. The cache is never written to disk or logged,
   and is empty after a restart.
@@ -102,14 +104,17 @@ flowchart LR
 ### Operating a server
 
 - **R22. No assumptions about where it runs.** Agentworks documents what a server needs and leaves
-  hosting to the operator. **Proposed:** by default it accepts connections only from its own
-  machine.
+  hosting to the operator. **Proposed:** by default only its own user on its own machine can reach
+  it, and access over a network requires encryption.
 - **R23. Every request is authenticated (proposed),** including those from the server's own machine.
 - **R24. Moving to a server is documented (proposed).** An operator can follow a documented
   procedure to move an existing local install to a server without recreating VMs or sessions.
 - **R25. Version mismatches are explained (proposed).** An `agw` client and server that cannot work
   together refuse and say which one to upgrade.
 
+- **R28. SSH keys can have a password.** A password is optional, for every SSH key pair the server
+  uses. With one, a restarted server says that it is locked until a full-access client unlocks it,
+  once. Without one, it starts ready.
 - **R27. The server changes nothing on its own.** In the first release it watches sessions and
   finishes the work it was asked to do. It does not, for example, restart sessions after a VM
   reboot. The design must leave room for that later; see below.
@@ -148,7 +153,7 @@ them in its cache. The operator expects that to take a new mechanism with two pa
   secrets. A server becomes a second trusted machine: it holds SSH access to every VM and, for a
   time, secret values.
 - **VMs must be reachable from the server.** A VM that only one laptop can reach, such as a local
-  Lima or WSL2 VM, stays with a local install on that laptop.
+  Lima or WSL2 VM, stays with a local install on that laptop, which can sit beside its remote one.
 - **The server's machine needs the platform tools and logins** that provisioning uses today, such as
   cloud CLIs. Logins that open a browser need an answer on a machine without one.
 - **The server keeps a record of operations.** R6 and R7 need it, and Agentworks has no such record
