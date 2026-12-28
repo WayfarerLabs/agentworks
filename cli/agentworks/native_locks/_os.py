@@ -13,6 +13,7 @@ than open the file again.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import errno
 import os
@@ -34,15 +35,21 @@ _ERROR_ACCESS_DENIED = 5
 def open_lock_file(path: Path) -> BinaryIO:
     """Open ``path`` as an entity lock file, creating it with its one byte when new.
 
-    The byte gives Windows a stable range to lock, including on a file just
-    created. The file is opened non-inheritable (Python's default), so no
-    child process can keep its lock alive.
+    The file is opened non-inheritable (Python's default), so no child
+    process can keep its lock alive.
+
+    Locking does not need the byte, but every release since v0.19.0 writes
+    it when the file is empty, and on Windows that write fails while another
+    process holds the lock, so writing it here first keeps older releases
+    working. This write can be refused the same way. The open already proved
+    the file writable, so a refusal is ignored and the caller's
+    :func:`try_lock` decides.
     """
-    lock_file = path.open("a+b")
+    lock_file = path.open("a+b", buffering=0)  # A buffered byte that was refused would raise again at close.
     try:
         if lock_file.seek(0, os.SEEK_END) == 0:
-            lock_file.write(b"\0")
-            lock_file.flush()
+            with contextlib.suppress(PermissionError):
+                lock_file.write(b"\0")
         lock_file.seek(0)
     except BaseException:
         lock_file.close()
