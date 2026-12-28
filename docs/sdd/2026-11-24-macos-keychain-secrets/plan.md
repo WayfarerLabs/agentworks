@@ -327,4 +327,4 @@ standard Ready pipeline supplies its independent disposition. Existing setup, co
 prerequisites, and operator working/completion confirmation, remain separate. No SDD lock is added.
 
 The existing file consumer test passes the registry and owner name required by the shared file
-planner. Its file bytes, mode, selected identifier and fallback assertions are retained.
+planner. Its file bytes, selected identifier and fallback assertions are retained.
