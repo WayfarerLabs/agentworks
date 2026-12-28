@@ -8,8 +8,8 @@ Exactly one of admin / agent applies to any given shell because a shell runs
 as one Linux user. The caller decides which by passing the appropriate
 argument as non-None; passing both is a programmer error.
 
-Env that features emitted joins the same ladder one step below the authored
-env of its own scope (:func:`emitted_winners`).
+Env that features emitted sits below the authored env of its own scope, so a
+caller overlays the two within each scope before the merge.
 """
 
 from __future__ import annotations
@@ -27,10 +27,9 @@ type EmittedScope = Literal["vm", "workspace", "user"]
 
 @dataclass(frozen=True)
 class EmittedEnv:
-    """The literal env that features emitted at each scope a shell composes.
+    """What features emitted at the scopes an owner's setup composes, as values.
 
-    ``user`` is the one user the shell runs as, the admin or an agent. A
-    session has no emitted layer of its own.
+    ``user`` is the one user the setup runs as, the admin or an agent.
     """
 
     vm: Mapping[str, str] = field(default_factory=dict)
@@ -77,33 +76,3 @@ def effective_env(
     for key in identity_keys:
         merged.pop(key, None)
     return merged
-
-
-def emitted_winners(
-    emitted: EmittedEnv,
-    *,
-    vm: Mapping[str, EnvEntry],
-    workspace: Mapping[str, EnvEntry] | None = None,
-    user: Mapping[str, EnvEntry] | None = None,
-    session: Mapping[str, EnvEntry] | None = None,
-) -> dict[str, tuple[EmittedScope, str]]:
-    """The emitted names that win over authored env, each with its scope and value.
-
-    Within one scope an authored entry beats an emitted one, whether it is a
-    literal or a secret. Across scopes the ladder is unchanged, so an emitted
-    value at an inner scope replaces an authored one at an outer scope.
-    ``user`` is the admin's or the agent's authored env, whichever applies.
-    """
-    winners: dict[str, tuple[EmittedScope, str]] = {}
-    layers: tuple[tuple[EmittedScope, Mapping[str, str], Mapping[str, EnvEntry] | None], ...] = (
-        ("vm", emitted.vm, vm),
-        ("workspace", emitted.workspace, workspace),
-        ("user", emitted.user, user),
-    )
-    for scope, literal, authored in layers:
-        winners.update({name: (scope, value) for name, value in literal.items()})
-        for name in authored or ():
-            winners.pop(name, None)
-    for name in session or ():
-        winners.pop(name, None)
-    return winners

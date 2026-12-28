@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks.env.compose import compose_env
+from agentworks.env.entry import literal_entry
 from agentworks.env.identity import agentworks_identity_env
 from agentworks.secrets.orchestration import SecretTarget
 
@@ -37,20 +38,18 @@ def setup_environment(
     here, where values are composed.
     """
 
-    def authored(scope: dict[str, EnvEntry] | None) -> dict[str, EnvEntry] | None:
-        if scope is None:
-            return None
-        return {key: entry for key, entry in scope.items() if not key.startswith("AGENTWORKS_")}
+    def layer(below: Mapping[str, str], scope: dict[str, EnvEntry] | None) -> dict[str, EnvEntry]:
+        authored = {key: entry for key, entry in (scope or {}).items() if not key.startswith("AGENTWORKS_")}
+        return {**{key: literal_entry(value) for key, value in below.items()}, **authored}
 
     merged = compose_env(
         values=values,
         ctx=context,
-        vm=authored(target.vm) or {},
-        workspace=authored(target.workspace),
-        admin=authored(target.admin),
-        agent=authored(target.agent),
-        session=authored(target.session),
-        emitted=emitted,
+        vm=layer(emitted.vm, target.vm),
+        workspace=layer(emitted.workspace, target.workspace),
+        admin=None if target.admin is None else layer(emitted.user, target.admin),
+        agent=None if target.admin is not None else layer(emitted.user, target.agent),
+        session=layer({}, target.session),
     )
     return {
         **{name: value for name, value in merged.items() if not name.startswith("AGENTWORKS_")},

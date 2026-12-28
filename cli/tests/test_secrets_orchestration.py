@@ -21,7 +21,6 @@ import pytest
 from agentworks.bootstrap import build_registry
 from agentworks.config import load_config
 from agentworks.env import EnvEntry
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import StateError, ValidationError
 from agentworks.secrets import (
     SecretTarget,
@@ -384,7 +383,6 @@ def test_a_multiline_secret_and_plaintext_compose_into_the_environment_exactly(
         values=values,
         ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
         vm=vm_env,
-        emitted=EmittedEnv(),
     )
 
     assert values == {"api-key": value}
@@ -421,7 +419,6 @@ def test_resolved_values_are_plain_data(
         values=values,
         ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
         vm={"K": EnvEntry({"secret": "api-key"})},
-        emitted=EmittedEnv(),
     )
     assert env["K"] == "first"
 

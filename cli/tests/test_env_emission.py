@@ -11,7 +11,7 @@ from agentworks.agents import manager as agents
 from agentworks.db import AppliedStateKey, Database, SessionStatus, VersionedPayload
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
 from agentworks.env.identity import ResourceContext
-from agentworks.env.record import EmittedVar, EnvRecord, read_env, write_env
+from agentworks.env.record import EnvRecord, emitted_var, read_env, write_env
 from agentworks.errors import AgentworksError, StateError
 from agentworks.instance_description import InstanceComparison, InstanceStateDescription, InstanceStateIssueCode
 from agentworks.pending_changes import warn_if_pending
@@ -57,9 +57,9 @@ def test_an_emitted_value_wins_below_its_own_scope_s_declarations_and_above_ever
     scopes = EnvScopes(
         vm=ScopeTable(
             {"OWN": recorded("vm-template", "base", "authored"), "OUTER": recorded("vm-template", "base", "vm")},
-            {"OWN": EmittedVar("cloud", "beaten"), "FROM_VM": EmittedVar("cloud", "${agw:vm_name}")},
+            {"OWN": emitted_var("cloud", "beaten"), "FROM_VM": emitted_var("cloud", "${agw:vm_name}")},
         ),
-        agent=ScopeTable({}, {"OUTER": EmittedVar("tool", "agent"), "TAKEN": EmittedVar("tool", "beaten")}),
+        agent=ScopeTable({}, {"OUTER": emitted_var("tool", "agent"), "TAKEN": emitted_var("tool", "beaten")}),
         session=ScopeTable({"TAKEN": recorded("session-template", "task", "session")}),
     )
 
@@ -81,7 +81,7 @@ def test_an_emitted_value_wins_below_its_own_scope_s_declarations_and_above_ever
     # What the session's own feature replaced is no ancestor's entry of this launch.
     assert record.ancestors == {
         "OWN": ("vm", recorded("vm-template", "base", "authored")),
-        "FROM_VM": ("vm", EmittedVar("cloud", "${agw:vm_name}")),
+        "FROM_VM": ("vm", emitted_var("cloud", "${agw:vm_name}")),
     }
     assert record.launch_only == {"OUTER"}
 
@@ -94,7 +94,7 @@ def test_a_scope_the_operation_applies_never_takes_its_earlier_emission(world: W
 
     scopes = applied_scopes(world.db, world.registry, vm, agent=agent, applying=applying)  # type: ignore[arg-type]
 
-    assert scopes.vm.emitted == {"FROM_VM": EmittedVar("cloud", "one")}
+    assert scopes.vm.emitted == {"FROM_VM": emitted_var("cloud", "one")}
     assert scopes.agent == applying["agent"]
 
 
@@ -142,20 +142,29 @@ def test_a_running_session_is_stale_when_an_ancestor_s_emitted_winner_changes(
     assert (stale.state, stale.remedy) == (("drift", "agw session restart run") if fields else ("match", None))
 
 
-def test_a_placeholder_that_moves_from_a_declaration_to_a_feature_is_a_change(world: World) -> None:
-    write_env(
-        world.db,
-        "vm",
-        "box",
-        EnvRecord({"vm": {"HERE": recorded("vm-template", "dev", "${agw:vm_name}")}, "admin": {}}),
-        operation="vm-create",
-    )
-    _start(world)
-    write_env(world.db, "vm", "box", EnvRecord({"vm": {}, "admin": {}}), operation="vm-reinit")
-    emit(world.db, "vm", "box", vm={"cloud": {"HERE": "${agw:vm_name}"}})
+@pytest.mark.parametrize(
+    ("text", "launched", "stale"),
+    [("north", "north", []), ("${agw:vm_name}", "box", ["HERE"])],
+    ids=["literal", "placeholder"],
+)
+@pytest.mark.parametrize("to_feature", [True, False])
+def test_a_value_that_changes_producer_is_stale_only_when_the_session_would_get_another(
+    world: World, text: str, launched: str, stale: list[str], to_feature: bool
+) -> None:
+    declared = EnvRecord({"vm": {"HERE": recorded("vm-template", "dev", text)}, "admin": {}})
+    undeclared = EnvRecord({"vm": {}, "admin": {}})
 
-    assert world.launched[0]["HERE"] == "box"
-    assert [item.field for item in _launch_env(_state(world)).differences] == ["HERE"]
+    def supply(*, by_feature: bool) -> None:
+        write_env(world.db, "vm", "box", undeclared if by_feature else declared, operation="vm-reinit")
+        emit(world.db, "vm", "box", vm={"cloud": {"HERE": text} if by_feature else {}})
+
+    supply(by_feature=not to_feature)
+    _start(world)
+    assert world.launched[0]["HERE"] == (launched if to_feature else text)
+
+    supply(by_feature=to_feature)
+
+    assert [item.field for item in _launch_env(_state(world)).differences] == stale
 
 
 @pytest.mark.parametrize(
@@ -212,21 +221,37 @@ def _create(world: World) -> None:
     )
 
 
-def _start_batch(world: World) -> None:
-    world.add_session("run-2")
+def _start_both(world: World) -> None:
     sessions.start_sessions(world.db, world.config, names=["run", "run-2"], jobs=2, yes=True, interaction=REFUSE)
 
 
-def _elsewhere_before_the_values_resolve(world: World, change: Callable[[Database], None]) -> None:
-    """Make ``change``, as another command's connection would, once the launch has read its scopes."""
-    resolve = Resolver.resolve
+def _start_batch(world: World) -> None:
+    world.add_session("run-2")
+    _start_both(world)
 
-    def change_then_resolve(self: Resolver) -> None:
-        with closing(Database(world.db.path)) as other:
-            change(other)
-        resolve(self)
 
-    world.monkeypatch.setattr(Resolver, "resolve", change_then_resolve)
+def _elsewhere_before_the_set(
+    world: World, launch: Callable[[World], None], change: Callable[[Database], None]
+) -> None:
+    """Make ``change``, as another command would, once ``launch`` has read its scopes and before it holds its set.
+
+    A single start takes that set before it resolves its secrets; a create,
+    and each worker of a batch, after.
+    """
+
+    def then(real: Callable[..., Any]) -> Callable[..., Any]:
+        def run(*args: Any, **kwargs: Any) -> Any:
+            result = real(*args, **kwargs)
+            with closing(Database(world.db.path)) as other:
+                change(other)
+            return result
+
+        return run
+
+    if launch is _start:
+        world.monkeypatch.setattr(sessions, "prepare_session_definition", then(sessions.prepare_session_definition))
+    else:
+        world.monkeypatch.setattr(Resolver, "resolve", then(Resolver.resolve))
 
 
 @pytest.mark.parametrize("launch", [_create, _start, _start_batch])
@@ -240,7 +265,7 @@ def test_a_launch_composes_and_records_the_emission_that_stands_under_its_set(
         emit(db, "vm", "box", vm={"cloud": {"FROM_VM": "new"}})
         emit(db, "agent", "builder", agent={"tool": {"ADDED": "new"}})
 
-    _elsewhere_before_the_values_resolve(world, reinit)
+    _elsewhere_before_the_set(world, launch, reinit)
     launch(world)
 
     names = ["run-2"] if launch is _create else ["run"] if launch is _start else ["run", "run-2"]
@@ -250,8 +275,8 @@ def test_a_launch_composes_and_records_the_emission_that_stands_under_its_set(
     for name in names:
         record = read_env(world.db, "session", name)
         assert record is not None and record.ancestors is not None
-        assert record.ancestors["FROM_VM"] == ("vm", EmittedVar("cloud", "new"))
-        assert record.ancestors["ADDED"] == ("agent", EmittedVar("tool", "new"))
+        assert record.ancestors["FROM_VM"] == ("vm", emitted_var("cloud", "new"))
+        assert record.ancestors["ADDED"] == ("agent", emitted_var("tool", "new"))
         assert "GONE" not in record.ancestors
 
 
@@ -260,7 +285,7 @@ def test_an_emission_that_disappears_uncovers_a_secret_the_launch_has_resolved(
     world: World, launch: Callable[[World], None]
 ) -> None:
     emit(world.db, "agent", "builder", agent={"tool": {"VM_TOKEN": "emitted"}})
-    _elsewhere_before_the_values_resolve(world, lambda db: emit(db, "agent", "builder"))
+    _elsewhere_before_the_set(world, launch, lambda db: emit(db, "agent", "builder"))
 
     launch(world)
 
@@ -272,13 +297,29 @@ def test_an_emission_that_disappears_uncovers_a_secret_the_launch_has_resolved(
 def test_a_feature_record_that_becomes_unreadable_refuses_the_launch_before_it_starts(
     world: World, launch: Callable[[World], None]
 ) -> None:
-    _elsewhere_before_the_values_resolve(world, lambda db: _damage(db, "vm", "box", UNREADABLE))
+    _elsewhere_before_the_set(world, launch, lambda db: _damage(db, "vm", "box", UNREADABLE))
 
     with pytest.raises(AgentworksError):
         launch(world)
 
     assert world.launched == []
     assert (world.db.get_session("run-2"), world.applied("session", "run")) == (None, None)
+
+
+@pytest.mark.parametrize("payload", [UNREADABLE, FUTURE], ids=["malformed", "newer"])
+@pytest.mark.parametrize("launch", [_create, _start, _start_batch])
+def test_a_launch_over_a_feature_record_it_cannot_read_refuses_before_it_collects_a_secret(
+    world: World, launch: Callable[[World], None], payload: VersionedPayload
+) -> None:
+    _damage(world.db, "vm", "box", payload)
+    world.monkeypatch.setattr(Resolver, "resolve", lambda self: pytest.fail("the launch's secrets were resolved"))
+
+    with pytest.raises(AgentworksError):
+        launch(world)
+
+    assert world.launched == []
+    assert (world.db.get_session("run-2") is None) == (launch is not _start_batch)
+    assert world.applied("session", "run") is None
 
 
 def test_a_created_owner_s_emission_reaches_the_session_created_with_it(world: World) -> None:
@@ -308,7 +349,7 @@ def test_a_created_owner_s_emission_reaches_the_session_created_with_it(world: W
     assert env["FROM_NEW"] == "yes"
     record = read_env(world.db, "session", "fresh")
     assert record is not None and record.ancestors is not None
-    assert record.ancestors["FROM_NEW"] == ("agent", EmittedVar("tool", "yes"))
+    assert record.ancestors["FROM_NEW"] == ("agent", emitted_var("tool", "yes"))
 
 
 def test_a_stopped_session_reads_no_ancestor_s_emission(world: World, runtime: Any) -> None:

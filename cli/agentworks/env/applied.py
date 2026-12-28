@@ -14,20 +14,18 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.env.compose import compose_env
-from agentworks.env.merge import EmittedEnv, emitted_winners
-from agentworks.env.record import LADDER, EmittedVar, EnvRecord, RecordedVar, read_env
+from agentworks.env.record import LADDER, EnvRecord, RecordedVar, emitted_var, read_env
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.value_provenance import declaring_layer
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedScope
-    from agentworks.env.record import EnvScope, LaunchVar, Winners
+    from agentworks.env.record import EnvScope, Winners
     from agentworks.feature_setup.model import FeatureComponent, FeatureSetupState
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -49,11 +47,15 @@ class ScopeTable:
     """
 
     entries: Mapping[str, RecordedVar]
-    emitted: Mapping[str, EmittedVar] = field(default_factory=dict)
+    emitted: Mapping[str, RecordedVar] = field(default_factory=dict)
 
     def env(self) -> dict[str, EnvEntry]:
         """The declared table as composition takes it."""
         return {key: var.entry for key, var in self.entries.items()}
+
+    def supplied(self) -> dict[str, RecordedVar]:
+        """What the scope supplies to a launch: its declared entries, laid over those its features emitted."""
+        return {**self.emitted, **self.entries}
 
 
 def planned_table(resolution: LayeredResolution[DeclaresEnv]) -> ScopeTable:
@@ -99,26 +101,7 @@ class EnvScopes:
         shadows is collected all the same, so it is resolved whether or not
         the emission still stands when the command composes.
         """
-        return SecretTarget(
-            vm=self.vm.env(),
-            workspace=None if self.workspace is None else self.workspace.env(),
-            admin=None if self.admin is None else self.admin.env(),
-            agent=None if self.agent is None else self.agent.env(),
-            session=None if self.session is None else self.session.env(),
-            label=label,
-        )
-
-    def emitted(self) -> EmittedEnv:
-        """What features emitted at each of these scopes, as composition takes it."""
-
-        def values(table: ScopeTable | None) -> dict[str, str]:
-            return {} if table is None else {key: var.value for key, var in table.emitted.items()}
-
-        return EmittedEnv(
-            vm=values(self.vm),
-            workspace=values(self.workspace),
-            user=values(self.admin if self.agent is None else self.agent),
-        )
+        return self._target(lambda table: table.entries, label=label)
 
     def with_current_emission(
         self, db: Database, *, vm: str | None = None, workspace: str | None = None, agent: str | None = None
@@ -130,8 +113,8 @@ class EnvScopes:
         owner is not named keeps what it holds, and no declared entry
         changes.
 
-        A launch calls this under its lock set, just before it composes: a
-        reinit may have replaced an emission since the scopes were read,
+        A launch calls this under its lock set, before it composes: a reinit
+        may have replaced an emission since the declared scopes were read,
         which no re-check refuses, since the emitted values need nothing
         resolved.
         """
@@ -142,7 +125,7 @@ class EnvScopes:
             return replace(
                 table,
                 emitted={
-                    key: EmittedVar(record.feature, record.emitted_env[key])
+                    key: emitted_var(record.feature, record.emitted_env[key])
                     for key, record in state.emitters(component).items()
                 },
             )
@@ -164,43 +147,44 @@ class EnvScopes:
 
     def compose(self, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]:
         """Render the environment from the secret ``values`` resolved for :meth:`target`."""
-        target = self.target()
+        supplied = self._target(ScopeTable.supplied)
         return compose_env(
             values=values,
             ctx=ctx,
-            vm=target.vm,
-            workspace=target.workspace,
-            admin=target.admin,
-            agent=target.agent,
-            session=target.session,
-            emitted=self.emitted(),
+            vm=supplied.vm,
+            workspace=supplied.workspace,
+            admin=supplied.admin,
+            agent=supplied.agent,
+            session=supplied.session,
         )
 
     def winners(self) -> Winners:
         """Each variable that reaches the launch, with its winning scope.
 
-        An authored key that managed identity replaces in this context wins nowhere.
+        A key that managed identity replaces in this context wins nowhere.
         """
-        target = self.target()
-        highest: dict[str, tuple[EnvScope, LaunchVar]] = {}
+        highest: dict[str, tuple[EnvScope, RecordedVar]] = {}
         for scope in LADDER:
             if (table := self._table(scope)) is not None:
-                highest.update((key, (scope, var)) for key, var in table.entries.items())
-        winners = {key: highest[key] for key in target.effective_env()}
-        user = target.admin if target.agent is None else target.agent
-        emitted = emitted_winners(
-            self.emitted(), vm=target.vm, workspace=target.workspace, user=user, session=target.session
+                highest.update((key, (scope, var)) for key, var in table.supplied().items())
+        return {key: highest[key] for key in self._target(ScopeTable.supplied).effective_env()}
+
+    def _target(
+        self, view: Callable[[ScopeTable], Mapping[str, RecordedVar]], *, label: str | None = None
+    ) -> SecretTarget:
+        """Each scope's entries as ``view`` gives them, a scope this launch does not have as ``None``."""
+
+        def env(table: ScopeTable | None) -> dict[str, EnvEntry] | None:
+            return None if table is None else {key: var.entry for key, var in view(table).items()}
+
+        return SecretTarget(
+            vm=env(self.vm) or {},
+            workspace=env(self.workspace),
+            admin=env(self.admin),
+            agent=env(self.agent),
+            session=env(self.session),
+            label=label,
         )
-        layers: dict[EmittedScope, EnvScope] = {
-            "vm": "vm",
-            "workspace": "workspace",
-            "user": "admin" if self.agent is None else "agent",
-        }
-        for key, (layer, _) in emitted.items():
-            table = self._table(layers[layer])
-            assert table is not None  # its emission won
-            winners[key] = (layers[layer], table.emitted[key])
-        return winners
 
     def _table(self, scope: EnvScope) -> ScopeTable | None:
         table: ScopeTable | None = getattr(self, scope)

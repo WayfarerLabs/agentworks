@@ -17,11 +17,9 @@ from agentworks.applied_set import apply_remedy, compare
 from agentworks.db import AppliedStateKey, SessionMode
 from agentworks.env.applied import ScopeTable, applied_scopes
 from agentworks.env.record import (
-    EmittedVar,
     UnsupportedEnvVersionError,
     decode_env,
     env_reference,
-    launch_reference,
     read_env,
 )
 from agentworks.errors import AgentworksError, StateError
@@ -42,7 +40,7 @@ if TYPE_CHECKING:
         WorkspaceRow,
     )
     from agentworks.env.entry import EnvEntry
-    from agentworks.env.record import EnvRecord, EnvReference, EnvScope, LaunchVar, RecordedVar, Winners
+    from agentworks.env.record import EnvRecord, EnvReference, EnvScope, RecordedVar, Winners
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
 
@@ -208,10 +206,8 @@ def _record_data(record: EnvRecord) -> JsonObject:
     return value
 
 
-def _listed(key: str, var: LaunchVar) -> JsonObject:
+def _listed(key: str, var: RecordedVar) -> JsonObject:
     """A recorded variable as describe lists it: a secret by name, and never a plaintext's text."""
-    if isinstance(var, EmittedVar):
-        return {"key": key, "emitted_by": f"feature/{var.feature}", "kind": "plaintext"}
     listed: JsonObject = {"key": key, "declared_by": "/".join(var.declared_by)}
     if var.entry.secret is None:
         return {**listed, "kind": "plaintext"}
@@ -227,4 +223,4 @@ def _recorded_references(entries: Mapping[str, RecordedVar]) -> dict[str, EnvRef
 
 
 def _ancestor_references(ancestors: Winners | None) -> dict[str, EnvReference]:
-    return {key: launch_reference(var) for key, (_, var) in (ancestors or {}).items()}
+    return {key: env_reference(var.entry) for key, (_, var) in (ancestors or {}).items()}

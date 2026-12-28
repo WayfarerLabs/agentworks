@@ -21,7 +21,7 @@ from pydantic import TypeAdapter
 
 from agentworks.applied_set import apply_remedy
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
-from agentworks.env.entry import EnvEntry, EnvVarName
+from agentworks.env.entry import EnvEntry, EnvVarName, literal_entry
 from agentworks.errors import StateError
 
 if TYPE_CHECKING:
@@ -37,6 +37,7 @@ LADDER: tuple[EnvScope, ...] = ("vm", "workspace", "admin", "agent", "session")
 """The scopes from the most general to the most specific, whose variables override the rest."""
 
 _VERSION = 1
+_FEATURE = "feature"
 _COMPONENTS: dict[InstanceKind, frozenset[EnvScope]] = {
     "vm": frozenset({"vm", "admin"}),
     "agent": frozenset({"agent"}),
@@ -52,24 +53,31 @@ class UnsupportedEnvVersionError(StateError):
 
 @dataclass(frozen=True)
 class RecordedVar:
-    """One applied variable: its declaring layer's resource kind and name, and the entry as authored."""
+    """One applied variable: the resource kind and name that supplied it, and its entry.
+
+    That is the declaring layer, with the entry as authored, or ``feature``
+    and the name of the feature that emitted it.
+    """
 
     declared_by: tuple[str, str]
     entry: EnvEntry
 
-
-@dataclass(frozen=True)
-class EmittedVar:
-    """One variable a scope's feature emitted: that feature, and the value, which is never interpolated."""
-
-    feature: str
-    value: str
+    @property
+    def is_emitted(self) -> bool:
+        """Whether a feature supplied it (:func:`emitted_var`), so that no declaration can be pending for it."""
+        return self.declared_by[0] == _FEATURE
 
 
-type LaunchVar = RecordedVar | EmittedVar
-"""A variable a launch composes, from either producer."""
+def emitted_var(feature: str, value: str) -> RecordedVar:
+    """What ``feature`` emitted, as an entry like any other.
 
-type Winners = Mapping[str, tuple[EnvScope, LaunchVar]]
+    An emitted value is never interpolated, so its entry escapes any
+    placeholder it spells and renders back to the value.
+    """
+    return RecordedVar((_FEATURE, feature), literal_entry(value))
+
+
+type Winners = Mapping[str, tuple[EnvScope, RecordedVar]]
 """Each variable a launch gets, with the scope that won it."""
 
 
@@ -93,14 +101,9 @@ class EnvRecord:
 
 
 class EnvReference(NamedTuple):
-    """What two entries compare by: a digest of the text, or a secret's name.
+    """What two entries compare by: a digest of the text, or a secret's name."""
 
-    An emitted value has a kind of its own. The same text authored may hold
-    a placeholder, which is rendered where an emitted value is not, so the
-    two are never the same entry.
-    """
-
-    kind: Literal["sha256", "secret", "emitted-sha256"]
+    kind: Literal["sha256", "secret"]
     value: str
 
     def data(self) -> JsonObject:
@@ -112,18 +115,7 @@ def env_reference(entry: EnvEntry) -> EnvReference:
     """Project an entry to its reference, which moves only when the declaration does."""
     if entry.secret is not None:
         return EnvReference("secret", entry.secret)
-    return EnvReference("sha256", _digest(entry.value or ""))
-
-
-def launch_reference(var: LaunchVar) -> EnvReference:
-    """Project a variable a launch composes, from either producer, to its reference."""
-    if isinstance(var, EmittedVar):
-        return EnvReference("emitted-sha256", _digest(var.value))
-    return env_reference(var.entry)
-
-
-def _digest(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
+    return EnvReference("sha256", hashlib.sha256((entry.value or "").encode()).hexdigest())
 
 
 def encode_env(kind: InstanceKind, record: EnvRecord) -> VersionedPayload:
@@ -147,7 +139,7 @@ def encode_env(kind: InstanceKind, record: EnvRecord) -> VersionedPayload:
     }
     if record.ancestors is not None:
         payload["ancestors"] = [
-            {**_encode_launch_var(key, var), "scope": scope} for key, (scope, var) in sorted(record.ancestors.items())
+            {**_encode_var(key, var), "scope": scope} for key, (scope, var) in sorted(record.ancestors.items())
         ]
         payload["launch_only"] = [*sorted(record.launch_only)]
     return VersionedPayload(_VERSION, payload)
@@ -216,12 +208,6 @@ def _encode_var(key: str, var: RecordedVar) -> JsonObject:
     return {"key": key, "declared_by": {"kind": kind, "name": name}, "content": content}
 
 
-def _encode_launch_var(key: str, var: LaunchVar) -> JsonObject:
-    if isinstance(var, EmittedVar):
-        return {"key": key, "emitted_by": var.feature, "content": {"plaintext": var.value}}
-    return _encode_var(key, var)
-
-
 def _decode_payload(owner_kind: InstanceKind, payload: JsonObject) -> EnvRecord:
     is_session = owner_kind == "session"
     if set(payload) != ({"components", "ancestors", "launch_only"} if is_session else {"components"}):
@@ -265,14 +251,14 @@ def _decode_names(value: JsonValue) -> frozenset[str]:
     return names
 
 
-def _decode_ancestors(value: JsonValue) -> dict[str, tuple[EnvScope, LaunchVar]]:
+def _decode_ancestors(value: JsonValue) -> dict[str, tuple[EnvScope, RecordedVar]]:
     if not isinstance(value, list):
         raise ValueError
-    ancestors: dict[str, tuple[EnvScope, LaunchVar]] = {}
+    ancestors: dict[str, tuple[EnvScope, RecordedVar]] = {}
     for item in value:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or set(item) != {"key", "scope", "declared_by", "content"}:
             raise ValueError
-        key, var = _decode_launch_var(item)
+        key, var = _decode_var(item)
         scope = next((known for known in LADDER[:-1] if known == item["scope"]), None)
         if scope is None or key in ancestors:
             raise ValueError
@@ -288,18 +274,6 @@ def _decode_var(item: JsonObject) -> tuple[str, RecordedVar]:
         raise ValueError
     key = _ENV_VAR_NAME.validate_python(item["key"])
     return key, RecordedVar((_text(declarer["kind"]), _text(declarer["name"])), _decode_content(item["content"]))
-
-
-def _decode_launch_var(item: JsonObject) -> tuple[str, LaunchVar]:
-    """An ancestor's entry, which names the layer that declared it or the feature that emitted it."""
-    if set(item) == {"key", "scope", "declared_by", "content"}:
-        return _decode_var(item)
-    if set(item) != {"key", "scope", "emitted_by", "content"}:
-        raise ValueError
-    match item["content"]:
-        case {"plaintext": str(value), **rest} if not rest:
-            return _ENV_VAR_NAME.validate_python(item["key"]), EmittedVar(_text(item["emitted_by"]), value)
-    raise ValueError
 
 
 def _decode_content(value: JsonValue) -> EnvEntry:

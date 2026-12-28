@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import Database
     from agentworks.env.view import ResolvedEnvRow
+    from tests.conftest import CapturedOutput
 
 __all__ = ["_all_platforms_supported"]
 
@@ -31,6 +32,11 @@ def _emit(db: Database, kind: str, name: str, component: str, **features: dict[s
         for feature, env in features.items()
     )
     write_feature_setup(db, kind, name, FeatureSetupState(records=records), operation="fixture")  # type: ignore[arg-type]
+
+
+def _feature(row: ResolvedEnvRow) -> str | None:
+    """The feature a row's value comes from, or ``None`` when a declaration or managed identity supplies it."""
+    return row.declared_by[1] if row.declared_by is not None and row.declared_by[0] == "feature" else None
 
 
 def _rows(db: Database, config: Config, **context: Any) -> dict[str, ResolvedEnvRow]:
@@ -53,7 +59,7 @@ def test_rows_name_the_emitting_feature_at_each_scope_and_authored_rows_name_non
     rows = _rows(db, config, session_name="s1")
 
     def shown(key: str) -> tuple[str, str, str | None]:
-        return rows[key].rendered_value, rows[key].scope, rows[key].feature
+        return rows[key].rendered_value, rows[key].scope, _feature(rows[key])
 
     assert shown("AUTHORED") == ("vm", "vm", None)
     assert shown("FROM_VM") == ("one", "vm", "cloud")
@@ -63,8 +69,8 @@ def test_rows_name_the_emitting_feature_at_each_scope_and_authored_rows_name_non
     assert shown("SHARED") == ("second", "agent", "second")
     assert not any(row.is_secret for row in rows.values())
     # An emission is applied, so nothing about it is pending, and it is no scope's declaration.
-    assert not any(row.mark for row in rows.values() if row.feature)
-    assert not any(row.feature for row in _rows(db, config, session_name="s1", declared=True).values())
+    assert not any(row.mark for row in rows.values() if _feature(row))
+    assert not any(_feature(row) for row in _rows(db, config, session_name="s1", declared=True).values())
 
 
 def test_the_admins_emission_shows_without_an_agent_and_an_agents_never_does(db: Database, tmp_path: Path) -> None:
@@ -107,6 +113,22 @@ def test_an_unreadable_record_shows_authored_env_alone_and_says_whose_record_it_
     rows = _rows(db, config, agent_name="claude")
 
     assert rows["AUTHORED"].rendered_value == "vm"
-    assert not any(row.feature for row in rows.values())
+    assert not any(_feature(row) for row in rows.values())
     (warning,) = captured_output.warnings
     assert "claude" in warning
+
+
+@pytest.mark.parametrize("reveal", [False, True])
+def test_an_emitted_placeholder_shows_as_the_text_a_launch_gets(
+    db: Database, tmp_path: Path, captured_output: CapturedOutput, reveal: bool
+) -> None:
+    config = load_config(_write_config(tmp_path), warn_issues=False)
+    _seed_db(db, with_workspace=False, with_agent=False)
+    _emit(db, "vm", "vm-1", "vm", cloud={"HERE": "at ${agw:vm_name}", "ESCAPED": "at $${agw:vm_name}"})
+
+    view = show_env(db, config, vm_name="vm-1", reveal_secrets=reveal, interaction=TtyInteractionPolicy.REFUSE)
+
+    values = {row.key: row.rendered_value for row in view.rows}
+    assert (values["HERE"], values["ESCAPED"]) == ("at ${agw:vm_name}", "at $${agw:vm_name}")
+    printed = [line.message.split() for line in captured_output.emissions]
+    assert [cells[-1] for cells in printed if cells[:1] == ["HERE"]] == ["${agw:vm_name}"]

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated, ClassVar, Final
 
 from pydantic import AfterValidator, ConfigDict, field_validator
 
+from agentworks.interpolation import escape_literal
 from agentworks.schema import (
     AgwModel,
     AgwRootModel,
@@ -140,6 +141,11 @@ class EnvEntry(
             for reference in extract_references(type(self), self.model_dump())
             if reference.kind == SECRET_KIND_NAME
         ]
+
+
+def literal_entry(value: str) -> EnvEntry:
+    """An entry that renders to exactly ``value``, whatever placeholder it spells."""
+    return EnvEntry.model_validate({"value": escape_literal(value)})
 
 
 EnvTable = dict[EnvVarName, Annotated[EnvEntry, MergeStrategy.REPLACE]]

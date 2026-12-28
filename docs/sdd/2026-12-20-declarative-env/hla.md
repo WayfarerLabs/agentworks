@@ -137,14 +137,16 @@ into the owner's `env` record.
   that cannot be read stops anything that composes from it; `env show` warns and shows declared
   `env` alone.
 - **Precedence.** A declared entry wins over an emitted one within its scope, and the ladder between
-  scopes is unchanged. An emitted value is literal: it is never interpolated.
+  scopes is unchanged. An emitted value is literal: it is never interpolated. The reader makes it an
+  ordinary entry that names the feature and escapes any placeholder the value spells, so one ladder,
+  one renderer and one comparison serve both producers.
 - **Declarations stay apart.** Secret collection, placeholder validation, setup's freshness evidence
   and pending changes (R5) see declared entries alone. So a secret that an emitted value shadows is
   resolved all the same, and a changed emission marks no setup out of date.
 - **Stale sessions (R6).** A session's launch record holds the emitted values its ancestors won,
-  each with its feature, so a running session reads as stale when one changes, appears or goes. An
-  emitted value and the same text declared are different entries, since only the declared one
-  renders its placeholders.
+  each with its feature, so a running session reads as stale when one changes, appears or goes. The
+  same text moved between a declaration and a feature is no change, since the session gets the same
+  value. Text that holds a placeholder is one, since only the declared one renders it.
 - **A session's own features** emit for one launch. The launch record names those variables, without
   their values, and holds no ancestor's entry under those names, so a change to an ancestor's entry
   they replaced never reads as stale.

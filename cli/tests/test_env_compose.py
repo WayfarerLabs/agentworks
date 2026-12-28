@@ -5,8 +5,10 @@ from __future__ import annotations
 import pytest
 
 from agentworks.env import EnvEntry, ResourceContext, compose_env
-from agentworks.env.merge import EmittedEnv
+from agentworks.env.applied import EnvScopes, ScopeTable
+from agentworks.env.record import emitted_var
 from agentworks.errors import ValidationError
+from tests.env_support import recorded
 
 
 def _ctx(**overrides: object) -> ResourceContext:
@@ -28,7 +30,6 @@ def test_compose_env_returns_only_per_context_identity_for_empty_env() -> None:
         values={},
         ctx=_ctx(session_name="s1", session_kind="admin"),
         vm={},
-        emitted=EmittedEnv(),
     )
     assert out == {"AGENTWORKS_SESSION": "s1", "AGENTWORKS_SESSION_KIND": "admin"}
 
@@ -42,7 +43,6 @@ def test_compose_env_merges_scopes_with_identity_winning() -> None:
         ctx=_ctx(session_name="s1", session_kind="admin"),
         vm={"EDITOR": EnvEntry({"value": "nvim"})},
         admin={"AGENTWORKS_SESSION_KIND": EnvEntry({"value": "bogus"})},
-        emitted=EmittedEnv(),
     )
     assert out["EDITOR"] == "nvim"
     assert out["AGENTWORKS_SESSION_KIND"] == "admin"  # identity wins
@@ -55,7 +55,6 @@ def test_compose_env_precedence_session_over_agent_over_vm() -> None:
         vm={"K": EnvEntry({"value": "from-vm"})},
         agent={"K": EnvEntry({"value": "from-agent"})},
         session={"K": EnvEntry({"value": "from-session"})},
-        emitted=EmittedEnv(),
     )
     assert out["K"] == "from-session"
 
@@ -67,16 +66,13 @@ def test_compose_env_renders_secrets_from_values() -> None:
         values={"shared": "resolved-value"},
         ctx=_ctx(),
         vm={"API_KEY": EnvEntry({"secret": "shared"})},
-        emitted=EmittedEnv(),
     )
     assert out["API_KEY"] == "resolved-value"
 
 
 @pytest.mark.parametrize("value", ["line-one\nline-two\n", "line-one\r\nline-two\r\n"])
 def test_compose_env_keeps_a_secret_with_line_breaks_whole(value: str) -> None:
-    out = compose_env(
-        values={"shared": value}, ctx=_ctx(), vm={"API_KEY": EnvEntry({"secret": "shared"})}, emitted=EmittedEnv()
-    )
+    out = compose_env(values={"shared": value}, ctx=_ctx(), vm={"API_KEY": EnvEntry({"secret": "shared"})})
 
     assert out["API_KEY"] == value
 
@@ -90,7 +86,6 @@ def test_compose_env_raises_loudly_on_uncovered_secret() -> None:
             values={},
             ctx=_ctx(),
             vm={"API_KEY": EnvEntry({"secret": "uncovered"})},
-            emitted=EmittedEnv(),
         )
 
 
@@ -101,7 +96,6 @@ def test_compose_env_omits_vm_stable_vars() -> None:
         values={},
         ctx=_ctx(),
         vm={},
-        emitted=EmittedEnv(),
     )
     for excluded in ("AGENTWORKS_VM", "AGENTWORKS_VM_HOST", "AGENTWORKS_PLATFORM"):
         assert excluded not in out, f"{excluded} should not appear in inline prelude"
@@ -110,7 +104,7 @@ def test_compose_env_omits_vm_stable_vars() -> None:
 def test_template_paths_use_the_consuming_user_after_scope_merging() -> None:
     source = {"CONFIG": EnvEntry("${agw:user_home_dir}/.config/tool")}
     for user, agent_name in (("operator", None), ("agt-review", "review")):
-        out = compose_env(values={}, ctx=_ctx(user=user, agent_name=agent_name), vm=source, emitted=EmittedEnv())
+        out = compose_env(values={}, ctx=_ctx(user=user, agent_name=agent_name), vm=source)
         assert out["CONFIG"] == f"/home/{user}/.config/tool"
     assert source["CONFIG"].value == "${agw:user_home_dir}/.config/tool"
 
@@ -122,7 +116,6 @@ def test_overridden_plaintext_is_not_interpolated() -> None:
             ctx=_ctx(),
             vm={"CONFIG": EnvEntry("${agw:session_name}")},
             admin={"CONFIG": EnvEntry("${agw:user_home_dir}")},
-            emitted=EmittedEnv(),
         )["CONFIG"]
         == "/home/agentworks"
     )
@@ -134,7 +127,6 @@ def test_secrets_bypass_substitution_and_escaping() -> None:
             values={"credential": secret_value},
             ctx=_ctx(),
             vm={"TOKEN": EnvEntry({"secret": "credential"})},
-            emitted=EmittedEnv(),
         )
         assert out["TOKEN"] == secret_value
 
@@ -148,7 +140,6 @@ def test_rendered_plaintext_keeps_its_line_breaks(value: str, scope: str) -> Non
         ctx=_ctx(workspace_dir=value),
         vm=source if scope == "vm" else {},
         session=source if scope == "session" else None,
-        emitted=EmittedEnv(),
     )
     assert out["CONFIG"] == value
 
@@ -163,7 +154,6 @@ def test_rendered_plaintext_with_a_nul_is_refused(scope: str) -> None:
             ctx=_ctx(workspace_dir=value),
             vm=source if scope == "vm" else {},
             session=source if scope == "session" else None,
-            emitted=EmittedEnv(),
         )
     assert caught.value.entity_name == "env.CONFIG"
     assert value not in repr((caught.value.args, vars(caught.value)))
@@ -183,7 +173,6 @@ def test_managed_identity_discards_authored_entries_before_render_or_secret_use(
             "AGENTWORKS_SESSION": entry,
             "AGENTWORKS_SESSION_KIND": entry,
         },
-        emitted=EmittedEnv(),
     )
     assert out == {
         "AGENTWORKS_WORKSPACE": "ws",
@@ -197,12 +186,9 @@ def test_managed_identity_discards_authored_entries_before_render_or_secret_use(
     "key", ["AGENTWORKS_WORKSPACE", "AGENTWORKS_SESSION_KIND", "AGENTWORKS_VM", "AGENTWORKS_CUSTOM"]
 )
 def test_authored_values_without_applicable_identity_remain_winners(key: str) -> None:
-    assert (
-        compose_env(values={}, ctx=_ctx(), vm={key: EnvEntry("${agw:user_name}")}, emitted=EmittedEnv())[key]
-        == "agentworks"
-    )
+    assert compose_env(values={}, ctx=_ctx(), vm={key: EnvEntry("${agw:user_name}")})[key] == "agentworks"
     with pytest.raises(ValidationError):
-        compose_env(values={}, ctx=_ctx(), vm={key: EnvEntry("${agw:agent_name}")}, emitted=EmittedEnv())
+        compose_env(values={}, ctx=_ctx(), vm={key: EnvEntry("${agw:agent_name}")})
 
 
 # ---------------------------------------------------------------------------
@@ -210,24 +196,27 @@ def test_authored_values_without_applicable_identity_remain_winners(key: str) ->
 # ---------------------------------------------------------------------------
 
 
-def test_emitted_env_sits_below_authored_env_of_its_scope_and_above_outer_scopes() -> None:
-    out = compose_env(
-        values={"token": "resolved"},
-        ctx=_ctx(),
-        vm={
-            "VM_LITERAL": EnvEntry({"value": "authored"}),
-            "VM_SECRET": EnvEntry({"secret": "token"}),
-            "OUTER": EnvEntry({"value": "authored-vm"}),
-        },
-        workspace={"WS": EnvEntry({"value": "authored-ws"})},
-        agent={"USER": EnvEntry({"value": "authored-agent"})},
-        session={"SESSION": EnvEntry({"value": "authored-session"})},
-        emitted=EmittedEnv(
-            vm={"VM_LITERAL": "emitted", "VM_SECRET": "emitted", "ONLY_VM": "emitted-vm", "LADDER": "vm"},
-            workspace={"OUTER": "emitted-ws", "WS": "emitted", "LADDER": "workspace"},
-            user={"USER": "emitted", "SESSION": "emitted", "LADDER": "user"},
-        ),
+def _scope(authored: dict[str, object], **emitted: str) -> ScopeTable:
+    return ScopeTable(
+        {key: recorded("vm-template", "fixture", entry) for key, entry in authored.items()},
+        {key: emitted_var("cloud", value) for key, value in emitted.items()},
     )
+
+
+def test_emitted_env_sits_below_authored_env_of_its_scope_and_above_outer_scopes() -> None:
+    scopes = EnvScopes(
+        vm=_scope(
+            {"VM_LITERAL": "authored", "VM_SECRET": {"secret": "token"}, "OUTER": "authored-vm"},
+            VM_LITERAL="emitted",
+            VM_SECRET="emitted",
+            ONLY_VM="emitted-vm",
+            LADDER="vm",
+        ),
+        workspace=_scope({"WS": "authored-ws"}, OUTER="emitted-ws", WS="emitted", LADDER="workspace"),
+        agent=_scope({"USER": "authored-agent"}, USER="emitted", SESSION="emitted", LADDER="user"),
+        session=_scope({"SESSION": "authored-session"}),
+    )
+    out = scopes.compose({"token": "resolved"}, _ctx())
     # Same scope: authored wins, literal or secret.
     assert (out["VM_LITERAL"], out["VM_SECRET"], out["WS"], out["USER"]) == (
         "authored",
@@ -242,13 +231,11 @@ def test_emitted_env_sits_below_authored_env_of_its_scope_and_above_outer_scopes
 
 
 def test_an_emitted_winner_is_literal_and_its_shadowed_secret_is_not_needed() -> None:
-    out = compose_env(
-        values={},
-        ctx=_ctx(session_name="s1", session_kind="admin"),
-        vm={"KEY": EnvEntry({"secret": "never-resolved"}), "BROKEN": EnvEntry({"value": "${agw:session_name"})},
-        admin={},
-        emitted=EmittedEnv(user={"KEY": "${agw:vm_name}", "BROKEN": "fine", "AGENTWORKS_SESSION": "forged"}),
+    scopes = EnvScopes(
+        vm=_scope({"KEY": {"secret": "never-resolved"}, "BROKEN": "${agw:workspace_name}"}),
+        admin=_scope({}, KEY="${agw:vm_name}", BROKEN="fine", AGENTWORKS_SESSION="forged"),
     )
+    out = scopes.compose({}, _ctx(session_name="s1", session_kind="admin"))
     assert out["KEY"] == "${agw:vm_name}"
     assert out["BROKEN"] == "fine"
     assert out["AGENTWORKS_SESSION"] == "s1"

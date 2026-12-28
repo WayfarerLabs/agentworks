@@ -17,7 +17,7 @@ from agentworks.capabilities.feature import Feature, FeatureEmission
 from agentworks.capabilities.feature.setup import SessionFeatureInvocation
 from agentworks.capabilities.harness_integration import ShellIntegration
 from agentworks.db import AppliedStateKey, Database, InitStatus, SessionMode, SessionStatus, VersionedPayload
-from agentworks.env.record import EmittedVar, read_env
+from agentworks.env.record import emitted_var, read_env
 from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.execution.access import Agent
 from agentworks.plugins import Plugin, seated_plugin
@@ -298,7 +298,7 @@ def test_what_a_session_feature_set_for_its_launch_never_reads_as_stale(db: Data
     assert record is not None and record.ancestors is not None
     # The session's template authors AUTHORED, so its feature's emission of that name was not used.
     assert record.launch_only == {"FROM_FIRST"}
-    assert (record.ancestors["OTHER"], "FROM_FIRST" in record.ancestors) == (("vm", EmittedVar("cloud", "vm")), False)
+    assert (record.ancestors["OTHER"], "FROM_FIRST" in record.ancestors) == (("vm", emitted_var("cloud", "vm")), False)
 
     def stale() -> list[str]:
         state = session_manager.session_description(db, config, name="s1").instance_state
@@ -312,19 +312,14 @@ def test_what_a_session_feature_set_for_its_launch_never_reads_as_stale(db: Data
     assert stale() == ["OTHER"]
 
 
-def test_an_ancestor_s_feature_record_that_becomes_unreadable_leaves_a_restarted_session_running(
+def test_an_ancestor_s_unreadable_feature_record_leaves_a_restarted_session_running(
     db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = launch.config(_EMITTING)
     launch.running_session()
-    resolve = Resolver.resolve
-
-    def damage_then_resolve(self: Resolver) -> None:
-        resolve(self)
-        damaged = {AppliedStateKey.FEATURE_SETUP: VersionedPayload(99, {})}
-        db.instance_state.replace_applied_slices("vm", "box", "fixture", damaged)
-
-    monkeypatch.setattr(Resolver, "resolve", damage_then_resolve)
+    damaged = {AppliedStateKey.FEATURE_SETUP: VersionedPayload(99, {})}
+    db.instance_state.replace_applied_slices("vm", "box", "fixture", damaged)
+    monkeypatch.setattr(Resolver, "resolve", lambda self: pytest.fail("the launch's secrets were resolved"))
 
     with pytest.raises(AgentworksError):
         session_manager.restart_session(db, config, name="s1", yes=True, interaction=TtyInteractionPolicy.REFUSE)

@@ -19,7 +19,7 @@ from agentworks import output
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes, planned_table
 from agentworks.env.identity import ResourceContext, per_context_identity_env
 from agentworks.env.inspection import compare_env
-from agentworks.env.record import LADDER, EmittedVar, EnvScope, RecordedVar, UnsupportedEnvVersionError, read_env
+from agentworks.env.record import LADDER, EnvScope, UnsupportedEnvVersionError, read_env
 from agentworks.env.render import render_plaintext
 from agentworks.env.view import EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError
@@ -97,7 +97,7 @@ def show_env(
     # The variables a launch gets, authored or emitted, each with its winning
     # scope; identity is applied last with its own scope label.
     winners = scopes.winners()
-    authored = {key: var.entry for key, (_, var) in winners.items() if isinstance(var, RecordedVar)}
+    authored = {key: var.entry for key, (_, var) in winners.items()}
     plaintext = render_plaintext(authored, runtime_values(resource_ctx))
 
     # Reveal mode resolves each referenced secret exactly once (deduped
@@ -125,9 +125,6 @@ def show_env(
             )
             continue
         scope, var = winners[key]
-        if isinstance(var, EmittedVar):
-            rows.append(ResolvedEnvRow(key, var.value, scope, is_secret=False, feature=var.feature))
-            continue
         if var.entry.secret is None:
             rendered, is_secret = plaintext[key], False
         else:
@@ -139,7 +136,7 @@ def show_env(
                 scope=scope,
                 is_secret=is_secret,
                 declared_by=var.declared_by,
-                mark=None if declared else _row_mark(status_of[scope], key),
+                mark=None if declared or var.is_emitted else _row_mark(status_of[scope], key),
             )
         )
 

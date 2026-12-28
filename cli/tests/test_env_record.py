@@ -15,14 +15,13 @@ from agentworks.applied_set import SetComparison, apply_remedy, compare
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
 from agentworks.env import EnvEntry
 from agentworks.env.record import (
-    EmittedVar,
     EnvRecord,
     UnsupportedEnvVersionError,
     canonicalize_env,
     decode_env,
+    emitted_var,
     encode_env,
     env_reference,
-    launch_reference,
     read_env,
     write_env,
 )
@@ -50,7 +49,7 @@ SESSION_RECORD = EnvRecord(
     {
         "EDITOR": ("vm", recorded("vm-template", "default", "vim")),
         "CARGO_HOME": ("agent", recorded("agent", "builder", "/srv/cargo")),
-        "REGION": ("vm", EmittedVar("cloud", "${agw:vm_name}")),
+        "REGION": ("vm", emitted_var("cloud", "${agw:vm_name}")),
     },
     frozenset({"SESSION_ONLY"}),
 )
@@ -103,8 +102,8 @@ def test_the_payload_holds_authored_text_and_a_secret_s_name_alone() -> None:
                 {
                     "key": "REGION",
                     "scope": "vm",
-                    "emitted_by": "cloud",
-                    "content": {"plaintext": "${agw:vm_name}"},
+                    "declared_by": {"kind": "feature", "name": "cloud"},
+                    "content": {"plaintext": "$${agw:vm_name}"},
                 },
             ],
             "launch_only": ["SESSION_ONLY"],
@@ -169,14 +168,6 @@ SESSION_DAMAGE: dict[str, Any] = {
     "duplicate-ancestor": lambda p: p["ancestors"].append(copy.deepcopy(p["ancestors"][0])),
     "both-user-scopes": lambda p: p["ancestors"][1].update(scope="admin"),
     "key-in-both-parts": lambda p: p["ancestors"][0].update(key="NPM_TOKEN"),
-    "both-producers": lambda p: p["ancestors"][2].update(declared_by={"kind": SENTINEL, "name": "x"}),
-    "emitted-secret": lambda p: p["ancestors"][2].update(content={"secret": SENTINEL}),
-    "emitted-non-string": lambda p: p["ancestors"][2].update(content={"plaintext": [SENTINEL]}),
-    "emitted-extra-content": lambda p: p["ancestors"][2]["content"].update(extra=SENTINEL),
-    "blank-emitter": lambda p: p["ancestors"][2].update(emitted_by=""),
-    "emitted-in-a-component": lambda p: p["components"]["session"]["entries"].append(
-        {"key": "OTHER", "emitted_by": SENTINEL, "content": {"plaintext": "x"}}
-    ),
     "missing-launch-only": lambda p: p.pop("launch_only"),
     "non-list-launch-only": lambda p: p.update(launch_only=SENTINEL),
     "invalid-launch-only": lambda p: p.update(launch_only=[f"{SENTINEL} "]),
@@ -282,10 +273,13 @@ def test_each_change_to_what_a_scope_asks_for_moves_its_reference() -> None:
     )
 
 
-def test_an_emitted_value_and_the_same_text_authored_are_different_entries() -> None:
-    """The authored text renders its placeholder where the emitted value does not."""
-    authored = recorded("vm-template", "base", "${agw:vm_name}")
-    emitted = EmittedVar("cloud", "${agw:vm_name}")
-    assert launch_reference(authored) == env_reference(authored.entry) != launch_reference(emitted)
-    # What carries the value is its text, whichever feature emits it.
-    assert launch_reference(emitted) == launch_reference(EmittedVar("other", "${agw:vm_name}"))
+def test_an_emitted_value_compares_by_what_the_launch_gets() -> None:
+    """The same text is the same entry whoever supplies it, unless it holds a placeholder only a declaration renders."""
+
+    def compare_authored_and_emitted(text: str) -> bool:
+        authored = recorded("vm-template", "base", text)
+        return env_reference(authored.entry) == env_reference(emitted_var("cloud", text).entry)
+
+    assert compare_authored_and_emitted("north")
+    assert compare_authored_and_emitted("${HOME}/$$")
+    assert not compare_authored_and_emitted("${agw:vm_name}")

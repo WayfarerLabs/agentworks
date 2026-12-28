@@ -136,9 +136,11 @@ both, and `ancestors` never names both `admin` and `agent`.
 
 What an owner's features emitted is not copied into its `env` record: it stays in the
 `feature-setup` slice, and `env.applied` reads the two together. A session's `ancestors` does hold
-the emitted values its launch took, each with `emitted_by`, the feature, in place of its declaring
-layer. `launch_only` names the variables the session's own features set for that launch, without
-their values, so that an ancestor's variable they replaced is never compared.
+the emitted values its launch took. Each is an entry like any other, whose `declared_by` has the
+kind `feature` and that feature's name. Its plaintext is escaped (`$${agw:` for `${agw:`), so that
+rendering it, as every launch renders plaintext, gives back exactly what the feature emitted.
+`launch_only` names the variables the session's own features set for that launch, without their
+values, so that an ancestor's variable they replaced is never compared.
 
 `write_env` replaces the whole slice without reading it, so applying a scope replaces a record that
 no longer decodes. Composing from such a record refuses.

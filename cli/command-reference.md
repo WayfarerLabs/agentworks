@@ -404,10 +404,9 @@ applied. Its `value` maps each component (`vm`, `admin`, `agent`, `workspace` or
 array of `{key, declared_by, kind, secret?}` entries sorted by key. `declared_by` is the declaring
 resource as `KIND/NAME`, `kind` is `plaintext` or `secret`, and `secret` is a secret's name. A
 session's `value` also has `ancestors`: the variables its last launch took from its VM, admin,
-workspace or agent, each entry with a `scope`. A variable that a feature emitted there has
-`emitted_by`, as `feature/NAME`, in place of `declared_by`. `launch_only` lists the variables the
-session's own features set for that launch. The fact never holds a plaintext's text or a secret's
-value.
+workspace or agent, each entry with a `scope`. For a variable that a feature emitted there,
+`declared_by` is `feature/NAME`. `launch_only` lists the variables the session's own features set
+for that launch. The fact never holds a plaintext's text or a secret's value.
 
 The `env` comparisons are keyed `vm-env` and `admin-env` on a VM, and `env` on an agent, a workspace
 or a session. They compare what is declared now with what was last applied:
@@ -425,8 +424,8 @@ workspace and agent at launch with what those have applied now:
 
 - `match`: the session has what they last applied.
 - `drift`: they have applied a change since the session launched, or their features now emit
-  something else. `differences` are as above, with `{emitted-sha256}` for a value a feature emitted,
-  and `remedy` restarts the session.
+  something else. `differences` are as above, and `remedy` restarts the session. Moving the same
+  plain text between a declaration and a feature is no difference.
 - `not-recorded`: the session was launched by a release that does not record its `env`. `remedy`
   restarts it.
 - `unverifiable`: the session's own record or one of theirs cannot be read, or one of them has no
