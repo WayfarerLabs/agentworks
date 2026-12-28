@@ -143,6 +143,10 @@ A service principal that can see no subscription is signed in with access to the
 catches a subscription list that Azure returned empty by mistake. It does not end an existing
 sign-in: a service principal that an earlier setup signed in stays signed in, and setup reports it.
 
+Naming a `subscription` does not replace the flag. A service principal that has lost all its access
+can still pass a reinit, because the Azure CLI keeps the entry an earlier sign-in saved for that
+subscription.
+
 `auth.method` names the credential:
 
 - `client-secret` takes `client_secret`, a declared secret that holds the client secret.

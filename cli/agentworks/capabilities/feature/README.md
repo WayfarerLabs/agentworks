@@ -350,3 +350,14 @@ the config that last completed, without `env` and `files`. A feature does not re
 Core ships no built-in feature. A system plugin registers one by listing its class under `"feature"`
 in its `Plugin.capabilities`; `feature/<name>` and `harness-integration/<name>` are different
 resources, so one plugin may publish both under one name.
+
+## Reserved Directions (Recorded, Not Built)
+
+- **Reading an outer facet.** A facet sees its own config and its scope's env, never what the same
+  feature's outer facets were given or worked out. Emitting env is no substitute, since every
+  workload in the scope sees it ([#1134](https://github.com/WayfarerLabs/agentworks/issues/1134)).
+- **A facet for the whole system.** Every facet acts on one VM or something inside it. A facet that
+  runs once per system needs an invocation without a VM, and an owner to hold its record (also
+  #1134).
+- **Other artifact types.** A feature emits env and hints only
+  ([#1135](https://github.com/WayfarerLabs/agentworks/issues/1135)).
