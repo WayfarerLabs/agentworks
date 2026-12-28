@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from agentworks.errors import AgentworksError, ConfigError, ConnectivityError, ExternalError, StateError
-from agentworks.secrets.redaction import redact_resolved, secret_redaction_forms
+from agentworks.secrets.redaction import redaction_patterns
 from agentworks.terminal import sanitize_fact_line
 
 if TYPE_CHECKING:
@@ -45,10 +45,8 @@ def sanitize_setup_diagnostic(text: str, *, redactions: Iterable[str] = ()) -> s
     secret the invocation resolved. Render persisted older diagnostics
     through the same boundary without rewriting state.
     """
-    # Before the lines are joined, after which a multi-line secret no longer matches.
-    text = redact_resolved(text)
-    patterns = {form for value in redactions for form in secret_redaction_forms(value)}
-    for pattern in sorted(patterns, key=len, reverse=True):
+    patterns = redaction_patterns(redactions)
+    for pattern in patterns:
         text = text.replace(pattern, "[REDACTED]")
     text = normalize_setup_diagnostic(text)
     normalized = {normalize_setup_diagnostic(pattern) for pattern in patterns}

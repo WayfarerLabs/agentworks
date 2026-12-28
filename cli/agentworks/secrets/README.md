@@ -349,7 +349,9 @@ printable is glibc's `iswprint`, which the redaction approximates as Python's `s
 space, format and private-use characters; a code point one side's Unicode tables assign and the
 other's do not can still be spelled differently. One line of a multi-line secret shown on its own is
 not redacted: matching each line would also redact common lines such as a PEM `-----END` line.
-Redaction does not decode base64 or cover arbitrary derived values printed by workloads.
+Redaction does not decode base64 or cover arbitrary derived values printed by workloads. Guest
+diagnostics also match a secret whose line endings changed or that has terminal codes inside it; the
+other places match it only as listed here.
 
 Factory construction and context entry perform no provider or broker work. Cleanup always runs;
 cleanup failure emits fixed source-only warning text and never masks the primary result or

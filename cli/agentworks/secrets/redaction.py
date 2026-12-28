@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
 # The bytes bash's ``$'...'`` quoting spells as a backslash and a letter.
 _ANSI_C_LETTERS = {0x07: "a", 0x08: "b", 0x09: "t", 0x0A: "n", 0x0B: "v", 0x0C: "f", 0x0D: "r", 0x1B: "E"}
@@ -43,12 +43,19 @@ def remember_resolved(value: str) -> None:
         _remembered.update(secret_redaction_forms(value))
 
 
+def redaction_patterns(values: Iterable[str] = ()) -> list[str]:
+    """Every form of every remembered secret and of ``values``.
+
+    The longest come first, so a shorter secret never breaks up a longer one it is part of.
+    """
+    forms = {form for value in values for form in secret_redaction_forms(value)}
+    return sorted(forms.union(_remembered or ()), key=len, reverse=True)
+
+
 def redact_resolved(text: str) -> str:
     """``text`` with every form of every remembered secret replaced by ``[REDACTED]``."""
-    # A copy, since another thread may still be resolving. The longest first, so
-    # a shorter secret never breaks up a longer one it is part of.
-    for form in sorted(tuple(_remembered or ()), key=len, reverse=True):
-        text = text.replace(form, "[REDACTED]")
+    for pattern in redaction_patterns():
+        text = text.replace(pattern, "[REDACTED]")
     return text
 
 

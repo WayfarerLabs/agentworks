@@ -118,12 +118,18 @@ def test_an_operation_log_hides_a_secret_its_command_did_not_register(
 
 
 @pytest.mark.parametrize("render", [sanitize_setup_diagnostic, _trim_captured_output])
-def test_a_secret_is_redacted_before_its_whitespace_is_joined(render: Callable[[str], str]) -> None:
-    """Afterwards the text no longer holds the secret as it was resolved."""
-    secret = "first  part\nlast  part"
+@pytest.mark.parametrize(
+    "quoted",
+    ["first  part\nlast  part", "first  part\r\nlast  part", "first  \x1b[31mpart\nlast  part"],
+    ids=["as-resolved", "crlf", "terminal-code"],
+)
+def test_a_guest_diagnostic_hides_a_secret_however_the_guest_quoted_it(
+    render: Callable[[str], str], quoted: str
+) -> None:
     with remembering_resolved_secrets():
-        _resolve(secret)
-        assert render(f"provider said {secret}") == "provider said [REDACTED]"
+        _resolve("first  part\nlast  part")
+        shown = render(f"provider said {quoted}")
+    assert "provider said" in shown and "first" not in shown and "last" not in shown
 
 
 def test_an_encoded_secret_is_redacted_in_both_forms() -> None:
