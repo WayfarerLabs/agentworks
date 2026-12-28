@@ -58,6 +58,9 @@ opens Agention on a phone and can tell why a session went quiet, with a status g
   contents.
 - **A snapshot first, then changes** through the server's change list. An old update can never
   replace a newer run's status. After a disconnect, the last state is shown with its age.
+- **One status grant can cover all sessions** (operator, 2026-12-28), so a new session needs no
+  extra step. The message proposed a grant per linked session; a fixed list of sessions can come
+  later.
 - **Revoking a grant** ends open streams and long polls, and drops what was queued for it.
 - **A quiet session triggers nothing.** Restoring one is a separate operator action.
 
