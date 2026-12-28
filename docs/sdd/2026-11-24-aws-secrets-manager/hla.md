@@ -142,7 +142,7 @@ invalid UTF-8; this backend keeps the latter policy. File delivery, replacement-
 redaction and session error containment remain shared core responsibilities. No provider decoder,
 fallback rule, selection evidence or dependency changes are needed for this integration.
 
-The current integration baseline is main `61b7217e1c56907b7bc35ddb29e63cef9fd3b4fc`, including
+The previous integration baseline was main `61b7217e1c56907b7bc35ddb29e63cef9fd3b4fc`, including
 features PRs 1031 through 1036 and the 0.22 release. Feature activations register their secret
 references with the ordinary resolver before execution; their private environment uses those
 resolved values. Core checks emitted environment entries and hints against the activation's own
@@ -150,6 +150,15 @@ secret values before accepting them. Operation-wide diagnostics redact the compl
 rather than asking prepared files for a separate redaction list. These are shared consumer duties;
 this backend's version-3 contract, strict text policy, fallback and selection rules stay unchanged.
 The feature lifecycle and its emitted state remain outside the secret backend.
+
+The current integration baseline is main `c15055c4ffb3053b3f94e97862830adc07c5e98a`, including
+[feature-scoped files #1093](https://github.com/WayfarerLabs/agentworks/pull/1093). Core combines an
+owner's authored files with the files its features keep at that scope. Only VM and user facets may
+keep files, and a feature's secret file must name a secret its config references outside its private
+environment. These files use the shared preparation, application and selection-provenance path.
+Authored entries take precedence; conflicting feature entries are refused before secret resolution.
+The backend supplies its ordinary result without a feature-specific lookup, lifecycle or file
+implementation. Its contract, text policy, fallback and selection rules remain unchanged.
 
 ## Accepted tags selector
 

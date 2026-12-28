@@ -335,3 +335,20 @@ no SDD closeout lock is added.
 The existing provider consumer test now passes an explicit empty `EmittedEnv` to the shared
 `compose_env` call, whose upstream signature requires that choice. This fixture activates no
 features; its secret value, encoding, file and selection checks remain unchanged.
+
+## Feature-scoped files alignment, 2026-12-28
+
+The branch integrates main `c15055c4ffb3053b3f94e97862830adc07c5e98a`, including feature-scoped
+files in PR #1093. The shared consumer now combines authored and feature-contributed files before
+preparation and applies the same secret-file handling and selected-identifier evidence. Guide
+conflicts preserve both upstream feature file teaching and this backend's lookup behavior. Provider
+implementation, native credentials, text policy, fallback, selection rules and dependencies remain
+unchanged. The HLA records this consumer boundary without adding a feature implementation here.
+
+This is upstream maintenance under the ongoing file-secret alignment instruction. Published
+feedback/fix rounds remain exhausted at three. The PR returned to Draft before its head changed. The
+FRD, complete prior plan prefix and Azure's closed records are preserved. Exact-state private
+reviews and required gates precede the renewed handoff. Previous source, installed and native
+reports retain their actual tested heads and do not establish acceptance of this composition. The
+standard Ready pipeline supplies its independent disposition. Existing setup, coverage and cleanup
+prerequisites, and operator working/completion confirmation, remain separate. No SDD lock is added.
