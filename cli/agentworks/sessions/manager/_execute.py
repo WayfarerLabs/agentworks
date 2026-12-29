@@ -220,6 +220,7 @@ def _execute_session_start(
         agent_name=session.agent_name,
         linux_user=linux_user,
         access=session_access,
+        admin_access=admin_access,
         redactions=logger.redactions,
     )
     session_env = launch.environment

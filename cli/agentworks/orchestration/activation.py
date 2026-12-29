@@ -62,6 +62,7 @@ import contextlib
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.orchestration.secrets import ScopedSecrets
+from agentworks.owner_setup.outcomes import redacted_errors
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -127,13 +128,17 @@ def ensure_active(target: GateTarget, resolve_secret: Callable[[str], str]) -> d
     path). A singular pre-boundary caller's resolve callback joins each
     value to its later boundary as it lands; a post-boundary caller
     (rekey) serves its completed cache and resolves nothing more.
+
+    A failed observation or start leaves with those values redacted: callers
+    open the gate before any redaction of their own.
     """
     if target.confirmed_active():
         return {}
     values = {name: resolve_secret(name) for name in target.gate_secret_refs()}
     gate_secrets = ScopedSecrets(values, values.keys())
-    if target.observed_stopped(gate_secrets):
-        target.auto_start(gate_secrets)
+    with redacted_errors(values.values(), entity_kind="vm"):
+        if target.observed_stopped(gate_secrets):
+            target.auto_start(gate_secrets)
     return values
 
 

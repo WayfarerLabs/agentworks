@@ -1,9 +1,14 @@
-"""Conventional shell and Python representations of resolved secrets."""
+"""Conventional shell and Python representations of secrets, and the redaction of every one a command resolved."""
 
 from __future__ import annotations
 
 import shlex
 import unicodedata
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
 
 # The bytes bash's ``$'...'`` quoting spells as a backslash and a letter.
 _ANSI_C_LETTERS = {0x07: "a", 0x08: "b", 0x09: "t", 0x0A: "n", 0x0B: "v", 0x0C: "f", 0x0D: "r", 0x1B: "E"}
@@ -11,9 +16,54 @@ _ANSI_C_LETTERS = {0x07: "a", 0x08: "b", 0x09: "t", 0x0A: "n", 0x0B: "v", 0x0C: 
 # The categories glibc's UTF-8 ``iswprint`` counts as printable and ``str.isprintable`` does not.
 _GLIBC_PRINTABLE_EXTRA = frozenset({"Zs", "Cf", "Co"})
 
+_remembered: set[str] | None = None
+"""Every form of every secret resolved in the current block, or ``None`` outside one."""
+
+
+@contextmanager
+def remembering_resolved_secrets() -> Iterator[None]:
+    """Remember every secret resolved in this block, for :func:`redact_resolved`, and forget them after it.
+
+    The CLI wraps each invocation in it: an operation discards its own values
+    before its error reaches the code that prints it. Every thread shares the
+    memory, which a context variable would not give a worker pool. Outside
+    the block nothing is kept.
+    """
+    global _remembered
+    _remembered = set()
+    try:
+        yield
+    finally:
+        _remembered = None
+
+
+def remember_resolved(value: str) -> None:
+    """Have :func:`redact_resolved` remove ``value``, inside :func:`remembering_resolved_secrets`."""
+    if _remembered is not None:
+        _remembered.update(secret_redaction_forms(value))
+
+
+def redaction_patterns(values: Iterable[str] = ()) -> list[str]:
+    """Every form of every remembered secret and of ``values``.
+
+    The longest come first, so a shorter secret never breaks up a longer one it is part of.
+    """
+    forms = {form for value in values for form in secret_redaction_forms(value)}
+    return sorted(forms.union(_remembered or ()), key=len, reverse=True)
+
+
+def redact_resolved(text: str) -> str:
+    """``text`` with every form of every remembered secret replaced by ``[REDACTED]``."""
+    for pattern in redaction_patterns():
+        text = text.replace(pattern, "[REDACTED]")
+    return text
+
 
 def secret_redaction_forms(value: str) -> tuple[str, ...]:
     """Include the escaped interior of a quoted assignment or larger argument.
+
+    A blank value has none: it is no secret, and removing it would take the
+    spaces out of everything redacted.
 
     Quoting ``KEY=value`` puts the surrounding quotes before the key, so a
     separately quoted ``value`` is not necessarily a substring of the command.
@@ -25,7 +75,7 @@ def secret_redaction_forms(value: str) -> tuple[str, ...]:
     UTF-8 one. Each spelling with undecodable bytes is also matched as captured
     guest output shows it, with replacement characters in their place.
     """
-    if not value:
+    if not value.strip():
         return ()
     trimmed = value.strip("\r\n")
     extra = (trimmed,) if trimmed and trimmed != value else ()

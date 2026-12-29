@@ -1,13 +1,13 @@
 ---
-description: Understand feature activation, private environment, and setup repair.
+description: Understand feature activation, private environment and files, and setup repair.
 index-order: 43
 ---
 
 # Features
 
 Use this guide to decide where harness-independent setup belongs, such as signing a command-line
-tool in for an agent, and to understand what an activation's private environment protects. The
-sections below come from the canonical features guide shipped with this package. Run
+tool in for an agent, and to understand what an activation's private environment and files protect.
+The sections below come from the canonical features guide shipped with this package. Run
 `agw resource explain feature` for the features this installation has and
 `agw resource explain feature/NAME` for one feature's config.
 
@@ -24,6 +24,8 @@ owner; otherwise report what the change would do and leave it.
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Session features" -->
 
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Feature environment" -->
+
+<!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Feature private files" -->
 
 <!-- agw:include path="_guide_sources/docs/guides/features.md" heading="Files a feature keeps" -->
 

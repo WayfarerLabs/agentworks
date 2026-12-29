@@ -10,9 +10,10 @@ from pydantic import Field
 
 from agentworks.agents.template import AgentTemplate
 from agentworks.agents.templates import resolve_from_dict_with_provenance
+from agentworks.capabilities.feature.base import PrivateFileEntry, PrivateFileName
 from agentworks.capabilities.feature.kinds import FeatureEntry
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
-from agentworks.declared_files.entry import FileEntry, TextFileEntry, declared_mode
+from agentworks.declared_files.entry import FileEntry, SecretFileEntry, TextFileEntry, declared_mode
 from agentworks.declared_files.features import scope_files_table, unavailable_features
 from agentworks.declared_files.prepare import FilesPlan, files_plan
 from agentworks.env.entry import EnvEntry, EnvTable, SecretEnvEntry
@@ -113,25 +114,30 @@ def test_binding_refuses_files_the_owner_could_not_declare(
     assert refused.value.entity_name == "owner"
 
 
-def test_a_kept_secret_may_not_come_from_the_private_env() -> None:
-    config = {"env": {"KEY": {"secret": "env-only"}}, "keep": {".config/key": {"secret": "env-only"}}}
+@pytest.mark.parametrize("field", ["env", "files"])
+def test_a_kept_secret_may_not_come_from_a_private_input(field: str) -> None:
+    config = {field: {"KEY": {"secret": "private-only"}}, "keep": {".config/key": {"secret": "private-only"}}}
     with pytest.raises(StateError):
         _bind("user", config)
     # A config field that names the same secret is the declaration to keep it.
-    _bind("user", {**config, "token": "env-only"})
+    _bind("user", {**config, "token": "private-only"})
 
 
-def test_scope_files_cannot_read_the_private_env(monkeypatch) -> None:
-    def from_env(self: DoubleFeature) -> dict[str, FileEntry]:
-        return {name: FileEntry(TextFileEntry(text="x")) for name in self._config_as(DoubleConfig).env}
+def test_scope_files_cannot_read_the_private_inputs(monkeypatch) -> None:
+    def from_private(self: DoubleFeature) -> dict[str, FileEntry]:
+        config = self._config_as(DoubleConfig)
+        return {name: FileEntry(TextFileEntry(text="x")) for name in (*config.env, *config.files)}
 
-    monkeypatch.setattr(DoubleFeature, "scope_files", from_env)
-    assert _plan({}, {"double": {"env": {"NOTES": "x"}}}).files == {}
+    monkeypatch.setattr(DoubleFeature, "scope_files", from_private)
+    assert _plan({}, {"double": {"env": {"NOTES": "x"}, "files": {"key": {"text": "x"}}}}).files == {}
 
 
-def test_an_env_the_model_defaults_reads_as_empty_and_hands_on_no_secret() -> None:
+def test_private_inputs_a_model_defaults_read_as_empty_and_hand_on_no_secret() -> None:
     class DefaultedConfig(DoubleConfig):
         env: EnvTable = Field(default_factory=lambda: {"KEY": EnvEntry(SecretEnvEntry(secret="env-only"))})
+        files: dict[PrivateFileName, PrivateFileEntry] = Field(
+            default_factory=lambda: {"key": PrivateFileEntry(SecretFileEntry(secret="file-only"))}
+        )
 
     class DefaultedFeature(DoubleFeature):
         @classmethod
@@ -139,14 +145,16 @@ def test_an_env_the_model_defaults_reads_as_empty_and_hands_on_no_secret() -> No
             return DefaultedConfig
 
         def scope_files(self) -> dict[str, FileEntry]:
-            assert self._config_as(DefaultedConfig).env == {}
+            config = self._config_as(DefaultedConfig)
+            assert (config.env, config.files) == ({}, {})
             return dict(super().scope_files())
 
     feature = DefaultedFeature("dev", {"token": "tool-key"}, facet="user", owner_kind="agent")
-    assert set(feature.secret_names()) == {"tool-key", "env-only"}
-    config = _keeping(token="tool-key", **{".config/key": {"secret": "env-only"}})
-    with pytest.raises(StateError, match="env-only"):
-        accepted_scope_files(DefaultedFeature, config, facet="user", owner_kind="agent", owner_name="dev")
+    assert set(feature.secret_names()) == {"tool-key", "env-only", "file-only"}
+    for secret in ("env-only", "file-only"):
+        config = _keeping(token="tool-key", **{".config/key": {"secret": secret}})
+        with pytest.raises(StateError, match=secret):
+            accepted_scope_files(DefaultedFeature, config, facet="user", owner_kind="agent", owner_name="dev")
 
 
 @pytest.mark.parametrize("error", [KeyError("config-value"), None], ids=["key-error", "invalid-entry"])
