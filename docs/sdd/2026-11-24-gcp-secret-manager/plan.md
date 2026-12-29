@@ -406,3 +406,21 @@ reviews and required gates precede the renewed handoff. Previous source, install
 reports retain their actual tested heads and do not establish acceptance of this composition. The
 standard Ready pipeline supplies its independent disposition. Existing setup, coverage and cleanup
 prerequisites, and operator working/completion confirmation, remain separate. No SDD lock is added.
+
+## Feature-private files and command redaction alignment, 2026-12-29
+
+The branch integrates main `9534bddbc364e2e8f3c73753f47c197fe7f4d9f6`, including feature-private
+files in PR #1094 and command/error redaction in PRs #1132 and #1125. Private file references use
+the ordinary resolver; shared core owns temporary guest files, their paths and bounded cleanup.
+Private env and files stay outside recorded feature config and persistent scope-file evaluation.
+Shared command redaction retains accepted raw and transformed values for the invocation's error and
+diagnostic rendering. Provider implementation, helpers, native credentials, dependencies, text
+policy, fallback and selection rules remain unchanged. The HLA records this consumer boundary.
+
+This is substantive upstream maintenance under the ongoing file-secret alignment instruction, with
+all three published feedback/fix rounds still exhausted. The PR was Draft before its head changed.
+The FRD, complete prior plan prefix and Azure's closed records are preserved. Exact-state private
+reviews and required gates precede the renewed handoff. Earlier source, CI and native reports retain
+their tested heads and do not establish acceptance of this composition. The standard Ready pipeline
+supplies its next independent disposition. Existing setup, coverage, cleanup and operator
+working/completion requirements remain separate. No SDD closeout lock is added.

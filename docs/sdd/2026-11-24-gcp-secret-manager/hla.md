@@ -142,7 +142,7 @@ rather than asking prepared files for a separate redaction list. These are share
 this backend's version-3 contract, strict text policy, fallback and selection rules stay unchanged.
 The feature lifecycle and its emitted state remain outside the secret backend.
 
-The current integration baseline is main `c15055c4ffb3053b3f94e97862830adc07c5e98a`, including
+The previous integration baseline was main `c15055c4ffb3053b3f94e97862830adc07c5e98a`, including
 [feature-scoped files #1093](https://github.com/WayfarerLabs/agentworks/pull/1093). Core combines an
 owner's authored files with the files its features keep at that scope. Only VM and user facets may
 keep files, and a feature's secret file must name a secret its config references outside its private
@@ -150,6 +150,18 @@ environment. These files use the shared preparation, application and selection-p
 Authored entries take precedence; conflicting feature entries are refused before secret resolution.
 The backend supplies its ordinary result without a feature-specific lookup, lifecycle or file
 implementation. Its contract, text policy, fallback and selection rules remain unchanged.
+
+The current integration baseline is main `9534bddbc364e2e8f3c73753f47c197fe7f4d9f6`, including
+[feature-private files #1094](https://github.com/WayfarerLabs/agentworks/pull/1094) and the shared
+command/error redaction changes in PRs #1132 and #1125. Feature-private file references register
+with the ordinary resolver. Core creates their per-run files on guest tmpfs, supplies their paths to
+the invocation and attempts bounded removal when it exits, warning if removal fails. Private
+environment and file declarations are excluded from applied feature config and from evaluating
+persistent scope files. Shared command redaction remembers accepted values before and after an
+encoding transform for the CLI invocation, including values resolved by worker threads, so error
+rendering and diagnostic logs can sanitize them after an operation releases its values. These
+consumer and diagnostic lifetimes remain outside the backend, whose result, strict text policy,
+fallback and selection behavior are unchanged.
 
 ## Locked authentication transport boundary
 
