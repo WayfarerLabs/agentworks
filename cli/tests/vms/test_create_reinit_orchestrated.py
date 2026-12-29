@@ -588,6 +588,7 @@ def test_a_failed_phase_names_its_log_which_holds_no_secret(
     (log,) = oplog.vm_logs("svm", stem="vm-create")
     assert log.name in str(caught.value)
     assert_log_hides_secret("svm", "vm-create")
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_create_rollback_failure_warns_and_never_masks(

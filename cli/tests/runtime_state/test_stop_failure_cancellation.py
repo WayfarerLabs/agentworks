@@ -84,7 +84,7 @@ def test_bulk_failure_receipt_survives_notification_cancellation_and_queued_work
     assert injected == interruptions
     outcomes = {row.name: row for row in rendered}
     assert outcomes["bad"].status == "failed"
-    reason = "native stop failed" if failure_stage == "native" else "stopped CAS failed"
+    reason = "native stop failed" if failure_stage == "native" else "DatabaseError: stopped CAS failed"
     assert outcomes["bad"].reason is not None and reason in outcomes["bad"].reason
     assert set(failed_receipts) == {reason}
     assert native["bad"] == native["good"] == 1

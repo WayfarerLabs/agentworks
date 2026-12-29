@@ -6,9 +6,9 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from agentworks.db import DatabaseDriverError
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import StateError
 from agentworks.orchestration.batch import TargetStatus, summarize_target
-from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
+from agentworks.owner_setup.outcomes import failure_reason, sanitize_setup_diagnostic
 from agentworks.recheck import require_request_unchanged, require_unchanged, session_fields, vm_fields
 
 if TYPE_CHECKING:
@@ -59,8 +59,7 @@ def failed(
     redactions: tuple[str, ...] = (),
     db: Database | None = None,
 ) -> SessionBatchResult:
-    detail = f"{error} {error.hint}" if isinstance(error, AgentworksError) and error.hint else str(error)
-    reason = sanitize_setup_diagnostic(detail, redactions=redactions)[:500]
+    reason = sanitize_setup_diagnostic(failure_reason(error), redactions=redactions)[:500]
     restore = None
     if target.intent_changed and db is not None:
         from agentworks.intent_restore import restore_command, while_recorded

@@ -58,6 +58,19 @@ def sanitize_setup_diagnostic(text: str, *, redactions: Iterable[str] = ()) -> s
     return text
 
 
+def failure_reason(error: BaseException | str) -> str:
+    """What a result line says of ``error``, unsanitized: its message and hint, or its type and message if unexpected.
+
+    A result line is often the only place such an error shows, and its message
+    can be empty or mean nothing without the type, as a ``KeyError``'s does.
+    """
+    if isinstance(error, AgentworksError):
+        return f"{error} {error.hint}" if error.hint else str(error)
+    if isinstance(error, Exception):
+        return f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    return str(error)
+
+
 def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = ()) -> None:
     """Keep the text of ``error`` and its domain causes safe to show, without changing its type or identity."""
     values = tuple(redactions)
