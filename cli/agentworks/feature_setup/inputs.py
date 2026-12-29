@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, cast
 
 from agentworks.capabilities.config import validate_own_config
 from agentworks.capabilities.feature import feature_for
-from agentworks.capabilities.feature.base import FeatureFacetConfig
+from agentworks.capabilities.feature.base import PRIVATE_FIELDS, FeatureFacetConfig
 from agentworks.env.render import render_plaintext
 from agentworks.errors import ConfigError
 from agentworks.interpolation import runtime_values
@@ -103,8 +103,8 @@ class FeatureInputs:
 
 
 def applied_config(config: BaseModel) -> dict[str, JsonValue]:
-    """The facet config as recorded: without its private env, whose values are never stored."""
-    return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude={"env"}))
+    """The facet config as recorded: without its private env and files, whose values are never stored."""
+    return cast("dict[str, JsonValue]", config.model_dump(mode="json", exclude=set(PRIVATE_FIELDS)))
 
 
 def bind_activations(
