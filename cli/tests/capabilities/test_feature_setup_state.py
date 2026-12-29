@@ -105,6 +105,7 @@ def test_a_newer_payload_is_retained_and_refused(db) -> None:
         {"complete": True, "pending_retirement": True},
         {"complete": True, "incomplete_reasons": ("left over",)},
         {"config": {"env": {"A": "x"}}},
+        {"config": {"files": {"key": {"secret": "s"}}}},
         {"pending_retirement": True, "emitted_env": {"A": "x"}},
         {"pending_retirement": True, "emitted_hints": {"note": "x"}},
         {"emitted_hints": {"Not A Name": "x"}},

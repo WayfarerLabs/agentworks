@@ -15,6 +15,7 @@ from agentworks.env.render import render_plaintext
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import bind_activations, private_env, render_private_environment
+from agentworks.feature_setup.private_files import private_files_on_vm
 from agentworks.owner_setup.outcomes import Redactor
 
 if TYPE_CHECKING:
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.feature import Feature
     from agentworks.capabilities.feature.setup import SessionFeatureInvocation
     from agentworks.env.identity import ResourceContext
+    from agentworks.execution.files import Files
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
 
@@ -61,6 +63,7 @@ def run_session_features(
     features: tuple[Feature, ...],
     invocation: SessionFeatureInvocation,
     *,
+    admin_files: Files,
     values: Mapping[str, str],
     context: ResourceContext,
     authored: Collection[str],
@@ -68,10 +71,11 @@ def run_session_features(
     """Run a session's features in declaration order before its launch, and return what they emitted.
 
     ``invocation`` carries the launch's execution, identity, redactor and
-    the composed session env. Each feature receives a copy with its own
-    private env, its own secrets from ``values``, and an environment that
-    holds what the features before it emitted. An emitted name replaces the
-    composed value unless the session's own template authors it
+    the composed session env. ``admin_files`` is the VM admin's access, which
+    only creates the directory private files go in. Each feature receives a
+    copy with its own private env and files, its own secrets from ``values``,
+    and an environment that holds what the features before it emitted. An
+    emitted name replaces the composed value unless the session's own template authors it
     (``authored``). When two features emit one name the later wins, with a
     warning at every launch: a session facet keeps no record to compare a
     collision against.
@@ -105,7 +109,9 @@ def run_session_features(
             private_environment=render_private_environment(feature, values, context, field=_private_env_field(feature)),
         )
         try:
-            emitted = accepted_emission(feature.session_init(call), Redactor(call.secrets.values()))
+            with private_files_on_vm(feature, call, admin_files=admin_files) as paths:
+                emission: object = feature.session_init(replace(call, private_files=paths))
+            emitted = accepted_emission(emission, Redactor(call.secrets.values()))
         except UserAbort:
             # The operator stopped it; no feature refused anything.
             raise

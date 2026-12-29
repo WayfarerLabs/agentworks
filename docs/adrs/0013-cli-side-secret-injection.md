@@ -21,7 +21,9 @@ secret, holds its value at rest on the VM for the life of its scope, an explicit
 own bounds ([ADR 0028](0028-secret-files-at-rest-at-their-scope.md)). `env` remains the way to
 deliver a secret that never rests on the VM, and the Decision and Consequences below describe it. A
 feature's documented config field may be the declaration of such a file: naming a secret there
-declares the file the feature keeps at its owner's scope, within the same bounds.
+declares the file the feature keeps at its owner's scope, within the same bounds. A secret in a
+feature's private `files` is on the VM only while one operation runs, in the memory-backed `/run`,
+as that ADR's amendment describes.
 
 ## Context
 
