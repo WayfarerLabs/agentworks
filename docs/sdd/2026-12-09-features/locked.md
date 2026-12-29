@@ -41,10 +41,10 @@ No permanent doc or code refers to this directory.
 ## Validation
 
 - **Private review:** each PR had a project review and a complexity pass before its first handoff,
-  and each code PR but #1129 a generic correctness pass too. Four later fixes have no private review
+  and each code PR but #1129 a generic correctness pass too. Five later fixes have no private review
   on record: the third fix rounds of #1033 and #1034, #1093's fourth round, which the operator
-  approved on 2026-12-28, and the related fix in #1099. The published complexity review covered them
-  afterwards.
+  approved on 2026-12-28, and the related fixes in #1094 and #1099. The published complexity review
+  covered them afterwards.
 - **Azure, live:** the reports on
   [#1112](https://github.com/WayfarerLabs/agentworks/pull/1112#issuecomment-8183690240) and
   [#1129](https://github.com/WayfarerLabs/agentworks/pull/1129#issuecomment-8187090960) used real
@@ -65,11 +65,14 @@ No permanent doc or code refers to this directory.
   [WSL2 and remote Lima](https://github.com/WayfarerLabs/agentworks/pull/1034#issuecomment-8113102390),
   from macOS, Linux and Windows workstations.
 
-**Not validated live**, among the paths the effort asked to have tested:
+**Not validated live.** The main gaps, not a complete list:
 
 - on the final commits, every platform but local Lima, and Windows and Linux workstations; Proxmox
   VE 8.4 at any commit;
 - refusing an Azure CLI that is too old, and recovering from an interrupted install;
+- moving an existing VM from the `az-cli` install command to the feature, and the error on a VM with
+  no `az`;
+- a change to a client with a wrong secret, which should leave the first one signed in;
 - a session facet's failure refusing the launch;
 - removing private files after an interrupted run;
 - a failed change of client or certificate withdrawing the emitted env and hint, and a new
