@@ -318,7 +318,8 @@ def _replace(params: Params, *, uid: int, expected: str | None, compare: bool, p
     the descriptor that wrote the file rather than by its name.
     """
     gid = _group_id(params["group"])
-    # A conditional write creates parents only for an absent destination: a missing one contradicts ``expected``.
+    # A conditional write creates parents only for an absent destination, since a missing one contradicts
+    # ``expected``, and only when given a ``parent_mode``.
     create_mode = params["parent_mode"] if not compare or expected is None else None
     walk = _Walk(params["path"], create_mode=create_mode, gid=gid)
     if not walk.complete:

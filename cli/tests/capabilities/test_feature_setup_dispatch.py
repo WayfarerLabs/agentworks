@@ -117,6 +117,7 @@ class Case:
             Mock() if registry is None else registry,
             inputs,
             invocation,
+            admin_files=self.access.files(),
             values=_VALUES,
             context=self.context,
             ancestors=self.ancestors,
@@ -215,7 +216,9 @@ def test_no_private_value_reaches_applied_state(case: Case, db: Database) -> Non
         )
     )
     (record,) = case.records()
-    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(mode="json", exclude={"env"})
+    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(
+        mode="json", exclude={"env", "files"}
+    )
     stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("agent", "owner"))
     assert "literal-private" not in stored and "env-private" not in stored and "token-private" not in stored
 
@@ -483,7 +486,7 @@ _EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note
     ("before", "after", "withdrawn"),
     [
         ({"keep": _KEPT}, {"keep": _KEPT}, False),
-        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}}, False),
+        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}, "files": {"key": {"text": "new"}}}, False),
         ({"keep": _KEPT}, {"keep": _MOVED}, True),
         ({"keep": _KEPT}, {"keep": _KEPT, "label": "changed"}, True),
         ({"keep": _KEPT}, {}, True),
@@ -493,7 +496,7 @@ _EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note
     ],
     ids=[
         "unchanged",
-        "private-env-changed",
+        "private-inputs-changed",
         "file-changed",
         "other-field-changed",
         "file-dropped",
