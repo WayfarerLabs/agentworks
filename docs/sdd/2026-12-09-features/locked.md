@@ -1,6 +1,6 @@
 # Features: locked
 
-2026-12-29: The effort is complete. This file merges last, on top of the effort's PRs:
+2026-12-29: The effort is complete. Its PRs:
 
 - the SDD, [#1031](https://github.com/WayfarerLabs/agentworks/pull/1031);
 - the refactor, [#1032](https://github.com/WayfarerLabs/agentworks/pull/1032);
@@ -23,23 +23,28 @@ describe. A feature can take private env and files for its run, keep files at a 
 scope, and emit env and hints. `feature/azure` is the first: it installs the Azure CLI on the VM and
 signs each user in as a service principal, with a secret or a certificate.
 
-Two pieces have no shipped user yet, and the operator accepted them on that basis: private files,
-and emitted env that names a secret. `feature/azure` implements the vm and user facets only.
+Four pieces have no shipped user yet: private files, emitted env that names a secret, and the
+workspace and session facets. The operator accepted the first two on that basis on 2026-12-25.
 
 The permanent homes are:
 
-- `docs/adrs/0029-features-one-kind-with-facets.md`, for the decisions;
+- `docs/adrs/0029-features-one-kind-with-facets.md`, for the decisions, with amendments to ADRs 0013
+  and 0028;
 - `cli/agentworks/capabilities/feature/README.md`, for feature authors;
 - `docs/guides/features.md` and `docs/guides/azure.md`, with their shipped guide topics;
 - `cli/agentworks/db/README.md`: "Feature setup applied state";
+- `cli/agentworks/owner_setup/README.md` and `cli/agentworks/artifacts/README.md`;
 - `docs/guides/idempotency.md`, `cli/README.md` and `cli/agentworks/sample-config.toml`.
 
 No permanent doc or code refers to this directory.
 
 ## Validation
 
-- **Private review:** each PR had the private quality loop before its first handoff. #1093's fourth
-  fix round, which the operator approved on 2026-12-28, had no separate private review.
+- **Private review:** each PR had a project review and a complexity pass before its first handoff,
+  and each code PR but #1129 a generic correctness pass too. Four later fixes have no private review
+  on record: the third fix rounds of #1033 and #1034, #1093's fourth round, which the operator
+  approved on 2026-12-28, and the related fix in #1099. The published complexity review covered them
+  afterwards.
 - **Azure, live:** the reports on
   [#1112](https://github.com/WayfarerLabs/agentworks/pull/1112#issuecomment-8183690240) and
   [#1129](https://github.com/WayfarerLabs/agentworks/pull/1129#issuecomment-8187090960) used real
@@ -51,14 +56,28 @@ No permanent doc or code refers to this directory.
   emitted env and all four facets
   ([#1099](https://github.com/WayfarerLabs/agentworks/pull/1099#issuecomment-8179641522)). It was
   registered through the SDK, since features ship only with Agentworks.
-- **Other platforms:** rounds on earlier commits of the stack also ran on AWS, Azure and GCP VMs, on
-  WSL2 and on remote Lima.
+- **Other platforms:** rounds on earlier commits also ran on
+  [AWS](https://github.com/WayfarerLabs/agentworks/pull/1033#issuecomment-8118290401),
+  [Azure](https://github.com/WayfarerLabs/agentworks/pull/1033#issuecomment-8094058442),
+  [GCP](https://github.com/WayfarerLabs/agentworks/pull/1112#issuecomment-8111821148),
+  [Proxmox VE 9.2](https://github.com/WayfarerLabs/agentworks/pull/1093#issuecomment-8096940123),
+  and
+  [WSL2 and remote Lima](https://github.com/WayfarerLabs/agentworks/pull/1034#issuecomment-8113102390),
+  from macOS, Linux and Windows workstations.
 
-**Not validated live.** On the final commits: every platform but local Lima, and Windows and Linux
-workstations. At all: refusing an Azure CLI that is too old, and recovering from an interrupted
-install. The reports do not say whether the VM was searched for the first principal's secret or
-certificate after a switch, or for the certificate and the sign-in after retirement; unit tests
-cover both.
+**Not validated live**, among the paths the effort asked to have tested:
+
+- on the final commits, every platform but local Lima, and Windows and Linux workstations; Proxmox
+  VE 8.4 at any commit;
+- refusing an Azure CLI that is too old, and recovering from an interrupted install;
+- a session facet's failure refusing the launch;
+- removing private files after an interrupted run;
+- a failed change of client or certificate withdrawing the emitted env and hint, and a new
+  certificate behind the same secret name.
+
+No report says that the VM was searched for the first principal's secret or certificate after a
+switch, or for the certificate file after retirement. Unit tests check the sign-out and the file's
+removal against a stand-in `az` only, so what the real `az` leaves in its own files is unproven.
 
 ## Follow-ons filed
 

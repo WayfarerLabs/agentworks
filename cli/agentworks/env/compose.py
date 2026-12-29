@@ -63,7 +63,7 @@ def compose_env(
     without deciding it. An emitted literal that wins is used as it is,
     never interpolated, and an emitted secret name that wins takes the
     secret's value from ``values``. The authored entry either replaces is
-    not rendered, though the command has resolved any secret it names.
+    not rendered.
     """
     identity = per_context_identity_env(ctx)
     overlay: dict[str, str] = {}

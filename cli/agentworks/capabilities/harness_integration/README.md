@@ -854,11 +854,8 @@ The checklist beyond code, per the repo rules:
 
 Known holes the current contract leaves open on purpose, so the boundaries read as deliberate:
 
-- **Further artifact types.** The owner's [features](../feature/README.md) run before its harness
-  integrations and can hand them env and hints, but no other artifact type
-  ([#1135](https://github.com/WayfarerLabs/agentworks/issues/1135)). Core hint emission and hooks
-  remain later work; see [agent artifacts](../../artifacts/README.md) for the supported artifact
-  types.
+- **Core hint emission and hooks.** Later work; see [agent artifacts](../../artifacts/README.md) for
+  the supported artifact types.
 - **Secrets and integration-owned environment.** The declare-and-receive secret plumbing is in place
   but no shipped integration declares a config secret. The session template's `env` chain, including
   secret-backed entries, is the supported way to put an env var (an API key, a tool config-dir

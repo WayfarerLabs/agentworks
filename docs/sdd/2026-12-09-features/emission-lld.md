@@ -47,12 +47,11 @@ unsupported instead of misreading it.
 
 - **Success** replaces the record's emission with what the facet returned, including when the facet
   reported an entry incomplete and still returned.
-- **Failure** keeps the record's previous emission (an assumption awaiting the operator), with two
-  exceptions: a feature that keeps scope files and whose config changed
-  ([`files-lld.md`](files-lld.md)), and secret names its activation no longer holds
-  ([below](#emitted-env-that-names-a-secret)). The record shows incomplete. The residual risk is a
-  facet that failed after changing state: its old emission may describe something no longer true
-  until the owner is repaired.
+- **Failure** keeps the record's previous emission (assumption 5 in the FRD), with two exceptions: a
+  feature that keeps scope files and whose config changed ([`files-lld.md`](files-lld.md)), and
+  secret names its activation no longer holds ([below](#emitted-env-that-names-a-secret)). The
+  record shows incomplete. The residual risk is a facet that failed after changing state: its old
+  emission may describe something no longer true until the owner is repaired.
 - **Retirement** clears the record's emission before the retire operation runs, so a retirement that
   stays pending never keeps emitting.
 - **Workspaces** have no reinit, so a workspace facet's emission is fixed at creation for the life
