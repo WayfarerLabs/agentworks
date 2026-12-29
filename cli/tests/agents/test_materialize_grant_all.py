@@ -10,11 +10,14 @@ import pytest
 from agentworks.agents import grants
 from agentworks.db import Database
 from agentworks.errors import BusyStateError
+from agentworks.vms.manager import operation_log
+from tests.secret_support import FAILURE, SECRET
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from agentworks.db import VMRow
+    from tests.conftest import CapturedOutput
 
 
 def _seed(db: Database) -> VMRow:
@@ -23,6 +26,11 @@ def _seed(db: Database) -> VMRow:
     db.insert_workspace("new", "/srv/new", "box", "ws-new")
     db.insert_agent("bot", "box", "agt-bot", grant_all=True)
     return vm
+
+
+def _materialize(db: Database, vm: VMRow, workspace: str, *, redactions: tuple[str, ...] = ()) -> None:
+    with operation_log(vm.name, "workspace-create", redactions=redactions) as log:
+        grants.materialize_grant_all_agents(db, object(), vm, workspace, logger=log)  # type: ignore[arg-type]
 
 
 def _record_group_adds(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
@@ -77,7 +85,7 @@ def test_an_agent_no_longer_grant_all_after_the_listing_gets_no_grant(
         return agents  # type: ignore[return-value]
 
     monkeypatch.setattr(db, "list_agents_on_vm_with_grant_all", list_then_change)
-    grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+    _materialize(db, vm, "new")
 
     assert db.list_agent_grants("bot") == []
     assert added == []
@@ -95,7 +103,7 @@ def test_an_agent_still_grant_all_is_granted_as_its_current_user(db: Database, m
         return agents  # type: ignore[return-value]
 
     monkeypatch.setattr(db, "list_agents_on_vm_with_grant_all", list_then_recreate)
-    grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+    _materialize(db, vm, "new")
 
     assert db.list_granted_workspaces("bot") == ["new"]
     assert added == [("agt-bot-2", "new")]
@@ -106,7 +114,7 @@ def test_a_refused_grant_insert_ends_its_transaction(db: Database, monkeypatch: 
     vm = _seed(db)
     added = _record_group_adds(monkeypatch)
 
-    grants.materialize_grant_all_agents(db, object(), vm, "missing")  # type: ignore[arg-type]
+    _materialize(db, vm, "missing")
 
     assert added == []
     other = Database(db.path)
@@ -127,7 +135,7 @@ def test_a_busy_database_grants_nothing_and_raises_nothing(db: Database, monkeyp
         raise BusyStateError()
 
     monkeypatch.setattr(grants, "_insert_grant_if_grant_all", busy)
-    grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+    _materialize(db, vm, "new")
 
     assert db.list_agent_grants("bot") == []
     assert added == []
@@ -153,7 +161,7 @@ def test_a_failed_group_add_keeps_the_grant_row(
     _fail_group_add(monkeypatch, error)
 
     with _raising(error):
-        grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+        _materialize(db, vm, "new")
 
     assert db.list_granted_workspaces("bot") == ["new"]
 
@@ -179,7 +187,7 @@ def test_a_replacement_grant_at_a_reused_row_id_survives_a_failed_group_add(
 
     monkeypatch.setattr(grants, "add_to_workspace_group", replace_then_fail)
     with _raising(error):
-        grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+        _materialize(db, vm, "new")
 
     assert reused == [True]
     assert db.list_granted_workspaces("bot") == ["new"]
@@ -194,6 +202,22 @@ def test_a_cancelled_insert_leaves_another_command_s_grant(db: Database, monkeyp
 
     monkeypatch.setattr(grants, "_insert_grant_if_grant_all", cancelled)
     with pytest.raises(KeyboardInterrupt):
-        grants.materialize_grant_all_agents(db, object(), vm, "new")  # type: ignore[arg-type]
+        _materialize(db, vm, "new")
 
     assert len(db.list_agent_grants("bot")) == 1
+
+
+@pytest.mark.parametrize("step", ["_insert_grant_if_grant_all", "add_to_workspace_group"])
+def test_a_failed_grant_warns_without_the_secret(
+    db: Database, monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput, step: str
+) -> None:
+    vm = _seed(db)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(FAILURE)
+
+    monkeypatch.setattr(grants, step, fail)
+    _materialize(db, vm, "new", redactions=(SECRET,))
+
+    shown = repr(captured_output.lines)
+    assert "failure-sentinel" in shown and SECRET not in shown

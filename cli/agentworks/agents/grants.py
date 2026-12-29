@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from agentworks.native_locks import NativeLockSet
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.vms.initializer.phase_a import OperationLog
+    from agentworks.vms.initializer.steps import InitLog
 
 WS_GROUP_PREFIX = "ws-"
 
@@ -422,7 +423,7 @@ def materialize_grant_all_agents(
     vm: VMRow,
     workspace_name: str,
     *,
-    logger: OperationLog | None = None,
+    logger: InitLog,
 ) -> None:
     """Materialize every grant_all agent on ``vm`` onto the just-created
     workspace ``workspace_name``: one explicit grant row plus the on-VM
@@ -490,7 +491,10 @@ def materialize_grant_all_agents(
             continue
         except Exception as e:
             failed.append(candidate.name)
-            output.warn(f"Failed to insert grant for agent '{candidate.name}' on workspace '{workspace_name}': {e}")
+            output.warn(
+                f"Failed to insert grant for agent '{candidate.name}' on workspace '{workspace_name}': "
+                f"{logger.sanitize(str(e))}"
+            )
             continue
         if agent is None:
             output.detail(f"Skipped agent '{candidate.name}': no longer a grant-all agent on VM '{vm.name}'")
@@ -508,7 +512,9 @@ def materialize_grant_all_agents(
             raise
         except Exception as e:
             unjoined.append(agent.name)
-            output.warn(f"Failed to add agent '{agent.name}' to workspace '{workspace_name}' group: {e}")
+            output.warn(
+                f"Failed to add agent '{agent.name}' to workspace '{workspace_name}' group: {logger.sanitize(str(e))}"
+            )
     if added:
         output.detail(f"Added {added} grant-all agent(s) to workspace")
     if failed:
