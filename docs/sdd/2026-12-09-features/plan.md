@@ -86,7 +86,8 @@ Done when the tree has no behavior difference, the suite and linters pass, and n
       `docs/guides/azure.md`, the kind and plugin enumerations the HLA lists, sample config
 - [x] ADR: the feature kind, one kind with facets, the private-input boundary, the retirement rule
 - [x] Draft PR opened (#1033), review dispositions recorded in its description
-- [ ] Live validation of the Azure sign-in on an authorized test bed, or the gap reported
+- [x] Live validation of the Azure sign-in on an authorized test bed, or the gap reported: run on
+      #1112 and #1129, with the gaps in [`locked.md`](locked.md)
 
 Done when an agent template activating `azure` signs that agent's `az` in during agent create and
 reinit and signs it out when the activation is removed; the test double proves each setup facet's
@@ -214,7 +215,7 @@ and is reported.
       login (#1098); other emitted artifact types (#1135); harness retirement as its own operation
       (#1097)
 - [x] The `next-steps` saga conflict reported to the operator for the saga lead
-- [ ] `locked.md`
+- [x] [`locked.md`](locked.md)
 
 ## Open questions
 
