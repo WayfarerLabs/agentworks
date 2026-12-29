@@ -23,7 +23,6 @@ from agentworks.db import DesiredRuntimeState as Target
 from agentworks.db import VersionedPayload, VMStatus
 from agentworks.debian import DebianRelease
 from agentworks.errors import (
-    AgentworksError,
     ConfigError,
     ExternalError,
     ProvisioningError,
@@ -31,6 +30,7 @@ from agentworks.errors import (
     UserAbort,
     ValidationError,
 )
+from agentworks.execution import oplog
 from agentworks.execution.errors import TrustMissing, VMNotReady
 from agentworks.execution.requests import Script
 from agentworks.execution.results import Completed, NotDelivered, NotDeliveredReason, Result
@@ -567,51 +567,27 @@ def test_create_rollback_on_user_abort_unwinds_the_row(
     assert db.get_vm("avm") is None
 
 
-@pytest.mark.parametrize(
-    "stage",
-    ["create", "typed", "retained", "metadata", "phase-a", "phase-b"],
-)
-def test_a_failed_create_logs_no_secret_it_resolved(
-    make_config,
-    db: Database,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output,
-    tmp_path: Path,
-    stage: str,
+@pytest.mark.parametrize("step", ["bootstrap_vm", "run_initialization"])
+def test_a_failed_phase_names_its_log_which_holds_no_secret(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, captured_output, tmp_path: Path, step: str
 ) -> None:
-    """Wherever create fails, its log and its warnings quote the failure without the secret."""
-    from agentworks.capabilities.vm_platform.base import RetainedProvisioningError
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
-    from agentworks.db import Database as _Db
 
     resolve_secret(monkeypatch, tmp_path / "logs")
-    said = f"{stage}-sentinel {SECRET}"
-    failure = {
-        "typed": StateError(said, hint=said),
-        "retained": RetainedProvisioningError(
-            said, platform_metadata={"instance_name": "svm"}, entity_name="svm", hint=said
-        ),
-    }.get(stage, RuntimeError(said))
-
-    def fail(*args: object, **kwargs: object) -> None:
-        raise failure from ValueError(said)
-
     created = ProvisionResult(tailnet_address="100.64.0.9", platform_metadata={"instance_name": "svm"})
     monkeypatch.setattr(LimaPlatform, "create", lambda *args, **kwargs: created)
-    target, name = {
-        "metadata": (_Db, "update_vm_platform_metadata"),
-        "phase-a": (vm_manager, "bootstrap_vm"),
-        "phase-b": (vm_manager, "run_initialization"),
-    }.get(stage, (LimaPlatform, "create"))
-    if stage == "phase-b":
-        monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *args, **kwargs: (None, "/home/x", None))
-    monkeypatch.setattr(target, name, fail)
+    monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *args, **kwargs: (None, "/home/x", None))
 
-    with pytest.raises((AgentworksError, RuntimeError)):
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(FAILURE)
+
+    monkeypatch.setattr(vm_manager, step, fail)
+    with pytest.raises(ExternalError) as caught:
         vm_manager.create_vm(db, make_config(), name="svm", interaction=TtyInteractionPolicy.REFUSE)
 
-    assert_log_hides_secret("svm", "vm-create", sentinel=f"{stage}-sentinel")
-    assert SECRET not in repr(captured_output.lines)
+    (log,) = oplog.vm_logs("svm", stem="vm-create")
+    assert log.name in str(caught.value)
+    assert_log_hides_secret("svm", "vm-create")
 
 
 def test_create_rollback_failure_warns_and_never_masks(

@@ -27,8 +27,8 @@ def resolve_secret(monkeypatch: pytest.MonkeyPatch, log_dir: Path) -> None:
     monkeypatch.setattr(oplog, "LOG_DIR", log_dir)
 
 
-def assert_log_hides_secret(vm_name: str, stem: str, *, sentinel: str = "failure-sentinel") -> None:
+def assert_log_hides_secret(vm_name: str, stem: str) -> None:
     """The command's one operation log reports the failure without the secret."""
     (log,) = oplog.vm_logs(vm_name, stem=stem)
     logged = log.read_text(encoding="utf-8")
-    assert sentinel in logged and SECRET not in logged
+    assert "failure-sentinel" in logged and SECRET not in logged
