@@ -575,6 +575,9 @@ def _roll_forward(
         retain_dependencies = True
 
     try:
+        # The two "Reason:" warnings below print the error before the CLI can redact it. Session delete redacts
+        # the message where it prints its warning. Here the wrapper also names the type of an unexpected error,
+        # which may have no message, and points the final error at the operation log.
         with redacted_errors(
             secret_values.values(), entity_kind="session", hint=f"Operation log: {logger.display_path}"
         ):
