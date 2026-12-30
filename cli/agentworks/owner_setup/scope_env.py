@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from agentworks.env.compose import compose_env
 from agentworks.env.entry import emitted_entry
 from agentworks.env.identity import agentworks_identity_env
+from agentworks.env.merge import effective_env
 from agentworks.secrets.orchestration import SecretTarget
 
 if TYPE_CHECKING:
@@ -45,15 +46,14 @@ def setup_environment(
         authored = {key: entry for key, entry in (scope or {}).items() if not key.startswith("AGENTWORKS_")}
         return {**{key: emitted_entry(value) for key, value in below.items()}, **authored}
 
-    merged = compose_env(
-        values=values,
-        ctx=context,
+    winners = effective_env(
         vm=layer(emitted.vm, target.vm),
         workspace=layer(emitted.workspace, target.workspace),
         admin=None if target.admin is None else layer(emitted.user, target.admin),
         agent=None if target.admin is not None else layer(emitted.user, target.agent),
         session=layer({}, target.session),
     )
+    merged = compose_env(winners, values=values, ctx=context)
     return {
         **{name: value for name, value in merged.items() if not name.startswith("AGENTWORKS_")},
         **agentworks_identity_env(context),

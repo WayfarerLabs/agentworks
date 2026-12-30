@@ -385,11 +385,7 @@ def test_a_multiline_secret_and_plaintext_compose_into_the_environment_exactly(
     target.validate_context({})
 
     values = resolve_for_command([target], config, build_registry(config), interaction=TtyInteractionPolicy.REFUSE)
-    env = compose_env(
-        values=values,
-        ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
-        vm=vm_env,
-    )
+    env = compose_env(vm_env, values=values, ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"))
 
     assert values == {"api-key": value}
     assert (env["API_KEY"], env["NOTE"]) == (value, value)
@@ -422,9 +418,9 @@ def test_resolved_values_are_plain_data(
     from agentworks.env.identity import ResourceContext
 
     env = compose_env(
+        {"K": EnvEntry({"secret": "api-key"})},
         values=values,
         ctx=ResourceContext(vm_name="v", platform="lima", site="lima", user="u"),
-        vm={"K": EnvEntry({"secret": "api-key"})},
     )
     assert env["K"] == "first"
 

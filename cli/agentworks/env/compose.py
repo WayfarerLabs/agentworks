@@ -27,7 +27,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agentworks.env.identity import per_context_identity_env
-from agentworks.env.merge import effective_env
 from agentworks.env.render import render_plaintext
 from agentworks.interpolation import runtime_values
 
@@ -38,36 +37,18 @@ if TYPE_CHECKING:
     from agentworks.env.identity import ResourceContext
 
 
-def compose_env(
-    *,
-    values: Mapping[str, str],
-    ctx: ResourceContext,
-    vm: dict[str, EnvEntry],
-    workspace: dict[str, EnvEntry] | None = None,
-    admin: dict[str, EnvEntry] | None = None,
-    agent: dict[str, EnvEntry] | None = None,
-    session: dict[str, EnvEntry] | None = None,
-) -> dict[str, str]:
+def compose_env(env: Mapping[str, EnvEntry], *, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]:
     """Assemble the rendered env dict for a shell-open site.
 
-    Caller picks which scope env dicts apply (admin vs agent is mutually
-    exclusive; workspace / session are optional) and passes the secret
-    ``values`` its ``resolve_for_command`` call returned. The result is
-    a flat ``dict[str, str]`` ready to hand to the SSH layer via
-    ``env=``.
-
-    What features emitted arrives in these dicts, under the scope's authored
-    entries (``agentworks.env.entry.emitted_entry``).
+    ``env`` is the entry that won each variable, once the caller has merged
+    the scopes that apply (:meth:`agentworks.env.applied.EnvScopes.winners`,
+    :func:`agentworks.env.merge.effective_env`); an emitted entry is one like
+    any other (``agentworks.env.entry.emitted_entry``). ``values`` are the
+    secret values its ``resolve_for_command`` call returned. The result is a
+    flat ``dict[str, str]`` ready to hand to the SSH layer via ``env=``.
     """
     identity = per_context_identity_env(ctx)
-    merged = effective_env(
-        vm=vm,
-        workspace=workspace,
-        admin=admin,
-        agent=agent,
-        session=session,
-        identity_keys=identity.keys(),
-    )
+    merged = {key: entry for key, entry in env.items() if key not in identity}
     user_env = render_plaintext(merged, runtime_values(ctx))
     for key, authored in merged.items():
         if authored.secret is not None:

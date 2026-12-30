@@ -17,6 +17,7 @@ import pytest
 
 from agentworks.config import load_config
 from agentworks.db import Database, SessionMode, VersionedPayload
+from agentworks.env.merge import effective_env
 from agentworks.env.show import show_env
 from agentworks.env.view import ResolvedEnvRow
 from agentworks.errors import StateError, ValidationError
@@ -639,8 +640,8 @@ def test_show_plaintext_matches_execution_with_live_instance_context(db: Databas
     rows = show_env(db, config, session_name="s1", interaction=TtyInteractionPolicy.REFUSE).rows
     actual = {row.key: row.rendered_value for row in rows}
     expected = compose_env(
+        {key: EnvEntry(value) for key, value in source.items()},
         values={},
-        vm={key: EnvEntry(value) for key, value in source.items()},
         ctx=ResourceContext(
             vm_name="vm-1",
             platform="lima",
@@ -741,9 +742,8 @@ def test_session_preview_matches_execution_after_inheritance_and_stored_overlays
 
     session_env = resolve_live_template(db, build_registry(config), "s1", "child").env
     expected = compose_env(
+        effective_env(vm={key: EnvEntry(value) for key, value in vm_env.items()}, session=session_env),
         values={"sample-token": opaque},
-        vm={key: EnvEntry(value) for key, value in vm_env.items()},
-        session=session_env,
         ctx=ResourceContext(
             vm_name="vm-1",
             platform="lima",

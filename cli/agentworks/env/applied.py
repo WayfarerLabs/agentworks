@@ -173,16 +173,7 @@ class EnvScopes:
         Refuses what :meth:`require_resolved` refuses.
         """
         self.require_resolved(values)
-        supplied = self._target(ScopeTable.supplied)
-        return compose_env(
-            values=values,
-            ctx=ctx,
-            vm=supplied.vm,
-            workspace=supplied.workspace,
-            admin=supplied.admin,
-            agent=supplied.agent,
-            session=supplied.session,
-        )
+        return compose_env({key: var.entry for key, (_, var) in self.winners().items()}, values=values, ctx=ctx)
 
     def require_resolved(self, values: Mapping[str, str]) -> None:
         """Refuse, naming the owner, an emitted entry that wins and whose secret is not among ``values``.
