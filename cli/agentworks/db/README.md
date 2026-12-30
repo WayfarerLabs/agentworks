@@ -149,9 +149,10 @@ What an owner's features emitted is not copied into its `env` record: it stays i
 `feature-setup` slice, and `env.applied` reads the two together. A session's `ancestors` does hold
 the emitted values its launch took. Each is an entry like any other, whose `declared_by` has the
 kind `feature` and that feature's name. Its plaintext is escaped (`$${agw:` for `${agw:`), so that
-rendering it, as every launch renders plaintext, gives back exactly what the feature emitted.
-`launch_only` names the variables the session's own features set for that launch, without their
-values, so that an ancestor's variable they replaced is never compared.
+rendering it, as every launch renders plaintext, gives back exactly what the feature emitted. An
+emitted entry that names a secret is held by that name, as a declared one is. `launch_only` names
+the variables the session's own features set for that launch, without their values, so that an
+ancestor's variable they replaced is never compared.
 
 `write_env` replaces the whole slice without reading it, so applying a scope replaces a record that
 no longer decodes. Composing from such a record refuses.

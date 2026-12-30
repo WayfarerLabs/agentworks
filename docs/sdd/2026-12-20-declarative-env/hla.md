@@ -137,12 +137,16 @@ into the owner's `env` record.
   that cannot be read stops anything that composes from it; `env show` warns and shows declared
   `env` alone.
 - **Precedence.** A declared entry wins over an emitted one within its scope, and the ladder between
-  scopes is unchanged. An emitted value is literal: it is never interpolated. The reader makes it an
-  ordinary entry that names the feature and escapes any placeholder the value spells, so one ladder,
-  one renderer and one comparison serve both producers.
-- **Declarations stay apart.** Secret collection, placeholder validation, setup's freshness evidence
-  and pending changes (R5) see declared entries alone. So a secret that an emitted value shadows is
-  resolved all the same, and a changed emission marks no setup out of date.
+  scopes is unchanged. An emitted value is a literal, which is never interpolated, or a secret's
+  name. The reader makes it an ordinary entry that names the feature, and escapes any placeholder a
+  literal spells, so one ladder, one renderer and one comparison serve both producers.
+- **Declarations stay apart.** Placeholder validation, setup's freshness evidence and pending
+  changes (R5) see declared entries alone, so a changed emission marks no setup out of date.
+- **Secrets.** A command collects what declared entries need, plus the secret of each emitted entry
+  that wins. A declared secret that an emitted value shadows is resolved all the same, and an
+  emitted one that does not win is not. An owner's reinit collects nothing from its own earlier
+  emission, which may name a secret since retired. A secret no source supplies is reported with the
+  owner whose feature named it and the reinit that replaces the entry.
 - **Stale sessions (R6).** A session's launch record holds the emitted values its ancestors won,
   each with its feature, so a running session reads as stale when one changes, appears or goes. The
   same text moved between a declaration and a feature is no change, since the session gets the same
@@ -152,11 +156,13 @@ into the owner's `env` record.
   they replaced never reads as stale.
 - **Under the lock.** The re-check compares no feature setup record: a reinit would refuse the
   records it had just written. Instead a session launch reads its ancestors' emission once it holds
-  its set, before it composes, and composes and records from that one read. Nothing has to be
-  resolved for a literal value, so none is refused. A record it cannot read refuses the launch
-  before the launch's secrets are collected. A start, restart or reconcile that finds nothing to
-  launch reads no emission, so it needs no such record. A shell or `exec`, which holds no set,
-  composes from its one read, and an owner's setup reads its VM's emission under the set.
+  its set, before it composes, and composes and records from that one read. A command that resolves
+  its secrets before it takes its set refuses as a conflict, before it changes anything, when an
+  emission has since come to name a secret it did not resolve; any other changed value is used as it
+  stands. A record it cannot read refuses the launch before the launch's secrets are collected. A
+  start, restart or reconcile that finds nothing to launch reads no emission, so it needs no such
+  record. A shell or `exec`, which holds no set, composes from its one read, and an owner's setup
+  reads its VM's emission under the set.
 
 ## Composing
 

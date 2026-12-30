@@ -44,12 +44,12 @@ its scope's layers, with every `AGENTWORKS_*` name removed and core's identity v
 engines build their invocations' `environment` with it, from the same `SecretTarget`, so a feature
 and a harness integration of one owner see the same scope env.
 
-A plan's `SecretTarget` carries what the owner's ancestors have emitted, so the secrets those
-entries name are collected. The owner's own previous emission is left out, both as a source of
-secrets and in deciding which entry wins: the operation replaces it, and a secret it still names may
-be gone. For the same reason the admin's plan leaves out the VM's, which the same reinit replaces
-first. What the owner's features emit in this run can name only their activations' secrets, which
-the plan registers.
+A plan's `SecretTarget` holds the scope's authored env and, apart from it, the secrets that its
+ancestors' emitted entries name (`handed_on`), so those are collected and no declaration changes.
+The owner's own previous emission is left out, both as a source of secrets and in deciding which
+entry wins: the operation replaces it, and a secret it still names may be gone. For the same reason
+the admin's plan leaves out the VM's, which the same reinit replaces first. What the owner's
+features emit in this run can name only their activations' secrets, which the plan registers.
 
 ## Lifecycle
 

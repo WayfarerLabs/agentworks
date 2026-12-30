@@ -184,11 +184,11 @@ feature's setup is an imperative effect, whose undo is a different action and ge
   name.
 - A facet's return value can carry env and hints for its scope. Emitted env is stored in the
   feature's record and composed one step below the authored env of the same scope, only where values
-  are rendered and in `agw env show`. A `SecretTarget` holds it beside the authored tables, which
-  alone feed declaration hashes, so emitting never makes an owner read as stale. Emitted hints are
-  stored in the same record and joined to the owner's captured artifact inputs with the feature as
-  producer, so harness integrations handle them as declared hints; a declared hint of the same name
-  wins.
+  are rendered and in `agw env show`. The secrets it names are collected apart from the authored
+  tables, which alone feed declaration hashes, so emitting never makes an owner read as stale.
+  Emitted hints are stored in the same record and joined to the owner's captured artifact inputs
+  with the feature as producer, so harness integrations handle them as declared hints; a declared
+  hint of the same name wins.
 - The session facet runs before every launch of a session that activates the feature, keeps no
   record and has no retirement, because its contract forbids effects that need cleanup. Its emission
   lasts for that launch, and its failure refuses the launch.
