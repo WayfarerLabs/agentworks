@@ -341,8 +341,8 @@ def _start_session_slice(
             # so a freshly minted harness_integration_state (claude-code's session
             # id) lands with the new row. Beyond reads it may only put a
             # per-user launch prerequisite in place (codex's recorder,
-            # claude-code's answers to Claude's startup questions), so it
-            # stays ahead of any tmux mutation.
+            # claude-code's first-run and trust answers), so it stays
+            # ahead of any tmux mutation.
             start_ctx = RunContext(
                 config=config,
                 operation_scope=scope,

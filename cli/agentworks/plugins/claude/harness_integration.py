@@ -8,8 +8,8 @@ Claude process, including a real resume;
 ``reasoning_effort`` map to the ``--permission-mode`` / ``--model`` /
 ``--effort`` flags verbatim; ``remote_control`` enables Claude Code Remote
 Control; ``vim_mode`` and ``terminal_bell`` become session-local settings;
-``skip_onboarding`` and ``trust_workspaces`` answer Claude's startup questions in
-the launch user's Claude file (``user_file.py``); ``auth`` signs this session's
+``skip_onboarding`` and ``trust_workspaces`` answer two of Claude's startup
+questions in the launch user's Claude file (``user_file.py``); ``auth`` signs this session's
 Claude in with a secret; and
 ``extra_args`` is a list of raw argv tokens emitted after generated options
 (the operator escape hatch for any flag the harness integration does not model).
@@ -48,7 +48,7 @@ from agentworks.artifacts.native.common import (
 from agentworks.artifacts.native.layout import unavailable_user_artifacts, user_layout
 from agentworks.artifacts.native.mcp import session_mcp_conflicts, user_mcp_location
 from agentworks.artifacts.native.probe import probe_native
-from agentworks.artifacts.session import _session_artifact_home
+from agentworks.artifacts.session import session_artifact_home
 from agentworks.capabilities.harness_integration.base import (
     HarnessIntegration,
     HarnessLaunchIntent,
@@ -83,6 +83,17 @@ if TYPE_CHECKING:
 _OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 _BARE = "--bare"
 """Claude Code's minimal mode, which reads no OAuth token."""
+_OAUTH_TOKEN_OVERRIDES = (
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_SIMPLE",
+)
+"""Variables that keep Claude Code from using the token: those its documentation ranks above
+``CLAUDE_CODE_OAUTH_TOKEN`` (https://code.claude.com/docs/en/authentication, "Authentication
+precedence"), then the one :data:`_BARE` sets."""
 
 
 class ClaudeCodeUserConfig(NativeUserConfig):
@@ -176,15 +187,17 @@ class ClaudeCodeConfig(AgwModel):
     trust_workspaces: bool = False
     """When true, trust the folder Claude starts in before each launch, for the
     launch user, so the session does not wait on the trust dialog. Trust covers
-    the whole repository (for a linked worktree, its main checkout), or the
-    folder itself outside one. A trusted repository's own settings and hooks can
-    run commands without asking, so set this only for repositories you trust.
-    Turning it off later leaves the folders already trusted as they are."""
+    the whole repository, or the folder itself outside one. A workspace that is
+    itself a linked worktree is not covered, and Claude may still ask. A trusted
+    repository's own settings and hooks can run commands without asking, so set
+    this only for repositories you trust. Turning it off later leaves the
+    folders already trusted as they are."""
 
     auth: ClaudeCodeAuth | None = None
     """Sign this session's Claude in with a secret. Omitted or null, Claude uses
-    the launch user's own login. An unattended session also needs
-    ``skip_onboarding`` and ``trust_workspaces``. Sessions whose agents need
+    the launch user's own login. For an unattended session, also set
+    ``skip_onboarding`` and ``trust_workspaces``; Claude has other startup
+    questions that none of these answers. Sessions whose agents need
     different tokens need different templates."""
 
     vim_mode: bool = False
@@ -247,11 +260,13 @@ class ClaudeCodeIntegration(HarnessIntegration):
         after a prior start warn before following the ordinary launch policy. No branch
         is selected automatically and no conversation is deleted.
 
-        A session nobody attends needs three settings: `auth.oauth_token` names a secret
-        holding a `claude setup-token` token, and `skip_onboarding` and `trust_workspaces`
-        answer the two questions Claude otherwise waits on. Such a token cannot use Remote
-        Control. Trust lets a repository's own settings and hooks run without asking, so
-        turn it on only for repositories you trust.
+        For a session nobody attends, `auth.oauth_token` names a secret holding a
+        `claude setup-token` token, and `skip_onboarding` and `trust_workspaces` answer
+        Claude's first-run setup and folder trust. Claude can still stop at other startup
+        questions, such as its Bypass Permissions warning, a repository's unapproved MCP
+        servers or `CLAUDE.md` imports from outside the start folder. The token cannot use
+        Remote Control. Trust lets a repository's own settings and hooks run without
+        asking, so turn it on only for repositories you trust.
 
         Ships as the opt-in `claude` system plugin, and needs the `claude` CLI on the
         session's target.
@@ -487,14 +502,6 @@ class ClaudeCodeIntegration(HarnessIntegration):
         """
         sid, resume = self._conversation(ctx, intent=intent)
         self._rendered_extra_args = self.render_context_args("extra_args", self.config.extra_args)
-        if self.config.auth is not None and _BARE in self._rendered_extra_args:
-            # Config validation saw the arguments before interpolation.
-            raise StateError(
-                f"session '{self._session_name}': auth.oauth_token cannot be used with {_BARE}, which ignores it",
-                entity_kind="session",
-                entity_name=self._session_name,
-                hint=f"Remove {_BARE} from extra_args, or remove auth.",
-            )
         artifact_context = self._session_binding.artifact_context
         access = ctx.admin_access() if self._admin else ctx.agent_access()
         self._artifact_plan, native_root = prepare_session_delivery(
@@ -550,10 +557,11 @@ class ClaudeCodeIntegration(HarnessIntegration):
                 f"{' or '.join(missing)}; Claude can wait on a startup question until someone attaches."
             )
         context = self._session_binding.artifact_context
-        if context is not None and context.environment.get("ANTHROPIC_API_KEY"):
+        overrides = [name for name in _OAUTH_TOKEN_OVERRIDES if context is not None and context.environment.get(name)]
+        if overrides:
             output.warn(
-                f"session '{self._session_name}' has ANTHROPIC_API_KEY in its environment, which Claude Code "
-                "uses instead of auth.oauth_token. Remove one of them."
+                f"session '{self._session_name}' sets {', '.join(overrides)} in its environment, which can keep "
+                "Claude Code from using auth.oauth_token. Remove it, or remove auth."
             )
         return {_OAUTH_TOKEN_ENV: ctx.secret(self.config.auth.oauth_token)}
 
@@ -565,7 +573,7 @@ class ClaudeCodeIntegration(HarnessIntegration):
             raise StateError(f"session '{self._session_name}': the launch target is unavailable for Claude setup")
         answer_first_run_prompts(
             access,
-            home=_session_artifact_home(access),
+            home=session_artifact_home(access),
             environment=context.environment,
             workspace=self._workspace_path,
             skip_onboarding=self.config.skip_onboarding,

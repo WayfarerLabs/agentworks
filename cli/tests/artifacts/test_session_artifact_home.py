@@ -68,10 +68,10 @@ def test_invalid_home_observation_preserves_existing_session_artifacts(
     ["relative", "/", "/home/../outside", "/home/./user", "/home//user", "/home/user\x1b", "/home/user\nsecond-line"],
 )
 def test_actual_home_observer_rejects_non_normalized_guest_paths(home: str) -> None:
-    from agentworks.artifacts.session import _session_artifact_home
+    from agentworks.artifacts.session import session_artifact_home
 
     access = RecordingVMAccess([], Admin())
     access.respond(HOME_PROBE, Result(Completed(0), home.encode()))
     with pytest.raises(StateError):
-        _session_artifact_home(access)
+        session_artifact_home(access)
     assert access.requests() == [HOME_PROBE]

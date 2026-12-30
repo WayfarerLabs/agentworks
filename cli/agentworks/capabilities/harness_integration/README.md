@@ -128,7 +128,7 @@ Authentication files are not supported settings roles. Put session-local secrets
 environment rather than command text.
 
 There is one exception. When a session's own config asks for it, a launch may record the launch
-user's answer to a startup question that the tool keeps in a shared user file and offers no
+user's answer to a startup question that the tool keeps in a shared user file and offers no suitable
 per-process option for. `claude-code`'s `skip_onboarding` and `trust_workspaces` do this. Such an
 edit adds only that answer, writes nothing when it is already there, happens after everything in the
 integration that can refuse the launch, and stays after the field is turned off. Its field says so.
@@ -159,8 +159,8 @@ definitive config for one.
   Claude Code CLI flags, with an `extra_args` escape hatch that passes arguments through verbatim.
   Fresh conversations can also receive a native goal and initial prompt. The custom agent and
   appended system prompt configure each launched Claude process, including a real resume. Three
-  opt-in fields let a session start with nobody attached: a token for its own process, and recorded
-  answers to the questions Claude asks at startup.
+  opt-in fields help a session start with nobody attached: a token for its own process, and recorded
+  answers to Claude's first-run setup and folder trust.
 - **`codex`** (via the `codex` system plugin) drives an interactive Codex session. Like
   `claude-code`, it launches the tool and, on resume, reattaches to the existing conversation
   instead of starting over when a Codex session exists, and offers limited configuration options.

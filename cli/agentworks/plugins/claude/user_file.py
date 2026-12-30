@@ -1,17 +1,19 @@
 """First-run and folder-trust answers in the launching user's own Claude file.
 
-An interactive Claude Code asks two questions before it accepts work: its
-onboarding, once per user, and whether to trust the folder, once per
+Among the questions an interactive Claude Code can ask before it accepts work
+are its onboarding, once per user, and whether to trust the folder, once per
 repository. It keeps both answers in one JSON file, ``~/.claude.json`` or
 ``$CLAUDE_CONFIG_DIR/.claude.json``, which also holds its login, MCP servers
-and per-project state. This module records those two answers and touches no
-other key.
+and per-project state. This module records those two answers, touches no other
+key, and answers none of Claude's other startup questions.
 
 Trust uses the documented mechanism: ``projects["<path>"].hasTrustDialogAccepted``
 (https://code.claude.com/docs/en/permissions, "Project allow rules and
-workspace trust"). Onboarding has none: ``hasCompletedOnboarding`` is an
-undocumented key that Claude Code reads today, so it should give way to a
-supported option as soon as Claude Code offers one.
+workspace trust"). ``hasCompletedOnboarding`` is an undocumented key that
+Claude Code reads today, so it should give way to a supported option as soon
+as Claude Code offers one. The documented ``IS_DEMO=1`` is not that option: it
+skips onboarding as part of a demo mode with other effects, such as hiding the
+account's details.
 
 Checked with Claude Code 2.1.358: the onboarding key skips the first-run
 screens, and the trust key, at the path :data:`_TRUST_PROGRAM` finds, skips
@@ -44,47 +46,25 @@ _ATTEMPTS = 5
 
 _TRUST_PROGRAM = r"""
 import json, os, sys
-
-def line(path):
-    with open(path, encoding='utf-8', errors='surrogateescape') as stream:
-        return stream.read().strip()
-
-def trust_folder(start):
-    root = start
-    while not os.path.lexists(os.path.join(root, '.git')):
-        parent = os.path.dirname(root)
-        if parent == root:
-            return start
-        root = parent
-    pointer = os.path.join(root, '.git')
-    try:
-        target = line(pointer)
-        if not target.startswith('gitdir:'):
-            return root
-        private = os.path.realpath(os.path.join(root, target[len('gitdir:'):].strip()))
-        common = os.path.realpath(os.path.join(private, line(os.path.join(private, 'commondir'))))
-        registered = os.path.realpath(os.path.join(private, line(os.path.join(private, 'gitdir'))))
-    except (OSError, ValueError):
-        return root
-    if os.path.dirname(private) != os.path.join(common, 'worktrees') or registered != os.path.realpath(pointer):
-        return root
-    return os.path.dirname(common) if os.path.basename(common) == '.git' else common
-
 start = os.path.realpath(sys.argv[1])
 if not os.path.isdir(start):
     raise SystemExit(3)
-print(json.dumps(trust_folder(start)))
+folder = start
+while not os.path.lexists(os.path.join(folder, '.git')):
+    parent = os.path.dirname(folder)
+    if parent == folder:
+        folder = start
+        break
+    folder = parent
+print(json.dumps(folder))
 """
 """Print the path Claude Code keys trust on for a session started in the one argument.
 
-The documentation settles a repository (its root), a linked worktree (the main
-checkout's root), a nested repository or submodule (its own root) and a folder
-outside any repository (itself). It does not settle these, which follow what
-Claude Code 2.1.358 names in its own messages: every path has its symbolic
-links resolved; a worktree of a bare repository keys on that repository; a
-``.git`` file that its repository does not register as that worktree, such as
-a moved one's, keys on the folder holding it. Only files are read, so no
-repository's Git configuration takes effect here.
+The documentation names the root of the nearest repository, or the folder
+itself outside one. That symbolic links are resolved first is what Claude Code
+2.1.358 does, not something it documents. A start folder that is itself in a
+linked worktree is not covered: Claude keys that on the main checkout, this
+names the worktree, and Claude may still ask.
 """
 
 
@@ -103,9 +83,10 @@ def answer_first_run_prompts(
     An answer already there is left alone, and when every one is, nothing is
     written, so a launch rarely contends with a running Claude, which writes
     this file whole under a lock of its own that nothing here takes. A write
-    replaces only the content that was read and starts over when the file
-    changed in between. An existing file keeps its owner and mode; a new one
-    is private to the user.
+    checks that the file still holds what was read, and starts over when it
+    does not. A running Claude's save that lands between that check and the
+    rename that follows it is lost. An existing file keeps its owner and mode;
+    a new one is private to the user.
 
     A file that is not the JSON object Claude writes is a ``ConfigError`` and
     stays as it is.

@@ -185,10 +185,10 @@ def install_recorder(access: VMAccess, *, home: str | None) -> None:
     session falls back to discovery. A missing or mismatched host key and a VM
     that cannot run requests are not such failures; they propagate.
     """
-    from agentworks.artifacts.session import _session_artifact_home
+    from agentworks.artifacts.session import session_artifact_home
 
     try:
-        recorder_home = _session_artifact_home(access) if home is None else home
+        recorder_home = session_artifact_home(access) if home is None else home
         access.files().write(
             f"{recorder_home.rstrip('/')}/{_RECORDER_TAIL}", recorder_script(), mode=0o755, parent_mode=0o755
         )

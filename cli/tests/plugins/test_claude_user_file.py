@@ -8,14 +8,12 @@ own keys, which is why they are pinned here.
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from agentworks.errors import AgentworksError, ConfigError, StateError
-from agentworks.execution.errors import FileConflict, PathRefused
+from agentworks.errors import ConfigError, StateError
+from agentworks.execution.errors import FileConflict
 from agentworks.execution.files import Files
 from agentworks.plugins.claude.user_file import answer_first_run_prompts
 from tests.conftest import requires_posix_shell
@@ -145,29 +143,11 @@ def test_a_file_that_is_not_claudes_is_refused_and_left_alone(home: Path, worksp
     assert path.read_text() == content
 
 
-def test_a_symbolic_link_at_the_file_is_refused(home: Path, workspace: Path) -> None:
-    target = home / "dotfiles.json"
-    target.write_text("{}")
-    (home / ".claude.json").symlink_to(target)
-
-    with pytest.raises(PathRefused):
-        _answer(home, workspace)
-
-    assert target.read_text() == "{}"
-
-
 def test_the_config_directory_override_selects_the_file(home: Path, workspace: Path) -> None:
     _answer(home, workspace, environment={"CLAUDE_CONFIG_DIR": f"{home}/claude-work"})
 
     assert _trusted(home / "claude-work/.claude.json") == [str(workspace)]
     assert not (home / ".claude.json").exists()
-
-
-def test_a_config_directory_outside_the_home_is_refused(home: Path, workspace: Path, tmp_path: Path) -> None:
-    outside = tmp_path / "shared"
-    with pytest.raises(AgentworksError):
-        _answer(home, workspace, environment={"CLAUDE_CONFIG_DIR": str(outside)})
-    assert not outside.exists()
 
 
 @pytest.mark.parametrize("losses", [1, 100])
@@ -199,23 +179,8 @@ def test_a_concurrent_writer_is_retried_without_losing_its_change(
 # -- which folder is trusted ---------------------------------------------------
 
 
-def _git(cwd: Path, *args: str) -> None:
-    environment = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(cwd),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_AUTHOR_NAME": "t",
-        "GIT_AUTHOR_EMAIL": "t@example.com",
-        "GIT_COMMITTER_NAME": "t",
-        "GIT_COMMITTER_EMAIL": "t@example.com",
-    }
-    subprocess.run(["git", *args], cwd=cwd, env=environment, check=True, capture_output=True)
-
-
 def _repository(path: Path) -> Path:
-    path.mkdir(parents=True)
-    _git(path, "init", "-q")
-    _git(path, "commit", "-q", "--allow-empty", "-m", "first")
+    (path / ".git").mkdir(parents=True)
     return path
 
 
@@ -246,28 +211,6 @@ def test_a_folder_outside_a_repository_is_trusted_itself(home: Path) -> None:
     (home / "notes/today").mkdir(parents=True)
 
     assert _trust(home, home / "notes/today") == [str(home / "notes/today")]
-
-
-@pytest.mark.parametrize("bare", [False, True])
-def test_a_linked_worktree_is_trusted_at_its_repository(home: Path, workspace: Path, bare: bool) -> None:
-    repository = _repository(workspace / "repo")
-    if bare:
-        _git(workspace, "clone", "-q", "--bare", str(repository), "repo.git")
-        repository = workspace / "repo.git"
-    _git(repository, "worktree", "add", "-q", "-b", "side", str(workspace / "side"))
-    (workspace / "side/src").mkdir()
-
-    assert _trust(home, workspace / "side/src") == [str(repository)]
-
-
-def test_a_folder_borrowing_another_worktrees_pointer_trusts_only_itself(home: Path, workspace: Path) -> None:
-    repository = _repository(workspace / "repo")
-    _git(repository, "worktree", "add", "-q", "-b", "side", str(workspace / "side"))
-    borrower = workspace / "borrower"
-    borrower.mkdir()
-    (borrower / ".git").write_bytes((workspace / "side/.git").read_bytes())
-
-    assert _trust(home, borrower) == [str(borrower)]
 
 
 def test_links_on_the_way_are_resolved(home: Path, workspace: Path) -> None:

@@ -52,7 +52,7 @@ HOME_PROBE = Script('printf "%s" "$HOME"', Shell.SH)
 """What reads the actual session user's home: ``HOME`` is the passwd entry's in every request."""
 
 
-def _session_artifact_home(access: VMAccess) -> str:
+def session_artifact_home(access: VMAccess) -> str:
     """The actual session user's home, which publication and cleanup work beneath."""
     result = access.run(HOME_PROBE)
     if result.require_completed(access.vm_name) != 0:
@@ -116,7 +116,7 @@ def prepare_session_artifacts(
     home = managed_home(linux_user)
     prior = read_native_setup(db, "session", name)
     if routed.inputs or any(item.artifact_files for item in prior.records):
-        home = _session_artifact_home(access)
+        home = session_artifact_home(access)
     identity = session_uuid or str(uuid4())
     run_id = str(uuid4())
     context = SessionArtifactContext(
@@ -315,7 +315,7 @@ def cleanup_session_artifacts(db: Database, session: SessionRow, access: VMAcces
     state = read_native_setup(db, "session", session.name)
     if not any(item.artifact_files for item in state.records):
         return
-    home = _session_artifact_home(access)
+    home = session_artifact_home(access)
     roots = session_publication_roots(
         (file for record in state.records for file in record.artifact_files),
         home=home,

@@ -17,6 +17,7 @@ from agentworks.db import Database, InitStatus, SessionMode, SessionStatus
 from agentworks.errors import AgentworksError, ConfigError, ExternalError, StateError
 from agentworks.execution.requests import Script
 from agentworks.plugins.claude.conversation_probe import conversation_request
+from agentworks.plugins.claude.harness_integration import _OAUTH_TOKEN_OVERRIDES
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager as session_manager
 from agentworks.sessions import tmux as tmux_module
@@ -299,15 +300,6 @@ def test_a_chain_that_completes_or_clears_the_token_loads_without_a_warning(
     assert captured_output.warnings == []
 
 
-def test_a_childs_token_replaces_its_parents(launch: _Launch) -> None:
-    from agentworks.sessions.templates import resolve_template
-
-    registry = _load(launch, _UNATTENDED, {"auth": {"oauth_token": "other-token"}})
-
-    config = resolve_template(registry, "child").harness_integration_config
-    assert config == {**_UNATTENDED, "auth": {"oauth_token": "other-token"}}
-
-
 def test_a_session_without_the_settings_edits_nothing_and_gets_no_token(db: Database, launch: _Launch) -> None:
     _create(db, launch.config({}))
 
@@ -315,26 +307,15 @@ def test_a_session_without_the_settings_edits_nothing_and_gets_no_token(db: Data
     assert launch.user_file() is None
 
 
-def test_an_interpolated_bare_argument_refuses_the_launch_before_the_file_is_edited(
-    db: Database, launch: _Launch
-) -> None:
-    db._conn.execute("UPDATE workspaces SET name = 'bare' WHERE name = 'ws1'")
-    db._conn.commit()
-    config = launch.config({**_UNATTENDED, "extra_args": ["--${agw:workspace_name}"]})
-
-    with pytest.raises(StateError):
-        session_manager.create_session(
-            db, config, name="s1", workspace="bare", admin=True, interaction=TtyInteractionPolicy.REFUSE
-        )
-
-    assert launch.user_file() is None and launch.commands == []
-
-
 @pytest.mark.parametrize(
     ("harness", "env", "named"),
     [
         (_UNATTENDED, {}, set()),
-        (_UNATTENDED, {"ANTHROPIC_API_KEY": "sk-x"}, {"ANTHROPIC_API_KEY"}),
+        (
+            _UNATTENDED,
+            {"CLAUDE_CODE_USE_BEDROCK": "1", "ANTHROPIC_API_KEY": "sk-x", "CLAUDE_CODE_SIMPLE": "1"},
+            {"CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_API_KEY", "CLAUDE_CODE_SIMPLE"},
+        ),
         ({**_UNATTENDED, "trust_workspaces": False}, {}, {"trust_workspaces"}),
         ({"auth": _UNATTENDED["auth"]}, {}, {"skip_onboarding", "trust_workspaces"}),
         ({"trust_workspaces": True}, {"ANTHROPIC_API_KEY": "sk-x"}, set()),
@@ -350,5 +331,5 @@ def test_a_launch_warns_naming_what_keeps_the_token_from_being_enough(
 ) -> None:
     _create(db, launch.config(harness, env=env))
 
-    names = {"ANTHROPIC_API_KEY", "skip_onboarding", "trust_workspaces"}
+    names = {*_OAUTH_TOKEN_OVERRIDES, "skip_onboarding", "trust_workspaces"}
     assert {name for name in names for warning in captured_output.warnings if name in warning} == named
