@@ -443,3 +443,25 @@ renewed handoff. Earlier source, CI and native reports retain their tested heads
 establish acceptance of this composition. The standard Ready pipeline supplies the next independent
 disposition. Existing coverage, cleanup and operator working/completion requirements remain
 separate. No SDD closeout lock is added.
+
+## Empty ADC override correction, 2026-12-30
+
+The operator authorized one additional bounded correction round in Agention thread `#726`, message
+39, after the original three published rounds were spent. The current-head independent report
+confirmed that an empty `GOOGLE_APPLICATION_CREDENTIALS` blocked valid default ADC while the
+official SDK accepted it. Treat the empty override as unselected, preserving native local ADC and
+attached identity precedence and terminal failure for nonempty invalid selections. This corrects the
+existing accepted contract without adding credential forms or changing dependencies.
+
+- [x] Add functional regressions for unset and empty overrides reaching local ADC and native
+      attached-identity refresh, with nonempty unsupported, missing and malformed selections
+      remaining terminal even when valid local ADC exists. Before the correction, both
+      empty-override cases failed while the five control cases passed.
+- [x] Correct the selection check and document empty-override behavior in the permanent secret
+      configuration reference. The complete credential test module passes all 40 cases with
+      synthetic files and HTTP, without real network or subprocess use.
+- [ ] Clear the independent project, complexity and correctness review lanes and required gates for
+      the exact corrected head.
+- [ ] Publish the pushed green head and round disposition, then return the PR to Ready for a fresh
+      independent validation disposition. Earlier installed and live reports retain their tested
+      heads; no new live pass or operator working confirmation is claimed by the local regressions.

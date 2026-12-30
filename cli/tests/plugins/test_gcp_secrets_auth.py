@@ -157,19 +157,42 @@ def test_service_account_public_loader_and_native_refresh(inputs: HTTP, monkeypa
     assert form["grant_type"] == ["urn:ietf:params:oauth:grant-type:jwt-bearer"]
 
 
-def test_native_local_adc_path_and_selected_invalid_never_falls_back(inputs: HTTP, monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("override", [None, ""])
+def test_native_local_adc_path_with_unselected_override(
+    inputs: HTTP, monkeypatch, tmp_path, override: str | None
+) -> None:
     directory = tmp_path / "sdk"
     directory.mkdir()
     (directory / "application_default_credentials.json").write_text(json.dumps(user()))
     monkeypatch.setenv("CLOUDSDK_CONFIG", str(directory))
+    if override is not None:
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", override)
     assert isinstance(ambient_credentials(request=NoHTTPRequest()), credentials.Credentials)
-    select(monkeypatch, tmp_path, {"type": "unknown"})
+    assert inputs.requests == []
+
+
+@pytest.mark.parametrize("kind", ["unsupported", "missing", "malformed"])
+def test_selected_invalid_never_falls_back(inputs: HTTP, monkeypatch, tmp_path, kind: str) -> None:
+    directory = tmp_path / "sdk"
+    directory.mkdir()
+    (directory / "application_default_credentials.json").write_text(json.dumps(user()))
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(directory))
+    path = select(monkeypatch, tmp_path, {"type": "unknown"})
+    if kind == "missing":
+        path.unlink()
+    elif kind == "malformed":
+        path.write_text("not JSON")
     with pytest.raises(DefaultCredentialsError):
         ambient_credentials(request=NoHTTPRequest())
     assert inputs.requests == []
 
 
-def test_attached_identity_native_metadata_refresh_uses_owned_request(inputs: HTTP) -> None:
+@pytest.mark.parametrize("override", [None, ""])
+def test_attached_identity_native_metadata_refresh_uses_owned_request(
+    inputs: HTTP, monkeypatch, override: str | None
+) -> None:
+    if override is not None:
+        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", override)
     credential = ambient_credentials(request=AuthRequest())
     assert isinstance(credential, compute_engine.Credentials)
     credential.refresh(AuthRequest())  # type: ignore[no-untyped-call]

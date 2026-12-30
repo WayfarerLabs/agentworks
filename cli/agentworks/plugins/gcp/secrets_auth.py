@@ -154,7 +154,7 @@ def ambient_credentials(*, request: Request, regional: bool = False) -> Credenti
     from google.auth.exceptions import DefaultCredentialsError
 
     selected = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if selected is None:
+    if not selected:
         sdk_dir = os.environ.get("CLOUDSDK_CONFIG")
         if sdk_dir is None:
             if os.name == "nt":

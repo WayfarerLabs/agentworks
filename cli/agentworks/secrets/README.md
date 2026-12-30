@@ -284,12 +284,13 @@ Agentworks does not create secrets or grant permissions. Direct lookups do not l
 
 Authentication uses unattended Application Default Credentials in native precedence: selected
 `GOOGLE_APPLICATION_CREDENTIALS` file, local ADC under `CLOUDSDK_CONFIG` (or the normal gcloud
-config directory), then attached identity. Supported files contain service-account credentials,
-stored user or workforce credentials, supported impersonation sources, or AWS/file/URL federation.
-Selected broken or unsupported credentials fail without falling back to another identity. Executable
-and certificate suppliers, Google Distributed Cloud Hosted credentials and gcloud subprocesses are
-unsupported. Agentworks never starts a login flow or answers a challenge to sign in again.
-Agentworks does not read terminal input under any intent. Provision credentials separately following
+config directory), then attached identity. An unset or empty `GOOGLE_APPLICATION_CREDENTIALS`
+selects no override. Supported files contain service-account credentials, stored user or workforce
+credentials, supported impersonation sources, or AWS/file/URL federation. Selected broken or
+unsupported credentials fail without falling back to another identity. Executable and certificate
+suppliers, Google Distributed Cloud Hosted credentials and gcloud subprocesses are unsupported.
+Agentworks never starts a login flow or answers a challenge to sign in again. Agentworks does not
+read terminal input under any intent. Provision credentials separately following
 [Google's ADC guidance](https://cloud.google.com/docs/authentication/application-default-credentials).
 
 Credential JSON is read once per source operation from a checked regular-file descriptor. File
