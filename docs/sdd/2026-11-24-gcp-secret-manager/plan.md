@@ -459,9 +459,15 @@ existing accepted contract without adding credential forms or changing dependenc
       empty-override cases failed while the five control cases passed.
 - [x] Correct the selection check and document empty-override behavior in the permanent secret
       configuration reference. The complete credential test module passes all 40 cases with
-      synthetic files and HTTP, without real network or subprocess use.
-- [ ] Clear the independent project, complexity and correctness review lanes and required gates for
-      the exact corrected head.
-- [ ] Publish the pushed green head and round disposition, then return the PR to Ready for a fresh
-      independent validation disposition. Earlier installed and live reports retain their tested
-      heads; no new live pass or operator working confirmation is claimed by the local regressions.
+      synthetic files, HTTP responses and the existing owned loopback TLS fixture, without external
+      provider access or subprocess use.
+- [x] Clear independent project, complexity and correctness review lanes at correction candidate
+      `b2ecf04`. All three found no issues. The correctness lane independently passed all 40 auth
+      cases across two runs; the lead's full provider suite passed 184 tests with two
+      platform-specific skips.
+- [x] Pass local Ruff lint and format, strict mypy, file quality, locked-SDD and Rulesync checks at
+      `b2ecf04`. Final documentation-only evidence changes retain identical CLI bytes.
+- [ ] Complete hosted checks, publish the pushed green head and round disposition, then return the
+      PR to Ready and obtain a fresh independent validation disposition. Earlier installed and live
+      reports retain their tested heads; no new live pass or operator working confirmation is
+      claimed by the local regressions.
