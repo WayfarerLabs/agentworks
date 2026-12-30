@@ -144,6 +144,10 @@ class AzureUserConfig(FeatureFacetConfig):
     """The subscription ID or name to make the default. Omitted, the Azure CLI
     picks one at every sign-in."""
 
+    require_subscriptions: bool = False
+    """Whether setup fails when the service principal can see no subscription.
+    Otherwise it is signed in with access to the tenant only."""
+
 
 class AzureFeature(Feature):
     """Provides the Azure CLI on a VM, and signs it in for one user until that activation is dropped."""
@@ -196,7 +200,7 @@ class AzureFeature(Feature):
                     hint=_MISSING_HINT,
                 )
             attempted = True
-            _sign_in(invocation, auth)
+            _sign_in(invocation, config)
             signed_in = True
             if config.subscription is not None:
                 _az(invocation, ("account", "set", f"--subscription={config.subscription}"))
@@ -343,11 +347,13 @@ def _report_displaced_sign_in(
 
 
 def _report_lost_certificate(invocation: UserFeatureInvocation, prior: AzureCliAuth | None, auth: AzureCliAuth) -> None:
-    """Say that the ``prior`` sign-in gets no new token when the certificate file it reads was replaced or removed.
+    """Say that the ``prior`` sign-in may get no new token when the certificate file it reads was replaced or removed.
 
     The files step ran before this init. Under another secret, or without the
     method, the file has certainly changed. Under the same secret only its
-    value can have, which this feature cannot see.
+    value can have, which this feature cannot see. The sign-in may still work
+    even so: ``az`` can store the new credential of the same client and then
+    refuse the sign-in, for a client that can see no subscription.
     """
     if not isinstance(prior, ClientCertificateAuth):
         return
@@ -356,12 +362,13 @@ def _report_lost_certificate(invocation: UserFeatureInvocation, prior: AzureCliA
         unless = ", unless the certificate is still the one it used"
     invocation.report_incomplete(
         f"Until setup succeeds, any earlier Azure CLI sign-in of user '{invocation.username}' as "
-        f"'{prior.client_id}' can get no new tokens, because its certificate file was replaced or removed{unless}"
+        f"'{prior.client_id}' may get no new tokens, because its certificate file was replaced or removed{unless}"
     )
 
 
-def _sign_in(invocation: UserFeatureInvocation, auth: AzureCliAuth) -> None:
-    """Sign the service principal in; one with no subscription signs in at tenant level."""
+def _sign_in(invocation: UserFeatureInvocation, config: AzureUserConfig) -> None:
+    """Sign the service principal in; one with no subscription signs in at tenant level, unless config requires one."""
+    auth = config.auth
     if isinstance(auth, ClientSecretAuth):
         # ``@-`` reads the secret from standard input, so it is in no argument.
         credential, stdin = "--password=@-", invocation.secrets[auth.client_secret]
@@ -370,7 +377,8 @@ def _sign_in(invocation: UserFeatureInvocation, auth: AzureCliAuth) -> None:
     _az(
         invocation,
         ("login", "--service-principal", f"--username={auth.client_id}", f"--tenant={auth.tenant}")
-        + (credential, "--allow-no-subscriptions", "--output=none"),
+        + (credential, "--output=none")
+        + (() if config.require_subscriptions else ("--allow-no-subscriptions",)),
         stdin=stdin,
         log_streams=False,
     )
