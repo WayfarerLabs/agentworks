@@ -349,8 +349,9 @@ Its storage is the owner's feature setup record (`feature_setup/state.py`), as i
   `supplied`.
 - `handed_on` gives the secret of each emitted entry among `winners`, as a `HandedOnSecretDecl` that
   names the variable and the `emitter`. `target` carries those in `SecretTarget.handed_on`, which
-  `compute_needed_secrets` and `require_targets_resolved` add to what the declared tables need. An entry that its own scope's declaration or an inner scope beats
-  is no winner, so its secret is not resolved.
+  `compute_needed_secrets` and `require_targets_resolved` add to what the declared tables need. An
+  entry that its own scope's declaration or an inner scope beats is no winner, so its secret is not
+  resolved.
 - `require_resolved` raises a `StateConflictError` naming the `emitter` when `values` lacks one of
   them, since a record changed after the command collected its secrets. `compose` calls it first, so
   such a secret never reaches `compose_env`'s drift check. `session create` and an agent's or a
