@@ -52,7 +52,8 @@ def _vm(db: Database) -> VMRow:
 
 
 def _log_out(db: Database, guest: FakeGuest, status: VMStatus | BaseException = VMStatus.RUNNING) -> str | None:
-    return _tailscale_logout(_vm(db), cast("VMPlatform", _Platform(guest, status)), RunContext())
+    platform = cast("VMPlatform", _Platform(guest, status))
+    return _tailscale_logout(_vm(db), platform, RunContext(), log=lambda request, result: None)
 
 
 @pytest.mark.parametrize(
@@ -120,4 +121,4 @@ def test_a_never_enrolled_cloud_vm_is_not_logged_out(db: Database, monkeypatch: 
         "agentworks.execution.root_script.run_process", lambda *a, **k: pytest.fail("a script was dispatched")
     )
 
-    assert _tailscale_logout(_vm(db), platform, RunContext()) is not None
+    assert _tailscale_logout(_vm(db), platform, RunContext(), log=lambda request, result: None) is not None

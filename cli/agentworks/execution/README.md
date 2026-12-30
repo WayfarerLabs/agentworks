@@ -153,11 +153,12 @@ path, written on every call so a partial log survives a crash, and shared safely
 command. The process id and a random six-hex-digit suffix keep two operations that start in the same
 second apart, and the file is created with an exclusive open, drawing another suffix when the name
 is taken, so no operation appends to another's log. Its `close()` writes the traceback of the
-exception in flight, so an operation's own log holds the error that ended it.
-`oplog.vm_logs(vm_name, stem=None)` finds a VM's logs by that exact name, or by
-`<vm>-<timestamp>-<command_stem>.log` as earlier releases named them, newest first, so VM `dev`
-never claims VM `dev-2`'s logs; `vm logs`, `vm delete`, doctor and the failure hints read them
-through it.
+exception in flight, so an operation's own log holds the error that ended it; an operation that
+carries on past a failure writes it with `exception(error)`. `oplog.vm_logs(vm_name, stem=None)`
+finds a VM's logs by that exact name, or by `<vm>-<timestamp>-<command_stem>.log` as earlier
+releases named them, newest first, so VM `dev` never claims VM `dev-2`'s logs; `vm logs`,
+`vm delete`, doctor and the failure hints read them through it. `vm delete` removes them all but its
+own.
 
 ## What a request becomes
 

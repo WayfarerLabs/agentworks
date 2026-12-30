@@ -218,6 +218,43 @@ def test_delete_removes_only_its_own_vms_logs(
 
     assert not own.path.exists()
     assert other.path.exists()
+    [kept] = oplog.vm_logs("dvm")
+    assert kept.name.endswith("-vm-delete.log")
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_a_failed_backend_delete_is_in_the_delete_log_without_its_secrets(
+    db: Database,
+    tmp_path: Path,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    captured_output: CapturedOutput,
+    force: bool,
+) -> None:
+    """The log holds the failure whether it stops the delete or ``--force`` carries on past it."""
+    from agentworks.errors import ExternalError
+    from agentworks.execution import oplog
+    from agentworks.secrets.redaction import remember_resolved, remembering_resolved_secrets
+
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
+    _seed(db)
+    _fake_backend(monkeypatch)
+    monkeypatch.setattr(vm_manager, "_tailscale_logout", lambda *a, **k: None)
+
+    def refuse(self: ProxmoxPlatform, row: VMRow, ctx: object) -> None:
+        raise ExternalError("backend refused hunter2-token")
+
+    monkeypatch.setattr(ProxmoxPlatform, "delete", refuse)
+
+    outcome = contextlib.nullcontext() if force else pytest.raises(ExternalError)
+    with remembering_resolved_secrets(), outcome:
+        remember_resolved("hunter2-token")
+        vm_manager.delete_vm(db, make_config(), "dvm", force=force, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    [kept] = oplog.vm_logs("dvm")
+    text = kept.read_text(encoding="utf-8")
+    assert "ExternalError" in text
+    assert "hunter2-token" not in text
 
 
 def test_delete_removes_only_its_workspace_artifacts(

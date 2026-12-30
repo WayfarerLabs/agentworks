@@ -32,6 +32,7 @@ from .phase_a import OperationLog
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from pathlib import Path
 
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import Files
@@ -64,7 +65,12 @@ class InitLog(OperationLog, Protocol):
 
     def warning(self, msg: str) -> None: ...
 
+    def exception(self, error: BaseException) -> None: ...
+
     def sanitize(self, text: str) -> str: ...
+
+    @property
+    def path(self) -> Path: ...
 
     @property
     def redactions(self) -> tuple[str, ...]: ...

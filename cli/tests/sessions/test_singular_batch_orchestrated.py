@@ -10,6 +10,7 @@ import pytest
 
 from agentworks.db import PID_STOPPED, DesiredRuntimeState, ProvisioningStatus, SessionMode, SessionStatus, VMStatus
 from agentworks.errors import NotFoundError, StateError
+from agentworks.execution import oplog
 from agentworks.execution.errors import ExecutionIncomplete, TrustMismatch, TrustMissing, VMNotReady
 from agentworks.execution.results import NotDeliveredReason, Result, Unknown, UnknownReason
 from agentworks.output import Role
@@ -26,6 +27,7 @@ from tests.vm_access_support import AccessRecorder, Call, command_line, is_comma
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from agentworks.capabilities.base import OperationScope, RunContext
     from agentworks.db import Database
@@ -633,6 +635,29 @@ def test_delete_session_reachable_vm_is_one_boundary_burst(
 
     assert resolve_counter == [["proxmox-token"]]
     assert db.get_session("s1") is None
+
+
+def test_a_session_delete_its_vm_refuses_is_in_the_delete_log(
+    db: Database,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The log opens before the VM is reached, so it holds what kept the delete from starting."""
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
+    _seed_singular(db)
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise StateError("the VM cannot be reached")
+
+    monkeypatch.setattr("agentworks.sessions.manager._scope.gated_vm_boundary", refuse)
+
+    with pytest.raises(StateError):
+        session_manager.delete_session(db, make_config(), name="s1", yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert db.get_session("s1") is not None
+    [log] = oplog.vm_logs("box")
+    assert "StateError" in log.read_text(encoding="utf-8")
 
 
 def test_attach_session_reachable_vm_is_one_boundary_burst(

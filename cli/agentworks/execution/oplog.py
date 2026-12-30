@@ -193,6 +193,10 @@ class OperationLogFile:
         """Log an error message."""
         self._write(f"[{_clock()}] ERROR: {msg}\n")
 
+    def exception(self, error: BaseException) -> None:
+        """Log ``error``'s traceback. :meth:`close` logs the one in flight; call this for one that ends here."""
+        self._write(f"[{_clock()}] EXCEPTION:\n{''.join(traceback.format_exception(error))}\n")
+
     @property
     def warnings(self) -> list[str]:
         return list(self._warnings)
@@ -209,10 +213,9 @@ class OperationLogFile:
         the shared ``error.log``, which is the fallback for failures before
         any operation log exists.
         """
-        exc_type, exc, exc_tb = sys.exc_info()
-        if exc is not None:
-            tb_text = "".join(traceback.format_exception(exc_type, exc, exc_tb))
-            self._write(f"[{_clock()}] EXCEPTION:\n{tb_text}\n")
+        error = sys.exception()
+        if error is not None:
+            self.exception(error)
 
         lines = [f"\n# Finished: {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}"]
         if self._warnings:

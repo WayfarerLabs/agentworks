@@ -153,6 +153,8 @@ def delete_workspace(
         for session in db.list_sessions(workspace_name=name):
             resolve_session_tmux_server(db, session)
     with contextlib.ExitStack() as _keepalive_stack:
+        # First in, so it records a VM that could not be reached or started.
+        log = _keepalive_stack.enter_context(operation_log(ws.vm_name, "workspace-delete"))
         node = vm_node
         if vm is not None:
             if vm_node is None:
@@ -211,7 +213,6 @@ def delete_workspace(
         require_unchanged("workspace", name, session_names, [s.name for s in db.list_sessions(workspace_name=name)])
         require_request_unchanged("workspace", name, request, workspace_delete_request(db, ws, stored_path))
         _require_offered_granters(db, name, only_with_granters)
-        log = _keepalive_stack.enter_context(operation_log(ws.vm_name, "workspace-delete"))
         if vm is not None and legacy_path is not None:
             from agentworks.workspaces.backends.vm import admin_access
 

@@ -14,10 +14,14 @@ from agentworks.programs import resolve_program
 from ._helpers import _require_vm
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from agentworks.capabilities.base import RunContext
     from agentworks.capabilities.vm_platform import VMPlatform
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
+    from agentworks.execution.requests import RunRequest
+    from agentworks.execution.results import Result
 
 # Guards the missing-tailscale-binary warning to once per process: the
 # power-state fast path calls _is_tailscale_reachable on every gated
@@ -250,7 +254,9 @@ def _await_tailnet(db: Database, config: Config, vm: VMRow, *, already_running: 
     raise VMNotAnswering(vm.name, address)
 
 
-def _tailscale_logout(vm: VMRow, platform: VMPlatform, ctx: RunContext) -> str | None:
+def _tailscale_logout(
+    vm: VMRow, platform: VMPlatform, ctx: RunContext, *, log: Callable[[RunRequest, Result], None]
+) -> str | None:
     """Log the VM's node out of the tailnet over its root channel, best effort.
 
     Returns ``None`` once the node has logged out, or why it was not, for
@@ -282,8 +288,7 @@ def _tailscale_logout(vm: VMRow, platform: VMPlatform, ctx: RunContext) -> str |
         return f"VM '{vm.name}' is {status.value}"
     output.info("Logging out of Tailscale...")
     try:
-        # Delete keeps no operation log.
-        result = log_out(partial(platform.run_as_root, vm, ctx), log=None)
+        result = log_out(partial(platform.run_as_root, vm, ctx), log=log)
     except UserAbort:
         raise
     except TrustMissing:
