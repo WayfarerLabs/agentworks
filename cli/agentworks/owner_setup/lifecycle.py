@@ -172,6 +172,9 @@ def needs_setup(
     A caller asks before it reads the VM's scope, so an owner without setup
     can be applied over a VM whose ``env`` cannot be read.
     """
+    # That spares only the VM's ``env`` record, which such an apply never reads. ``prepare_agent_setup``
+    # and ``prepare_workspace_setup`` refuse a VM feature record they cannot read even with no setup to run:
+    # by the features design, an owner is not made or changed where nothing it runs could compose its env.
     return any(
         _parts(
             db,
